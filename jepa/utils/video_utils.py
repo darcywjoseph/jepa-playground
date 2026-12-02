@@ -141,8 +141,10 @@ class VideoClips(Dataset):
     def __init__(self, cache: pathlib.Path, num_frames: int, augmentations: Sequence[nn.Module] = ()) -> None:
 
         data = torch.load(cache)
-        self.frames: list[torch.Tensor] = data["frames"]
-        self.labels: torch.Tensor = data["labels"]
+        # skip videos too short for one clip
+        keep = [i for i, frames in enumerate(data["frames"]) if len(frames) >= num_frames]
+        self.frames: list[torch.Tensor] = [data["frames"][i] for i in keep]
+        self.labels: torch.Tensor = data["labels"][keep]
         self.classes: list[str] = data["classes"]
         self.num_frames = num_frames
         self.transform = v2.Compose([
