@@ -1,0 +1,163 @@
+"""Train V-JEPA 2-AC as an action-conditioned predictor on top of a frozen V-JEPA 2 encoder.
+
+as per official implementation, the encoder is frozen and the predictor is trained.
+
+differences:
+ - L1 is summed over D per token (as in the paper not official impl), not averaged over D
+ - trained on toy_env not DROID robot videos. 
+"""
+
+import argparse
+import pathlib
+from typing import Any
+
+import torch
+from torch.nn import functional as F
+
+from jepa import encoder
+from jepa.utils import training_utils
+from variants.vjepa2 import toy_env
+from variants.vjepa2.ac_predictor import ACPredictor
+
+
+def load_frozen_encoder(checkpoint: str | None, model_config: dict[str, Any]) -> encoder.VisionTransformer:
+    """Load in V-JEPA 2 encoder and freeze."""
+
+    vit = encoder.VisionTransformer(
+        image_size=model_config["image_size"],
+        patch_size=model_config["patch_size"],
+        embedding_dimension=model_config["embedding_dimension"],
+        depth=model_config["depth"],
+        num_heads=model_config["num_heads"],
+        num_frames=model_config["tubelet_size"],
+        tubelet_size=model_config["tubelet_size"],
+        use_rope=True,
+    )
+    if checkpoint is not None:
+        state = torch.load(checkpoint)["model"]
+        prefix = "target_encoder."
+        vit.load_state_dict({k[len(prefix):]: v for k, v in state.items() if k.startswith(prefix)})
+    return vit.requires_grad_(False).eval() 
+
+@torch.no_grad()
+def encode_frames(vit: encoder.VisionTransformer, frames: torch.Tensor) -> torch.Tensor:
+    """frames [B, T, 3, H, W] -> layer-normed embeddings [B, T, N, D], each frame encoded on its own."""
+
+    batch, steps = frames.shape[:2]
+    tubelets = frames.flatten(0, 1).unsqueeze(2).repeat(1, 1, 2, 1, 1)  # [B*T, 3, 2, H, W], frame twice
+    z = vit(tubelets)  # [B*T, N, D]
+    z = F.layer_norm(z, (z.size(-1),))
+    return z.view(batch, steps, *z.shape[1:])
+
+def l1(prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+    """L1 per token, summed over D, averaged over everything else."""
+
+    return (prediction - target).abs().sum(dim=-1).mean()
+
+def ac_loss(
+        predictor: ACPredictor, z: torch.Tensor, actions: torch.Tensor, states: torch.Tensor, auto_steps: int,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Teacher-forcing and rollout losses.
+
+    Args:
+        z: true frame embeddings [B, T, N, D].
+        actions: [B, T - 1, A]; action t moves frame t to t + 1.
+        states: [B, T, A].
+        auto_steps: rollout length.
+
+    Returns:
+        (teacher_forcing_loss, rollout_loss).
+    """
+
+    def predict(frames: torch.Tensor, steps: int) -> torch.Tensor:
+        prediction = predictor(frames, actions[:, :steps], states[:, :steps])
+        return F.layer_norm(prediction, (prediction.size(-1),))  # same scale as the targets
+
+    # teacher forcing: true frames 0..T-2 in, guesses for frames 1..T-1 out, all in one pass.
+    steps = z.size(1) - 1
+    teacher = predict(z[:, :-1], steps)
+    teacher_loss = l1(teacher, z[:, 1:])
+
+    # rollout: start from the true frame 0 and the teacher-forced guess for frame 1, then feed guesses back.
+    rolled = torch.cat([z[:, :1], teacher[:, :1]], dim=1)  # [B, 2, N, D]
+    for n in range(1, auto_steps):
+        next_frame = predict(rolled, n + 1)[:, -1:]  # guess for frame n + 1
+        rolled = torch.cat([rolled, next_frame], dim=1)
+    rollout_loss = l1(rolled[:, 1:], z[:, 1:auto_steps + 1])
+
+    return teacher_loss, rollout_loss
+
+
+def train(config: dict[str, Any]) -> ACPredictor:
+    """Train the predictor and save it after each epoch."""
+
+    data_config, model_config, optimiser_config, logs_config = (
+        config["data"], config["model"], config["optimization"], config["logging"])
+
+    device = training_utils.pick_device()
+    vit = load_frozen_encoder(config["encoder_checkpoint"], model_config).to(device)
+    predictor = ACPredictor(
+        vit.grid_size,
+        embedding_dimension=model_config["embedding_dimension"],
+        predictor_dimension=model_config["predictor_dimension"],
+        depth=model_config["predictor_depth"],
+        num_heads=model_config["num_heads"],
+    ).to(device)
+
+    dataset = toy_env.Trajectories(data_config["num_episodes"], data_config["num_frames"])
+    loader = torch.utils.data.DataLoader(dataset, batch_size=data_config["batch_size"], shuffle=True, drop_last=True)
+
+    optimizer = torch.optim.AdamW(training_utils.sort_parameter_groups(predictor))
+    total_steps = optimiser_config["epochs"] * len(loader)
+    warmup_steps = round(total_steps * optimiser_config["warmup_fraction"])
+
+    checkpoint = pathlib.Path(logs_config["checkpoint"])
+    checkpoint.parent.mkdir(parents=True, exist_ok=True)
+    print(f"device {device}, {len(dataset)} episodes, {total_steps} steps")
+
+    step = 0
+    for epoch in range(optimiser_config["epochs"]):
+        for frames, states, actions in loader:
+
+            learning_rate = training_utils.warmup_cosine_schedule(
+                step, total_steps, warmup_steps, optimiser_config["start_lr"],
+                optimiser_config["lr"], optimiser_config["final_lr"],
+            )
+            for group in optimizer.param_groups:
+                group["lr"] = learning_rate
+                if group["decay"]:
+                    group["weight_decay"] = optimiser_config["weight_decay"]
+
+            frames, states, actions = frames.to(device), states.to(device), actions.to(device)
+            z = encode_frames(vit, frames)
+            teacher_loss, rollout_loss = ac_loss(predictor, z, actions, states, config["loss"]["auto_steps"])
+            loss = teacher_loss + rollout_loss
+
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+
+            if step % logs_config["log_every"] == 0:
+                print(f"epoch {epoch} step {step} loss {loss.item():.2f} (teacher {teacher_loss.item():.2f}, "
+                      f"rollout {rollout_loss.item():.2f}) lr {learning_rate:.2e}")
+            step += 1
+
+        # save the frozen encoder. planning must use the encoder the predictor was trained with.
+        torch.save({"predictor": predictor.state_dict(), "encoder": vit.state_dict(), "epoch": epoch,
+                    "config": config}, checkpoint)
+
+    return predictor
+
+
+def main() -> None:
+    """Reads the config and launches training."""
+
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("config", help="Path to a YAML config, e.g. variants/vjepa2/config/toy_VJEPA2_AC.yaml")
+    config = training_utils.load_config(parser.parse_args().config)
+    train(config)
+    print(f"saved {config['logging']['checkpoint']}")
+
+
+if __name__ == "__main__":
+    main()

@@ -23,6 +23,7 @@ class VJEPA(nn.Module):
             num_heads: int = 3,
             predictor_dimension: int = 96,
             predictor_depth: int = 4,
+            use_rope: bool = False,
     ) -> None:
         super().__init__()
 
@@ -34,6 +35,7 @@ class VJEPA(nn.Module):
             num_heads=num_heads,
             num_frames=num_frames,
             tubelet_size=tubelet_size,
+            use_rope=use_rope,
         )
 
         self.target_encoder = copy.deepcopy(self.context_encoder)
@@ -46,6 +48,7 @@ class VJEPA(nn.Module):
             depth=predictor_depth,
             num_heads=num_heads,
             num_time_steps=self.context_encoder.num_time_steps,
+            use_rope=use_rope,
         )
 
     def forward(

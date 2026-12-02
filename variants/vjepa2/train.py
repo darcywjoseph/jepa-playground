@@ -1,4 +1,4 @@
-"""Training script for VJEP-A2 model.
+"""Training script for V-JEPA 2 model.
 
 as per the paper section 2 we implement a two stage training.
 1. main phase training on shorter clips with a warmup-constant learning rate schedule
@@ -13,7 +13,7 @@ import argparse
 import pathlib
 from typing import Any
 
-import torch 
+import torch
 from torchvision.transforms import v2
 
 from jepa.masking import tube
@@ -22,12 +22,12 @@ from variants.vjepa2.model import VJEPA2
 
 
 def train_phase(config: dict[str, Any], phase: str, init: dict[str, torch.Tensor] | None ) -> VJEPA2:
-    """Train VJEPA@ model for a given phase + save the checkpoint.
+    """Train V-JEPA 2 model for a given phase + save the checkpoint.
     
     Args:
         config: config dict via yaml file 
         phase: key into config["phases"]
-        init: state dict to start from, or None for a frsh model.
+        init: state dict to start from, or None for a fresh model.
 
     Returns:
         The trained checkpoint. 
@@ -109,7 +109,9 @@ def train_phase(config: dict[str, Any], phase: str, init: dict[str, torch.Tensor
                     optimiser_config["lr"], optimiser_config["lr"],
                 )
             else:
-                 learning_rate = training_utils.linear_schedule(step, total_steps, optimiser_config["lr"], optimiser_config["final_lr"])
+                learning_rate = training_utils.linear_schedule(
+                    step, total_steps, optimiser_config["lr"], optimiser_config["final_lr"],
+                )
 
             for group in optimizer.param_groups:
                  group["lr"] = learning_rate

@@ -190,7 +190,9 @@ class Attention(nn.Module):
         self.qkv = nn.Linear(embedding_dimension, embedding_dimension * 3) # queries, key and values
         self.project = nn.Linear(embedding_dimension, embedding_dimension)
 
-    def forward(self, x: torch.Tensor, token_idx: torch.Tensor | None = None) -> torch.Tensor:
+    def forward(
+            self, x: torch.Tensor, token_idx: torch.Tensor | None = None, attn_mask: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """Returns atteneded tokens with same shape as input tokens – [B, N, D].
 
         token_idx ([B, N]) is required when RoPE is on: it says where each token sits in the video.
@@ -206,7 +208,7 @@ class Attention(nn.Module):
             q = rotate_3d(q, token_idx, self.rope_grid_size)
             k = rotate_3d(k, token_idx, self.rope_grid_size)
 
-        x = F.scaled_dot_product_attention(q,k,v) # softmax(q @ K^T / sqrt(d)) @ v
+        x = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask) # softmax(q @ K^T / sqrt(d)) @ v
         x = x.transpose(1,2).reshape(batch, tokens, dimension) # [B, N, D]
 
         return self.project(x)
@@ -226,10 +228,15 @@ class Block(nn.Module):
         self.mlp = nn.Sequential(nn.Linear(embedding_dimension, hidden), nn.GELU(), 
                                  nn.Linear(hidden, embedding_dimension))
 
-    def forward(self, x: torch.Tensor, token_idx: torch.Tensor | None = None) -> torch.Tensor:
-        """Forward pass, returns tokens with the same shape as x, [B, N, D]."""
+    def forward(
+            self, x: torch.Tensor, token_idx: torch.Tensor | None = None, attn_mask: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Forward pass, returns tokens with the same shape as x, [B, N, D].
 
-        x = x + self.attention(self.norm1(x), token_idx)
+        attn_mask ([N, N], True = may attend) limits which tokens each token can see; None means all.
+        """
+
+        x = x + self.attention(self.norm1(x), token_idx, attn_mask)
         return x + self.mlp(self.norm2(x))
 
 def init_weights(module: nn.Module) -> None:
