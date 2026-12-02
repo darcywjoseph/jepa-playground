@@ -95,6 +95,54 @@ def gather_tokens (x: torch.Tensor, idx: torch.Tensor) -> torch.Tensor:
     idx = idx.unsqueeze(-1).expand(-1, -1, x.size(-1))
     return torch.gather(x, dim=1, index=idx) # [B, K, D]
 
+def rotate(x: torch.Tensor, positions: torch.Tensor) -> torch.Tensor:
+    """Rotatry position embedding (RoPE) along one axis.
+    
+    pairs of numbers (0,1), (2,3), ... are treated as 2D points and rotated by angle = position * frequency.
+    Each pair has its own frequency, fast to slow.
+
+    Args:
+        x: queries or keys, shape [B, heads, N, d]. d is even.
+        positions: position of each token along the axis, shape [B, N].
+    
+    Return:
+        Rotated x, same shape.
+    """
+
+    half = x.size(-1) // 2
+    omega = 1.0 / (10000 ** (torch.arange(half, device=x.device, dtype=torch.float32) / half))
+    angles = positions.float()[:, None, :, None] * omega # [B, 1, N, half]
+
+    cos = angles.cos().repeat_interleave(2, dim=-1) # [B, 1, N, d]
+    sin = angles.sin().repeat_interleave(2, dim=-1) # [B, 1, N, d]
+
+    a, b = x[..., 0::2], x[..., 1::2]
+    swapped = torch.stack([-b, a], dim=-1).flatten(-2)
+    return x * cos + swapped * sin
+
+def rotate_3d(x: torch.Tensor, token_idx: torch.Tensor, grid_size: int) -> torch.Tensor:
+    """3D-RoPE: split each head into time, row and column chunks and rotate each chunk by that axis's position.
+
+    Args:
+        x: queries or keys, shape [B, heads, N, d].
+        token_idx: index of each token in the full video, shape [B, N]. Ordered time, then row, then column.
+        grid_size: patches along one side of a frame.
+
+    Returns:
+        Rotated x, same shape. Leftover numbers (d not divisible by 6) are left unrotated.
+    """
+
+    tokens_per_frame = grid_size * grid_size
+    axis_positions = (
+        token_idx // tokens_per_frame,  # time
+        token_idx % tokens_per_frame // grid_size, # row
+        token_idx % grid_size, # column
+    )
+
+    chunk = (x.size(-1) // 3) // 2 * 2
+    chunks = [rotate(x[..., i * chunk:(i + 1) * chunk], positions) for i, positions in enumerate(axis_positions)]
+    return torch.cat([*chunks, x[..., 3 * chunk:]], dim=-1)
+
 class PatchEmbedding(nn.Module):
     """Samples and image into patches and embeds each patch into a vector."""
 
@@ -134,19 +182,30 @@ class PatchEmbedding3D(nn.Module):
 class Attention(nn.Module):
     """Multi-head self-attention module."""
     
-    def __init__(self, embedding_dimension: int, num_heads: int) -> None:
+    def __init__(self, embedding_dimension: int, num_heads: int, rope_grid_size: int | None = None) -> None:
         super().__init__()
 
         self.num_heads = num_heads
+        self.rope_grid_size = rope_grid_size  # None = no RoPE
         self.qkv = nn.Linear(embedding_dimension, embedding_dimension * 3) # queries, key and values
         self.project = nn.Linear(embedding_dimension, embedding_dimension)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Returns atteneded tokens with same shape as input tokens – [B, N, D]."""
+    def forward(self, x: torch.Tensor, token_idx: torch.Tensor | None = None) -> torch.Tensor:
+        """Returns atteneded tokens with same shape as input tokens – [B, N, D].
+
+        token_idx ([B, N]) is required when RoPE is on: it says where each token sits in the video.
+        """
 
         batch, tokens, dimension = x.shape
         qkv = self.qkv(x).reshape(batch, tokens, 3, self.num_heads, dimension // self.num_heads)
         q, k, v = qkv.permute(2, 0, 3, 1, 4) # [B, heads, K, D/heads]
+
+        if self.rope_grid_size is not None:
+            assert token_idx is not None, "RoPE needs token_idx"
+            # only q and k are rotated: position should change who attends to whom, not the values passed along.
+            q = rotate_3d(q, token_idx, self.rope_grid_size)
+            k = rotate_3d(k, token_idx, self.rope_grid_size)
+
         x = F.scaled_dot_product_attention(q,k,v) # softmax(q @ K^T / sqrt(d)) @ v
         x = x.transpose(1,2).reshape(batch, tokens, dimension) # [B, N, D]
 
@@ -155,20 +214,22 @@ class Attention(nn.Module):
 class Block(nn.Module):
     """transformer block with attention and MLP layers, both with residual connections."""
 
-    def __init__(self, embedding_dimension: int, num_heads: int, mlp_ratio: float = 4.0) -> None:
+    def __init__(
+            self, embedding_dimension: int, num_heads: int, mlp_ratio: float = 4.0, rope_grid_size: int | None = None,
+    ) -> None:
         super().__init__()
 
         self.norm1 = nn.LayerNorm(embedding_dimension)
-        self.attention = Attention(embedding_dimension, num_heads)
+        self.attention = Attention(embedding_dimension, num_heads, rope_grid_size)
         self.norm2 = nn.LayerNorm(embedding_dimension)
         hidden = int(embedding_dimension * mlp_ratio)
         self.mlp = nn.Sequential(nn.Linear(embedding_dimension, hidden), nn.GELU(), 
                                  nn.Linear(hidden, embedding_dimension))
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, token_idx: torch.Tensor | None = None) -> torch.Tensor:
         """Forward pass, returns tokens with the same shape as x, [B, N, D]."""
 
-        x = x + self.attention(self.norm1(x))
+        x = x + self.attention(self.norm1(x), token_idx)
         return x + self.mlp(self.norm2(x))
 
 def init_weights(module: nn.Module) -> None:
@@ -190,6 +251,8 @@ def init_weights(module: nn.Module) -> None:
 class VisionTransformer(nn.Module):
     """Vision Transformer – turns an image of patches into vectors."""
 
+    position_embedding: torch.Tensor  # only registered when use_rope is False
+
     def __init__(
             self,
             image_size: int = 32,
@@ -200,23 +263,30 @@ class VisionTransformer(nn.Module):
             num_heads: int = 3,
             num_frames: int = 1,
             tubelet_size: int = 2,
+            use_rope: bool = False,
     ) -> None:
-        
+
         super().__init__()
         self.grid_size = image_size // patch_size
         self.num_time_steps = num_frames // tubelet_size if num_frames > 1 else 1
         self.num_patches = self.num_time_steps * self.grid_size ** 2
-        
+        self.use_rope = use_rope
+
         self.patch_embedding: nn.Module
         if num_frames > 1:
             self.patch_embedding = PatchEmbedding3D(patch_size, tubelet_size, input_channels, embedding_dimension)
         else:
             self.patch_embedding = PatchEmbedding(patch_size, input_channels, embedding_dimension)
-        
-        position_embedding = get_pos_embed(embedding_dimension, self.grid_size, self.num_time_steps)
-        self.register_buffer("position_embedding", position_embedding.unsqueeze(0)) # [1, N, D]
 
-        self.blocks = nn.ModuleList([Block(embedding_dimension, num_heads) for _ in range(depth)])
+        # RoPE adds position inside attention instead, so no position buffer (which also lets checkpoints
+        # load at a different image_size / num_frames).
+        if not use_rope:
+            position_embedding = get_pos_embed(embedding_dimension, self.grid_size, self.num_time_steps)
+            self.register_buffer("position_embedding", position_embedding.unsqueeze(0)) # [1, N, D]
+
+        rope_grid_size = self.grid_size if use_rope else None
+        self.blocks = nn.ModuleList(
+            [Block(embedding_dimension, num_heads, rope_grid_size=rope_grid_size) for _ in range(depth)])
         self.norm = nn.LayerNorm(embedding_dimension)
 
         self.apply(init_weights)
@@ -232,13 +302,19 @@ class VisionTransformer(nn.Module):
             Patch embeddings of shape [B, K, D] (or [B, N, D] if keep_idx is None).
         """
 
-        x = self.patch_embedding(x) + self.position_embedding # [B, N, D]
+        x = self.patch_embedding(x) # [B, N, D]
 
-        if keep_idx is not None:
+        if not self.use_rope:
+            x = x + self.position_embedding
+
+        if keep_idx is None:
+            # every token kept: token i sits at position i.
+            keep_idx = torch.arange(x.size(1), device=x.device).expand(x.size(0), -1) # [B, N]
+        else:
             x = gather_tokens(x, keep_idx) # [B, K, D]
 
         for block in self.blocks:
-            x = block(x)
+            x = block(x, keep_idx)
         return self.norm(x)
 
 

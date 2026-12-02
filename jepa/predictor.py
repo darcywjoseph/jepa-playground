@@ -26,16 +26,21 @@ class Predictor(nn.Module):
             depth: int = 4,
             num_heads: int = 3,
             num_time_steps: int = 1,
+            use_rope: bool = False,
     ) -> None:
         super().__init__()
 
+        self.use_rope = use_rope
         self.input_projection = nn.Linear(embedding_dimension, predictor_dimension)
         self.mask_token = nn.Parameter(torch.zeros(1, 1, predictor_dimension))
 
-        position_embedding = encoder.get_pos_embed(predictor_dimension, grid_size, num_time_steps)
-        self.register_buffer("position_embedding", position_embedding.unsqueeze(0))  # [1, N, P]
+        if not use_rope:
+            position_embedding = encoder.get_pos_embed(predictor_dimension, grid_size, num_time_steps)
+            self.register_buffer("position_embedding", position_embedding.unsqueeze(0))  # [1, N, P]
 
-        self.blocks = nn.ModuleList([encoder.Block(predictor_dimension, num_heads) for _ in range(depth)])
+        rope_grid_size = grid_size if use_rope else None
+        self.blocks = nn.ModuleList(
+            [encoder.Block(predictor_dimension, num_heads, rope_grid_size=rope_grid_size) for _ in range(depth)])
         self.norm = nn.LayerNorm(predictor_dimension)
         self.output_projection = nn.Linear(predictor_dimension, embedding_dimension)
 
@@ -61,20 +66,23 @@ class Predictor(nn.Module):
         """
 
         batch = context_tokens.size(0)
-        position_embedding = self.position_embedding.expand(batch, -1, -1)
-
-        # encoders adds positions but in encoder-space but we need it in predictor-space
-        x = self.input_projection(context_tokens)
-        x = x + encoder.gather_tokens(position_embedding, context_idx)
-
         num_targets = target_idx.size(1)
-        queries = self.mask_token.expand(batch, num_targets, -1)
-        queries = queries + encoder.gather_tokens(position_embedding, target_idx)
 
+        x = self.input_projection(context_tokens)
+        queries = self.mask_token.expand(batch, num_targets, -1)
+
+        if not self.use_rope:
+            # encoders adds positions but in encoder-space but we need it in predictor-space
+            position_embedding = self.position_embedding.expand(batch, -1, -1)
+            x = x + encoder.gather_tokens(position_embedding, context_idx)
+            queries = queries + encoder.gather_tokens(position_embedding, target_idx)
+
+        # with RoPE the mask tokens are all identical; attention tells them apart by their rotation.
         x = torch.cat([x, queries], dim=1)
+        token_idx = torch.cat([context_idx, target_idx], dim=1)
 
         for block in self.blocks:
-            x = block(x)
+            x = block(x, token_idx)
         x = self.norm(x)
 
         #filter to outputs at query positions (predictions). Removing context outputs.
