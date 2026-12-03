@@ -26,24 +26,23 @@ from jepa_playground.utils import training_utils
 from jepa_playground.variants.ijepa.model import IJEPA
 
 
-def train(config: dict[str, Any]) -> IJEPA:
-    """train I-JEPA + save checkpoints at each epoch.
+def build(
+    config: dict[str, Any], device: torch.device
+) -> tuple[IJEPA, torch.optim.Optimizer, torch.utils.data.DataLoader]:
+    """Builds the model, its optimiser and the CIFAR-10 loader with the block-mask collator.
 
     Args:
         config: config dict loaded from yaml file.
+        device: where the model lives.
 
     Returns:
-        Final trained model.
+        (model, optimizer, loader). The optimiser's param groups have no learning rate or weight decay
+        set yet; the training loop sets both every step. The loader yields
+        (images [B, 3, H, W], labels [B], context_idx [B, N_context], target_idxs list of [B, N_target]).
     """
 
-    data_config, mask_config, optimiser_config, logs_config = (
-        config["data"],
-        config["mask"],
-        config["optimization"],
-        config["logging"],
-    )
+    data_config, mask_config = config["data"], config["mask"]
 
-    device = training_utils.pick_device(config["runtime"]["device"])
     model = IJEPA(**config["model"]).to(device)
 
     collator = block.MultiBlockMaskCollator(
@@ -69,6 +68,24 @@ def train(config: dict[str, Any]) -> IJEPA:
 
     # context_encoder and predictor trained via gradients. target encoder isnt.
     optimizer = torch.optim.AdamW(training_utils.sort_parameter_groups(model.context_encoder, model.predictor))
+
+    return model, optimizer, loader
+
+
+def train(config: dict[str, Any]) -> IJEPA:
+    """train I-JEPA + save checkpoints at each epoch.
+
+    Args:
+        config: config dict loaded from yaml file.
+
+    Returns:
+        Final trained model.
+    """
+
+    optimiser_config, logs_config = config["optimization"], config["logging"]
+
+    device = training_utils.pick_device(config["runtime"]["device"])
+    model, optimizer, loader = build(config, device)
 
     total_steps = optimiser_config["epochs"] * len(loader)
 

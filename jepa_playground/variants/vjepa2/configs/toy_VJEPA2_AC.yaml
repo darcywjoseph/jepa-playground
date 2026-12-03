@@ -1,5 +1,7 @@
 # train V-JEPA 2-AC on toy_env episodes, on top of the frozen V-JEPA 2 encoder.
 
+variant: vjepa2_ac # picks the builder in jepa_playground.bench
+
 encoder_checkpoint: checkpoints/vjepa2_kinetics400_cooldown.pt # null = random frozen encoder (baseline)
 
 runtime:
