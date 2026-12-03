@@ -8,8 +8,8 @@ version = "0.1.0"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "torch>=2.2",
-    "torchvision>=0.17",
+    "torch>=2.12",
+    "torchvision>=0.27",
     "numpy>=1.26",
     "matplotlib>=3.8",
     "pyyaml>=6.0.3",
@@ -39,5 +39,6 @@ ignore_missing_imports = true
 disallow_untyped_defs = true 
 [tool.uv]
 required-environments = [
-    "sys_platform == 'darwin' and platform_machine == 'x86_64'"
+    "sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
 ]
