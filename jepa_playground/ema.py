@@ -15,7 +15,7 @@ def momentum_at(step: int, total_steps: int, start: float = 0.996, end: float = 
         step: current optimiser step
         total_steps: total number of optimiser steps in training
         start: momentum at first step
-        end: momentum at the last step.
+        end: momentum at step == total_steps.
 
     Returns:
         the momentum at step a given step, to be passed to ema_update.

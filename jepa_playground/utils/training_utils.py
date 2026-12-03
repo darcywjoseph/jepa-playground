@@ -119,7 +119,7 @@ def warmup_cosine_schedule(
         warmup_steps: Steps spent rising on warmup.
         start: Value at step 0.
         peak: Value at the end of warmup.
-        end: Value at the last step.
+        end: Value at step == total_steps.
 
     Returns:
         The value for this step.
@@ -140,7 +140,7 @@ def linear_schedule(step: int, total_steps: int, start: float, end: float) -> fl
         step: Current optimizer step. begins at 0.
         total_steps: Total optimizer steps in training.
         start: Value at step 0.
-        end: Value at the last step.
+        end: Value at step == total_steps.
 
     Returns:
         The value for this step.

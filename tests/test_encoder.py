@@ -1,0 +1,220 @@
+"""Tests for token gathering, patch embedding, the Vision Transformer encoder and the predictor."""
+
+import pytest
+import torch
+from torch import nn
+
+from jepa_playground.encoder import PatchEmbedding, PatchEmbedding3D, VisionTransformer, gather_tokens
+from jepa_playground.predictor import Predictor
+
+# image 8, patch 2: a 4x4 grid of 16 patches.
+KEEP_IDX = torch.tensor([[0, 3, 5, 6, 9, 15], [1, 2, 4, 8, 13, 14]])
+
+
+def randomise(model: nn.Module) -> None:
+    """Replace the std-0.02 ViT initialisation with std 0.5, so attention is far from uniform."""
+    with torch.no_grad():
+        for param in model.parameters():
+            param.normal_(0.0, 0.5)
+
+
+def vit(depth: int, use_rope: bool = False, image_size: int = 8, num_frames: int = 1) -> VisionTransformer:
+    torch.manual_seed(0)
+    model = VisionTransformer(
+        image_size=image_size,
+        patch_size=2,
+        embedding_dimension=24,
+        depth=depth,
+        num_heads=2,
+        num_frames=num_frames,
+        use_rope=use_rope,
+    )
+    randomise(model)
+    return model
+
+
+def images() -> torch.Tensor:
+    torch.manual_seed(1)
+    return torch.randn(2, 3, 8, 8)
+
+
+def predictor(use_rope: bool = False) -> Predictor:
+    # grid 2, so 4 positions; head dimension 12 leaves RoPE 4 numbers per axis.
+    torch.manual_seed(0)
+    model = Predictor(
+        grid_size=2, embedding_dimension=24, predictor_dimension=24, depth=1, num_heads=2, use_rope=use_rope
+    )
+    randomise(model)
+    return model
+
+
+def test_gather_tokens_picks_each_rows_own_indices() -> None:
+    x = torch.arange(16.0).view(2, 4, 2)
+    idx = torch.tensor([[3, 0], [1, 2]])
+    expected = torch.tensor([[[6.0, 7.0], [0.0, 1.0]], [[10.0, 11.0], [12.0, 13.0]]])
+    assert torch.equal(gather_tokens(x, idx), expected)
+
+
+def test_patch_tokens_come_out_in_row_major_order() -> None:
+    embedding = PatchEmbedding(patch_size=2, input_channels=1, embedding_dimension=1)
+    with torch.no_grad():
+        embedding.projection.weight.fill_(0.25)  # mean of the 2x2 patch
+        nn.init.zeros_(embedding.projection.bias)  # type: ignore[arg-type]
+    patch_values = torch.tensor([[1.0, 2.0], [3.0, 4.0]])
+    image = patch_values.repeat_interleave(2, dim=0).repeat_interleave(2, dim=1).view(1, 1, 4, 4)
+
+    torch.testing.assert_close(embedding(image), torch.tensor([[[1.0], [2.0], [3.0], [4.0]]]))
+
+
+def test_tube_tokens_come_out_time_then_row_then_column() -> None:
+    embedding = PatchEmbedding3D(patch_size=2, tubelet_size=2, input_channels=1, embedding_dimension=1)
+    with torch.no_grad():
+        embedding.projection.weight.fill_(0.125)  # mean of the 2x2x2 tube
+        nn.init.zeros_(embedding.projection.bias)  # type: ignore[arg-type]
+    # tube (time t, row r, col c) holds the constant 100 t + 10 r + c.
+    tube_values = torch.tensor([[[0.0, 1.0], [10.0, 11.0]], [[100.0, 101.0], [110.0, 111.0]]])
+    clip = tube_values.repeat_interleave(2, 0).repeat_interleave(2, 1).repeat_interleave(2, 2).view(1, 1, 4, 4, 4)
+
+    expected = torch.tensor([0.0, 1.0, 10.0, 11.0, 100.0, 101.0, 110.0, 111.0]).view(1, 8, 1)
+    torch.testing.assert_close(embedding(clip), expected)
+
+
+def test_without_attention_keeping_tokens_equals_gathering_the_full_output() -> None:
+    model = vit(depth=0)
+    torch.testing.assert_close(model(images(), KEEP_IDX), gather_tokens(model(images()), KEEP_IDX), rtol=0, atol=1e-6)
+
+
+def test_with_attention_dropped_tokens_change_the_kept_outputs() -> None:
+    model = vit(depth=2)
+    difference = model(images(), KEEP_IDX) - gather_tokens(model(images()), KEEP_IDX)
+    assert difference.abs().max() > 1e-3
+
+
+@pytest.mark.parametrize("use_rope", [False, True], ids=["sincos", "rope"])
+def test_permuting_keep_idx_permutes_the_outputs(use_rope: bool) -> None:
+    model = vit(depth=2, use_rope=use_rope)
+    order = torch.tensor([4, 0, 5, 2, 1, 3])
+    torch.testing.assert_close(
+        model(images(), KEEP_IDX[:, order]), model(images(), KEEP_IDX)[:, order], rtol=0, atol=1e-5
+    )
+
+
+@pytest.mark.parametrize("use_rope", [False, True], ids=["sincos", "rope"])
+def test_output_depends_on_where_each_patch_sits(use_rope: bool) -> None:
+    # Swap the first two patches of the image and their indices: each token keeps its content,
+    # only its position changes, so the output must change.
+    model = vit(depth=1, use_rope=use_rope)
+    original = images()
+    swapped = original.clone()
+    swapped[..., 0:2, 0:2], swapped[..., 0:2, 2:4] = original[..., 0:2, 2:4], original[..., 0:2, 0:2]
+
+    same_content = model(original, torch.tensor([[0, 1]]).expand(2, -1))
+    moved = model(swapped, torch.tensor([[1, 0]]).expand(2, -1))
+    assert (same_content - moved).abs().max() > 1e-3
+
+
+@pytest.mark.parametrize("use_rope", [False, True], ids=["sincos", "rope"])
+def test_a_sample_encodes_the_same_alone_or_in_a_batch(use_rope: bool) -> None:
+    model = vit(depth=2, use_rope=use_rope).eval()
+    torch.testing.assert_close(model(images()[:1], KEEP_IDX[:1])[0], model(images(), KEEP_IDX)[0], rtol=0, atol=1e-6)
+    torch.testing.assert_close(model(images()[:1])[0], model(images())[0], rtol=0, atol=1e-6)
+
+
+def test_only_the_sincos_model_stores_a_position_buffer() -> None:
+    assert "position_embedding" in vit(depth=1).state_dict()
+    assert "position_embedding" not in vit(depth=1, use_rope=True).state_dict()
+
+
+@pytest.mark.parametrize(("saved", "loaded"), [((8, 1), (16, 1)), ((8, 4), (8, 8))], ids=["image_size", "num_frames"])
+def test_rope_checkpoints_load_at_another_size_and_sincos_ones_do_not(
+    saved: tuple[int, int], loaded: tuple[int, int]
+) -> None:
+    # (image_size, num_frames) pairs.
+    state = vit(1, True, *saved).state_dict()
+    target = vit(1, True, *loaded)
+    for param in target.parameters():
+        nn.init.zeros_(param)
+
+    target.load_state_dict(state)
+    for name, value in target.state_dict().items():
+        assert torch.equal(value, state[name])
+    with pytest.raises(RuntimeError, match="position_embedding"):
+        vit(1, False, *loaded).load_state_dict(vit(1, False, *saved).state_dict())
+
+
+def predictor_inputs() -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Context tokens [2, 2, 24], context idx [2, 2] and target idx [2, 2] on a 2x2 grid."""
+    torch.manual_seed(2)
+    return torch.randn(2, 2, 24), torch.tensor([[0, 1], [2, 3]]), torch.tensor([[2, 3], [0, 1]])
+
+
+@pytest.mark.parametrize("use_rope", [False, True], ids=["sincos", "rope"])
+def test_predictor_gives_one_prediction_per_target_whatever_their_order(use_rope: bool) -> None:
+    model = predictor(use_rope)
+    context, context_idx, target_idx = predictor_inputs()
+    prediction = model(context, context_idx, target_idx)
+
+    assert prediction.shape == (2, 2, 24)
+    flipped = model(context, context_idx, target_idx.flip(1))
+    torch.testing.assert_close(flipped, prediction.flip(1), rtol=0, atol=1e-5)
+
+
+@pytest.mark.parametrize("use_rope", [False, True], ids=["sincos", "rope"])
+def test_predictor_tells_target_positions_apart(use_rope: bool) -> None:
+    # Every target starts as the same mask token, so only its position can make the two predictions differ.
+    model = predictor(use_rope)
+    context, context_idx, target_idx = predictor_inputs()
+    prediction = model(context, context_idx, target_idx)
+    assert (prediction[:, 0] - prediction[:, 1]).abs().max() > 1e-3
+
+
+@pytest.mark.parametrize("use_rope", [False, True], ids=["sincos", "rope"])
+def test_predictor_output_depends_on_the_context(use_rope: bool) -> None:
+    model = predictor(use_rope)
+    context, context_idx, target_idx = predictor_inputs()
+    difference = model(context, context_idx, target_idx) - model(context + 1.0, context_idx, target_idx)
+    assert difference.abs().max() > 1e-3
+
+
+def test_predictor_gradients_reach_the_mask_token_and_the_input_projection() -> None:
+    model = predictor()
+    model(*predictor_inputs()).pow(2).sum().backward()
+
+    for param in (model.mask_token, model.input_projection.weight):
+        assert param.grad is not None
+        assert param.grad.abs().sum() > 0
+
+
+def test_image_model_with_a_dimension_not_divisible_by_four_is_refused_at_construction() -> None:
+    with pytest.raises(ValueError, match="divisible by 4"):
+        VisionTransformer(image_size=8, patch_size=4, embedding_dimension=6, depth=1, num_heads=1)
+
+
+def test_rope_model_with_heads_too_small_to_hold_three_axes_is_refused_at_construction() -> None:
+    with pytest.raises(ValueError, match="RoPE needs at least 6"):
+        VisionTransformer(
+            image_size=8, patch_size=4, embedding_dimension=12, depth=1, num_heads=3, num_frames=4, use_rope=True
+        )
+
+
+def test_rope_model_with_six_numbers_per_head_is_accepted() -> None:
+    VisionTransformer(
+        image_size=8, patch_size=4, embedding_dimension=12, depth=1, num_heads=2, num_frames=4, use_rope=True
+    )
+
+
+@pytest.mark.parametrize("use_rope", [False, True])
+def test_image_of_the_wrong_size_is_refused(use_rope: bool) -> None:
+    model = VisionTransformer(
+        image_size=8, patch_size=4, embedding_dimension=12, depth=1, num_heads=2, use_rope=use_rope
+    )
+    with pytest.raises(ValueError, match="16 patches but the model was built for 4"):
+        model(torch.zeros(1, 3, 16, 16))
+
+
+def test_clip_with_the_wrong_number_of_frames_is_refused() -> None:
+    model = VisionTransformer(
+        image_size=8, patch_size=4, embedding_dimension=12, depth=1, num_heads=2, num_frames=4, use_rope=True
+    )
+    with pytest.raises(ValueError, match="16 patches but the model was built for 8"):
+        model(torch.zeros(1, 3, 8, 8, 8))

@@ -30,6 +30,7 @@ optimization:
   lr: 4.25e-4 # official: 4.25e-4
   final_lr: 0.0 # official: 0
   weight_decay: 0.04
+  max_steps: null
 
 logging:
   checkpoint: checkpoints/vjepa2_ac_toy.pt

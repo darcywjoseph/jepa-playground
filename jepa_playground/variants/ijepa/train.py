@@ -5,6 +5,8 @@ Note:
     - warmup 5% of training run rather than fixed at 15 epochs.
     - no weight decay on biases or LayerNorm weights -
         this is done in the official code base but not referenced in the paper.
+    - the loss is smooth L1 averaged over every element, as in the official code base.
+        The paper states a squared L2 distance.
 """
 
 import argparse

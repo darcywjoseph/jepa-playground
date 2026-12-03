@@ -74,6 +74,7 @@ def train_phase(config: dict[str, Any], phase: str, init: dict[str, torch.Tensor
         frame_stride=data_config["frame_stride"],
         size=model_config["image_size"],
         augmentations=augmentations,
+        fake=data_config["fake_data"],
     )
 
     loader = torch.utils.data.DataLoader(
@@ -175,7 +176,7 @@ def main() -> None:
     config = training_utils.load_config(args.config)
 
     if args.skip_pretrain:
-        init = torch.load(config["logging"]["checkpoint"].format(phase="pretrain"))["model"]
+        init = torch.load(config["logging"]["checkpoint"].format(phase="pretrain"), map_location="cpu")["model"]
     else:
         init = train_phase(config, "pretrain", init=None).state_dict()
 

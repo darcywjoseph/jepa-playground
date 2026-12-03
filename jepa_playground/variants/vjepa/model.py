@@ -65,7 +65,8 @@ class VJEPA(nn.Module):
             target_idxs: one [B, M] tensor of token indices to predict per mask type.
 
         Returns:
-            Scalar loss: equation 2 from paper.
+            Scalar loss: L1 between predictions and layer-normed targets, averaged over every element of a
+            mask type, then over mask types.
         """
 
         with torch.no_grad():
@@ -79,7 +80,7 @@ class VJEPA(nn.Module):
             prediction = self.predictor(context_embeddings, context_idx, target_idx)  # [B, M, D]
             target = encoder.gather_tokens(target_embeddings, target_idx)  # [B, M, D]
 
-            losses.append((prediction - target).abs().sum(dim=-1).mean())
+            losses.append((prediction - target).abs().mean())
 
         return torch.stack(losses).mean()
 
