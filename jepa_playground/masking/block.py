@@ -74,6 +74,9 @@ class MultiBlockMaskCollator:
 
         Returns:
         (images, labels, context_idx, target_idxs).
+
+        Raises:
+            RuntimeError: if the target blocks leave fewer than min_keep context tokens.
         """
 
         images, labels = default_collate(batch)
@@ -102,6 +105,11 @@ class MultiBlockMaskCollator:
             else:
                 # Give up on random sampling and jus use everything that is not convered by targets.
                 context = ~covered
+                if context.sum() < self.min_keep:
+                    raise RuntimeError(
+                        f"target blocks of size {target_height}x{target_width} leave fewer than "
+                        f"{self.min_keep} context tokens"
+                    )
 
             context_masks.append(context.flatten())
             for i, target in enumerate(targets):
