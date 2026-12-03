@@ -54,6 +54,7 @@ IJEPA_CONFIG = "ijepa/configs/cifar10_IJEPA.yaml"
 VJEPA_CONFIG = "vjepa/configs/kinetics400_VJEPA.yaml"
 VJEPA2_CONFIG = "vjepa2/configs/kinetics400_VJEPA2.yaml"
 RUN_FILES = {"config.yaml", "meta.json", "metrics.jsonl", "ckpt.pt"}
+DIAGNOSTICS = r"emb_std (\S+) emb_std_min (\S+) emb_rank (\S+)$"
 
 
 def as_overrides(values: dict[str, Any], prefix: str = "") -> list[str]:
@@ -155,6 +156,17 @@ def logged_steps(output: str, pattern: str) -> list[tuple[str, ...]]:
     return lines
 
 
+def assert_embedding_diagnostics(records: list[dict[str, Any]], batch_size: int, dimension: int) -> None:
+    """Checks each record's collapse diagnostics are finite floats, std_min <= std and 1 <= rank <= min(B, D)."""
+
+    most = min(batch_size, dimension)
+    for record in records:
+        values = [record["emb_std"], record["emb_std_min"], record["emb_rank"]]
+        assert all(isinstance(value, float) and math.isfinite(value) for value in values)
+        assert record["emb_std_min"] <= record["emb_std"]
+        assert 1 <= record["emb_rank"] <= most + 1e-9
+
+
 def assert_trained_with_ema(model: nn.Module, start: State, end: State) -> None:
     """Checks every trained weight moved from start, and the EMA target moved too but trails the context encoder."""
 
@@ -198,9 +210,11 @@ def test_ijepa_trains_max_steps_and_saves_a_checkpoint_that_loads(
     assert same_state(checkpoint["model"], model.state_dict())
     IJEPA(**config["model"]).load_state_dict(checkpoint["model"], strict=True)
     assert_trained_with_ema(model, start=built[0][1], end=checkpoint["model"])
-    steps = logged_steps(capsys.readouterr().out, r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+) emb_std (\S+)$")
+    steps = logged_steps(capsys.readouterr().out, r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+) " + DIAGNOSTICS)
     assert len(steps) == STEPS
-    assert [record["step"] for record in run_records(config)] == list(range(STEPS))
+    records = run_records(config)
+    assert [record["step"] for record in records] == list(range(STEPS))
+    assert_embedding_diagnostics(records, config["data"]["batch_size"], config["model"]["embedding_dimension"])
     assert not no_data.exists()
 
 
@@ -233,9 +247,11 @@ def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loa
     assert same_state(checkpoint["model"], model.state_dict())
     VJEPA(**config["model"]).load_state_dict(checkpoint["model"], strict=True)
     assert_trained_with_ema(model, start=built[0][1], end=checkpoint["model"])
-    steps = logged_steps(capsys.readouterr().out, r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+) emb_std (\S+)$")
+    steps = logged_steps(capsys.readouterr().out, r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+) " + DIAGNOSTICS)
     assert len(steps) == STEPS
-    assert [record["step"] for record in run_records(config)] == list(range(STEPS))
+    records = run_records(config)
+    assert [record["step"] for record in records] == list(range(STEPS))
+    assert_embedding_diagnostics(records, config["data"]["batch_size"], config["model"]["embedding_dimension"])
     assert not no_data.exists()
 
 
@@ -284,7 +300,7 @@ def test_vjepa2_trains_both_phases_and_the_cooldown_starts_from_the_pretrained_w
         assert same_state(checkpoint["model"], model.state_dict())
         num_frames = config["phases"][phase]["num_frames"]
         VJEPA2(**{**config["model"], "num_frames": num_frames}).load_state_dict(checkpoint["model"], strict=True)
-        pattern = rf"^\[{phase}\] epoch \d+ step (\d+) loss (\S+) lr (\S+) emb_std (\S+)$"
+        pattern = rf"^\[{phase}\] epoch \d+ step (\d+) loss (\S+) lr (\S+) " + DIAGNOSTICS
         assert len(logged_steps(vjepa2_run.output, pattern)) == STEPS
         checkpoints[phase] = checkpoint["model"]
 
@@ -292,6 +308,7 @@ def test_vjepa2_trains_both_phases_and_the_cooldown_starts_from_the_pretrained_w
     assert [(record["phase"], record["step"]) for record in records] == [
         (phase, step) for phase in PHASES for step in range(STEPS)
     ]
+    assert_embedding_diagnostics(records, batch_size=4, dimension=config["model"]["embedding_dimension"])
 
     (pretrain_model, pretrain_birth), (cooldown_model, cooldown_birth) = vjepa2_run.models
     pretrained, cooled = checkpoints["pretrain"], checkpoints["cooldown"]

@@ -22,6 +22,7 @@ from torchvision.transforms import v2
 
 from jepa_playground import run
 from jepa_playground.config import load_config
+from jepa_playground.eval import diagnostics
 from jepa_playground.masking import tube
 from jepa_playground.utils import training_utils, video_utils
 from jepa_playground.variants.vjepa2.model import VJEPA2
@@ -174,12 +175,12 @@ def train_phase(config: dict[str, Any], phase: str, init: dict[str, torch.Tensor
 
             if step % logs_config["log_every"] == 0:
                 # check for encoder collapse
-                emb_std = training_utils.embedding_std(model.target_encoder, videos)
+                emb = diagnostics.embedding_diagnostics(model.target_encoder, videos)
 
                 loss_value = loss.item()
                 print(
                     f"[{phase}] epoch {epoch} step {step} loss {loss_value:.2f} lr {learning_rate:.2e} "
-                    f"emb_std {emb_std:.4f}"
+                    f"emb_std {emb['emb_std']:.4f} emb_std_min {emb['emb_std_min']:.4f} emb_rank {emb['emb_rank']:.1f}"
                 )
                 run.log(
                     path,
@@ -189,7 +190,7 @@ def train_phase(config: dict[str, Any], phase: str, init: dict[str, torch.Tensor
                         "epoch": epoch,
                         "loss": loss_value,
                         "lr": learning_rate,
-                        "emb_std": emb_std,
+                        **emb,
                     },
                 )
 

@@ -50,10 +50,3 @@ def test_set_lr_and_weight_decay_leaves_the_no_decay_group_at_zero() -> None:
     decay, no_decay = optimizer.param_groups
     assert (decay["lr"], decay["weight_decay"]) == (0.5, 0.1)
     assert (no_decay["lr"], no_decay["weight_decay"]) == (0.5, 0.0)
-
-
-def test_embedding_std_is_zero_for_a_collapsed_encoder_and_positive_otherwise() -> None:
-    inputs = torch.randn(8, 5, 3)  # [B, N, D]
-
-    assert training_utils.embedding_std(nn.Identity(), inputs) > 0
-    assert training_utils.embedding_std(nn.Identity(), torch.ones(8, 5, 3)) == 0

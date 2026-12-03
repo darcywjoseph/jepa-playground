@@ -142,11 +142,3 @@ def set_lr_and_weight_decay(optimizer: torch.optim.Optimizer, learning_rate: flo
         group["lr"] = learning_rate
         if group["decay"]:
             group["weight_decay"] = weight_decay
-
-
-@torch.no_grad()
-def embedding_std(encoder: nn.Module, inputs: torch.Tensor) -> float:
-    """Returns the spread across the batch of mean-pooled embeddings; a value near zero means collapse."""
-
-    embeddings = encoder(inputs).mean(dim=1)  # [B, D]
-    return embeddings.std(dim=0).mean().item()
