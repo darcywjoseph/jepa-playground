@@ -1,5 +1,7 @@
 # I-JEPA using CIFAR-10 dataset.
 
+variant: ijepa # picks the builder in jepa_playground.bench
+
 runtime:
   device: auto # auto | cuda | mps | cpu
 

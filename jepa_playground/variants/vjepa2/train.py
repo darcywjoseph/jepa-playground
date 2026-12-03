@@ -14,7 +14,8 @@ Differences per the paper:
 
 import argparse
 import pathlib
-from typing import Any
+from collections.abc import Sized
+from typing import Any, cast
 
 import torch
 from torchvision.transforms import v2
@@ -25,34 +26,29 @@ from jepa_playground.utils import training_utils, video_utils
 from jepa_playground.variants.vjepa2.model import VJEPA2
 
 
-def train_phase(config: dict[str, Any], phase: str, init: dict[str, torch.Tensor] | None) -> VJEPA2:
-    """Train V-JEPA 2 model for a given phase + save the checkpoint.
+def build(
+    config: dict[str, Any], phase: str, device: torch.device
+) -> tuple[VJEPA2, torch.optim.Optimizer, torch.utils.data.DataLoader]:
+    """Builds a fresh model, its optimiser and the Kinetics-400 loader for one phase.
 
     Args:
         config: config dict via yaml file
-        phase: key into config["phases"]
-        init: state dict to start from, or None for a fresh model.
+        phase: key into config["phases"]; sets the clip length and the batch size.
+        device: where the model lives.
 
     Returns:
-        The trained checkpoint.
+        (model, optimizer, loader). The optimiser's param groups have no learning rate or weight decay
+        set yet; the training loop sets both every step. The loader yields
+        (videos [B, 3, T, H, W], labels [B], context_idxs list of [B, N_context], target_idxs list of [B, N_target]).
     """
 
-    data_config, mask_config, optimiser_config, logs_config = (
-        config["data"],
-        config["mask"],
-        config["optimization"],
-        config["logging"],
-    )
+    data_config, mask_config = config["data"], config["mask"]
 
     phase_config = config["phases"][phase]
     # phase must override certain config values
     model_config = {**config["model"], "num_frames": phase_config["num_frames"]}
 
-    device = training_utils.pick_device(config["runtime"]["device"])
-    model = VJEPA2(**model_config)
-    if init is not None:
-        model.load_state_dict(init)
-    model.to(device)
+    model = VJEPA2(**model_config).to(device)
 
     collator = tube.TubeMaskCollator(
         model.context_encoder.grid_size,
@@ -94,6 +90,29 @@ def train_phase(config: dict[str, Any], phase: str, init: dict[str, torch.Tensor
     # each phase uses a new optimiser.
     optimizer = torch.optim.AdamW(training_utils.sort_parameter_groups(model.context_encoder, model.predictor))
 
+    return model, optimizer, loader
+
+
+def train_phase(config: dict[str, Any], phase: str, init: dict[str, torch.Tensor] | None) -> VJEPA2:
+    """Train V-JEPA 2 model for a given phase + save the checkpoint.
+
+    Args:
+        config: config dict via yaml file
+        phase: key into config["phases"]
+        init: state dict to start from, or None for a fresh model.
+
+    Returns:
+        The trained checkpoint.
+    """
+
+    optimiser_config, logs_config = config["optimization"], config["logging"]
+    phase_config = config["phases"][phase]
+
+    device = training_utils.pick_device(config["runtime"]["device"])
+    model, optimizer, loader = build(config, phase, device)
+    if init is not None:
+        model.load_state_dict(init)
+
     total_steps = phase_config["epochs"] * len(loader)
     if phase_config["max_steps"] is not None:
         total_steps = min(total_steps, phase_config["max_steps"])
@@ -103,7 +122,7 @@ def train_phase(config: dict[str, Any], phase: str, init: dict[str, torch.Tensor
     checkpoint.parent.mkdir(parents=True, exist_ok=True)
 
     print(
-        f"[{phase}] device {device}, {len(dataset)} videos, {phase_config['num_frames']} frames, "
+        f"[{phase}] device {device}, {len(cast(Sized, loader.dataset))} videos, {phase_config['num_frames']} frames, "
         f"{len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps"
     )
 

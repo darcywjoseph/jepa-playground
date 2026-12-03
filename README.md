@@ -71,6 +71,15 @@ must already exist in the config and the value must keep its type, so a typo sto
 uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml optimization.lr=3e-4 data.fake_data=true
 ```
 
+### Benchmark
+
+`jepa_playground.bench` times a config's training step and its data pipeline separately.
+It takes the same overrides; V-JEPA 2 configs also need `--phase pretrain` or `--phase cooldown`.
+
+```bash
+uv run python -m jepa_playground.bench jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml --out result.json
+```
+
 ---
 
 ## Other Resources

@@ -8,7 +8,8 @@ as per official implementation, the encoder is frozen and the predictor is train
 
 import argparse
 import pathlib
-from typing import Any
+from collections.abc import Sized
+from typing import Any, cast
 
 import torch
 from torch.nn import functional as F
@@ -95,17 +96,23 @@ def ac_loss(
     return teacher_loss, rollout_loss
 
 
-def train(config: dict[str, Any]) -> ACPredictor:
-    """Train the predictor and save it after each epoch."""
+def build(
+    config: dict[str, Any], device: torch.device
+) -> tuple[encoder.VisionTransformer, ACPredictor, torch.optim.Optimizer, torch.utils.data.DataLoader]:
+    """Builds the frozen encoder, the predictor, the predictor's optimiser and the toy-episode loader.
 
-    data_config, model_config, optimiser_config, logs_config = (
-        config["data"],
-        config["model"],
-        config["optimization"],
-        config["logging"],
-    )
+    Args:
+        config: config dict loaded from a yaml file.
+        device: where the encoder and predictor live.
 
-    device = training_utils.pick_device(config["runtime"]["device"])
+    Returns:
+        (vit, predictor, optimizer, loader). The optimiser's param groups have no learning rate or weight
+        decay set yet; the training loop sets both every step. The loader yields
+        (frames [B, T, 3, H, W], states [B, T, 2], actions [B, T - 1, 2]).
+    """
+
+    data_config, model_config = config["data"], config["model"]
+
     vit = load_frozen_encoder(config["encoder_checkpoint"], model_config).to(device)
     predictor = ACPredictor(
         vit.grid_size,
@@ -119,6 +126,18 @@ def train(config: dict[str, Any]) -> ACPredictor:
     loader = torch.utils.data.DataLoader(dataset, batch_size=data_config["batch_size"], shuffle=True, drop_last=True)
 
     optimizer = torch.optim.AdamW(training_utils.sort_parameter_groups(predictor))
+
+    return vit, predictor, optimizer, loader
+
+
+def train(config: dict[str, Any]) -> ACPredictor:
+    """Train the predictor and save it after each epoch."""
+
+    optimiser_config, logs_config = config["optimization"], config["logging"]
+
+    device = training_utils.pick_device(config["runtime"]["device"])
+    vit, predictor, optimizer, loader = build(config, device)
+
     total_steps = optimiser_config["epochs"] * len(loader)
     if optimiser_config["max_steps"] is not None:
         total_steps = min(total_steps, optimiser_config["max_steps"])
@@ -126,7 +145,7 @@ def train(config: dict[str, Any]) -> ACPredictor:
 
     checkpoint = pathlib.Path(logs_config["checkpoint"])
     checkpoint.parent.mkdir(parents=True, exist_ok=True)
-    print(f"device {device}, {len(dataset)} episodes, {total_steps} steps")
+    print(f"device {device}, {len(cast(Sized, loader.dataset))} episodes, {total_steps} steps")
 
     step = 0
     for epoch in range(optimiser_config["epochs"]):

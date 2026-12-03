@@ -23,10 +23,11 @@ env/
 .ipynb_checkpoints/
 *.ipynb
 
-# Data / checkpoints
+# Data / checkpoints / local results
 data/
 checkpoints/
 runs/
+benchmarks/
 *.pt
 *.pth
 *.ckpt

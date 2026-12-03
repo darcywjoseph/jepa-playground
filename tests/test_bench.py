@@ -1,0 +1,453 @@
+"""Tests for jepa_playground.bench and jepa_playground.runtime, on tiny fake-data configs on CPU."""
+
+import json
+import math
+import pathlib
+import re
+import sys
+import time
+from typing import Any
+
+import pytest
+import torch
+import yaml
+
+from jepa_playground import bench, runtime
+from jepa_playground.utils import training_utils, video_utils
+from jepa_playground.variants.ijepa.model import IJEPA
+from jepa_playground.variants.vjepa.model import VJEPA
+from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
+from jepa_playground.variants.vjepa2.model import VJEPA2
+from tests.test_train_smoke import (
+    AC_CONFIG,
+    IJEPA_CONFIG,
+    TINY_IMAGE_MODEL,
+    TINY_VIDEO_MODEL,
+    VARIANTS,
+    VJEPA2_CONFIG,
+    VJEPA_CONFIG,
+    as_overrides,
+    assert_trained_with_ema,
+    clone_state,
+    same_state,
+    shipped_config,
+)
+
+CPU = torch.device("cpu")
+METRICS = {
+    "model_step_ms_median",
+    "model_step_ms_p10",
+    "model_step_ms_p90",
+    "model_samples_per_second",
+    "parameters_trainable",
+    "parameters_total",
+    "data_samples_per_second",
+}
+# (variant, phase) for every builder; V-JEPA 2 once per phase.
+RUNS = [("ijepa", None), ("vjepa", None), ("vjepa2", "pretrain"), ("vjepa2", "cooldown"), ("vjepa2_ac", None)]
+TINY: dict[str, tuple[str, dict[str, Any]]] = {
+    "ijepa": (IJEPA_CONFIG, {"data": {"batch_size": 4, "num_workers": 0}, "model": TINY_IMAGE_MODEL}),
+    "vjepa": (
+        VJEPA_CONFIG,
+        {"data": {"batch_size": 4, "num_workers": 0}, "model": {"num_frames": 4, **TINY_VIDEO_MODEL}},
+    ),
+    "vjepa2": (
+        VJEPA2_CONFIG,
+        {
+            "data": {"num_workers": 0},
+            "model": TINY_VIDEO_MODEL,
+            "phases": {"pretrain": {"num_frames": 4, "batch_size": 4}, "cooldown": {"num_frames": 8, "batch_size": 4}},
+        },
+    ),
+    "vjepa2_ac": (
+        AC_CONFIG,
+        {
+            "encoder_checkpoint": None,
+            "data": {"num_episodes": 6, "num_frames": 4, "batch_size": 2},
+            "model": TINY_VIDEO_MODEL,
+        },
+    ),
+}
+
+
+def tiny_config(variant: str, data_dir: pathlib.Path, fake_data: bool = True) -> dict[str, Any]:
+    """The shipped config of a variant with a tiny model on CPU; its data, if it reads any, from data_dir."""
+
+    path, values = TINY[variant]
+    if variant != "vjepa2_ac":
+        values = {**values, "data": {**values["data"], "data_dir": str(data_dir), "fake_data": fake_data}}
+    return shipped_config(path, as_overrides({**values, "runtime": {"device": "cpu"}}))
+
+
+def trainable_count(config: dict[str, Any], phase: str | None) -> int:
+    """Parameters the training loop updates by gradient, counted from a model built here from the config."""
+
+    model_config = config["model"]
+    if config["variant"] == "vjepa2_ac":
+        predictor = ACPredictor(
+            model_config["image_size"] // model_config["patch_size"],
+            embedding_dimension=model_config["embedding_dimension"],
+            predictor_dimension=model_config["predictor_dimension"],
+            depth=model_config["predictor_depth"],
+            num_heads=model_config["num_heads"],
+        )
+        return sum(p.numel() for p in predictor.parameters())
+
+    model: IJEPA | VJEPA
+    if config["variant"] == "ijepa":
+        model = IJEPA(**model_config)
+    elif config["variant"] == "vjepa":
+        model = VJEPA(**model_config)
+    else:
+        assert phase is not None
+        model = VJEPA2(**{**model_config, "num_frames": config["phases"][phase]["num_frames"]})
+    return sum(p.numel() for module in (model.context_encoder, model.predictor) for p in module.parameters())
+
+
+@pytest.mark.parametrize(
+    ("values", "q", "expected"),
+    [
+        ([5.0], 50, 5.0),
+        ([5.0], 90, 5.0),
+        ([4.0, 1.0, 3.0, 2.0], 50, 2.5),
+        ([1.0, 2.0, 3.0, 4.0, 100.0], 50, 3.0),
+        ([1.0, 2.0, 3.0, 4.0, 100.0], 10, 1.4),
+        ([1.0, 2.0, 3.0, 4.0, 100.0], 90, 61.6),
+        ([1.0, 2.0, 3.0, 4.0, 100.0], 0, 1.0),
+        ([1.0, 2.0, 3.0, 4.0, 100.0], 100, 100.0),
+    ],
+)
+def test_percentile_interpolates_linearly_between_ranks(values: list[float], q: float, expected: float) -> None:
+    assert bench.percentile(values, q) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(("values", "q"), [([], 50), ([1.0], -1), ([1.0], 101)])
+def test_percentile_refuses_no_values_or_a_q_outside_0_to_100(values: list[float], q: float) -> None:
+    with pytest.raises(ValueError):
+        bench.percentile(values, q)
+
+
+@pytest.mark.parametrize(
+    ("model", "data", "expected"), [(100.0, 50.0, "data"), (100.0, 200.0, "model"), (100.0, 100.0, "model")]
+)
+def test_the_slower_half_is_the_bottleneck(model: float, data: float, expected: str) -> None:
+    assert bench.bottleneck(model, data) == expected
+
+
+def test_warmup_steps_run_but_are_not_timed() -> None:
+    calls: list[int] = []
+
+    def step() -> None:
+        calls.append(len(calls))
+        if len(calls) <= 3:
+            time.sleep(0.05)
+
+    seconds, memory = bench.time_model_steps(step, warmup=3, steps=4, device=CPU)
+
+    assert len(calls) == 7
+    assert len(seconds) == 4
+    assert max(seconds) < 0.025
+    assert memory is None
+
+
+def test_each_timed_step_includes_the_device_work_it_queued(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fake asynchronous device: a step only queues 10 ms of work, which runs when the device is synchronised."""
+
+    queued: list[float] = []
+
+    def synchronize(device: torch.device) -> None:
+        while queued:
+            time.sleep(queued.pop())
+
+    monkeypatch.setattr(runtime, "synchronize", synchronize)
+
+    seconds, _ = bench.time_model_steps(lambda: queued.append(0.01), warmup=5, steps=3, device=CPU)
+
+    assert len(seconds) == 3
+    # at least the step's own work, and none of the 50 ms the warmup queued
+    assert all(0.01 <= s < 0.04 for s in seconds), seconds
+
+
+class SlowStart(torch.utils.data.Dataset):
+    """12 samples; the first 4 (the first 2 batches of 2) take 50 ms each to load."""
+
+    def __len__(self) -> int:
+        return 12
+
+    def __getitem__(self, index: int) -> torch.Tensor:
+        if index < 4:
+            time.sleep(0.05)
+        return torch.tensor([float(index)])
+
+
+def test_time_data_skips_two_start_up_batches_then_times_what_is_left() -> None:
+    loader = torch.utils.data.DataLoader(SlowStart(), batch_size=2)
+
+    samples_per_second, timed = bench.time_data(loader, batches=20)
+
+    assert timed == 4
+    # 8 instant samples; had a slow start-up batch been timed it would be under 40 samples/s
+    assert samples_per_second > 200
+
+
+def test_time_data_refuses_a_loader_too_short_to_time() -> None:
+    loader = torch.utils.data.DataLoader(SlowStart(), batch_size=6)
+
+    with pytest.raises(ValueError, match="--data-batches 0"):
+        bench.time_data(loader, batches=1)
+
+
+@pytest.mark.parametrize(("variant", "phase"), RUNS)
+def test_bench_result_reports_every_metric_and_round_trips_through_json(
+    variant: str, phase: str | None, tmp_path: pathlib.Path
+) -> None:
+    config = tiny_config(variant, tmp_path / "no-data")
+
+    result = bench.run_bench(config, phase, warmup=1, steps=2, data_batches=1)
+
+    assert result["schema"] == "jepa.result/v1"
+    assert result["kind"] == "bench"
+    assert set(result["metrics"]) == METRICS  # no memory metric on CPU
+    for name, value in result["metrics"].items():
+        assert isinstance(value, int | float) and not isinstance(value, bool), name
+        assert math.isfinite(value) and value > 0, name
+    assert result["metrics"]["parameters_trainable"] == trainable_count(config, phase)
+    assert result["metrics"]["parameters_trainable"] < result["metrics"]["parameters_total"]
+    assert result["config"] == config
+    assert result["data"]["batches_timed"] == 1
+    assert result["meta"]["variant"] == variant
+    assert result["meta"]["phase"] == phase
+    assert result["meta"]["bottleneck"] in {"data", "model"}
+    assert result["meta"]["device"] == "cpu"
+    assert (result["meta"]["warmup"], result["meta"]["steps"]) == (1, 2)
+    assert not (tmp_path / "no-data").exists()
+
+    out = tmp_path / "nested" / "result.json"
+    bench.write_result(result, out)
+    assert out.read_text().endswith("}\n")
+    assert json.loads(out.read_text()) == result
+
+
+@pytest.mark.parametrize(("variant", "phase"), [("ijepa", None), ("vjepa", None), ("vjepa2", "pretrain")])
+def test_the_model_half_never_builds_the_real_dataset(
+    variant: str, phase: str | None, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fake_only(load: Any) -> Any:
+        def guarded(*args: Any, fake: bool = False, **kwargs: Any) -> Any:
+            assert fake, "the real dataset was built"
+            return load(*args, fake=fake, **kwargs)
+
+        return guarded
+
+    monkeypatch.setattr(training_utils, "load_cifar", fake_only(training_utils.load_cifar))
+    monkeypatch.setattr(video_utils, "load_kinetics", fake_only(video_utils.load_kinetics))
+    config = tiny_config(variant, tmp_path / "no-data", fake_data=False)
+
+    result = bench.run_bench(config, phase, warmup=1, steps=2, data_batches=0)
+
+    assert "data_samples_per_second" not in result["metrics"]
+    assert result["meta"]["bottleneck"] is None
+    assert result["data"]["batches_timed"] == 0
+    assert result["data"]["fake_data"] is False
+    assert not (tmp_path / "no-data").exists()
+
+
+@pytest.mark.parametrize(("variant", "phase"), [("ijepa", None), ("vjepa", None), ("vjepa2", "cooldown")])
+def test_a_step_trains_the_model_and_moves_the_ema_target(
+    variant: str, phase: str | None, tmp_path: pathlib.Path
+) -> None:
+    setup = bench.SETUPS[variant](tiny_config(variant, tmp_path), phase, CPU)
+    (model,) = setup.modules
+    start = clone_state(model)
+
+    bench.time_model_steps(setup.step, warmup=0, steps=2, device=CPU)
+
+    assert_trained_with_ema(model, start, clone_state(model))
+
+
+def test_an_ac_step_trains_the_predictor_and_leaves_the_frozen_encoder(tmp_path: pathlib.Path) -> None:
+    setup = bench.SETUPS["vjepa2_ac"](tiny_config("vjepa2_ac", tmp_path), None, CPU)
+    vit, predictor = setup.modules
+    vit_start, predictor_start = clone_state(vit), clone_state(predictor)
+
+    bench.time_model_steps(setup.step, warmup=0, steps=2, device=CPU)
+
+    assert same_state(clone_state(vit), vit_start)
+    for name, value in predictor.state_dict().items():
+        assert not torch.equal(value, predictor_start[name]), f"{name} did not train"
+
+
+def without_variant(config: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in config.items() if key != "variant"}
+
+
+@pytest.mark.parametrize(
+    ("path", "edit", "phase", "match"),
+    [
+        (IJEPA_CONFIG, without_variant, None, "no variant key"),
+        (IJEPA_CONFIG, lambda config: {**config, "variant": "mystery"}, None, "ijepa, vjepa, vjepa2, vjepa2_ac"),
+        (VJEPA2_CONFIG, lambda config: config, None, "--phase with one of: pretrain, cooldown"),
+        (IJEPA_CONFIG, lambda config: config, "pretrain", "no phases"),
+        (VJEPA2_CONFIG, lambda config: config, "warmup", "Phases: pretrain, cooldown"),
+    ],
+    ids=["missing-variant", "unknown-variant", "phase-missing", "phase-unwanted", "unknown-phase"],
+)
+def test_run_bench_refuses_a_wrong_variant_or_phase(path: str, edit: Any, phase: str | None, match: str) -> None:
+    with pytest.raises(ValueError, match=match):
+        bench.run_bench(edit(shipped_config(path, [])), phase)
+
+
+@pytest.fixture
+def stubbed_run_bench(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """Replaces run_bench, so a CLI test never measures anything; records each call's arguments."""
+
+    calls: list[dict[str, Any]] = []
+
+    def stub(config: dict[str, Any], phase: str | None, warmup: int, steps: int, data_batches: int) -> dict[str, Any]:
+        calls.append({"config": config, "phase": phase, "warmup": warmup, "steps": steps, "data_batches": data_batches})
+        return CANNED
+
+    monkeypatch.setattr(bench, "run_bench", stub)
+    return calls
+
+
+CANNED: dict[str, Any] = {
+    "schema": "jepa.result/v1",
+    "kind": "bench",
+    "metrics": {
+        "model_step_ms_median": 20.0,
+        "model_step_ms_p10": 19.0,
+        "model_step_ms_p90": 25.0,
+        "model_samples_per_second": 200.0,
+        "peak_memory_mb": 512.0,
+        "parameters_trainable": 3_000_000,
+        "parameters_total": 5_000_000,
+        "data_samples_per_second": 100.0,
+    },
+    "config": {},
+    "data": {"batch_size": 4, "num_workers": 2, "fake_data": False, "batches_timed": 20},
+    "meta": {
+        "variant": "ijepa",
+        "phase": None,
+        "bottleneck": "data",
+        "device": "mps",
+        "device_name": "Apple M5",
+        "warmup": 1,
+        "steps": 3,
+    },
+}
+
+
+def run_cli(monkeypatch: pytest.MonkeyPatch, *argv: str) -> None:
+    monkeypatch.setattr(sys, "argv", ["bench", *argv])
+    bench.main()
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        ([str(VARIANTS / IJEPA_CONFIG), "variant=mystery"], "bench does not know"),
+        ([str(VARIANTS / VJEPA2_CONFIG)], "Pass --phase"),
+        ([str(VARIANTS / IJEPA_CONFIG), "--phase", "pretrain"], "no phases"),
+        ([str(VARIANTS / VJEPA2_CONFIG), "--phase", "warmup"], "is not in the config"),
+        ([str(VARIANTS / IJEPA_CONFIG), "optimization.lr=fast"], "optimization.lr"),
+        ([str(VARIANTS / IJEPA_CONFIG), "runtime.device=gpu"], "runtime.device"),
+        ([str(VARIANTS / IJEPA_CONFIG), "--steps", "0"], "--steps"),
+        (["no-such-config.yaml"], "no-such-config.yaml"),
+    ],
+)
+def test_cli_errors_exit_2_with_one_line_and_measure_nothing(
+    argv: list[str],
+    message: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    stubbed_run_bench: list[dict[str, Any]],
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        run_cli(monkeypatch, *argv)
+
+    assert exit_info.value.code == 2
+    last_line = capsys.readouterr().err.strip().splitlines()[-1]
+    assert last_line.startswith("bench: error: ") and message in last_line
+    assert stubbed_run_bench == []
+
+
+def test_cli_error_for_a_config_without_variant(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    stubbed_run_bench: list[dict[str, Any]],
+) -> None:
+    path = tmp_path / "old.yaml"
+    path.write_text(yaml.safe_dump(without_variant(shipped_config(IJEPA_CONFIG, []))))
+
+    with pytest.raises(SystemExit) as exit_info:
+        run_cli(monkeypatch, str(path))
+
+    assert exit_info.value.code == 2
+    assert "no variant key" in capsys.readouterr().err.strip().splitlines()[-1]
+    assert stubbed_run_bench == []
+
+
+def test_cli_takes_flags_and_overrides_in_any_order_and_writes_the_result(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    stubbed_run_bench: list[dict[str, Any]],
+) -> None:
+    out = tmp_path / "a" / "b.json"
+
+    run_cli(
+        monkeypatch,
+        "--steps", "3", str(VARIANTS / VJEPA2_CONFIG), "runtime.device=cpu", "--phase", "cooldown",
+        "data.num_workers=2", "--warmup", "1", "--out", str(out), "--data-batches", "0",
+    )  # fmt: skip
+
+    (call,) = stubbed_run_bench
+    assert (call["phase"], call["warmup"], call["steps"], call["data_batches"]) == ("cooldown", 1, 3, 0)
+    assert call["config"]["runtime"]["device"] == "cpu"
+    assert call["config"]["data"]["num_workers"] == 2
+    assert json.loads(out.read_text()) == CANNED
+    printed = capsys.readouterr().out
+    assert re.search(r"^model step  20\.0 ms median \(p10 19\.0, p90 25\.0\), 200 samples/s$", printed, re.MULTILINE)
+    assert re.search(r"^bottleneck  data$", printed, re.MULTILINE)
+
+
+def test_git_state_is_null_outside_a_repository(tmp_path: pathlib.Path) -> None:
+    assert bench.git_state(tmp_path) == (None, None)
+
+
+def test_runtime_on_cpu_measures_no_memory_and_names_the_chip() -> None:
+    runtime.synchronize(CPU)
+    runtime.reset_peak_memory(CPU)
+
+    assert runtime.peak_memory_bytes(CPU) is None
+    assert runtime.device_name(CPU).strip()
+
+
+mps = pytest.mark.skipif(not torch.backends.mps.is_available(), reason="needs an Apple-silicon GPU (MPS)")
+
+
+@mps
+def test_runtime_on_mps_synchronizes_and_reads_the_driver_allocation() -> None:
+    device = torch.device("mps")
+    x = torch.ones(1024, 1024, device=device)
+    (x @ x).sum()
+    runtime.synchronize(device)
+    runtime.reset_peak_memory(device)
+
+    memory = runtime.peak_memory_bytes(device)
+
+    assert isinstance(memory, int) and memory >= x.numel() * x.element_size()
+    assert runtime.device_name(device).strip()
+
+
+@mps
+def test_bench_on_mps_reports_memory(tmp_path: pathlib.Path) -> None:
+    config = tiny_config("ijepa", tmp_path / "no-data")
+    config["runtime"]["device"] = "mps"
+
+    result = bench.run_bench(config, warmup=1, steps=2, data_batches=0)
+
+    assert result["meta"]["device"] == "mps"
+    assert result["metrics"]["peak_memory_mb"] > 0

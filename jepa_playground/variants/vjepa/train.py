@@ -6,7 +6,8 @@ Usage:
 
 import argparse
 import pathlib
-from typing import Any
+from collections.abc import Sized
+from typing import Any, cast
 
 import torch
 from torchvision.transforms import v2
@@ -18,25 +19,23 @@ from jepa_playground.utils import training_utils, video_utils
 from jepa_playground.variants.vjepa.model import VJEPA
 
 
-def train(config: dict[str, Any]) -> VJEPA:
-    """Train V-JEPA and save a checkpoint after each epoch.
+def build(
+    config: dict[str, Any], device: torch.device
+) -> tuple[VJEPA, torch.optim.Optimizer, torch.utils.data.DataLoader]:
+    """Builds the model, its optimiser and the Kinetics-400 loader with the tube-mask collator.
 
     Args:
         config: config dict loaded from a yaml file.
+        device: where the model lives.
 
     Returns:
-        The trained model.
+        (model, optimizer, loader). The optimiser's param groups have no learning rate or weight decay
+        set yet; the training loop sets both every step. The loader yields
+        (videos [B, 3, T, H, W], labels [B], context_idxs list of [B, N_context], target_idxs list of [B, N_target]).
     """
 
-    data_config, mask_config, optimiser_config, logs_config = (
-        config["data"],
-        config["mask"],
-        config["optimization"],
-        config["logging"],
-    )
-    model_config = config["model"]
+    data_config, mask_config, model_config = config["data"], config["mask"], config["model"]
 
-    device = training_utils.pick_device(config["runtime"]["device"])
     model = VJEPA(**model_config).to(device)
 
     collator = tube.TubeMaskCollator(
@@ -78,6 +77,24 @@ def train(config: dict[str, Any]) -> VJEPA:
     # context encoder and predictor are trained by gradients; the target encoder by EMA.
     optimizer = torch.optim.AdamW(training_utils.sort_parameter_groups(model.context_encoder, model.predictor))
 
+    return model, optimizer, loader
+
+
+def train(config: dict[str, Any]) -> VJEPA:
+    """Train V-JEPA and save a checkpoint after each epoch.
+
+    Args:
+        config: config dict loaded from a yaml file.
+
+    Returns:
+        The trained model.
+    """
+
+    optimiser_config, logs_config = config["optimization"], config["logging"]
+
+    device = training_utils.pick_device(config["runtime"]["device"])
+    model, optimizer, loader = build(config, device)
+
     total_steps = optimiser_config["epochs"] * len(loader)
     if optimiser_config["max_steps"] is not None:
         total_steps = min(total_steps, optimiser_config["max_steps"])
@@ -90,7 +107,7 @@ def train(config: dict[str, Any]) -> VJEPA:
     checkpoint.parent.mkdir(parents=True, exist_ok=True)
 
     print(
-        f"device {device}, {len(dataset)} videos, {len(loader)} steps per epoch, "
+        f"device {device}, {len(cast(Sized, loader.dataset))} videos, {len(loader)} steps per epoch, "
         f"{total_steps} steps, {warmup_steps} warmup steps"
     )
 

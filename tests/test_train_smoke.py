@@ -40,8 +40,17 @@ TINY_VIDEO_MODEL = {
     "predictor_dimension": 24,
     "predictor_depth": 1,
 }
+TINY_IMAGE_MODEL = {
+    "embedding_dimension": 16,
+    "depth": 1,
+    "num_heads": 2,
+    "predictor_dimension": 16,
+    "predictor_depth": 1,
+}
 AC_EPISODES, AC_BATCH, AC_EPOCHS = 6, 2, 2
 AC_CONFIG = "vjepa2/configs/toy_VJEPA2_AC.yaml"
+IJEPA_CONFIG = "ijepa/configs/cifar10_IJEPA.yaml"
+VJEPA_CONFIG = "vjepa/configs/kinetics400_VJEPA.yaml"
 VJEPA2_CONFIG = "vjepa2/configs/kinetics400_VJEPA2.yaml"
 
 
@@ -152,18 +161,12 @@ def test_ijepa_trains_max_steps_and_saves_a_checkpoint_that_loads(
 ) -> None:
     no_data = tmp_path / "no-data"
     config = shipped_config(
-        "ijepa/configs/cifar10_IJEPA.yaml",
+        IJEPA_CONFIG,
         as_overrides(
             {
                 "runtime": {"device": "cpu"},
                 "data": {"data_dir": str(no_data), "batch_size": 4, "num_workers": 0, "fake_data": True},
-                "model": {
-                    "embedding_dimension": 16,
-                    "depth": 1,
-                    "num_heads": 2,
-                    "predictor_dimension": 16,
-                    "predictor_depth": 1,
-                },
+                "model": TINY_IMAGE_MODEL,
                 "optimization": {"max_steps": STEPS},
                 "logging": {"checkpoint": str(tmp_path / "ijepa.pt"), "log_every": 1},
             }
@@ -191,7 +194,7 @@ def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loa
 ) -> None:
     no_data = tmp_path / "no-data"
     config = shipped_config(
-        "vjepa/configs/kinetics400_VJEPA.yaml",
+        VJEPA_CONFIG,
         as_overrides(
             {
                 "runtime": {"device": "cpu"},
