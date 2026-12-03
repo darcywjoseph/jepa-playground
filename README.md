@@ -123,6 +123,16 @@ It prints each test accuracy and writes `runs/<name>/result-knn.json` and `resul
 uv run python -m jepa_playground.eval runs/ijepa_cifar10 probe=knn,linear
 ```
 
+### Results
+
+`jepa_playground.results` prints a table of the result files in the run directories you give it. Runs that differ
+only in their `run` section, such as the seed, become one row with the mean, standard deviation and 95% confidence
+half-width of each metric.
+
+```bash
+uv run python -m jepa_playground.results runs/*
+```
+
 ---
 
 ## Other Resources
