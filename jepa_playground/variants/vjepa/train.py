@@ -7,10 +7,10 @@ from typing import Any
 import torch
 from torchvision.transforms import v2
 
-from jepa import ema
-from jepa.masking import tube
-from jepa.utils import training_utils, video_utils
-from variants.vjepa.model import VJEPA
+from jepa_playground import ema
+from jepa_playground.masking import tube
+from jepa_playground.utils import training_utils, video_utils
+from jepa_playground.variants.vjepa.model import VJEPA
 
 
 def train(config: dict[str, Any]) -> VJEPA:
@@ -142,7 +142,9 @@ def main() -> None:
     """Reads the config and launches training."""
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("config", help="Path to a YAML config, e.g. variants/vjepa/config/kinetics400_VJEPA.yaml")
+    parser.add_argument(
+        "config", help="Path to a YAML config, e.g. jepa_playground/variants/vjepa/configs/kinetics400_VJEPA.yaml"
+    )
 
     config = training_utils.load_config(parser.parse_args().config)
 

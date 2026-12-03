@@ -9,7 +9,7 @@ predict the embedding of frame t+1.
 import torch
 from torch import nn
 
-from jepa import encoder
+from jepa_playground import encoder
 
 
 class ACPredictor(nn.Module):

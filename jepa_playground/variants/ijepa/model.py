@@ -6,7 +6,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from jepa import ema, encoder, predictor
+from jepa_playground import ema, encoder, predictor
 
 
 class IJEPA(nn.Module):

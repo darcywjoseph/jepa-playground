@@ -14,10 +14,10 @@ from typing import Any
 import torch
 from torchvision import transforms
 
-from jepa import ema
-from jepa.masking import block
-from jepa.utils import training_utils
-from variants.ijepa.model import IJEPA
+from jepa_playground import ema
+from jepa_playground.masking import block
+from jepa_playground.utils import training_utils
+from jepa_playground.variants.ijepa.model import IJEPA
 
 
 def train(config: dict[str, Any]) -> IJEPA:
@@ -134,7 +134,9 @@ def main() -> None:
     """Reads config and launch training."""
     
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("config", help="Path to a YAML config, e.g. variants/ijepa/config/cifar10_IJEPA.yaml")
+    parser.add_argument(
+        "config", help="Path to a YAML config, e.g. jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml"
+    )
     
     config = training_utils.load_config(parser.parse_args().config)
     

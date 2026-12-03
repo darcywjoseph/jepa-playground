@@ -8,7 +8,7 @@ recipe (warmup-constant learning rate, then a cooldown on longer clips).
 
 from typing import Any
 
-from variants.vjepa.model import VJEPA
+from jepa_playground.variants.vjepa.model import VJEPA
 
 
 class VJEPA2(VJEPA):

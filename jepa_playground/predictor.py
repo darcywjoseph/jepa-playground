@@ -3,7 +3,7 @@
 import torch
 from torch import nn
 
-from jepa import encoder
+from jepa_playground import encoder
 
 
 class Predictor(nn.Module):

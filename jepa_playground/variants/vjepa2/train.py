@@ -16,9 +16,9 @@ from typing import Any
 import torch
 from torchvision.transforms import v2
 
-from jepa.masking import tube
-from jepa.utils import training_utils, video_utils
-from variants.vjepa2.model import VJEPA2
+from jepa_playground.masking import tube
+from jepa_playground.utils import training_utils, video_utils
+from jepa_playground.variants.vjepa2.model import VJEPA2
 
 
 def train_phase(config: dict[str, Any], phase: str, init: dict[str, torch.Tensor] | None ) -> VJEPA2:
@@ -152,7 +152,9 @@ def main() -> None:
     """Read config and run two stage training."""
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("config", help="Path to a YAML config, e.g. variants/vjepa2/config/kinetics400_VJEPA2.yaml")
+    parser.add_argument(
+        "config", help="Path to a YAML config, e.g. jepa_playground/variants/vjepa2/configs/kinetics400_VJEPA2.yaml"
+    )
     parser.add_argument("--skip-pretrain", action="store_true", help="cooldown only, from the saved pretrain weights")
     args = parser.parse_args()    
 

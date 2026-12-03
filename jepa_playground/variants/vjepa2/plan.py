@@ -19,11 +19,11 @@ from typing import Any
 import torch
 from torch.nn import functional as F
 
-from jepa import encoder
-from jepa.utils import training_utils
-from variants.vjepa2 import toy_env
-from variants.vjepa2.ac_predictor import ACPredictor
-from variants.vjepa2.train_ac import encode_frames, load_frozen_encoder
+from jepa_playground import encoder
+from jepa_playground.utils import training_utils
+from jepa_playground.variants.vjepa2 import toy_env
+from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
+from jepa_playground.variants.vjepa2.train_ac import encode_frames, load_frozen_encoder
 
 
 @torch.no_grad()
@@ -113,7 +113,9 @@ def main() -> None:
     """Plan from random starts to random goals and report how close the disc gets."""
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("config", help="the V-JEPA 2-AC config, e.g. variants/vjepa2/config/toy_VJEPA2_AC.yaml")
+    parser.add_argument(
+        "config", help="the V-JEPA 2-AC config, e.g. jepa_playground/variants/vjepa2/configs/toy_VJEPA2_AC.yaml"
+    )
     config = training_utils.load_config(parser.parse_args().config)
     plan_config = config["planning"]
 

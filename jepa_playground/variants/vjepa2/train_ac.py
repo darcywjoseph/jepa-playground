@@ -14,10 +14,10 @@ from typing import Any
 import torch
 from torch.nn import functional as F
 
-from jepa import encoder
-from jepa.utils import training_utils
-from variants.vjepa2 import toy_env
-from variants.vjepa2.ac_predictor import ACPredictor
+from jepa_playground import encoder
+from jepa_playground.utils import training_utils
+from jepa_playground.variants.vjepa2 import toy_env
+from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
 
 
 def load_frozen_encoder(checkpoint: str | None, model_config: dict[str, Any]) -> encoder.VisionTransformer:
@@ -153,7 +153,9 @@ def main() -> None:
     """Reads the config and launches training."""
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("config", help="Path to a YAML config, e.g. variants/vjepa2/config/toy_VJEPA2_AC.yaml")
+    parser.add_argument(
+        "config", help="Path to a YAML config, e.g. jepa_playground/variants/vjepa2/configs/toy_VJEPA2_AC.yaml"
+    )
     config = training_utils.load_config(parser.parse_args().config)
     train(config)
     print(f"saved {config['logging']['checkpoint']}")
