@@ -103,3 +103,25 @@ def test_two_fake_kinetics_datasets_hold_identical_videos(tmp_path: pathlib.Path
     ):
         assert torch.equal(first_clip, second_clip)
         assert first_label == second_label
+
+
+def test_the_splits_of_one_cache_share_its_videos_and_read_the_file_once(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    frames = [torch.zeros(6, 16, 16, 3, dtype=torch.uint8) for _ in range(20)]
+    labels = torch.arange(20) % 4
+    torch.save({"frames": frames, "labels": labels, "classes": list("abcd")}, tmp_path / "cache_16px_stride4.pt")
+    reads = []
+    read = torch.load
+
+    def counted_read(*args: Any, **kwargs: Any) -> Any:
+        reads.append(args)
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(torch, "load", counted_read)
+
+    train, train_again, test = (load(tmp_path, split, 4, 4, 16) for split in ("train", "train", "test"))
+
+    assert len(reads) == 1
+    assert all(first is second for first, second in zip(train.frames, train_again.frames, strict=True))
+    assert len(train) + len(test) == 20
