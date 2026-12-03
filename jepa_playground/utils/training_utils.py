@@ -62,6 +62,15 @@ def load_cifar(data_dir: str, train: bool, augmentations: Sequence[nn.Module] = 
     return datasets.CIFAR10(data_dir, train=train, download=True, transform=transform)
 
 
+def cifar_classes(dataset: Dataset) -> int:
+    """Returns the number of classes of a dataset made by `load_cifar`."""
+
+    if isinstance(dataset, datasets.FakeData):
+        return dataset.num_classes
+    assert isinstance(dataset, datasets.CIFAR10)
+    return len(dataset.classes)
+
+
 def sort_parameter_groups(*modules: nn.Module) -> list[dict]:
     """Split parameters into two groups; 1. with weight decay 2. without weight decay.
 

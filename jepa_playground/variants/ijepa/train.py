@@ -20,7 +20,7 @@ from torchvision import transforms
 
 from jepa_playground import ema, run
 from jepa_playground.config import load_config
-from jepa_playground.eval import diagnostics
+from jepa_playground.eval import diagnostics, online
 from jepa_playground.masking import block
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.ijepa.model import IJEPA
@@ -81,11 +81,19 @@ def train(config: dict[str, Any]) -> IJEPA:
         Final trained model.
     """
 
-    optimiser_config, logs_config = config["optimization"], config["logging"]
+    optimiser_config, logs_config, eval_config = config["optimization"], config["logging"], config["eval"]
 
     device = training_utils.pick_device(config["runtime"]["device"])
     path = run.start_run(config, device)
     model, optimizer, loader = build(config, device)
+
+    probe = None
+    target_output: dict[str, torch.Tensor] = {}
+    if eval_config["online_probe"]:
+        classes = training_utils.cifar_classes(loader.dataset)
+        probe = online.OnlineProbe(config["model"]["embedding_dimension"], classes, eval_config["probe_lr"], device)
+        # the probe reads the target encoder's output from the training forward pass instead of encoding again.
+        model.target_encoder.register_forward_hook(lambda module, inputs, output: target_output.update(tokens=output))
 
     total_steps = optimiser_config["epochs"] * len(loader)
 
@@ -100,6 +108,8 @@ def train(config: dict[str, Any]) -> IJEPA:
     if state is not None:
         model.load_state_dict(state["model"])
         optimizer.load_state_dict(state["optimizer"])
+        if probe is not None:
+            probe.load_state_dict(state["probe"])
     first_epoch, step = (0, 0) if state is None else (state["epoch"] + 1, state["step"])
     if step >= total_steps or first_epoch >= optimiser_config["epochs"]:
         print("already finished, nothing to run")
@@ -108,7 +118,7 @@ def train(config: dict[str, Any]) -> IJEPA:
         if step >= total_steps:
             break
         run.seed_epoch(config["run"]["seed"], epoch)
-        for images, _, context_idx, target_idxs in loader:
+        for images, labels, context_idx, target_idxs in loader:
             if step >= total_steps:
                 break
 
@@ -141,15 +151,20 @@ def train(config: dict[str, Any]) -> IJEPA:
             # ema update of target encoder
             model.update_target_encoder(ema.momentum_at(step, total_steps, *optimiser_config["ema"]))
 
+            if probe is not None:
+                probe_loss, probe_acc = probe.step(target_output["tokens"].mean(dim=1), labels.to(device))
+
             if step % logs_config["log_every"] == 0:
                 # check for training collapse
                 emb = diagnostics.embedding_diagnostics(model.target_encoder, images)
+                probed = {} if probe is None else {"probe_loss": probe_loss.item(), "probe_acc": probe_acc.item()}
 
                 loss_value = loss.item()
                 print(
                     f"epoch {epoch} step {step} loss {loss_value:.2f} lr {learning_rate:.2e} "
                     f"wd {weight_decay:.3f} emb_std {emb['emb_std']:.4f} emb_std_min {emb['emb_std_min']:.4f} "
                     f"emb_rank {emb['emb_rank']:.1f}"
+                    + "".join(f" {name} {value:.3f}" for name, value in probed.items())
                 )
                 run.log(
                     path,
@@ -160,21 +175,33 @@ def train(config: dict[str, Any]) -> IJEPA:
                         "lr": learning_rate,
                         "wd": weight_decay,
                         **emb,
+                        **probed,
                     },
                 )
 
             step += 1
 
-        run.save_checkpoint(
-            path,
-            {
-                "model": model.state_dict(),
-                "optimizer": optimizer.state_dict(),
-                "epoch": epoch,
-                "step": step,
-                "config": config,
-            },
-        )
+        knn_every = eval_config["knn_every"]
+        if knn_every is not None and (epoch + 1) % knn_every == 0:
+            data = config["data"]
+            train_data, test_data = (
+                training_utils.load_cifar(data["data_dir"], train, fake=data["fake_data"]) for train in (True, False)
+            )
+            knn_acc = online.knn_check(model.target_encoder, train_data, test_data, data["batch_size"], device)
+            print(f"epoch {epoch} knn_acc {knn_acc:.4f}")
+            # logged as the last step trained and before the checkpoint, so a resume keeps it only if that was saved.
+            run.log(path, {"step": step - 1, "epoch": epoch, "knn_acc": knn_acc})
+
+        checkpoint = {
+            "model": model.state_dict(),
+            "optimizer": optimizer.state_dict(),
+            "epoch": epoch,
+            "step": step,
+            "config": config,
+        }
+        if probe is not None:
+            checkpoint["probe"] = probe.state_dict()
+        run.save_checkpoint(path, checkpoint)
 
     return model
 

@@ -47,3 +47,8 @@ optimization:
 
 logging:
   log_every: 50
+
+eval: # watch the target encoder while it trains
+  online_probe: false
+  probe_lr: 1.0e-3
+  knn_every: null

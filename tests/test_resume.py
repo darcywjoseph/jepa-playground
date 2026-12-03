@@ -56,6 +56,12 @@ def ijepa_overrides(tmp_path: pathlib.Path) -> list[str]:
     )
 
 
+def ijepa_probe_overrides(tmp_path: pathlib.Path) -> list[str]:
+    """As ijepa_overrides, with the online probe on and a kNN check every 2 epochs."""
+
+    return [*ijepa_overrides(tmp_path), "eval.online_probe=true", "eval.knn_every=2"]
+
+
 def vjepa_overrides(tmp_path: pathlib.Path) -> list[str]:
     """2 epochs of 4 steps: 16 fake videos in batches of 4."""
 
@@ -95,6 +101,7 @@ def ac_resume_overrides(tmp_path: pathlib.Path) -> list[str]:
 
 SCRIPTS: dict[str, tuple[ModuleType, str, Callable[[pathlib.Path], list[str]]]] = {
     "ijepa": (ijepa_train, IJEPA_CONFIG, ijepa_overrides),
+    "ijepa_probe": (ijepa_train, IJEPA_CONFIG, ijepa_probe_overrides),
     "vjepa": (vjepa_train, VJEPA_CONFIG, vjepa_overrides),
     "vjepa2": (vjepa2_train, VJEPA2_CONFIG, vjepa2_overrides),
     "vjepa2_ac": (train_ac, AC_CONFIG, ac_resume_overrides),
@@ -206,6 +213,58 @@ def test_a_run_crashed_mid_epoch_and_resumed_ends_exactly_as_an_uninterrupted_ru
     assert_same_run(crashed, straight)
     expected = [(record.get("phase"), record["step"]) for record in records(straight)]
     assert printed_steps(output) == [(phase, step) for phase, step in expected if step >= saved.get(phase, 0)]
+
+
+def test_the_online_probe_leaves_the_ijepa_run_unchanged_and_only_adds_its_metrics(
+    straight_run: Callable[[str], pathlib.Path],
+) -> None:
+    plain, probed = straight_run("ijepa"), straight_run("ijepa_probe")
+
+    checkpoint, probed_checkpoint = torch.load(plain / "ckpt.pt"), torch.load(probed / "ckpt.pt")
+    assert probed_checkpoint.keys() - checkpoint.keys() == {"probe"}
+    for key in checkpoint.keys() - {"config"}:
+        assert same(probed_checkpoint[key], checkpoint[key]), f"{key} differs"
+
+    step_records = [record for record in records(probed) if "knn_acc" not in record]
+    for record, plain_record in zip(step_records, records(plain), strict=True):
+        assert record == {**plain_record, "probe_loss": record["probe_loss"], "probe_acc": record["probe_acc"]}
+    knn_records = [record for record in records(probed) if "knn_acc" in record]
+    assert [(record["epoch"], record["step"]) for record in knn_records] == [(1, 17)]
+    assert 0 <= knn_records[0]["knn_acc"] <= 1
+
+
+def test_a_run_crashed_while_logging_its_knn_check_resumes_to_the_uninterrupted_run(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, straight_run: Callable[[str], pathlib.Path]
+) -> None:
+    crashed, log = tmp_path / "runs" / "crashed", run.log
+
+    def crashing_log(path: pathlib.Path, record: dict[str, Any]) -> None:
+        if "knn_acc" in record:
+            raise Crash
+        log(path, record)
+
+    monkeypatch.setattr(run, "log", crashing_log)
+    with pytest.raises(Crash):
+        run_script("ijepa_probe", tmp_path, "crashed")
+    monkeypatch.undo()
+
+    output = run_script("ijepa_probe", tmp_path, "crashed", *RESUME)
+
+    assert printed_steps(output) == [(None, 16), (None, 17)]
+    assert len(re.findall(r" probe_loss \S+ probe_acc \S+$", output, re.MULTILINE)) == 2
+    assert re.search(r"^epoch 1 knn_acc \S+$", output, re.MULTILINE)
+    assert_same_run(crashed, straight_run("ijepa_probe"))
+
+
+def test_resume_of_a_finished_run_keeps_its_last_knn_record(
+    tmp_path: pathlib.Path, straight_run: Callable[[str], pathlib.Path]
+) -> None:
+    finished = shutil.copytree(straight_run("ijepa_probe"), tmp_path / "runs" / "ijepa_probe")
+    before = records(finished)
+
+    run_script("ijepa_probe", tmp_path, "ijepa_probe", *RESUME)
+
+    assert records(finished) == before
 
 
 def test_resume_refuses_a_changed_key_and_names_it(tmp_path: pathlib.Path) -> None:
