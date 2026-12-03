@@ -91,25 +91,29 @@ class MultiBlockMaskCollator:
         target_masks: list[list[torch.Tensor]] = [[] for _ in range(self.num_targets)]
 
         for _ in range(len(images)):
-            targets = [self._sample_target_block(target_height, target_width) for _ in range(self.num_targets)]
-            covered = torch.stack(targets).any(dim=0)
-
-            # remove target patches from the context so model cannot see them.
-            # 20 is from the I-JEPA implementation,
-            # used to resample up to 20 times if the context block
-            #   is too small (less than min_keep patches).
+            # 20 is from the I-JEPA implementation. The official collator keeps the targets and lets the
+            # context overlap them when no context fits. We redraw the targets, so the context never sees a target.
             for _ in range(20):
-                context = self._sample_target_block(context_height, context_width) & ~covered
+                targets = [self._sample_target_block(target_height, target_width) for _ in range(self.num_targets)]
+                covered = torch.stack(targets).any(dim=0)
+
+                # remove target patches from the context so model cannot see them.
+                # resample up to 20 times if the context block is too small (less than min_keep patches).
+                for _ in range(20):
+                    context = self._sample_target_block(context_height, context_width) & ~covered
+                    if context.sum() >= self.min_keep:
+                        break
+                else:
+                    # Give up on random sampling and jus use everything that is not convered by targets.
+                    context = ~covered
+
                 if context.sum() >= self.min_keep:
                     break
             else:
-                # Give up on random sampling and jus use everything that is not convered by targets.
-                context = ~covered
-                if context.sum() < self.min_keep:
-                    raise RuntimeError(
-                        f"target blocks of size {target_height}x{target_width} leave fewer than "
-                        f"{self.min_keep} context tokens"
-                    )
+                raise RuntimeError(
+                    f"target blocks of size {target_height}x{target_width} leave fewer than "
+                    f"{self.min_keep} context tokens"
+                )
 
             context_masks.append(context.flatten())
             for i, target in enumerate(targets):

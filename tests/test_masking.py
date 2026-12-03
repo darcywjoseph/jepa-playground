@@ -171,3 +171,15 @@ def test_block_targets_covering_the_whole_grid_raise() -> None:
     torch.manual_seed(0)
     with pytest.raises(RuntimeError, match="context tokens"):
         collator(image_batch())
+
+
+def test_block_redraws_targets_on_a_small_grid_instead_of_failing() -> None:
+    collator = MultiBlockMaskCollator(4)
+    batch = [(torch.zeros(3, 2, 2), label) for label in range(BATCH)]
+    for seed in range(300):
+        torch.manual_seed(seed)
+        _, _, context, targets = collator(batch)
+        assert context.size(1) >= 4
+        for target in targets:
+            for context_row, target_row in zip(context, target, strict=True):
+                assert not set(context_row.tolist()) & set(target_row.tolist())
