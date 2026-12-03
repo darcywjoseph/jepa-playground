@@ -52,7 +52,13 @@ def cem(
 
     Returns:
         The planned action sequence [horizon, 2] (the final mean).
+
+    Raises:
+        ValueError: if topk is below 2, since the std of a single plan is undefined.
     """
+
+    if topk < 2:
+        raise ValueError(f"planning.topk is {topk}. It must be at least 2 so the best plans have a spread.")
 
     mean = torch.zeros(horizon, 2, device=z.device)
     std = torch.full((horizon, 2), toy_env.MAX_STEP, device=z.device)
@@ -133,7 +139,7 @@ def main() -> None:
     plan_config = config["planning"]
 
     device = training_utils.pick_device(config["runtime"]["device"])
-    checkpoint = torch.load(config["logging"]["checkpoint"])
+    checkpoint = torch.load(config["logging"]["checkpoint"], map_location="cpu")
     vit = load_frozen_encoder(None, config["model"])
     vit.load_state_dict(checkpoint["encoder"])  # the exact encoder the predictor was trained with
     vit.to(device)

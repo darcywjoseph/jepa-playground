@@ -8,7 +8,7 @@ import pathlib
 import re
 import sys
 from collections.abc import Callable
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast
 
 import pytest
 import torch
@@ -383,3 +383,29 @@ def test_plan_runs_episodes_from_the_ac_checkpoint_within_the_action_limit(
         assert 0 <= float(end) <= math.sqrt(2)
         assert abs(float(end) - float(start)) <= reach
     assert re.search(r"^mean distance \S+ -> \S+; reached \(< 0\.1\): \d+%$", output, re.MULTILINE)
+
+
+def test_vjepa2_ac_stops_at_max_steps(tmp_path: pathlib.Path) -> None:
+    config = override(ac_config(tmp_path, None), {"optimization": {"max_steps": 2}})
+
+    run = train_ac_recorded(config)
+
+    assert re.findall(r"^epoch \d+ step (\d+) ", run.output, re.MULTILINE) == ["0", "1"]
+    assert pathlib.Path(config["logging"]["checkpoint"]).exists()
+
+
+def test_cem_refuses_a_single_elite_plan() -> None:
+    nothing = torch.empty(0)
+    with pytest.raises(ValueError, match="planning.topk"):
+        plan.cem(
+            cast(ACPredictor, None),
+            nothing,
+            nothing,
+            nothing,
+            horizon=2,
+            samples=8,
+            topk=1,
+            iterations=1,
+            momentum_mean=0.0,
+            momentum_std=0.0,
+        )

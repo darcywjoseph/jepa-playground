@@ -34,7 +34,7 @@ def load_frozen_encoder(checkpoint: str | None, model_config: dict[str, Any]) ->
         use_rope=True,
     )
     if checkpoint is not None:
-        state = torch.load(checkpoint)["model"]
+        state = torch.load(checkpoint, map_location="cpu")["model"]
         prefix = "target_encoder."
         vit.load_state_dict({k[len(prefix) :]: v for k, v in state.items() if k.startswith(prefix)})
     return vit.requires_grad_(False).eval()
@@ -120,6 +120,8 @@ def train(config: dict[str, Any]) -> ACPredictor:
 
     optimizer = torch.optim.AdamW(training_utils.sort_parameter_groups(predictor))
     total_steps = optimiser_config["epochs"] * len(loader)
+    if optimiser_config["max_steps"] is not None:
+        total_steps = min(total_steps, optimiser_config["max_steps"])
     warmup_steps = round(total_steps * optimiser_config["warmup_fraction"])
 
     checkpoint = pathlib.Path(logs_config["checkpoint"])
@@ -129,6 +131,9 @@ def train(config: dict[str, Any]) -> ACPredictor:
     step = 0
     for epoch in range(optimiser_config["epochs"]):
         for frames, states, actions in loader:
+            if step >= total_steps:
+                break
+
             learning_rate = training_utils.warmup_cosine_schedule(
                 step,
                 total_steps,
@@ -163,6 +168,9 @@ def train(config: dict[str, Any]) -> ACPredictor:
             {"predictor": predictor.state_dict(), "encoder": vit.state_dict(), "epoch": epoch, "config": config},
             checkpoint,
         )
+
+        if step >= total_steps:
+            break
 
     return predictor
 

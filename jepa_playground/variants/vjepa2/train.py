@@ -176,7 +176,7 @@ def main() -> None:
     config = training_utils.load_config(args.config)
 
     if args.skip_pretrain:
-        init = torch.load(config["logging"]["checkpoint"].format(phase="pretrain"))["model"]
+        init = torch.load(config["logging"]["checkpoint"].format(phase="pretrain"), map_location="cpu")["model"]
     else:
         init = train_phase(config, "pretrain", init=None).state_dict()
 
