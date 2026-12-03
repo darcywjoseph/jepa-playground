@@ -11,6 +11,7 @@ run:
   name: vjepa2_ac_toy # the run directory is <dir>/<name>
   dir: runs
   seed: 0
+  resume: false # true = continue the run in <dir>/<name> from its last checkpoint
 
 data:
   num_episodes: 4000

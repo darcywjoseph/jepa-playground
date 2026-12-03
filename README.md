@@ -83,6 +83,10 @@ uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/i
 
 V-JEPA 2 also saves `ckpt-pretrain.pt`. To run only the cooldown, set `pretrain_checkpoint=runs/<name>/ckpt-pretrain.pt`.
 
+To continue an interrupted run from its last checkpoint, rerun the same command with `run.resume=true`. It ends with
+the same weights and metrics as a run that was never interrupted. Only `run.dir`, `data.data_dir` and
+`logging.log_every` may differ from the original command; any other change is refused.
+
 ### Benchmark
 
 `jepa_playground.bench` times a config's training step and its data pipeline separately.

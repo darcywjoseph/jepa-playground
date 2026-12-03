@@ -143,11 +143,21 @@ def train(config: dict[str, Any]) -> ACPredictor:
         total_steps = min(total_steps, optimiser_config["max_steps"])
     warmup_steps = round(total_steps * optimiser_config["warmup_fraction"])
 
-    checkpoint = path / "ckpt.pt"
     print(f"device {device}, {len(cast(Sized, loader.dataset))} episodes, {total_steps} steps")
 
-    step = 0
-    for epoch in range(optimiser_config["epochs"]):
+    state = run.load_checkpoint(path)
+    if state is not None:
+        predictor.load_state_dict(state["predictor"])
+        vit.load_state_dict(state["encoder"])
+        optimizer.load_state_dict(state["optimizer"])
+    first_epoch, step = (0, 0) if state is None else (state["epoch"] + 1, state["step"])
+    if step >= total_steps or first_epoch >= optimiser_config["epochs"]:
+        print("already finished, nothing to run")
+
+    for epoch in range(first_epoch, optimiser_config["epochs"]):
+        if step >= total_steps:
+            break
+        run.seed_epoch(config["run"]["seed"], epoch)
         for frames, states, actions in loader:
             if step >= total_steps:
                 break
@@ -194,13 +204,17 @@ def train(config: dict[str, Any]) -> ACPredictor:
             step += 1
 
         # save the frozen encoder. planning must use the encoder the predictor was trained with.
-        torch.save(
-            {"predictor": predictor.state_dict(), "encoder": vit.state_dict(), "epoch": epoch, "config": config},
-            checkpoint,
+        run.save_checkpoint(
+            path,
+            {
+                "predictor": predictor.state_dict(),
+                "encoder": vit.state_dict(),
+                "optimizer": optimizer.state_dict(),
+                "epoch": epoch,
+                "step": step,
+                "config": config,
+            },
         )
-
-        if step >= total_steps:
-            break
 
     return predictor
 
@@ -219,6 +233,7 @@ def main() -> None:
 
     try:
         config = load_config(args.config, args.overrides)
+        run.check_resume(config)
     except ValueError as error:
         parser.error(str(error))
 

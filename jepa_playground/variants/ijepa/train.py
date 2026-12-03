@@ -62,7 +62,6 @@ def build(
         drop_last=True,
         collate_fn=collator,
         num_workers=data_config["num_workers"],
-        persistent_workers=data_config["num_workers"] > 0,
     )
 
     # context_encoder and predictor trained via gradients. target encoder isnt.
@@ -94,12 +93,20 @@ def train(config: dict[str, Any]) -> IJEPA:
 
     warmup_steps = max(1, round(total_steps * optimiser_config["warmup_fraction"]))
 
-    checkpoint = path / "ckpt.pt"
-
     print(f"device {device}, {len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps")
 
-    step = 0
-    for epoch in range(optimiser_config["epochs"]):
+    state = run.load_checkpoint(path)
+    if state is not None:
+        model.load_state_dict(state["model"])
+        optimizer.load_state_dict(state["optimizer"])
+    first_epoch, step = (0, 0) if state is None else (state["epoch"] + 1, state["step"])
+    if step >= total_steps or first_epoch >= optimiser_config["epochs"]:
+        print("already finished, nothing to run")
+
+    for epoch in range(first_epoch, optimiser_config["epochs"]):
+        if step >= total_steps:
+            break
+        run.seed_epoch(config["run"]["seed"], epoch)
         for images, _, context_idx, target_idxs in loader:
             if step >= total_steps:
                 break
@@ -162,10 +169,16 @@ def train(config: dict[str, Any]) -> IJEPA:
 
             step += 1
 
-        torch.save({"model": model.state_dict(), "epoch": epoch, "config": config}, checkpoint)
-
-        if step >= total_steps:
-            break
+        run.save_checkpoint(
+            path,
+            {
+                "model": model.state_dict(),
+                "optimizer": optimizer.state_dict(),
+                "epoch": epoch,
+                "step": step,
+                "config": config,
+            },
+        )
 
     return model
 
@@ -184,6 +197,7 @@ def main() -> None:
 
     try:
         config = load_config(args.config, args.overrides)
+        run.check_resume(config)
     except ValueError as error:
         parser.error(str(error))
 

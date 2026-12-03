@@ -9,6 +9,7 @@ run:
   name: ijepa_cifar10 # the run directory is <dir>/<name>
   dir: runs
   seed: 0
+  resume: false # true = continue the run in <dir>/<name> from its last checkpoint
 
 data:
   data_dir: data
