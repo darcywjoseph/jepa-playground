@@ -16,6 +16,7 @@ import yaml
 from torch import nn
 
 import jepa_playground
+from jepa_playground import run
 from jepa_playground.config import load_config
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.ijepa.model import IJEPA
@@ -52,6 +53,7 @@ AC_CONFIG = "vjepa2/configs/toy_VJEPA2_AC.yaml"
 IJEPA_CONFIG = "ijepa/configs/cifar10_IJEPA.yaml"
 VJEPA_CONFIG = "vjepa/configs/kinetics400_VJEPA.yaml"
 VJEPA2_CONFIG = "vjepa2/configs/kinetics400_VJEPA2.yaml"
+RUN_FILES = {"config.yaml", "meta.json", "metrics.jsonl", "ckpt.pt"}
 
 
 def as_overrides(values: dict[str, Any], prefix: str = "") -> list[str]:
@@ -108,11 +110,22 @@ def run_main(
     main()
 
 
-def load_checkpoint(path: str, keys: set[str]) -> dict[str, Any]:
-    assert pathlib.Path(path).is_file()
+def load_checkpoint(path: pathlib.Path, keys: set[str]) -> dict[str, Any]:
+    assert path.is_file()
     checkpoint = torch.load(path, map_location="cpu")
     assert set(checkpoint) == keys
     return checkpoint
+
+
+def run_records(config: dict[str, Any], files: set[str] = RUN_FILES) -> list[dict[str, Any]]:
+    """Checks the run directory holds exactly files and returns its metrics, each with step, epoch and loss."""
+
+    path = run.run_dir(config)
+    assert {child.name for child in path.iterdir()} == files
+    records = [json.loads(line) for line in (path / "metrics.jsonl").read_text().splitlines()]
+    for record in records:
+        assert {"step", "epoch", "loss"} <= record.keys()
+    return records
 
 
 def sub_state(state: State, prefix: str) -> State:
@@ -168,7 +181,8 @@ def test_ijepa_trains_max_steps_and_saves_a_checkpoint_that_loads(
                 "data": {"data_dir": str(no_data), "batch_size": 4, "num_workers": 0, "fake_data": True},
                 "model": TINY_IMAGE_MODEL,
                 "optimization": {"max_steps": STEPS},
-                "logging": {"checkpoint": str(tmp_path / "ijepa.pt"), "log_every": 1},
+                "run": {"dir": str(tmp_path / "runs")},
+                "logging": {"log_every": 1},
             }
         ),
     )
@@ -178,7 +192,7 @@ def test_ijepa_trains_max_steps_and_saves_a_checkpoint_that_loads(
 
     assert isinstance(model, IJEPA)
     assert_finite(model)
-    checkpoint = load_checkpoint(config["logging"]["checkpoint"], {"model", "epoch", "config"})
+    checkpoint = load_checkpoint(run.run_dir(config) / "ckpt.pt", {"model", "epoch", "config"})
     assert checkpoint["epoch"] == 0
     assert checkpoint["config"] == config
     assert same_state(checkpoint["model"], model.state_dict())
@@ -186,6 +200,7 @@ def test_ijepa_trains_max_steps_and_saves_a_checkpoint_that_loads(
     assert_trained_with_ema(model, start=built[0][1], end=checkpoint["model"])
     steps = logged_steps(capsys.readouterr().out, r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+) emb_std (\S+)$")
     assert len(steps) == STEPS
+    assert [record["step"] for record in run_records(config)] == list(range(STEPS))
     assert not no_data.exists()
 
 
@@ -201,7 +216,8 @@ def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loa
                 "data": {"data_dir": str(no_data), "batch_size": 4, "num_workers": 0, "fake_data": True},
                 "model": {"num_frames": 4, **TINY_VIDEO_MODEL},
                 "optimization": {"epochs": 2, "max_steps": STEPS},
-                "logging": {"checkpoint": str(tmp_path / "vjepa.pt"), "log_every": 1},
+                "run": {"dir": str(tmp_path / "runs")},
+                "logging": {"log_every": 1},
             }
         ),
     )
@@ -211,7 +227,7 @@ def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loa
 
     assert isinstance(model, VJEPA)
     assert_finite(model)
-    checkpoint = load_checkpoint(config["logging"]["checkpoint"], {"model", "epoch", "config"})
+    checkpoint = load_checkpoint(run.run_dir(config) / "ckpt.pt", {"model", "epoch", "config"})
     assert checkpoint["epoch"] == 1
     assert checkpoint["config"] == config
     assert same_state(checkpoint["model"], model.state_dict())
@@ -219,6 +235,7 @@ def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loa
     assert_trained_with_ema(model, start=built[0][1], end=checkpoint["model"])
     steps = logged_steps(capsys.readouterr().out, r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+) emb_std (\S+)$")
     assert len(steps) == STEPS
+    assert [record["step"] for record in run_records(config)] == list(range(STEPS))
     assert not no_data.exists()
 
 
@@ -240,7 +257,8 @@ def vjepa2_run(tmp_path_factory: pytest.TempPathFactory) -> VJEPA2Run:
             "data": {"data_dir": str(tmp_path / "no-data"), "num_workers": 0, "fake_data": True},
             "model": TINY_VIDEO_MODEL,
             "phases": {"pretrain": {"num_frames": 4, **phase}, "cooldown": {"num_frames": 8, **phase}},
-            "logging": {"checkpoint": str(tmp_path / "vjepa2_{phase}.pt"), "log_every": 1},
+            "run": {"dir": str(tmp_path / "runs")},
+            "logging": {"log_every": 1},
         }
     )
     output = io.StringIO()
@@ -257,9 +275,8 @@ def test_vjepa2_trains_both_phases_and_the_cooldown_starts_from_the_pretrained_w
     checkpoints = {}
     for phase, (model, _) in zip(PHASES, vjepa2_run.models, strict=True):
         assert_finite(model)
-        checkpoint = load_checkpoint(
-            config["logging"]["checkpoint"].format(phase=phase), {"model", "epoch", "phase", "config"}
-        )
+        name = "ckpt-pretrain.pt" if phase == "pretrain" else "ckpt.pt"
+        checkpoint = load_checkpoint(run.run_dir(config) / name, {"model", "epoch", "phase", "config"})
         assert checkpoint["phase"] == phase
         assert checkpoint["config"] == config
         assert same_state(checkpoint["model"], model.state_dict())
@@ -268,6 +285,11 @@ def test_vjepa2_trains_both_phases_and_the_cooldown_starts_from_the_pretrained_w
         pattern = rf"^\[{phase}\] epoch \d+ step (\d+) loss (\S+) lr (\S+) emb_std (\S+)$"
         assert len(logged_steps(vjepa2_run.output, pattern)) == STEPS
         checkpoints[phase] = checkpoint["model"]
+
+    records = run_records(config, RUN_FILES | {"ckpt-pretrain.pt"})
+    assert [(record["phase"], record["step"]) for record in records] == [
+        (phase, step) for phase in PHASES for step in range(STEPS)
+    ]
 
     (pretrain_model, pretrain_birth), (cooldown_model, cooldown_birth) = vjepa2_run.models
     pretrained, cooled = checkpoints["pretrain"], checkpoints["cooldown"]
@@ -300,7 +322,8 @@ def ac_overrides(tmp_path: pathlib.Path, encoder_checkpoint: str | None) -> list
             "data": {"num_episodes": AC_EPISODES, "num_frames": 4, "batch_size": AC_BATCH},
             "model": TINY_VIDEO_MODEL,
             "optimization": {"epochs": AC_EPOCHS},
-            "logging": {"checkpoint": str(tmp_path / "vjepa2_ac.pt"), "log_every": 1},
+            "run": {"dir": str(tmp_path / "runs")},
+            "logging": {"log_every": 1},
         }
     )
 
@@ -315,14 +338,14 @@ def train_ac_recorded(overrides: list[str]) -> ACRun:
     return ACRun(overrides, config, predictor, encoders[0][1], predictors[0][1], output.getvalue())
 
 
-def assert_ac_run_trained_only_the_predictor(run: ACRun) -> None:
-    model_config = run.config["model"]
-    assert isinstance(run.predictor, ACPredictor)
-    assert_finite(run.predictor)
-    checkpoint = load_checkpoint(run.config["logging"]["checkpoint"], {"predictor", "encoder", "epoch", "config"})
+def assert_ac_run_trained_only_the_predictor(ac: ACRun) -> None:
+    model_config = ac.config["model"]
+    assert isinstance(ac.predictor, ACPredictor)
+    assert_finite(ac.predictor)
+    checkpoint = load_checkpoint(run.run_dir(ac.config) / "ckpt.pt", {"predictor", "encoder", "epoch", "config"})
     assert checkpoint["epoch"] == AC_EPOCHS - 1
-    assert checkpoint["config"] == run.config
-    assert same_state(checkpoint["predictor"], run.predictor.state_dict())
+    assert checkpoint["config"] == ac.config
+    assert same_state(checkpoint["predictor"], ac.predictor.state_dict())
 
     fresh = ACPredictor(
         model_config["image_size"] // model_config["patch_size"],
@@ -334,12 +357,13 @@ def assert_ac_run_trained_only_the_predictor(run: ACRun) -> None:
     fresh.load_state_dict(checkpoint["predictor"], strict=True)
     train_ac.load_frozen_encoder(None, model_config).load_state_dict(checkpoint["encoder"], strict=True)
 
-    for name, _ in run.predictor.named_parameters():
-        assert not torch.equal(checkpoint["predictor"][name], run.predictor_at_birth[name]), f"{name} did not train"
-    assert same_state(checkpoint["encoder"], run.encoder_at_load), "the frozen encoder changed during training"
+    for name, _ in ac.predictor.named_parameters():
+        assert not torch.equal(checkpoint["predictor"][name], ac.predictor_at_birth[name]), f"{name} did not train"
+    assert same_state(checkpoint["encoder"], ac.encoder_at_load), "the frozen encoder changed during training"
 
     pattern = r"^epoch \d+ step (\d+) loss (\S+) \(teacher (\S+), rollout (\S+)\) lr (\S+)$"
-    assert len(logged_steps(run.output, pattern)) == AC_EPOCHS * AC_EPISODES // AC_BATCH
+    assert len(logged_steps(ac.output, pattern)) == AC_EPOCHS * AC_EPISODES // AC_BATCH
+    assert len(run_records(ac.config)) == AC_EPOCHS * AC_EPISODES // AC_BATCH
 
 
 @pytest.fixture(scope="module")
@@ -356,13 +380,13 @@ def test_vjepa2_ac_with_a_random_encoder_trains_the_predictor_and_leaves_the_enc
 def test_vjepa2_ac_loads_the_target_encoder_from_a_vjepa2_checkpoint(
     tmp_path: pathlib.Path, vjepa2_run: VJEPA2Run
 ) -> None:
-    encoder_checkpoint = vjepa2_run.config["logging"]["checkpoint"].format(phase="cooldown")
+    encoder_checkpoint = str(run.run_dir(vjepa2_run.config) / "ckpt.pt")
 
-    run = train_ac_recorded(ac_overrides(tmp_path, encoder_checkpoint))
+    ac = train_ac_recorded(ac_overrides(tmp_path, encoder_checkpoint))
 
-    assert_ac_run_trained_only_the_predictor(run)
+    assert_ac_run_trained_only_the_predictor(ac)
     vjepa2_weights = torch.load(encoder_checkpoint, map_location="cpu")["model"]
-    assert same_state(run.encoder_at_load, sub_state(vjepa2_weights, "target_encoder."))
+    assert same_state(ac.encoder_at_load, sub_state(vjepa2_weights, "target_encoder."))
 
 
 def test_plan_runs_episodes_from_the_ac_checkpoint_within_the_action_limit(
@@ -387,10 +411,61 @@ def test_plan_runs_episodes_from_the_ac_checkpoint_within_the_action_limit(
 
 
 def test_vjepa2_ac_stops_at_max_steps(tmp_path: pathlib.Path) -> None:
-    run = train_ac_recorded([*ac_overrides(tmp_path, None), *as_overrides({"optimization": {"max_steps": 2}})])
+    ac = train_ac_recorded([*ac_overrides(tmp_path, None), *as_overrides({"optimization": {"max_steps": 2}})])
 
-    assert re.findall(r"^epoch \d+ step (\d+) ", run.output, re.MULTILINE) == ["0", "1"]
-    assert pathlib.Path(run.config["logging"]["checkpoint"]).exists()
+    assert re.findall(r"^epoch \d+ step (\d+) ", ac.output, re.MULTILINE) == ["0", "1"]
+    assert [record["step"] for record in run_records(ac.config)] == [0, 1]
+
+
+def train_tiny_ijepa(tmp_path: pathlib.Path, name: str, seed: int) -> State:
+    """Trains a tiny I-JEPA for 2 steps as run name and returns its final weights."""
+
+    config = shipped_config(
+        IJEPA_CONFIG,
+        as_overrides(
+            {
+                "runtime": {"device": "cpu"},
+                "run": {"dir": str(tmp_path), "name": name, "seed": seed},
+                "data": {"data_dir": str(tmp_path / "no-data"), "batch_size": 4, "num_workers": 0, "fake_data": True},
+                "model": TINY_IMAGE_MODEL,
+                "optimization": {"max_steps": 2},
+            }
+        ),
+    )
+    return clone_state(ijepa_train.train(config))
+
+
+def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathlib.Path) -> None:
+    first = train_tiny_ijepa(tmp_path, "first", seed=0)
+
+    assert same_state(train_tiny_ijepa(tmp_path, "same_seed", seed=0), first)
+    assert not same_state(train_tiny_ijepa(tmp_path, "other_seed", seed=1), first)
+
+
+@pytest.mark.parametrize(
+    ("module", "relative_path"),
+    [(ijepa_train, IJEPA_CONFIG), (vjepa_train, VJEPA_CONFIG), (vjepa2_train, VJEPA2_CONFIG), (train_ac, AC_CONFIG)],
+    ids=["ijepa", "vjepa", "vjepa2", "vjepa2_ac"],
+)
+def test_a_taken_run_name_exits_with_one_line_naming_the_run_directory(
+    module: Any,
+    relative_path: str,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    overrides = [f"run.dir={tmp_path}", "runtime.device=cpu"]
+    taken = run.start_run(shipped_config(relative_path, overrides), torch.device("cpu"))
+    # If the name were wrongly accepted, fail here rather than start a real training.
+    monkeypatch.setattr(module, "build", lambda *args: pytest.fail("main() trained in a taken run directory"))
+
+    with pytest.raises(SystemExit) as exit_info:
+        run_main(monkeypatch, module.main, relative_path, overrides)
+
+    assert exit_info.value.code == 2
+    usage, error = capsys.readouterr().err.splitlines()
+    assert usage.startswith("usage: main")
+    assert error.startswith(f"main: error: {taken} already holds a run") and "run.name=" in error
 
 
 def test_cem_refuses_a_single_elite_plan() -> None:

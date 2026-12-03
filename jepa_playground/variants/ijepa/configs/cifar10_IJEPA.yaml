@@ -5,6 +5,11 @@ variant: ijepa # picks the builder in jepa_playground.bench
 runtime:
   device: auto # auto | cuda | mps | cpu
 
+run:
+  name: ijepa_cifar10 # the run directory is <dir>/<name>
+  dir: runs
+  seed: 0
+
 data:
   data_dir: data
   batch_size: 256 
@@ -40,5 +45,4 @@ optimization:
   max_steps: null 
 
 logging:
-  checkpoint: checkpoints/ijepa_cifar10.pt
   log_every: 50

@@ -5,14 +5,13 @@ Usage:
 """
 
 import argparse
-import pathlib
 from collections.abc import Sized
 from typing import Any, cast
 
 import torch
 from torchvision.transforms import v2
 
-from jepa_playground import ema
+from jepa_playground import ema, run
 from jepa_playground.config import load_config
 from jepa_playground.masking import tube
 from jepa_playground.utils import training_utils, video_utils
@@ -81,7 +80,7 @@ def build(
 
 
 def train(config: dict[str, Any]) -> VJEPA:
-    """Train V-JEPA and save a checkpoint after each epoch.
+    """Train V-JEPA in a new run directory and save a checkpoint after each epoch.
 
     Args:
         config: config dict loaded from a yaml file.
@@ -93,6 +92,7 @@ def train(config: dict[str, Any]) -> VJEPA:
     optimiser_config, logs_config = config["optimization"], config["logging"]
 
     device = training_utils.pick_device(config["runtime"]["device"])
+    path = run.start_run(config, device)
     model, optimizer, loader = build(config, device)
 
     total_steps = optimiser_config["epochs"] * len(loader)
@@ -103,8 +103,7 @@ def train(config: dict[str, Any]) -> VJEPA:
     # schedules run as if training were schedule_scale times longer then stop.
     schedule_steps = round(total_steps * optimiser_config["schedule_scale"])
 
-    checkpoint = pathlib.Path(logs_config["checkpoint"])
-    checkpoint.parent.mkdir(parents=True, exist_ok=True)
+    checkpoint = path / "ckpt.pt"
 
     print(
         f"device {device}, {len(cast(Sized, loader.dataset))} videos, {len(loader)} steps per epoch, "
@@ -157,9 +156,21 @@ def train(config: dict[str, Any]) -> VJEPA:
                     clip_embeddings = model.target_encoder(videos).mean(dim=1)  # [B, D]
                     emb_std = clip_embeddings.std(dim=0).mean().item()
 
+                loss_value = loss.item()
                 print(
-                    f"epoch {epoch} step {step} loss {loss.item():.2f} lr {learning_rate:.2e} "
+                    f"epoch {epoch} step {step} loss {loss_value:.2f} lr {learning_rate:.2e} "
                     f"wd {weight_decay:.3f} emb_std {emb_std:.4f}"
+                )
+                run.log(
+                    path,
+                    {
+                        "step": step,
+                        "epoch": epoch,
+                        "loss": loss_value,
+                        "lr": learning_rate,
+                        "wd": weight_decay,
+                        "emb_std": emb_std,
+                    },
                 )
 
             step += 1
@@ -189,8 +200,11 @@ def main() -> None:
     except ValueError as error:
         parser.error(str(error))
 
-    train(config)
-    print(f"saved {config['logging']['checkpoint']}")
+    try:
+        train(config)
+    except FileExistsError as error:
+        parser.error(str(error))
+    print(f"saved {run.run_dir(config) / 'ckpt.pt'}")
 
 
 if __name__ == "__main__":

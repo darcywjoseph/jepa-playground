@@ -23,9 +23,8 @@ env/
 .ipynb_checkpoints/
 *.ipynb
 
-# Data / checkpoints / local results
+# Data / runs / local results
 data/
-checkpoints/
 runs/
 benchmarks/
 *.pt

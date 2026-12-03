@@ -5,6 +5,11 @@ variant: vjepa # picks the builder in jepa_playground.bench
 runtime:
   device: auto # auto | cuda | mps | cpu
 
+run:
+  name: vjepa_kinetics400 # the run directory is <dir>/<name>
+  dir: runs
+  seed: 0
+
 data:
   data_dir: data/kinetics400
   batch_size: 32
@@ -44,5 +49,4 @@ optimization:
   max_steps: null
 
 logging:
-  checkpoint: checkpoints/vjepa_kinetics400.pt
   log_every: 20

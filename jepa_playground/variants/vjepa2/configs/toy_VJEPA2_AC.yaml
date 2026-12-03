@@ -2,10 +2,15 @@
 
 variant: vjepa2_ac # picks the builder in jepa_playground.bench
 
-encoder_checkpoint: checkpoints/vjepa2_kinetics400_cooldown.pt # null = random frozen encoder (baseline)
+encoder_checkpoint: runs/vjepa2_kinetics400/ckpt.pt # null = random frozen encoder (baseline)
 
 runtime:
   device: auto # auto | cuda | mps | cpu
+
+run:
+  name: vjepa2_ac_toy # the run directory is <dir>/<name>
+  dir: runs
+  seed: 0
 
 data:
   num_episodes: 4000
@@ -35,7 +40,6 @@ optimization:
   max_steps: null
 
 logging:
-  checkpoint: checkpoints/vjepa2_ac_toy.pt
   log_every: 50
 
 planning:

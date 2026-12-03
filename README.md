@@ -71,6 +71,18 @@ must already exist in the config and the value must keep its type, so a typo sto
 uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml optimization.lr=3e-4 data.fake_data=true
 ```
 
+### Runs
+
+Each training run writes to `runs/<name>/`: `config.yaml` (the config as run), `meta.json` (git commit,
+command line, versions, device), `metrics.jsonl` (one line per log step) and `ckpt.pt`. The name comes
+from `run.name` and can be used once; pick another with `run.name=...`. `run.seed` seeds the run.
+
+```bash
+uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml run.name=ijepa_lr3e-4 optimization.lr=3e-4
+```
+
+V-JEPA 2 also saves `ckpt-pretrain.pt`. To run only the cooldown, set `pretrain_checkpoint=runs/<name>/ckpt-pretrain.pt`.
+
 ### Benchmark
 
 `jepa_playground.bench` times a config's training step and its data pipeline separately.

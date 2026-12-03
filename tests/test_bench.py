@@ -76,7 +76,8 @@ def tiny_config(variant: str, data_dir: pathlib.Path, fake_data: bool = True) ->
     path, values = TINY[variant]
     if variant != "vjepa2_ac":
         values = {**values, "data": {**values["data"], "data_dir": str(data_dir), "fake_data": fake_data}}
-    return shipped_config(path, as_overrides({**values, "runtime": {"device": "cpu"}}))
+    run = {"dir": str(data_dir.parent / "runs")}
+    return shipped_config(path, as_overrides({**values, "runtime": {"device": "cpu"}, "run": run}))
 
 
 def trainable_count(config: dict[str, Any], phase: str | None) -> int:
@@ -221,6 +222,7 @@ def test_bench_result_reports_every_metric_and_round_trips_through_json(
     assert result["meta"]["device"] == "cpu"
     assert (result["meta"]["warmup"], result["meta"]["steps"]) == (1, 2)
     assert not (tmp_path / "no-data").exists()
+    assert not (tmp_path / "runs").exists()
 
     out = tmp_path / "nested" / "result.json"
     bench.write_result(result, out)
@@ -411,10 +413,6 @@ def test_cli_takes_flags_and_overrides_in_any_order_and_writes_the_result(
     printed = capsys.readouterr().out
     assert re.search(r"^model step  20\.0 ms median \(p10 19\.0, p90 25\.0\), 200 samples/s$", printed, re.MULTILINE)
     assert re.search(r"^bottleneck  data$", printed, re.MULTILINE)
-
-
-def test_git_state_is_null_outside_a_repository(tmp_path: pathlib.Path) -> None:
-    assert bench.git_state(tmp_path) == (None, None)
 
 
 def test_runtime_on_cpu_measures_no_memory_and_names_the_chip() -> None:
