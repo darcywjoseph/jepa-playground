@@ -109,9 +109,9 @@ def ema_jepa_step(
 
 
 def setup_ijepa(config: dict[str, Any], phase: str | None, device: torch.device) -> Setup:
-    """I-JEPA: the model and optimiser from ijepa/train.py, and one fake CIFAR-10 batch with block masks."""
+    """I-JEPA: the model and optimiser from ijepa/train.py, and one fake batch of its dataset with block masks."""
 
-    model, optimizer, loader = ijepa_train.build(with_fake_data(config), device)
+    model, optimizer, loader, _ = ijepa_train.build(with_fake_data(config), device)
     (images, _, context_idx, target_idxs), batch_size = fixed_batch(loader)
     set_peak_hyperparameters(optimizer, config["optimization"])
     # the EMA schedule's first value; the update costs the same at any momentum.

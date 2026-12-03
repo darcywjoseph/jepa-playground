@@ -24,7 +24,7 @@ env/
 *.ipynb
 
 # Data / runs / local results
-data/
+/data/
 runs/
 benchmarks/
 *.pt
