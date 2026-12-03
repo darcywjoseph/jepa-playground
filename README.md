@@ -62,6 +62,15 @@ uv sync
 uv run *
 ```
 
+### Overrides
+
+Every train script and `plan.py` takes a YAML config followed by `section.key=value` overrides. A key
+must already exist in the config and the value must keep its type, so a typo stops the run with an error.
+
+```bash
+uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml optimization.lr=3e-4 data.fake_data=true
+```
+
 ---
 
 ## Other Resources

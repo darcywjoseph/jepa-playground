@@ -1,0 +1,128 @@
+"""Read a YAML config and apply `dotted.key=value` overrides from the command line.
+
+Example:
+    python -m jepa_playground.variants.ijepa.train <config.yaml> optimization.lr=3e-4 data.fake_data=true
+"""
+
+from collections.abc import Sequence
+from typing import Any
+
+import yaml
+
+
+def load_config(path: str, overrides: Sequence[str] = ()) -> dict[str, Any]:
+    """Reads a YAML config into nested dicts, then applies each override in order.
+
+    An override is `dotted.key=value`. The key must already be in the config and name a value, not a
+    section. The value is read with `yaml.safe_load` and must have the existing value's type, except:
+    an existing null takes any value; null is accepted for any key; an int is accepted for a float;
+    `3e-4`, which YAML 1.1 reads as a string, is accepted for a number; a float with no fractional
+    part is accepted for an int. A bool never stands in for a number, or a number for a bool.
+
+    Example:
+        >>> config = load_config("cifar10_IJEPA.yaml", ["optimization.lr=3e-4", "data.fake_data=true"])
+        >>> config["optimization"]["lr"]
+        0.0003
+
+    Args:
+        path: Path to a .yaml file whose top level is a mapping.
+        overrides: Strings of the form `section.key=value`, e.g. `phases.pretrain.max_steps=100`. A later
+            override of the same key wins.
+
+    Returns:
+        The config as nested dicts, e.g. config["optimization"]["lr"]. Each call returns a new dict.
+
+    Raises:
+        FileNotFoundError: if path does not exist.
+        ValueError: if the file's top level is not a mapping, or an override is malformed, names a key
+            the config does not have, names a whole section, or gives a value of the wrong type.
+    """
+
+    with open(path) as file:
+        config = yaml.safe_load(file)
+
+    if not isinstance(config, dict):
+        found = "nothing" if config is None else f"a {type(config).__name__}"
+        raise ValueError(f"{path} must hold a mapping of config keys at its top level, but it holds {found}.")
+
+    for override in overrides:
+        _apply(config, override)
+
+    return config
+
+
+def _apply(config: dict[str, Any], override: str) -> None:
+    """Sets the value named by one `dotted.key=value` override in config, in place."""
+
+    key, equals, text = override.partition("=")
+    names = key.split(".")
+    if not equals or "" in names:
+        raise ValueError(f"Override {override!r} is not of the form section.key=value, e.g. optimization.lr=3e-4.")
+
+    section = config
+    for depth, name in enumerate(names):
+        if name not in section:
+            where = f"under {'.'.join(names[:depth])}" if depth else "at the top level"
+            raise ValueError(f"Unknown config key {key}. Keys {where}: {', '.join(sorted(map(str, section)))}.")
+        if depth == len(names) - 1:
+            break
+        if not isinstance(section[name], dict):
+            parent = ".".join(names[: depth + 1])
+            raise ValueError(f"Unknown config key {key}: {parent} is a value ({section[name]!r}), not a section.")
+        section = section[name]
+
+    existing = section[names[-1]]
+    if isinstance(existing, dict):
+        keys = ", ".join(f"{key}.{name}" for name in sorted(map(str, existing)))
+        raise ValueError(f"{key} is a section, not a value. Override its keys one at a time: {keys}.")
+
+    section[names[-1]] = _parse(key, existing, text)
+
+
+def _parse(key: str, existing: Any, text: str) -> Any:
+    """Returns text read as YAML and converted to existing's type, or raises ValueError if it does not fit."""
+
+    try:
+        value = yaml.safe_load(text)
+    except yaml.YAMLError as error:
+        raise ValueError(f"The value of {key} ({text!r}) is not valid YAML: {' '.join(str(error).split())}") from None
+
+    if existing is None or value is None:
+        return value
+
+    # bool subclasses int, so it is tested first: true must never become 1, nor 1 become true.
+    if isinstance(existing, bool) or isinstance(value, bool):
+        if isinstance(existing, bool) and isinstance(value, bool):
+            return value
+        raise _type_error(key, existing, value, text)
+
+    if isinstance(existing, int | float):
+        number = value
+        if isinstance(value, str):
+            try:
+                number = float(value)  # YAML 1.1 reads 3e-4 (no dot) as a string
+            except ValueError:
+                raise _type_error(key, existing, value, text) from None
+        if isinstance(existing, float) and isinstance(number, int | float):
+            return float(number)
+        if isinstance(number, int):
+            return number
+        if isinstance(number, float) and number.is_integer():
+            return int(number)
+        raise _type_error(key, existing, value, text)
+
+    if type(value) is not type(existing):
+        raise _type_error(key, existing, value, text)
+    return value
+
+
+def _type_error(key: str, existing: Any, value: Any, text: str) -> ValueError:
+    """Builds the error for a value whose type does not match the config's."""
+
+    message = (
+        f"{key} is {existing!r} ({type(existing).__name__}) in the config, "
+        f"so it cannot be set to {value!r} ({type(value).__name__})."
+    )
+    if isinstance(existing, str):
+        message += f" To pass it as a string, quote it: {key}=\"'{text}'\""
+    return ValueError(message)

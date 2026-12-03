@@ -2,10 +2,8 @@
 
 import math
 from collections.abc import Sequence
-from typing import Any
 
 import torch
-import yaml
 from torch import nn
 from torch.utils.data import Dataset
 from torchvision import datasets, transforms
@@ -41,20 +39,6 @@ def pick_device(name: str = "auto") -> torch.device:
         raise RuntimeError(f"runtime.device is {name!r}, which is not available here. Set it to auto or cpu.")
 
     return torch.device(name)
-
-
-def load_config(path: str) -> dict[str, Any]:
-    """Reads YAML config to nested dictionaries.
-
-    Args:
-        path: Path to a .yaml file.
-
-    Returns:
-        The config as dictionaries, e.g. config["optimization"]["lr"].
-    """
-
-    with open(path) as file:
-        return yaml.safe_load(file)
 
 
 def load_cifar(data_dir: str, train: bool, augmentations: Sequence[nn.Module] = (), fake: bool = False) -> Dataset:

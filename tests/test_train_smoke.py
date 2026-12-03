@@ -1,8 +1,8 @@
 """Smoke tests: each train script and the planner run a few steps of the shipped config on fake data on CPU."""
 
 import contextlib
-import copy
 import io
+import json
 import math
 import pathlib
 import re
@@ -16,7 +16,7 @@ import yaml
 from torch import nn
 
 import jepa_playground
-from jepa_playground.utils import training_utils
+from jepa_playground.config import load_config
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.ijepa.model import IJEPA
 from jepa_playground.variants.vjepa import train as vjepa_train
@@ -41,33 +41,34 @@ TINY_VIDEO_MODEL = {
     "predictor_depth": 1,
 }
 AC_EPISODES, AC_BATCH, AC_EPOCHS = 6, 2, 2
+AC_CONFIG = "vjepa2/configs/toy_VJEPA2_AC.yaml"
+VJEPA2_CONFIG = "vjepa2/configs/kinetics400_VJEPA2.yaml"
 
 
-def override(config: dict[str, Any], overrides: dict[str, Any], where: str = "") -> dict[str, Any]:
-    """Returns a copy of config with the nested overrides applied.
+def as_overrides(values: dict[str, Any], prefix: str = "") -> list[str]:
+    """Flattens nested config values into the section.key=value strings a user would type.
 
     Args:
-        config: nested config dict, as from training_utils.load_config.
-        overrides: nested dict of the values to replace.
-        where: dotted path of config, for the error message.
+        values: nested dict of the values to replace, e.g. {"data": {"batch_size": 4}}.
+        prefix: dotted path of values, ending in a dot, for the recursion.
 
     Returns:
-        The new config. config itself is unchanged.
-
-    Raises:
-        KeyError: if an overridden key is not in config, so a renamed config key fails loudly.
+        One override per leaf, e.g. ["data.batch_size=4"].
     """
 
-    merged = copy.deepcopy(config)
-    for key, value in overrides.items():
-        if key not in merged:
-            raise KeyError(f"{where}{key} is not in the config")
-        merged[key] = override(merged[key], value, f"{where}{key}.") if isinstance(value, dict) else value
-    return merged
+    overrides = []
+    for key, value in values.items():
+        if isinstance(value, dict):
+            overrides += as_overrides(value, f"{prefix}{key}.")
+        else:
+            text = json.dumps(value)
+            assert yaml.safe_load(text) == value, f"{prefix}{key}={text} does not read back as {value!r}"
+            overrides.append(f"{prefix}{key}={text}")
+    return overrides
 
 
-def shipped_config(relative_path: str, overrides: dict[str, Any]) -> dict[str, Any]:
-    return override(training_utils.load_config(str(VARIANTS / relative_path)), overrides)
+def shipped_config(relative_path: str, overrides: list[str]) -> dict[str, Any]:
+    return load_config(str(VARIANTS / relative_path), overrides)
 
 
 def clone_state(module: nn.Module) -> State:
@@ -89,9 +90,12 @@ def record_builds(monkeypatch: pytest.MonkeyPatch, module: object, name: str) ->
     return built
 
 
-def run_main(monkeypatch: pytest.MonkeyPatch, main: Callable[[], None], config: dict[str, Any], path: str) -> None:
-    pathlib.Path(path).write_text(yaml.safe_dump(config))
-    monkeypatch.setattr(sys, "argv", ["main", path])
+def run_main(
+    monkeypatch: pytest.MonkeyPatch, main: Callable[[], None], relative_path: str, overrides: list[str]
+) -> None:
+    """Runs a script's main() as `python -m ... <shipped config> <overrides>` would."""
+
+    monkeypatch.setattr(sys, "argv", ["main", str(VARIANTS / relative_path), *overrides])
     main()
 
 
@@ -143,34 +147,27 @@ def assert_trained_with_ema(model: nn.Module, start: State, end: State) -> None:
         assert not torch.equal(end[name], end[context_name]), f"{name} does not lag the context encoder"
 
 
-def test_override_rejects_a_key_the_config_does_not_have() -> None:
-    config = {"data": {"batch_size": 32}}
-
-    assert override(config, {"data": {"batch_size": 4}}) == {"data": {"batch_size": 4}}
-    assert config == {"data": {"batch_size": 32}}
-    with pytest.raises(KeyError, match="data.batchsize"):
-        override(config, {"data": {"batchsize": 4}})
-
-
 def test_ijepa_trains_max_steps_and_saves_a_checkpoint_that_loads(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     no_data = tmp_path / "no-data"
     config = shipped_config(
         "ijepa/configs/cifar10_IJEPA.yaml",
-        {
-            "runtime": {"device": "cpu"},
-            "data": {"data_dir": str(no_data), "batch_size": 4, "num_workers": 0, "fake_data": True},
-            "model": {
-                "embedding_dimension": 16,
-                "depth": 1,
-                "num_heads": 2,
-                "predictor_dimension": 16,
-                "predictor_depth": 1,
-            },
-            "optimization": {"max_steps": STEPS},
-            "logging": {"checkpoint": str(tmp_path / "ijepa.pt"), "log_every": 1},
-        },
+        as_overrides(
+            {
+                "runtime": {"device": "cpu"},
+                "data": {"data_dir": str(no_data), "batch_size": 4, "num_workers": 0, "fake_data": True},
+                "model": {
+                    "embedding_dimension": 16,
+                    "depth": 1,
+                    "num_heads": 2,
+                    "predictor_dimension": 16,
+                    "predictor_depth": 1,
+                },
+                "optimization": {"max_steps": STEPS},
+                "logging": {"checkpoint": str(tmp_path / "ijepa.pt"), "log_every": 1},
+            }
+        ),
     )
     built = record_builds(monkeypatch, ijepa_train, "IJEPA")
 
@@ -195,13 +192,15 @@ def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loa
     no_data = tmp_path / "no-data"
     config = shipped_config(
         "vjepa/configs/kinetics400_VJEPA.yaml",
-        {
-            "runtime": {"device": "cpu"},
-            "data": {"data_dir": str(no_data), "batch_size": 4, "num_workers": 0, "fake_data": True},
-            "model": {"num_frames": 4, **TINY_VIDEO_MODEL},
-            "optimization": {"epochs": 2, "max_steps": STEPS},
-            "logging": {"checkpoint": str(tmp_path / "vjepa.pt"), "log_every": 1},
-        },
+        as_overrides(
+            {
+                "runtime": {"device": "cpu"},
+                "data": {"data_dir": str(no_data), "batch_size": 4, "num_workers": 0, "fake_data": True},
+                "model": {"num_frames": 4, **TINY_VIDEO_MODEL},
+                "optimization": {"epochs": 2, "max_steps": STEPS},
+                "logging": {"checkpoint": str(tmp_path / "vjepa.pt"), "log_every": 1},
+            }
+        ),
     )
     built = record_builds(monkeypatch, vjepa_train, "VJEPA")
 
@@ -232,21 +231,20 @@ def vjepa2_run(tmp_path_factory: pytest.TempPathFactory) -> VJEPA2Run:
 
     tmp_path = tmp_path_factory.mktemp("vjepa2")
     phase = {"batch_size": 4, "epochs": 2, "max_steps": STEPS}
-    config = shipped_config(
-        "vjepa2/configs/kinetics400_VJEPA2.yaml",
+    overrides = as_overrides(
         {
             "runtime": {"device": "cpu"},
             "data": {"data_dir": str(tmp_path / "no-data"), "num_workers": 0, "fake_data": True},
             "model": TINY_VIDEO_MODEL,
             "phases": {"pretrain": {"num_frames": 4, **phase}, "cooldown": {"num_frames": 8, **phase}},
             "logging": {"checkpoint": str(tmp_path / "vjepa2_{phase}.pt"), "log_every": 1},
-        },
+        }
     )
     output = io.StringIO()
     with pytest.MonkeyPatch.context() as monkeypatch, contextlib.redirect_stdout(output):
         built = record_builds(monkeypatch, vjepa2_train, "VJEPA2")
-        run_main(monkeypatch, vjepa2_train.main, config, str(tmp_path / "config.yaml"))
-    return VJEPA2Run(config, built, output.getvalue())
+        run_main(monkeypatch, vjepa2_train.main, VJEPA2_CONFIG, overrides)
+    return VJEPA2Run(shipped_config(VJEPA2_CONFIG, overrides), built, output.getvalue())
 
 
 def test_vjepa2_trains_both_phases_and_the_cooldown_starts_from_the_pretrained_weights(vjepa2_run: VJEPA2Run) -> None:
@@ -283,6 +281,7 @@ def test_vjepa2_trains_both_phases_and_the_cooldown_starts_from_the_pretrained_w
 
 
 class ACRun(NamedTuple):
+    overrides: list[str]
     config: dict[str, Any]
     predictor: ACPredictor
     encoder_at_load: State
@@ -290,9 +289,8 @@ class ACRun(NamedTuple):
     output: str
 
 
-def ac_config(tmp_path: pathlib.Path, encoder_checkpoint: str | None) -> dict[str, Any]:
-    return shipped_config(
-        "vjepa2/configs/toy_VJEPA2_AC.yaml",
+def ac_overrides(tmp_path: pathlib.Path, encoder_checkpoint: str | None) -> list[str]:
+    return as_overrides(
         {
             "encoder_checkpoint": encoder_checkpoint,
             "runtime": {"device": "cpu"},
@@ -300,17 +298,18 @@ def ac_config(tmp_path: pathlib.Path, encoder_checkpoint: str | None) -> dict[st
             "model": TINY_VIDEO_MODEL,
             "optimization": {"epochs": AC_EPOCHS},
             "logging": {"checkpoint": str(tmp_path / "vjepa2_ac.pt"), "log_every": 1},
-        },
+        }
     )
 
 
-def train_ac_recorded(config: dict[str, Any]) -> ACRun:
+def train_ac_recorded(overrides: list[str]) -> ACRun:
+    config = shipped_config(AC_CONFIG, overrides)
     output = io.StringIO()
     with pytest.MonkeyPatch.context() as monkeypatch, contextlib.redirect_stdout(output):
         encoders = record_builds(monkeypatch, train_ac, "load_frozen_encoder")
         predictors = record_builds(monkeypatch, train_ac, "ACPredictor")
         predictor = train_ac.train(config)
-    return ACRun(config, predictor, encoders[0][1], predictors[0][1], output.getvalue())
+    return ACRun(overrides, config, predictor, encoders[0][1], predictors[0][1], output.getvalue())
 
 
 def assert_ac_run_trained_only_the_predictor(run: ACRun) -> None:
@@ -344,7 +343,7 @@ def assert_ac_run_trained_only_the_predictor(run: ACRun) -> None:
 def ac_run(tmp_path_factory: pytest.TempPathFactory) -> ACRun:
     """V-JEPA 2-AC trained on a random frozen encoder."""
 
-    return train_ac_recorded(ac_config(tmp_path_factory.mktemp("vjepa2_ac"), encoder_checkpoint=None))
+    return train_ac_recorded(ac_overrides(tmp_path_factory.mktemp("vjepa2_ac"), encoder_checkpoint=None))
 
 
 def test_vjepa2_ac_with_a_random_encoder_trains_the_predictor_and_leaves_the_encoder_untouched(ac_run: ACRun) -> None:
@@ -356,7 +355,7 @@ def test_vjepa2_ac_loads_the_target_encoder_from_a_vjepa2_checkpoint(
 ) -> None:
     encoder_checkpoint = vjepa2_run.config["logging"]["checkpoint"].format(phase="cooldown")
 
-    run = train_ac_recorded(ac_config(tmp_path, encoder_checkpoint))
+    run = train_ac_recorded(ac_overrides(tmp_path, encoder_checkpoint))
 
     assert_ac_run_trained_only_the_predictor(run)
     vjepa2_weights = torch.load(encoder_checkpoint, map_location="cpu")["model"]
@@ -364,14 +363,13 @@ def test_vjepa2_ac_loads_the_target_encoder_from_a_vjepa2_checkpoint(
 
 
 def test_plan_runs_episodes_from_the_ac_checkpoint_within_the_action_limit(
-    ac_run: ACRun, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ac_run: ACRun, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    config = override(
-        ac_run.config, {"planning": {"episodes": 2, "max_steps": 2, "samples": 8, "topk": 2, "iterations": 2}}
-    )
-    plan_config = config["planning"]
+    planning = {"planning": {"episodes": 2, "max_steps": 2, "samples": 8, "topk": 2, "iterations": 2}}
+    overrides = [*ac_run.overrides, *as_overrides(planning)]
+    plan_config = shipped_config(AC_CONFIG, overrides)["planning"]
 
-    run_main(monkeypatch, plan.main, config, str(tmp_path / "plan.yaml"))
+    run_main(monkeypatch, plan.main, AC_CONFIG, overrides)
 
     output = capsys.readouterr().out
     episodes = re.findall(r"^episode (\d+): distance to goal (\S+) -> (\S+)$", output, re.MULTILINE)
@@ -386,12 +384,10 @@ def test_plan_runs_episodes_from_the_ac_checkpoint_within_the_action_limit(
 
 
 def test_vjepa2_ac_stops_at_max_steps(tmp_path: pathlib.Path) -> None:
-    config = override(ac_config(tmp_path, None), {"optimization": {"max_steps": 2}})
-
-    run = train_ac_recorded(config)
+    run = train_ac_recorded([*ac_overrides(tmp_path, None), *as_overrides({"optimization": {"max_steps": 2}})])
 
     assert re.findall(r"^epoch \d+ step (\d+) ", run.output, re.MULTILINE) == ["0", "1"]
-    assert pathlib.Path(config["logging"]["checkpoint"]).exists()
+    assert pathlib.Path(run.config["logging"]["checkpoint"]).exists()
 
 
 def test_cem_refuses_a_single_elite_plan() -> None:

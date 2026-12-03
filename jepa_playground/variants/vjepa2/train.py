@@ -1,5 +1,8 @@
 """Training script for V-JEPA 2 model.
 
+Usage:
+    python -m jepa_playground.variants.vjepa2.train <config.yaml> phases.pretrain.max_steps=100 [--skip-pretrain]
+
 as per the paper section 2 we implement a two stage training.
 1. main phase training on shorter clips with a warmup-constant learning rate schedule
 2. finetuning phase training on longer clips with a cooldown learning rate schedule
@@ -16,6 +19,7 @@ from typing import Any
 import torch
 from torchvision.transforms import v2
 
+from jepa_playground.config import load_config
 from jepa_playground.masking import tube
 from jepa_playground.utils import training_utils, video_utils
 from jepa_playground.variants.vjepa2.model import VJEPA2
@@ -170,10 +174,17 @@ def main() -> None:
     parser.add_argument(
         "config", help="Path to a YAML config, e.g. jepa_playground/variants/vjepa2/configs/kinetics400_VJEPA2.yaml"
     )
+    parser.add_argument(
+        "overrides", nargs="*", help="config values to replace, as section.key=value, e.g. optimization.lr=3e-4"
+    )
     parser.add_argument("--skip-pretrain", action="store_true", help="cooldown only, from the saved pretrain weights")
-    args = parser.parse_args()
+    # On Python 3.11, parse_args rejects overrides that follow --skip-pretrain; this form accepts any order.
+    args = parser.parse_intermixed_args()
 
-    config = training_utils.load_config(args.config)
+    try:
+        config = load_config(args.config, args.overrides)
+    except ValueError as error:
+        parser.error(str(error))
 
     if args.skip_pretrain:
         init = torch.load(config["logging"]["checkpoint"].format(phase="pretrain"), map_location="cpu")["model"]

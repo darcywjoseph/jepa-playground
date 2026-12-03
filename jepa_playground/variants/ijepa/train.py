@@ -1,5 +1,8 @@
 """Train I-JEPA on CIFAR-10.
 
+Usage:
+    python -m jepa_playground.variants.ijepa.train <config.yaml> optimization.lr=3e-4 data.fake_data=true
+
 Note:
     - Original I-JEPA trains on ImageNet-1K (1.28M images) not CIFAR-10 (50k Images)
     - warmup 5% of training run rather than fixed at 15 epochs.
@@ -17,6 +20,7 @@ import torch
 from torchvision import transforms
 
 from jepa_playground import ema
+from jepa_playground.config import load_config
 from jepa_playground.masking import block
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.ijepa.model import IJEPA
@@ -145,8 +149,15 @@ def main() -> None:
     parser.add_argument(
         "config", help="Path to a YAML config, e.g. jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml"
     )
+    parser.add_argument(
+        "overrides", nargs="*", help="config values to replace, as section.key=value, e.g. optimization.lr=3e-4"
+    )
+    args = parser.parse_args()
 
-    config = training_utils.load_config(parser.parse_args().config)
+    try:
+        config = load_config(args.config, args.overrides)
+    except ValueError as error:
+        parser.error(str(error))
 
     train(config)
     print(f"saved {config['logging']['checkpoint']}")
