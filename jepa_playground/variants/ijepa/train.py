@@ -37,7 +37,7 @@ def train(config: dict[str, Any]) -> IJEPA:
         config["logging"],
     )
 
-    device = training_utils.pick_device()
+    device = training_utils.pick_device(config["runtime"]["device"])
     model = IJEPA(**config["model"]).to(device)
 
     collator = block.MultiBlockMaskCollator(

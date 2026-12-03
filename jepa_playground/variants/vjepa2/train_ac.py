@@ -105,7 +105,7 @@ def train(config: dict[str, Any]) -> ACPredictor:
         config["logging"],
     )
 
-    device = training_utils.pick_device()
+    device = training_utils.pick_device(config["runtime"]["device"])
     vit = load_frozen_encoder(config["encoder_checkpoint"], model_config).to(device)
     predictor = ACPredictor(
         vit.grid_size,

@@ -31,7 +31,7 @@ def train(config: dict[str, Any]) -> VJEPA:
     )
     model_config = config["model"]
 
-    device = training_utils.pick_device()
+    device = training_utils.pick_device(config["runtime"]["device"])
     model = VJEPA(**model_config).to(device)
 
     collator = tube.TubeMaskCollator(

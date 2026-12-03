@@ -44,7 +44,7 @@ def train_phase(config: dict[str, Any], phase: str, init: dict[str, torch.Tensor
     # phase must override certain config values
     model_config = {**config["model"], "num_frames": phase_config["num_frames"]}
 
-    device = training_utils.pick_device()
+    device = training_utils.pick_device(config["runtime"]["device"])
     model = VJEPA2(**model_config)
     if init is not None:
         model.load_state_dict(init)

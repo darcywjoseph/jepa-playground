@@ -2,6 +2,9 @@
 
 encoder_checkpoint: checkpoints/vjepa2_kinetics400_cooldown.pt # null = random frozen encoder (baseline)
 
+runtime:
+  device: auto # auto | cuda | mps | cpu
+
 data:
   num_episodes: 4000
   num_frames: 8 # official: 8 frames at 4 fps

@@ -14,16 +14,33 @@ CIFAR_MEAN = (0.4914, 0.4822, 0.4465)
 CIFAR_STD = (0.2470, 0.2435, 0.2616)
 
 
-def pick_device() -> torch.device:
-    """Returns the fastest available device."""
+def pick_device(name: str = "auto") -> torch.device:
+    """Returns the device to run on.
 
-    if torch.cuda.is_available():
-        return torch.device("cuda")
+    Args:
+        name: the config value `runtime.device`. One of "auto", "cuda", "mps" or "cpu". "auto" picks
+            the fastest available device: CUDA, then MPS, then CPU.
 
-    if torch.backends.mps.is_available():
-        return torch.device("mps")
+    Returns:
+        The device.
 
-    return torch.device("cpu")
+    Raises:
+        ValueError: if name is not one of the four choices.
+        RuntimeError: if the named device is not available on this machine.
+    """
+
+    available = {"cuda": torch.cuda.is_available(), "mps": torch.backends.mps.is_available(), "cpu": True}
+
+    if name == "auto":
+        return torch.device(next(device for device, usable in available.items() if usable))
+
+    if name not in available:
+        raise ValueError(f"runtime.device is {name!r}. Set it to auto, cuda, mps or cpu.")
+
+    if not available[name]:
+        raise RuntimeError(f"runtime.device is {name!r}, which is not available here. Set it to auto or cpu.")
+
+    return torch.device(name)
 
 
 def load_config(path: str) -> dict[str, Any]:

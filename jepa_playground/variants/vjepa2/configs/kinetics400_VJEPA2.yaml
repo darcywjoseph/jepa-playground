@@ -1,6 +1,9 @@
 # train V-JEPA 2 on a subset of Kinetics-400.
 # main phase on 16-frame clips, then a cooldown on 32-frame clips.
 
+runtime:
+  device: auto # auto | cuda | mps | cpu
+
 data:
   data_dir: data/kinetics400
   frame_stride: 4

@@ -132,7 +132,7 @@ def main() -> None:
     config = training_utils.load_config(parser.parse_args().config)
     plan_config = config["planning"]
 
-    device = training_utils.pick_device()
+    device = training_utils.pick_device(config["runtime"]["device"])
     checkpoint = torch.load(config["logging"]["checkpoint"])
     vit = load_frozen_encoder(None, config["model"])
     vit.load_state_dict(checkpoint["encoder"])  # the exact encoder the predictor was trained with
