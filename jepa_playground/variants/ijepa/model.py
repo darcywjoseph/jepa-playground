@@ -50,7 +50,17 @@ class IJEPA(nn.Module):
         context_idx: torch.Tensor,
         target_idxs: list[torch.Tensor],
     ) -> torch.Tensor:
-        """Compute loss for a batch."""
+        """Compute loss for a batch.
+
+        Args:
+            images: images of shape [B, C, H, W].
+            context_idx: visible patch indices, shape [B, K].
+            target_idxs: one [B, M] tensor of patch indices to predict per target block.
+
+        Returns:
+            Scalar loss: smooth L1 between predictions and layer-normed targets, averaged over every element.
+            This follows the official code. The paper (equation 1) states a squared L2 distance.
+        """
 
         with torch.no_grad():
             # target embeddings – target encoder is given the whole image
@@ -70,7 +80,7 @@ class IJEPA(nn.Module):
         )
         target = torch.cat([encoder.gather_tokens(target_embeddings, idx) for idx in target_idxs], dim=0)
 
-        return (prediction - target).pow(2).sum(dim=(1, 2)).mean()
+        return F.smooth_l1_loss(prediction, target)
 
     def update_target_encoder(self, momentum: float) -> None:
         """Moves the target encoder via EMA to the context encoder."""

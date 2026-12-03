@@ -1,10 +1,6 @@
 """Train V-JEPA 2-AC as an action-conditioned predictor on top of a frozen V-JEPA 2 encoder.
 
 as per official implementation, the encoder is frozen and the predictor is trained.
-
-differences:
- - L1 is summed over D per token (as in the paper not official impl), not averaged over D
- - trained on toy_env not DROID robot videos.
 """
 
 import argparse
@@ -52,9 +48,9 @@ def encode_frames(vit: encoder.VisionTransformer, frames: torch.Tensor) -> torch
 
 
 def l1(prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-    """L1 per token, summed over D, averaged over everything else."""
+    """L1 averaged over every element."""
 
-    return (prediction - target).abs().sum(dim=-1).mean()
+    return (prediction - target).abs().mean()
 
 
 def ac_loss(

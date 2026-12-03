@@ -65,9 +65,9 @@ def tiny_vjepa(use_rope: bool = False, embedding_dimension: int = 4, patch_size:
     )
 
 
-def test_ijepa_loss_sums_squared_error_over_tokens_and_averages_over_blocks_and_batch() -> None:
-    # Per-token squared error over 4 numbers is 4 * offset**2 = 1, 4, 9, 16 for tokens 0..3.
-    # Block A: rows (0, 1) -> 5 and (2, 3) -> 25. Block B: rows (1, 3) -> 20 and (0, 2) -> 10. Mean: 15.
+def test_ijepa_loss_is_smooth_l1_averaged_over_every_element() -> None:
+    # Smooth L1 of the offsets 0.5, 1.0, 1.5, 2.0 for tokens 0..3: 0.5 * 0.5**2 = 0.125, then |d| - 0.5 = 0.5, 1.0, 1.5.
+    # Each token is a target twice across the two blocks, so the mean over every element is 3.125 / 4.
     model = tiny_ijepa()
     model.add_module("target_encoder", ConstantEncoder(num_tokens=4))
     model.add_module("predictor", OffsetPredictor(torch.tensor([0.5, 1.0, 1.5, 2.0])))
@@ -75,7 +75,7 @@ def test_ijepa_loss_sums_squared_error_over_tokens_and_averages_over_blocks_and_
     target_idxs = [torch.tensor([[0, 1], [2, 3]]), torch.tensor([[1, 3], [0, 2]])]
 
     loss = model(torch.randn(2, 3, 8, 8), context_idx, target_idxs)
-    assert loss.item() == pytest.approx(15.0, rel=1e-4)
+    assert loss.item() == pytest.approx(0.78125, rel=1e-4)
 
 
 def test_ijepa_loss_is_zero_when_the_prediction_is_the_normalised_target() -> None:
@@ -98,10 +98,11 @@ def test_ijepa_loss_over_several_blocks_is_the_mean_of_single_block_losses() -> 
     torch.testing.assert_close(model(images, context_idx, blocks), (single[0] + single[1]) / 2)
 
 
-def test_vjepa_loss_sums_l1_over_numbers_averages_over_tokens_then_over_mask_types() -> None:
-    # Per-token L1 over 4 numbers is 4 * offset = 1, 2, ..., 8 for tokens 0..7.
-    # Mask type 1 (2 tokens a row): rows (0, 1) and (2, 3) average 2.5.
-    # Mask type 2 (4 tokens a row): both rows (4, 5, 6, 7) average 6.5. Plain mean of the two: 4.5.
+def test_vjepa_loss_averages_l1_over_every_element_then_over_mask_types() -> None:
+    # Every number of token k is off by (k + 1) / 4, so tokens 0..7 give 0.25, 0.5, ..., 2.0.
+    # Mask type 1 (2 tokens a row): tokens 0..3 average 0.625.
+    # Mask type 2 (4 tokens a row): tokens 4..7 average 1.625. Plain mean of the two: 1.125.
+    # Pooling all tokens before averaging would give 1.29, and summing over the 4 numbers would give 4.5.
     model = tiny_vjepa()
     model.add_module("target_encoder", ConstantEncoder(num_tokens=8))
     model.add_module("predictor", OffsetPredictor(torch.arange(1, 9) / 4))
@@ -109,7 +110,7 @@ def test_vjepa_loss_sums_l1_over_numbers_averages_over_tokens_then_over_mask_typ
     target_idxs = [torch.tensor([[0, 1], [2, 3]]), torch.tensor([[4, 5, 6, 7], [4, 5, 6, 7]])]
 
     loss = model(torch.randn(2, 3, 4, 8, 8), context_idxs, target_idxs)
-    assert loss.item() == pytest.approx(4.5, rel=1e-4)
+    assert loss.item() == pytest.approx(1.125, rel=1e-4)
 
 
 def test_vjepa_loss_is_zero_when_the_prediction_is_the_normalised_target() -> None:
