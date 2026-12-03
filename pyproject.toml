@@ -1,3 +1,7 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
 [project]
 name = "jepa-playground"
 version = "0.1.0"
@@ -33,9 +37,6 @@ python_version = "3.12"
 files = ["jepa_playground"]
 ignore_missing_imports = true
 disallow_untyped_defs = true 
-[tool.pytest.ini_options]
-pythonpath = ["."]
-
 [tool.uv]
 required-environments = [
     "sys_platform == 'darwin' and platform_machine == 'x86_64'"
