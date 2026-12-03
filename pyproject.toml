@@ -1,15 +1,18 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
 [project]
 name = "jepa-playground"
 version = "0.1.0"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "torch>=2.2",
-    "torchvision>=0.17",
+    "torch>=2.12",
+    "torchvision>=0.27",
     "numpy>=1.26",
-    "matplotlib>=3.8",
     "pyyaml>=6.0.3",
-    "av>=18.1.0",
+    "av>=18.1.1,!=19.0.1",
 ]
 
 [dependency-groups]
@@ -30,13 +33,11 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.mypy]
 python_version = "3.12"
-files = ["jepa", "variants"]
+files = ["jepa_playground"]
 ignore_missing_imports = true
 disallow_untyped_defs = true 
-[tool.pytest.ini_options]
-pythonpath = ["."]
-
 [tool.uv]
 required-environments = [
-    "sys_platform == 'darwin' and platform_machine == 'x86_64'"
+    "sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
 ]

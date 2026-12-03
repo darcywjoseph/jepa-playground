@@ -10,7 +10,7 @@ All code handwritten by refering to the papers below and their associated code b
 
 
 ### 2. V-JEPA — Video JEPA
-**Paper:** [V-JEPA: Latent Video Prediction for Visual Representation Learning](https://arxiv.org/abs/2404.08518) (Bardes et al., 2024)
+**Paper:** [V-JEPA: Latent Video Prediction for Visual Representation Learning](https://arxiv.org/abs/2404.08471) (Bardes et al., 2024)
 
 ### 3. V-JEPA 2
 **Paper:** [V-JEPA 2: Self-Supervised Video Models Enable Understanding, Prediction and Planning](https://arxiv.org/abs/2506.09985) (Meta, 2025)
@@ -19,34 +19,34 @@ All code handwritten by refering to the papers below and their associated code b
 
 ```
 jepa-playground/
-├── jepa/
+├── jepa_playground/
 │   ├── encoder.py
 │   ├── predictor.py
 │   ├── ema.py
-│   └── masking/
-│       ├── block.py
-│       └── tube.py
-├── variants/
-│   ├── ijepa/
-│   │   ├── model.py
-│   │   └── train.py
-│   ├── vjepa/
-│   │   ├── model.py
-│   │   └── train.py
-│   └── vjepa2/
-│       ├── model.py
-│       └── train.py
+│   ├── masking/
+│   │   ├── block.py
+│   │   └── tube.py
+│   └── variants/
+│       ├── ijepa/
+│       │   ├── model.py
+│       │   └── train.py
+│       ├── vjepa/
+│       │   ├── model.py
+│       │   └── train.py
+│       └── vjepa2/
+│           ├── model.py
+│           └── train.py
 ├── tests/
 ├── experiments/
 ├── reference/
 └── pyproject.toml
 ```
-## Shared Architecture (`jepa/`)
+## Shared Architecture (`jepa_playground/`)
 
 All variants share a common skeleton.
 
 ```
-jepa/
+jepa_playground/
 ├── encoder.py
 ├── predictor.py
 ├── ema.py
