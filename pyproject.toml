@@ -11,9 +11,8 @@ dependencies = [
     "torch>=2.12",
     "torchvision>=0.27",
     "numpy>=1.26",
-    "matplotlib>=3.8",
     "pyyaml>=6.0.3",
-    "av>=18.1.0",
+    "av>=18.1.1,!=19.0.1",
 ]
 
 [dependency-groups]
