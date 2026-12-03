@@ -192,7 +192,7 @@ def test_ijepa_trains_max_steps_and_saves_a_checkpoint_that_loads(
 
     assert isinstance(model, IJEPA)
     assert_finite(model)
-    checkpoint = load_checkpoint(run.run_dir(config) / "ckpt.pt", {"model", "epoch", "config"})
+    checkpoint = load_checkpoint(run.run_dir(config) / "ckpt.pt", {"model", "optimizer", "epoch", "step", "config"})
     assert checkpoint["epoch"] == 0
     assert checkpoint["config"] == config
     assert same_state(checkpoint["model"], model.state_dict())
@@ -227,7 +227,7 @@ def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loa
 
     assert isinstance(model, VJEPA)
     assert_finite(model)
-    checkpoint = load_checkpoint(run.run_dir(config) / "ckpt.pt", {"model", "epoch", "config"})
+    checkpoint = load_checkpoint(run.run_dir(config) / "ckpt.pt", {"model", "optimizer", "epoch", "step", "config"})
     assert checkpoint["epoch"] == 1
     assert checkpoint["config"] == config
     assert same_state(checkpoint["model"], model.state_dict())
@@ -276,7 +276,9 @@ def test_vjepa2_trains_both_phases_and_the_cooldown_starts_from_the_pretrained_w
     for phase, (model, _) in zip(PHASES, vjepa2_run.models, strict=True):
         assert_finite(model)
         name = "ckpt-pretrain.pt" if phase == "pretrain" else "ckpt.pt"
-        checkpoint = load_checkpoint(run.run_dir(config) / name, {"model", "epoch", "phase", "config"})
+        checkpoint = load_checkpoint(
+            run.run_dir(config) / name, {"model", "optimizer", "epoch", "step", "phase", "config"}
+        )
         assert checkpoint["phase"] == phase
         assert checkpoint["config"] == config
         assert same_state(checkpoint["model"], model.state_dict())
@@ -342,7 +344,9 @@ def assert_ac_run_trained_only_the_predictor(ac: ACRun) -> None:
     model_config = ac.config["model"]
     assert isinstance(ac.predictor, ACPredictor)
     assert_finite(ac.predictor)
-    checkpoint = load_checkpoint(run.run_dir(ac.config) / "ckpt.pt", {"predictor", "encoder", "epoch", "config"})
+    checkpoint = load_checkpoint(
+        run.run_dir(ac.config) / "ckpt.pt", {"predictor", "encoder", "optimizer", "epoch", "step", "config"}
+    )
     assert checkpoint["epoch"] == AC_EPOCHS - 1
     assert checkpoint["config"] == ac.config
     assert same_state(checkpoint["predictor"], ac.predictor.state_dict())
@@ -465,7 +469,8 @@ def test_a_taken_run_name_exits_with_one_line_naming_the_run_directory(
     assert exit_info.value.code == 2
     usage, error = capsys.readouterr().err.splitlines()
     assert usage.startswith("usage: main")
-    assert error.startswith(f"main: error: {taken} already holds a run") and "run.name=" in error
+    assert error.startswith(f"main: error: {taken} already holds a run")
+    assert "run.name=" in error and "run.resume=true" in error
 
 
 def test_cem_refuses_a_single_elite_plan() -> None:

@@ -85,7 +85,6 @@ def build(
         drop_last=True,
         collate_fn=collator,
         num_workers=data_config["num_workers"],
-        persistent_workers=data_config["num_workers"] > 0,
     )
 
     # each phase uses a new optimiser.
@@ -120,15 +119,25 @@ def train_phase(config: dict[str, Any], phase: str, init: dict[str, torch.Tensor
         total_steps = min(total_steps, phase_config["max_steps"])
     warmup_steps = round(total_steps * phase_config["warmup_fraction"])
 
-    checkpoint = path / ("ckpt-pretrain.pt" if phase == "pretrain" else "ckpt.pt")
+    checkpoint_name = "ckpt-pretrain.pt" if phase == "pretrain" else "ckpt.pt"
 
     print(
         f"[{phase}] device {device}, {len(cast(Sized, loader.dataset))} videos, {phase_config['num_frames']} frames, "
         f"{len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps"
     )
 
-    step = 0
-    for epoch in range(phase_config["epochs"]):
+    state = run.load_checkpoint(path, checkpoint_name)
+    if state is not None:
+        model.load_state_dict(state["model"])
+        optimizer.load_state_dict(state["optimizer"])
+    first_epoch, step = (0, 0) if state is None else (state["epoch"] + 1, state["step"])
+    if step >= total_steps or first_epoch >= phase_config["epochs"]:
+        print(f"[{phase}] already finished, nothing to run")
+
+    for epoch in range(first_epoch, phase_config["epochs"]):
+        if step >= total_steps:
+            break
+        run.seed_epoch(config["run"]["seed"], epoch, phase)
         for videos, _, context_idxs, target_idxs in loader:
             if step >= total_steps:
                 break
@@ -191,10 +200,18 @@ def train_phase(config: dict[str, Any], phase: str, init: dict[str, torch.Tensor
 
             step += 1
 
-        torch.save({"model": model.state_dict(), "epoch": epoch, "phase": phase, "config": config}, checkpoint)
-
-        if step >= total_steps:
-            break
+        run.save_checkpoint(
+            path,
+            {
+                "model": model.state_dict(),
+                "optimizer": optimizer.state_dict(),
+                "epoch": epoch,
+                "step": step,
+                "phase": phase,
+                "config": config,
+            },
+            checkpoint_name,
+        )
 
     return model
 
@@ -218,7 +235,7 @@ def main() -> None:
 
     try:
         path = run.start_run(config, training_utils.pick_device(config["runtime"]["device"]))
-    except FileExistsError as error:
+    except (FileExistsError, ValueError) as error:
         parser.error(str(error))
 
     if config["pretrain_checkpoint"] is None:
