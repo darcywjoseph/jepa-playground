@@ -87,3 +87,8 @@ def test_3d_with_one_time_step_is_a_constant_time_part_then_a_2d_embedding(dimen
     torch.testing.assert_close(embedding[:, :axis_dimension], time_zero)
     spatial = get_2d_pos_embed(2 * axis_dimension, grid)[:, : dimension - axis_dimension]
     torch.testing.assert_close(embedding[:, axis_dimension:], spatial)
+
+
+def test_2d_embedding_dimension_must_be_divisible_by_four() -> None:
+    with pytest.raises(ValueError, match="divisible by 4"):
+        get_2d_pos_embed(6, 3)

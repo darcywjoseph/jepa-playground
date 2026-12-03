@@ -28,7 +28,13 @@ def get_2d_pos_embed(embedding_dimension: int, grid_size: int) -> torch.Tensor:
     """
     Build positional embeddigs for a square grid of patches via the 1D sin,
         cos embeddings of each patches row and column.
+
+    Raises:
+        ValueError: if embedding_dimension is not divisible by 4 (two axes, a sin and a cos half each).
     """
+
+    if embedding_dimension % 4:
+        raise ValueError(f"embedding_dimension is {embedding_dimension}. It must be divisible by 4 for 2D positions.")
 
     (
         rows,
@@ -196,6 +202,13 @@ class Attention(nn.Module):
 
     def __init__(self, embedding_dimension: int, num_heads: int, rope_grid_size: int | None = None) -> None:
         super().__init__()
+
+        # rotate_3d gives each of the three axes an even share of a head, so smaller heads would get no position.
+        if rope_grid_size is not None and embedding_dimension // num_heads < 6:
+            raise ValueError(
+                f"RoPE needs at least 6 numbers per head, got {embedding_dimension} // {num_heads} = "
+                f"{embedding_dimension // num_heads}. Raise the embedding dimension or lower num_heads."
+            )
 
         self.num_heads = num_heads
         self.rope_grid_size = rope_grid_size  # None = no RoPE

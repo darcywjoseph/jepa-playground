@@ -183,3 +183,21 @@ def test_predictor_gradients_reach_the_mask_token_and_the_input_projection() -> 
     for param in (model.mask_token, model.input_projection.weight):
         assert param.grad is not None
         assert param.grad.abs().sum() > 0
+
+
+def test_image_model_with_a_dimension_not_divisible_by_four_is_refused_at_construction() -> None:
+    with pytest.raises(ValueError, match="divisible by 4"):
+        VisionTransformer(image_size=8, patch_size=4, embedding_dimension=6, depth=1, num_heads=1)
+
+
+def test_rope_model_with_heads_too_small_to_hold_three_axes_is_refused_at_construction() -> None:
+    with pytest.raises(ValueError, match="RoPE needs at least 6"):
+        VisionTransformer(
+            image_size=8, patch_size=4, embedding_dimension=12, depth=1, num_heads=3, num_frames=4, use_rope=True
+        )
+
+
+def test_rope_model_with_six_numbers_per_head_is_accepted() -> None:
+    VisionTransformer(
+        image_size=8, patch_size=4, embedding_dimension=12, depth=1, num_heads=2, num_frames=4, use_rope=True
+    )
