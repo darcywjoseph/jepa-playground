@@ -176,12 +176,47 @@ class VideoClips(Dataset):
         return clip.permute(1, 0, 2, 3), int(self.labels[index])  # [C, T, H, W]
 
 
+class FakeVideoClips(VideoClips):
+    """VideoClips over random videos held in memory, for tests. Reads no files.
+
+    Each video is uint8 [num_frames + 4, size, size, 3], the layout of a decoded cache video, so clips
+    are cut, augmented and normalised exactly as in VideoClips. The videos are the same for the same seed.
+    """
+
+    def __init__(
+        self,
+        num_frames: int,
+        size: int,
+        augmentations: Sequence[nn.Module] = (),
+        num_videos: int = 16,
+        num_classes: int = 4,
+        seed: int = 0,
+    ) -> None:
+
+        generator = torch.Generator().manual_seed(seed)
+        self.frames = [
+            torch.randint(0, 256, (num_frames + 4, size, size, 3), dtype=torch.uint8, generator=generator)
+            for _ in range(num_videos)
+        ]
+        self.labels = torch.randint(0, num_classes, (num_videos,), generator=generator)
+        self.classes = [f"fake_{i}" for i in range(num_classes)]
+        self.num_frames = num_frames
+        self.transform = v2.Compose(
+            [
+                *augmentations,
+                v2.ToDtype(torch.float32, scale=True),
+                v2.Normalize(IMAGENET_MEAN, IMAGENET_STD),
+            ]
+        )
+
+
 def load_kinetics(
     data_dir: str,
     num_frames: int,
     frame_stride: int,
     size: int,
     augmentations: Sequence[nn.Module] = (),
+    fake: bool = False,
 ) -> VideoClips:
     """Load the Kinetics-400 subset as random clips.
 
@@ -193,10 +228,14 @@ def load_kinetics(
         frame_stride: which n-th frames to keep.
         size: frame height and width in pixels.
         augmentations: random transforms applied identically to every frame of a clip.
+        fake: Use 16 random videos instead, without touching data_dir. useful for tests.
 
     Returns:
         A dataset of (video [3, num_frames, size, size], label) pairs.
     """
+
+    if fake:
+        return FakeVideoClips(num_frames, size, augmentations)
 
     cache = build_kinetics_cache(data_dir, frame_stride, size, min_frames=num_frames)
 
