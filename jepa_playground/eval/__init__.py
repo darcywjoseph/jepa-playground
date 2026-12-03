@@ -1,1 +1,1 @@
-"""Evaluation of trained encoders: frozen features and representation diagnostics."""
+"""Evaluation of trained encoders: frozen features, representation diagnostics and probes."""

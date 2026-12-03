@@ -12,7 +12,7 @@ import pytest
 import torch
 import yaml
 
-from jepa_playground import bench, runtime
+from jepa_playground import bench, run, runtime
 from jepa_playground.utils import training_utils, video_utils
 from jepa_playground.variants.ijepa.model import IJEPA
 from jepa_playground.variants.vjepa.model import VJEPA
@@ -225,7 +225,7 @@ def test_bench_result_reports_every_metric_and_round_trips_through_json(
     assert not (tmp_path / "runs").exists()
 
     out = tmp_path / "nested" / "result.json"
-    bench.write_result(result, out)
+    run.write_result(result, out)
     assert out.read_text().endswith("}\n")
     assert json.loads(out.read_text()) == result
 
