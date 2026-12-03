@@ -170,10 +170,7 @@ def train(config: dict[str, Any]) -> ACPredictor:
                 optimiser_config["lr"],
                 optimiser_config["final_lr"],
             )
-            for group in optimizer.param_groups:
-                group["lr"] = learning_rate
-                if group["decay"]:
-                    group["weight_decay"] = optimiser_config["weight_decay"]
+            training_utils.set_lr_and_weight_decay(optimizer, learning_rate, optimiser_config["weight_decay"])
 
             frames, states, actions = frames.to(device), states.to(device), actions.to(device)
             z = encode_frames(vit, frames)

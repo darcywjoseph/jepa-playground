@@ -159,10 +159,7 @@ def train_phase(config: dict[str, Any], phase: str, init: dict[str, torch.Tensor
                     optimiser_config["final_lr"],
                 )
 
-            for group in optimizer.param_groups:
-                group["lr"] = learning_rate
-                if group["decay"]:
-                    group["weight_decay"] = optimiser_config["weight_decay"]
+            training_utils.set_lr_and_weight_decay(optimizer, learning_rate, optimiser_config["weight_decay"])
 
             videos = videos.to(device)
             context_idxs = [context_idx.to(device) for context_idx in context_idxs]
@@ -177,9 +174,7 @@ def train_phase(config: dict[str, Any], phase: str, init: dict[str, torch.Tensor
 
             if step % logs_config["log_every"] == 0:
                 # check for encoder collapse
-                with torch.no_grad():
-                    clip_embeddings = model.target_encoder(videos).mean(dim=1)  # [B, D]
-                    emb_std = clip_embeddings.std(dim=0).mean().item()
+                emb_std = training_utils.embedding_std(model.target_encoder, videos)
 
                 loss_value = loss.item()
                 print(

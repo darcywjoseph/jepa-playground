@@ -138,10 +138,7 @@ def train(config: dict[str, Any]) -> VJEPA:
                 optimiser_config["final_weight_decay"],
             )
 
-            for group in optimizer.param_groups:
-                group["lr"] = learning_rate
-                if group["decay"]:
-                    group["weight_decay"] = weight_decay
+            training_utils.set_lr_and_weight_decay(optimizer, learning_rate, weight_decay)
 
             # forward pass
             videos = videos.to(device)
@@ -159,9 +156,7 @@ def train(config: dict[str, Any]) -> VJEPA:
 
             if step % logs_config["log_every"] == 0:
                 # check for collapse.
-                with torch.no_grad():
-                    clip_embeddings = model.target_encoder(videos).mean(dim=1)  # [B, D]
-                    emb_std = clip_embeddings.std(dim=0).mean().item()
+                emb_std = training_utils.embedding_std(model.target_encoder, videos)
 
                 loss_value = loss.item()
                 print(

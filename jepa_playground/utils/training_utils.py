@@ -133,3 +133,20 @@ def linear_schedule(step: int, total_steps: int, start: float, end: float) -> fl
     progress = min(step / max(total_steps, 1), 1.0)
 
     return start + progress * (end - start)
+
+
+def set_lr_and_weight_decay(optimizer: torch.optim.Optimizer, learning_rate: float, weight_decay: float) -> None:
+    """Sets the learning rate on every parameter group and the weight decay on the groups marked "decay"."""
+
+    for group in optimizer.param_groups:
+        group["lr"] = learning_rate
+        if group["decay"]:
+            group["weight_decay"] = weight_decay
+
+
+@torch.no_grad()
+def embedding_std(encoder: nn.Module, inputs: torch.Tensor) -> float:
+    """Returns the spread across the batch of mean-pooled embeddings; a value near zero means collapse."""
+
+    embeddings = encoder(inputs).mean(dim=1)  # [B, D]
+    return embeddings.std(dim=0).mean().item()

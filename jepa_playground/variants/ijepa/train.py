@@ -124,11 +124,7 @@ def train(config: dict[str, Any]) -> IJEPA:
                 step, total_steps, optimiser_config["weight_decay"], optimiser_config["final_weight_decay"]
             )
 
-            for group in optimizer.param_groups:
-                group["lr"] = learning_rate
-
-                if group["decay"]:
-                    group["weight_decay"] = weight_decay
+            training_utils.set_lr_and_weight_decay(optimizer, learning_rate, weight_decay)
 
             # forward pass
             images = images.to(device)
@@ -146,9 +142,7 @@ def train(config: dict[str, Any]) -> IJEPA:
 
             if step % logs_config["log_every"] == 0:
                 # check for training collapse
-                with torch.no_grad():
-                    image_embeddings = model.target_encoder(images).mean(dim=1)  # [B, D]
-                    emb_std = image_embeddings.std(dim=0).mean().item()
+                emb_std = training_utils.embedding_std(model.target_encoder, images)
 
                 loss_value = loss.item()
                 print(
