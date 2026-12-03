@@ -201,3 +201,20 @@ def test_rope_model_with_six_numbers_per_head_is_accepted() -> None:
     VisionTransformer(
         image_size=8, patch_size=4, embedding_dimension=12, depth=1, num_heads=2, num_frames=4, use_rope=True
     )
+
+
+@pytest.mark.parametrize("use_rope", [False, True])
+def test_image_of_the_wrong_size_is_refused(use_rope: bool) -> None:
+    model = VisionTransformer(
+        image_size=8, patch_size=4, embedding_dimension=12, depth=1, num_heads=2, use_rope=use_rope
+    )
+    with pytest.raises(ValueError, match="16 patches but the model was built for 4"):
+        model(torch.zeros(1, 3, 16, 16))
+
+
+def test_clip_with_the_wrong_number_of_frames_is_refused() -> None:
+    model = VisionTransformer(
+        image_size=8, patch_size=4, embedding_dimension=12, depth=1, num_heads=2, num_frames=4, use_rope=True
+    )
+    with pytest.raises(ValueError, match="16 patches but the model was built for 8"):
+        model(torch.zeros(1, 3, 8, 8, 8))

@@ -346,9 +346,19 @@ class VisionTransformer(nn.Module):
 
         Returns:
             Patch embeddings of shape [B, K, D] (or [B, N, D] if keep_idx is None).
+
+        Raises:
+            ValueError: if the input size does not match the image_size and num_frames the model was built with.
         """
 
         x = self.patch_embedding(x)  # [B, N, D]
+
+        # RoPE has no position table to mismatch, so a wrong input size would otherwise run with wrong positions.
+        if x.size(1) != self.num_patches:
+            raise ValueError(
+                f"input gives {x.size(1)} patches but the model was built for {self.num_patches}. "
+                "Check image_size and num_frames against the data."
+            )
 
         if not self.use_rope:
             x = x + self.position_embedding
