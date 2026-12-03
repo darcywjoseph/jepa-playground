@@ -1,25 +1,17 @@
 """Labelled image datasets by name, each normalised with its own training-set statistics."""
 
 from collections.abc import Sequence
-from typing import NamedTuple
 
 from torch import nn
-from torch.utils.data import Dataset
 from torchvision import datasets, transforms
+
+from jepa_playground.data import SPLITS, Labelled
 
 # name -> (torchvision class, number of classes, image side, per-channel mean and std over every training pixel)
 IMAGE_DATASETS = {
     "cifar10": (datasets.CIFAR10, 10, 32, (0.4914, 0.4822, 0.4465), (0.2470, 0.2435, 0.2616)),
     "cifar100": (datasets.CIFAR100, 100, 32, (0.5071, 0.4865, 0.4409), (0.2673, 0.2564, 0.2762)),
 }
-SPLITS = ("train", "test")
-
-
-class Labelled(NamedTuple):
-    """A dataset of (input, class index) pairs and how many classes it has."""
-
-    dataset: Dataset
-    num_classes: int
 
 
 def check_dataset(name: str) -> None:

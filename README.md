@@ -89,6 +89,9 @@ uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/i
 
 V-JEPA 2 also saves `ckpt-pretrain.pt`. To run only the cooldown, set `pretrain_checkpoint=runs/<name>/ckpt-pretrain.pt`.
 
+V-JEPA and V-JEPA 2 hold `data.test_fraction` (10%) of each class's Kinetics videos out of training to test on, the
+same videos in every run. `data.test_fraction=0` trains on all of them and leaves the run nothing to evaluate on.
+
 To continue an interrupted run from its last checkpoint, rerun the same command with `run.resume=true`. It ends with
 the same weights and metrics as a run that was never interrupted. Only `run.dir`, `data.data_dir` and
 `logging.log_every` may differ from the original command; any other change is refused.
@@ -104,8 +107,10 @@ uv run python -m jepa_playground.bench jepa_playground/variants/ijepa/configs/ci
 
 ### Features
 
-`jepa_playground.eval.features` runs a trained model's target encoder over its run's dataset, without augmentation, and caches
-the mean-pooled features and labels as `runs/<name>/features-<split>.pt`. It prints their spread and effective rank.
+`jepa_playground.eval.features` runs a trained model's target encoder over its run's images or videos, without
+augmentation and on the centre clip of each video, and caches the mean-pooled features and labels as
+`runs/<name>/features-<split>.pt`. It prints their spread and effective rank. V-JEPA 2 is evaluated at the clip length
+of its cooldown, the phase that saves `ckpt.pt`.
 Training logs the same two signs of collapse at each log step as `emb_std`, `emb_std_min` and `emb_rank`.
 
 ```bash
@@ -129,10 +134,17 @@ It prints each test accuracy and writes `runs/<name>/result-knn.json` and `resul
 uv run python -m jepa_playground.eval runs/ijepa_cifar10 probe=knn,linear
 ```
 
-To watch the representation while I-JEPA trains, `eval.online_probe=true` trains a linear head on the target encoder's
-detached embeddings beside the main loss and logs `probe_loss` and `probe_acc` at each log step. `eval.knn_every=N`
-logs the kNN test accuracy as `knn_acc` every N epochs. Neither changes the training: with the same seed, the weights
-and loss curve match a run without them.
+A video run works the same way. Its kNN and linear numbers come from mean-pooled features of one clip per video, so
+they are not the attentive-probe numbers the V-JEPA papers report.
+
+```bash
+uv run python -m jepa_playground.eval runs/vjepa_kinetics400
+```
+
+To watch the representation while I-JEPA, V-JEPA or V-JEPA 2 trains, `eval.online_probe=true` trains a linear head
+on the target encoder's detached embeddings beside the main loss and logs `probe_loss` and `probe_acc` at each log
+step. `eval.knn_every=N` logs the kNN test accuracy as `knn_acc` every N epochs (of each phase, for V-JEPA 2).
+Neither changes the training: with the same seed, the weights and loss curve match a run without them.
 
 ```bash
 uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml eval.online_probe=true eval.knn_every=10

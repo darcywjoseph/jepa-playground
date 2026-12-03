@@ -4,6 +4,7 @@ import contextlib
 import functools
 import io
 import json
+import math
 import pathlib
 import re
 import shutil
@@ -63,7 +64,7 @@ def ijepa_probe_overrides(tmp_path: pathlib.Path) -> list[str]:
 
 
 def vjepa_overrides(tmp_path: pathlib.Path) -> list[str]:
-    """2 epochs of 4 steps: 16 fake videos in batches of 4."""
+    """2 epochs of 4 steps: 18 fake training videos in batches of 4."""
 
     return as_overrides(
         {
@@ -75,6 +76,12 @@ def vjepa_overrides(tmp_path: pathlib.Path) -> list[str]:
             "logging": {"log_every": 1},
         }
     )
+
+
+def vjepa_probe_overrides(tmp_path: pathlib.Path) -> list[str]:
+    """As vjepa_overrides, with the online probe on and a kNN check every 2 epochs."""
+
+    return [*vjepa_overrides(tmp_path), "eval.online_probe=true", "eval.knn_every=2"]
 
 
 def vjepa2_overrides(tmp_path: pathlib.Path) -> list[str]:
@@ -93,6 +100,12 @@ def vjepa2_overrides(tmp_path: pathlib.Path) -> list[str]:
     )
 
 
+def vjepa2_probe_overrides(tmp_path: pathlib.Path) -> list[str]:
+    """As vjepa2_overrides, with the online probe on and a kNN check every 2 epochs of each phase."""
+
+    return [*vjepa2_overrides(tmp_path), "eval.online_probe=true", "eval.knn_every=2"]
+
+
 def ac_resume_overrides(tmp_path: pathlib.Path) -> list[str]:
     """2 epochs of 3 steps."""
 
@@ -103,7 +116,9 @@ SCRIPTS: dict[str, tuple[ModuleType, str, Callable[[pathlib.Path], list[str]]]] 
     "ijepa": (ijepa_train, IJEPA_CONFIG, ijepa_overrides),
     "ijepa_probe": (ijepa_train, IJEPA_CONFIG, ijepa_probe_overrides),
     "vjepa": (vjepa_train, VJEPA_CONFIG, vjepa_overrides),
+    "vjepa_probe": (vjepa_train, VJEPA_CONFIG, vjepa_probe_overrides),
     "vjepa2": (vjepa2_train, VJEPA2_CONFIG, vjepa2_overrides),
+    "vjepa2_probe": (vjepa2_train, VJEPA2_CONFIG, vjepa2_probe_overrides),
     "vjepa2_ac": (train_ac, AC_CONFIG, ac_resume_overrides),
 }
 
@@ -194,8 +209,21 @@ def straight_run(tmp_path_factory: pytest.TempPathFactory) -> Callable[[str], pa
         ("vjepa2", ("cooldown", 1)),
         ("vjepa2", ("cooldown", 6)),
         ("vjepa2_ac", (None, 4)),
+        ("vjepa_probe", (None, 6)),
+        ("vjepa2_probe", ("cooldown", 1)),
+        ("vjepa2_probe", ("cooldown", 6)),
     ],
-    ids=["ijepa", "vjepa", "vjepa2-pretrain", "vjepa2-cooldown-before-save", "vjepa2-cooldown", "vjepa2_ac"],
+    ids=[
+        "ijepa",
+        "vjepa",
+        "vjepa2-pretrain",
+        "vjepa2-cooldown-before-save",
+        "vjepa2-cooldown",
+        "vjepa2_ac",
+        "vjepa_probe",
+        "vjepa2_probe-cooldown-before-save",
+        "vjepa2_probe-cooldown",
+    ],
 )
 def test_a_run_crashed_mid_epoch_and_resumed_ends_exactly_as_an_uninterrupted_run(
     script: str,
@@ -211,26 +239,46 @@ def test_a_run_crashed_mid_epoch_and_resumed_ends_exactly_as_an_uninterrupted_ru
     output = run_script(script, tmp_path, "crashed", *RESUME)
 
     assert_same_run(crashed, straight)
-    expected = [(record.get("phase"), record["step"]) for record in records(straight)]
+    expected = [(record.get("phase"), record["step"]) for record in records(straight) if "knn_acc" not in record]
     assert printed_steps(output) == [(phase, step) for phase, step in expected if step >= saved.get(phase, 0)]
 
 
-def test_the_online_probe_leaves_the_ijepa_run_unchanged_and_only_adds_its_metrics(
-    straight_run: Callable[[str], pathlib.Path],
+@pytest.mark.parametrize(
+    ("script", "knn_at"),
+    [
+        ("ijepa", [(None, 1, 17)]),
+        ("vjepa", [(None, 1, 7)]),
+        ("vjepa2", [("pretrain", 1, 7), ("cooldown", 1, 7)]),
+    ],
+)
+def test_the_online_probe_leaves_the_run_unchanged_and_only_adds_its_metrics(
+    script: str, knn_at: list[tuple[str | None, int, int]], straight_run: Callable[[str], pathlib.Path]
 ) -> None:
-    plain, probed = straight_run("ijepa"), straight_run("ijepa_probe")
+    plain, probed = straight_run(script), straight_run(f"{script}_probe")
 
-    checkpoint, probed_checkpoint = torch.load(plain / "ckpt.pt"), torch.load(probed / "ckpt.pt")
-    assert probed_checkpoint.keys() - checkpoint.keys() == {"probe"}
-    for key in checkpoint.keys() - {"config"}:
-        assert same(probed_checkpoint[key], checkpoint[key]), f"{key} differs"
+    for file in plain.glob("ckpt*.pt"):
+        checkpoint, probed_checkpoint = torch.load(file), torch.load(probed / file.name)
+        assert probed_checkpoint.keys() - checkpoint.keys() == {"probe"}
+        for key in checkpoint.keys() - {"config"}:
+            assert same(probed_checkpoint[key], checkpoint[key]), f"{file.name}: {key} differs"
 
     step_records = [record for record in records(probed) if "knn_acc" not in record]
     for record, plain_record in zip(step_records, records(plain), strict=True):
         assert record == {**plain_record, "probe_loss": record["probe_loss"], "probe_acc": record["probe_acc"]}
     knn_records = [record for record in records(probed) if "knn_acc" in record]
-    assert [(record["epoch"], record["step"]) for record in knn_records] == [(1, 17)]
-    assert 0 <= knn_records[0]["knn_acc"] <= 1
+    assert [(record.get("phase"), record["epoch"], record["step"]) for record in knn_records] == knn_at
+    assert all(0 <= record["knn_acc"] <= 1 for record in knn_records)
+
+
+def test_the_vjepa2_probe_keeps_training_from_pretrain_into_the_cooldown(
+    straight_run: Callable[[str], pathlib.Path],
+) -> None:
+    probed = [record for record in records(straight_run("vjepa2_probe")) if "probe_loss" in record]
+    first = {phase: next(record for record in probed if record["phase"] == phase) for phase in ("pretrain", "cooldown")}
+
+    # a new head has zero weights, so its first loss on the 4 fake classes is exactly ln 4.
+    assert first["pretrain"]["probe_loss"] == pytest.approx(math.log(4))
+    assert first["cooldown"]["probe_loss"] != pytest.approx(math.log(4))
 
 
 def test_a_run_crashed_while_logging_its_knn_check_resumes_to_the_uninterrupted_run(

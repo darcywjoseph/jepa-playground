@@ -11,7 +11,7 @@ This toy implementation keeps that structure:
 import torch
 from torch.utils.data import Dataset
 
-from jepa_playground.utils.video_utils import IMAGENET_MEAN, IMAGENET_STD
+from jepa_playground.data.video import IMAGENET_MEAN, IMAGENET_STD
 
 SIZE = 64
 RADIUS = 8  # pixels: big enough to cover several patches, so moving it matters to the loss
