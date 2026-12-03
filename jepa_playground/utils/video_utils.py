@@ -2,7 +2,7 @@
 
 Note:
     - we use a subset of the dataset used in the official paper
-    - we use 64x64 frames with 8x8 patches rather than 224x224 frames with 
+    - we use 64x64 frames with 8x8 patches rather than 224x224 frames with
         16x16 patches as in the official implementation
     - we use a smaller ViT network
     - set warmup and schedule length as a fraction of the run not hardcoded in.
@@ -26,6 +26,7 @@ from torchvision.transforms import v2
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
 
+
 def decode_video(path: str, frame_stride: int, size: int) -> torch.Tensor | None:
     """Decode every frame_stride-th frame + resize & crop to size.
 
@@ -40,7 +41,6 @@ def decode_video(path: str, frame_stride: int, size: int) -> torch.Tensor | None
 
     try:
         with av.open(path) as container:
-
             stream = container.streams.video[0]
             frames = []
 
@@ -61,7 +61,7 @@ def decode_video(path: str, frame_stride: int, size: int) -> torch.Tensor | None
 
     if not frames:
         return None
-    
+
     return torch.from_numpy(np.stack(frames))
 
 
@@ -116,16 +116,22 @@ def build_kinetics_cache(data_dir: str, frame_stride: int, size: int, min_frames
     with multiprocessing.Pool() as pool:
         decoded = pool.map(_decode_job, [(str(p), frame_stride, size) for p in paths], chunksize=8)
 
-    kept = [(frames, classes.index(labels[p.stem])) for p, frames in zip(paths, decoded, strict=True)
-            if frames is not None and len(frames) >= min_frames]
-    
+    kept = [
+        (frames, classes.index(labels[p.stem]))
+        for p, frames in zip(paths, decoded, strict=True)
+        if frames is not None and len(frames) >= min_frames
+    ]
+
     print(f"kept {len(kept)} of {len(paths)} videos")
 
-    torch.save({
-        "frames": [frames for frames, _ in kept],
-        "labels": torch.tensor([label for _, label in kept]),
-        "classes": classes,
-    }, cache)
+    torch.save(
+        {
+            "frames": [frames for frames, _ in kept],
+            "labels": torch.tensor([label for _, label in kept]),
+            "classes": classes,
+        },
+        cache,
+    )
 
     return cache
 
@@ -147,11 +153,13 @@ class VideoClips(Dataset):
         self.labels: torch.Tensor = data["labels"][keep]
         self.classes: list[str] = data["classes"]
         self.num_frames = num_frames
-        self.transform = v2.Compose([
-            *augmentations,
-            v2.ToDtype(torch.float32, scale=True),
-            v2.Normalize(IMAGENET_MEAN, IMAGENET_STD),
-        ])
+        self.transform = v2.Compose(
+            [
+                *augmentations,
+                v2.ToDtype(torch.float32, scale=True),
+                v2.Normalize(IMAGENET_MEAN, IMAGENET_STD),
+            ]
+        )
 
     def __len__(self) -> int:
         return len(self.frames)

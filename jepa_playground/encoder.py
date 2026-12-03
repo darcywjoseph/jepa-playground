@@ -19,22 +19,26 @@ def get_1d_pos_embed(embedding_dimension: int, positions: torch.Tensor) -> torch
     half = embedding_dimension // 2
     # frequenxies 1, 1/10000^(1/half), ..., 1/10000^((half-1)/half)
     omega = 1.0 / (10000 ** (torch.arange(half, dtype=torch.float32) / half))
-    angles = positions.float()[:, None] * omega[None, :] # [M, half]
+    angles = positions.float()[:, None] * omega[None, :]  # [M, half]
 
-    return torch.cat([torch.sin(angles), torch.cos(angles)], dim=1) # [M, embedding_dimension]
+    return torch.cat([torch.sin(angles), torch.cos(angles)], dim=1)  # [M, embedding_dimension]
+
 
 def get_2d_pos_embed(embedding_dimension: int, grid_size: int) -> torch.Tensor:
     """
-    Build positional embeddigs for a square grid of patches via the 1D sin, 
+    Build positional embeddigs for a square grid of patches via the 1D sin,
         cos embeddings of each patches row and column.
     """
-    
-    rows, cols, = torch.meshgrid(
-        torch.arange(grid_size), torch.arange(grid_size), indexing="ij")
+
+    (
+        rows,
+        cols,
+    ) = torch.meshgrid(torch.arange(grid_size), torch.arange(grid_size), indexing="ij")
     row_embedding = get_1d_pos_embed(embedding_dimension // 2, rows.flatten())
     col_embedding = get_1d_pos_embed(embedding_dimension // 2, cols.flatten())
 
     return torch.cat([row_embedding, col_embedding], dim=1)
+
 
 def get_3d_pos_embed(embedding_dimension: int, grid_size: int, num_time_steps: int) -> torch.Tensor:
     """Build positional embeddings for a video patches.
@@ -53,7 +57,8 @@ def get_3d_pos_embed(embedding_dimension: int, grid_size: int, num_time_steps: i
     """
 
     times, rows, cols = torch.meshgrid(
-        torch.arange(num_time_steps), torch.arange(grid_size), torch.arange(grid_size), indexing="ij")
+        torch.arange(num_time_steps), torch.arange(grid_size), torch.arange(grid_size), indexing="ij"
+    )
 
     axis_dimension = math.ceil(embedding_dimension / 6) * 2
     time_embedding = get_1d_pos_embed(axis_dimension, times.flatten())
@@ -62,6 +67,7 @@ def get_3d_pos_embed(embedding_dimension: int, grid_size: int, num_time_steps: i
 
     embedding = torch.cat([time_embedding, row_embedding, col_embedding], dim=1)
     return embedding[:, :embedding_dimension]
+
 
 def get_pos_embed(embedding_dimension: int, grid_size: int, num_time_steps: int = 1) -> torch.Tensor:
     """route to 2d or 3d position embeddings.
@@ -80,9 +86,10 @@ def get_pos_embed(embedding_dimension: int, grid_size: int, num_time_steps: int 
 
     return get_3d_pos_embed(embedding_dimension, grid_size, num_time_steps)
 
-def gather_tokens (x: torch.Tensor, idx: torch.Tensor) -> torch.Tensor:
+
+def gather_tokens(x: torch.Tensor, idx: torch.Tensor) -> torch.Tensor:
     """Select a subset of tokens for each sample in a batch.
-    
+
     Args:
         x: Tokens. (shape [B, N, D])
         idx: index of token to keep. shape [B,K]. Each row can pick different patches.
@@ -93,32 +100,34 @@ def gather_tokens (x: torch.Tensor, idx: torch.Tensor) -> torch.Tensor:
 
     # [B, K, D] - gather neex idx to have same num of dims as x.
     idx = idx.unsqueeze(-1).expand(-1, -1, x.size(-1))
-    return torch.gather(x, dim=1, index=idx) # [B, K, D]
+    return torch.gather(x, dim=1, index=idx)  # [B, K, D]
+
 
 def rotate(x: torch.Tensor, positions: torch.Tensor) -> torch.Tensor:
     """Rotatry position embedding (RoPE) along one axis.
-    
+
     pairs of numbers (0,1), (2,3), ... are treated as 2D points and rotated by angle = position * frequency.
     Each pair has its own frequency, fast to slow.
 
     Args:
         x: queries or keys, shape [B, heads, N, d]. d is even.
         positions: position of each token along the axis, shape [B, N].
-    
+
     Return:
         Rotated x, same shape.
     """
 
     half = x.size(-1) // 2
     omega = 1.0 / (10000 ** (torch.arange(half, device=x.device, dtype=torch.float32) / half))
-    angles = positions.float()[:, None, :, None] * omega # [B, 1, N, half]
+    angles = positions.float()[:, None, :, None] * omega  # [B, 1, N, half]
 
-    cos = angles.cos().repeat_interleave(2, dim=-1) # [B, 1, N, d]
-    sin = angles.sin().repeat_interleave(2, dim=-1) # [B, 1, N, d]
+    cos = angles.cos().repeat_interleave(2, dim=-1)  # [B, 1, N, d]
+    sin = angles.sin().repeat_interleave(2, dim=-1)  # [B, 1, N, d]
 
     a, b = x[..., 0::2], x[..., 1::2]
     swapped = torch.stack([-b, a], dim=-1).flatten(-2)
     return x * cos + swapped * sin
+
 
 def rotate_3d(x: torch.Tensor, token_idx: torch.Tensor, grid_size: int) -> torch.Tensor:
     """3D-RoPE: split each head into time, row and column chunks and rotate each chunk by that axis's position.
@@ -135,13 +144,14 @@ def rotate_3d(x: torch.Tensor, token_idx: torch.Tensor, grid_size: int) -> torch
     tokens_per_frame = grid_size * grid_size
     axis_positions = (
         token_idx // tokens_per_frame,  # time
-        token_idx % tokens_per_frame // grid_size, # row
-        token_idx % grid_size, # column
+        token_idx % tokens_per_frame // grid_size,  # row
+        token_idx % grid_size,  # column
     )
 
     chunk = (x.size(-1) // 3) // 2 * 2
-    chunks = [rotate(x[..., i * chunk:(i + 1) * chunk], positions) for i, positions in enumerate(axis_positions)]
-    return torch.cat([*chunks, x[..., 3 * chunk:]], dim=-1)
+    chunks = [rotate(x[..., i * chunk : (i + 1) * chunk], positions) for i, positions in enumerate(axis_positions)]
+    return torch.cat([*chunks, x[..., 3 * chunk :]], dim=-1)
+
 
 class PatchEmbedding(nn.Module):
     """Samples and image into patches and embeds each patch into a vector."""
@@ -158,8 +168,9 @@ class PatchEmbedding(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Returns patch tokens of shape [B, N, D] for images of shape [B, C, H, W]."""
 
-        x = self.projection(x) # [B, D, H/patch_size, W/patch_size]
-        return x.flatten(2).transpose(1,2) # [B, N, D]
+        x = self.projection(x)  # [B, D, H/patch_size, W/patch_size]
+        return x.flatten(2).transpose(1, 2)  # [B, N, D]
+
 
 class PatchEmbedding3D(nn.Module):
     """Sample video into tubes then embeds each to a vector."""
@@ -176,22 +187,26 @@ class PatchEmbedding3D(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Returns tube tokens of shape [B, N, D] for videos of shape [B, C, T, H, W]."""
 
-        x = self.projection(x) # [B, D, T/tubelet_size, H/patch_size, W/patch_size]
-        return x.flatten(2).transpose(1,2) # [B, N, D]
+        x = self.projection(x)  # [B, D, T/tubelet_size, H/patch_size, W/patch_size]
+        return x.flatten(2).transpose(1, 2)  # [B, N, D]
+
 
 class Attention(nn.Module):
     """Multi-head self-attention module."""
-    
+
     def __init__(self, embedding_dimension: int, num_heads: int, rope_grid_size: int | None = None) -> None:
         super().__init__()
 
         self.num_heads = num_heads
         self.rope_grid_size = rope_grid_size  # None = no RoPE
-        self.qkv = nn.Linear(embedding_dimension, embedding_dimension * 3) # queries, key and values
+        self.qkv = nn.Linear(embedding_dimension, embedding_dimension * 3)  # queries, key and values
         self.project = nn.Linear(embedding_dimension, embedding_dimension)
 
     def forward(
-            self, x: torch.Tensor, token_idx: torch.Tensor | None = None, attn_mask: torch.Tensor | None = None,
+        self,
+        x: torch.Tensor,
+        token_idx: torch.Tensor | None = None,
+        attn_mask: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Returns atteneded tokens with same shape as input tokens – [B, N, D].
 
@@ -200,7 +215,7 @@ class Attention(nn.Module):
 
         batch, tokens, dimension = x.shape
         qkv = self.qkv(x).reshape(batch, tokens, 3, self.num_heads, dimension // self.num_heads)
-        q, k, v = qkv.permute(2, 0, 3, 1, 4) # [B, heads, K, D/heads]
+        q, k, v = qkv.permute(2, 0, 3, 1, 4)  # [B, heads, K, D/heads]
 
         if self.rope_grid_size is not None:
             assert token_idx is not None, "RoPE needs token_idx"
@@ -208,16 +223,21 @@ class Attention(nn.Module):
             q = rotate_3d(q, token_idx, self.rope_grid_size)
             k = rotate_3d(k, token_idx, self.rope_grid_size)
 
-        x = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask) # softmax(q @ K^T / sqrt(d)) @ v
-        x = x.transpose(1,2).reshape(batch, tokens, dimension) # [B, N, D]
+        x = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask)  # softmax(q @ K^T / sqrt(d)) @ v
+        x = x.transpose(1, 2).reshape(batch, tokens, dimension)  # [B, N, D]
 
         return self.project(x)
+
 
 class Block(nn.Module):
     """transformer block with attention and MLP layers, both with residual connections."""
 
     def __init__(
-            self, embedding_dimension: int, num_heads: int, mlp_ratio: float = 4.0, rope_grid_size: int | None = None,
+        self,
+        embedding_dimension: int,
+        num_heads: int,
+        mlp_ratio: float = 4.0,
+        rope_grid_size: int | None = None,
     ) -> None:
         super().__init__()
 
@@ -225,11 +245,15 @@ class Block(nn.Module):
         self.attention = Attention(embedding_dimension, num_heads, rope_grid_size)
         self.norm2 = nn.LayerNorm(embedding_dimension)
         hidden = int(embedding_dimension * mlp_ratio)
-        self.mlp = nn.Sequential(nn.Linear(embedding_dimension, hidden), nn.GELU(), 
-                                 nn.Linear(hidden, embedding_dimension))
+        self.mlp = nn.Sequential(
+            nn.Linear(embedding_dimension, hidden), nn.GELU(), nn.Linear(hidden, embedding_dimension)
+        )
 
     def forward(
-            self, x: torch.Tensor, token_idx: torch.Tensor | None = None, attn_mask: torch.Tensor | None = None,
+        self,
+        x: torch.Tensor,
+        token_idx: torch.Tensor | None = None,
+        attn_mask: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Forward pass, returns tokens with the same shape as x, [B, N, D].
 
@@ -239,9 +263,10 @@ class Block(nn.Module):
         x = x + self.attention(self.norm1(x), token_idx, attn_mask)
         return x + self.mlp(self.norm2(x))
 
+
 def init_weights(module: nn.Module) -> None:
     """Apply standard ViT initialisation to a module.
-    
+
     Args:
         module: a nn.Module.
     """
@@ -261,22 +286,22 @@ class VisionTransformer(nn.Module):
     position_embedding: torch.Tensor  # only registered when use_rope is False
 
     def __init__(
-            self,
-            image_size: int = 32,
-            patch_size: int = 4,
-            input_channels: int = 3,
-            embedding_dimension: int = 192,
-            depth: int = 6,
-            num_heads: int = 3,
-            num_frames: int = 1,
-            tubelet_size: int = 2,
-            use_rope: bool = False,
+        self,
+        image_size: int = 32,
+        patch_size: int = 4,
+        input_channels: int = 3,
+        embedding_dimension: int = 192,
+        depth: int = 6,
+        num_heads: int = 3,
+        num_frames: int = 1,
+        tubelet_size: int = 2,
+        use_rope: bool = False,
     ) -> None:
 
         super().__init__()
         self.grid_size = image_size // patch_size
         self.num_time_steps = num_frames // tubelet_size if num_frames > 1 else 1
-        self.num_patches = self.num_time_steps * self.grid_size ** 2
+        self.num_patches = self.num_time_steps * self.grid_size**2
         self.use_rope = use_rope
 
         self.patch_embedding: nn.Module
@@ -289,18 +314,19 @@ class VisionTransformer(nn.Module):
         # load at a different image_size / num_frames).
         if not use_rope:
             position_embedding = get_pos_embed(embedding_dimension, self.grid_size, self.num_time_steps)
-            self.register_buffer("position_embedding", position_embedding.unsqueeze(0)) # [1, N, D]
+            self.register_buffer("position_embedding", position_embedding.unsqueeze(0))  # [1, N, D]
 
         rope_grid_size = self.grid_size if use_rope else None
         self.blocks = nn.ModuleList(
-            [Block(embedding_dimension, num_heads, rope_grid_size=rope_grid_size) for _ in range(depth)])
+            [Block(embedding_dimension, num_heads, rope_grid_size=rope_grid_size) for _ in range(depth)]
+        )
         self.norm = nn.LayerNorm(embedding_dimension)
 
         self.apply(init_weights)
 
     def forward(self, x: torch.Tensor, keep_idx: torch.Tensor | None = None) -> torch.Tensor:
         """Forward pass through ViT. Encodes images.
-        
+
         Args:
             x: Images of shape [B, C, H, W].
             keep_idx: Optional patch indices to keep. if None, all N patches encoded.
@@ -309,19 +335,17 @@ class VisionTransformer(nn.Module):
             Patch embeddings of shape [B, K, D] (or [B, N, D] if keep_idx is None).
         """
 
-        x = self.patch_embedding(x) # [B, N, D]
+        x = self.patch_embedding(x)  # [B, N, D]
 
         if not self.use_rope:
             x = x + self.position_embedding
 
         if keep_idx is None:
             # every token kept: token i sits at position i.
-            keep_idx = torch.arange(x.size(1), device=x.device).expand(x.size(0), -1) # [B, N]
+            keep_idx = torch.arange(x.size(1), device=x.device).expand(x.size(0), -1)  # [B, N]
         else:
-            x = gather_tokens(x, keep_idx) # [B, K, D]
+            x = gather_tokens(x, keep_idx)  # [B, K, D]
 
         for block in self.blocks:
             x = block(x, keep_idx)
         return self.norm(x)
-
-

@@ -8,8 +8,8 @@ from jepa_playground import encoder
 
 class Predictor(nn.Module):
     """A transformer that predicts embeddings at masked positions.
-    
-    Input is the encoders output for for the context patches. 
+
+    Input is the encoders output for for the context patches.
     For every target position, a token representing a masked patch plus its positional embedding is provided.
     i.e. Ask "what is at position p?
 
@@ -19,14 +19,14 @@ class Predictor(nn.Module):
     position_embedding: torch.Tensor
 
     def __init__(
-            self,
-            grid_size: int,
-            embedding_dimension: int = 192,
-            predictor_dimension: int = 96,
-            depth: int = 4,
-            num_heads: int = 3,
-            num_time_steps: int = 1,
-            use_rope: bool = False,
+        self,
+        grid_size: int,
+        embedding_dimension: int = 192,
+        predictor_dimension: int = 96,
+        depth: int = 4,
+        num_heads: int = 3,
+        num_time_steps: int = 1,
+        use_rope: bool = False,
     ) -> None:
         super().__init__()
 
@@ -40,7 +40,8 @@ class Predictor(nn.Module):
 
         rope_grid_size = grid_size if use_rope else None
         self.blocks = nn.ModuleList(
-            [encoder.Block(predictor_dimension, num_heads, rope_grid_size=rope_grid_size) for _ in range(depth)])
+            [encoder.Block(predictor_dimension, num_heads, rope_grid_size=rope_grid_size) for _ in range(depth)]
+        )
         self.norm = nn.LayerNorm(predictor_dimension)
         self.output_projection = nn.Linear(predictor_dimension, embedding_dimension)
 
@@ -48,14 +49,14 @@ class Predictor(nn.Module):
         nn.init.trunc_normal_(self.mask_token, std=0.02)
 
     def forward(
-            self,
-            context_tokens: torch.Tensor,
-            context_idx: torch.Tensor,
-            target_idx: torch.Tensor,
+        self,
+        context_tokens: torch.Tensor,
+        context_idx: torch.Tensor,
+        target_idx: torch.Tensor,
     ) -> torch.Tensor:
         """
         Predict embeddings for a single target block.
-        
+
         Args:
             context_tokens: encoder embedding of the context
             context_idx: patch index of context tokens
@@ -85,6 +86,6 @@ class Predictor(nn.Module):
             x = block(x, token_idx)
         x = self.norm(x)
 
-        #filter to outputs at query positions (predictions). Removing context outputs.
+        # filter to outputs at query positions (predictions). Removing context outputs.
         x = x[:, -num_targets:]
         return self.output_projection(x)

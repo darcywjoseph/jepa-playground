@@ -2,8 +2,8 @@
 
 Note:
     - Original I-JEPA trains on ImageNet-1K (1.28M images) not CIFAR-10 (50k Images)
-    - warmup 5% of training run rather than fixed at 15 epochs. 
-    - no weight decay on biases or LayerNorm weights - 
+    - warmup 5% of training run rather than fixed at 15 epochs.
+    - no weight decay on biases or LayerNorm weights -
         this is done in the official code base but not referenced in the paper.
 """
 
@@ -22,7 +22,7 @@ from jepa_playground.variants.ijepa.model import IJEPA
 
 def train(config: dict[str, Any]) -> IJEPA:
     """train I-JEPA + save checkpoints at each epoch.
-    
+
     Args:
         config: config dict loaded from yaml file.
 
@@ -30,8 +30,12 @@ def train(config: dict[str, Any]) -> IJEPA:
         Final trained model.
     """
 
-    data_config, mask_config, optimiser_config, logs_config = (config["data"], 
-                    config["mask"], config["optimization"], config["logging"])
+    data_config, mask_config, optimiser_config, logs_config = (
+        config["data"],
+        config["mask"],
+        config["optimization"],
+        config["logging"],
+    )
 
     device = training_utils.pick_device()
     model = IJEPA(**config["model"]).to(device)
@@ -43,18 +47,19 @@ def train(config: dict[str, Any]) -> IJEPA:
         target_aspect_ratio=tuple(mask_config["target_aspect_ratio"]),
         context_scale=tuple(mask_config["context_scale"]),
         min_keep=mask_config["min_keep"],
-    )   
+    )
     crop = transforms.RandomResizedCrop(config["model"]["image_size"], scale=tuple(data_config["crop_scale"]))
     loader = torch.utils.data.DataLoader(
-        training_utils.load_cifar(data_config["data_dir"], train=True, augmentations=[crop], 
-                                  fake=data_config["fake_data"]),
+        training_utils.load_cifar(
+            data_config["data_dir"], train=True, augmentations=[crop], fake=data_config["fake_data"]
+        ),
         batch_size=data_config["batch_size"],
         shuffle=True,
         drop_last=True,
         collate_fn=collator,
         num_workers=data_config["num_workers"],
         persistent_workers=data_config["num_workers"] > 0,
-        )
+    )
 
     # context_encoder and predictor trained via gradients. target encoder isnt.
     optimizer = torch.optim.AdamW(training_utils.sort_parameter_groups(model.context_encoder, model.predictor))
@@ -73,15 +78,17 @@ def train(config: dict[str, Any]) -> IJEPA:
 
     step = 0
     for epoch in range(optimiser_config["epochs"]):
-
         for images, _, context_idx, target_idxs in loader:
-
             if step >= total_steps:
                 break
 
             learning_rate = training_utils.warmup_cosine_schedule(
-                step, total_steps, warmup_steps, optimiser_config["start_lr"], 
-                optimiser_config["lr"], optimiser_config["final_lr"]
+                step,
+                total_steps,
+                warmup_steps,
+                optimiser_config["start_lr"],
+                optimiser_config["lr"],
+                optimiser_config["final_lr"],
             )
 
             weight_decay = training_utils.linear_schedule(
@@ -89,9 +96,8 @@ def train(config: dict[str, Any]) -> IJEPA:
             )
 
             for group in optimizer.param_groups:
-            
                 group["lr"] = learning_rate
-            
+
                 if group["decay"]:
                     group["weight_decay"] = weight_decay
 
@@ -122,24 +128,24 @@ def train(config: dict[str, Any]) -> IJEPA:
 
             step += 1
 
-
         torch.save({"model": model.state_dict(), "epoch": epoch, "config": config}, checkpoint)
-        
+
         if step >= total_steps:
             break
-    
+
     return model
+
 
 def main() -> None:
     """Reads config and launch training."""
-    
+
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
         "config", help="Path to a YAML config, e.g. jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml"
     )
-    
+
     config = training_utils.load_config(parser.parse_args().config)
-    
+
     train(config)
     print(f"saved {config['logging']['checkpoint']}")
 

@@ -10,7 +10,7 @@ from torch import nn
 
 def momentum_at(step: int, total_steps: int, start: float = 0.996, end: float = 1.0) -> float:
     """Return the EMA momentum for a given training step.
-    
+
     Args:
         step: current optimiser step
         total_steps: total number of optimiser steps in training
@@ -21,15 +21,16 @@ def momentum_at(step: int, total_steps: int, start: float = 0.996, end: float = 
         the momentum at step a given step, to be passed to ema_update.
     """
 
-    progress = min(step / max(total_steps, 1), 1.0) #begin at 0, finish at 1
+    progress = min(step / max(total_steps, 1), 1.0)  # begin at 0, finish at 1
     return start + progress * (end - start)
+
 
 @torch.no_grad()
 def ema_update(target: nn.Module, source: nn.Module, momentum: float) -> None:
     """Move parameter of target a small increment toward the source.
-    
+
     Args:
-        target: the target encoder (ema copy of source). Parameters get changed in place. 
+        target: the target encoder (ema copy of source). Parameters get changed in place.
         source: the model trained by optimiser (context encoder)
         momentum: value between 0 and 1. 1 indicates a slower change.
     """

@@ -1,12 +1,12 @@
-"""Plan with V-JEPA 2-AC. 
+"""Plan with V-JEPA 2-AC.
 
 Pick actions whose predicted future looks most like the goal state.
 
 Energy = L1 distance between the predicted embedding after the planned actions and the goal image's embedding.
 The Cross-Entropy Method (CEM), searches for low-energy actions:
-    1. sample many action sequences from the gaussian 
-    2. roll each through the world model, score the final prediction against the goal 
-    3. keep the best few, move mean and std toward the best few and repeat. 
+    1. sample many action sequences from the gaussian
+    2. roll each through the world model, score the final prediction against the goal
+    3. keep the best few, move mean and std toward the best few and repeat.
 
 model-predictive control - execute only the first planned action, observe the new frame, plan again.
 
@@ -28,21 +28,20 @@ from jepa_playground.variants.vjepa2.train_ac import encode_frames, load_frozen_
 
 @torch.no_grad()
 def cem(
-        predictor: ACPredictor,
-        z: torch.Tensor,
-        state: torch.Tensor,
-        goal: torch.Tensor,
-        horizon: int,
-        samples: int,
-        topk: int,
-        iterations: int,
-        momentum_mean: float,
-        momentum_std: float,
-    ) -> torch.Tensor:
-
+    predictor: ACPredictor,
+    z: torch.Tensor,
+    state: torch.Tensor,
+    goal: torch.Tensor,
+    horizon: int,
+    samples: int,
+    topk: int,
+    iterations: int,
+    momentum_mean: float,
+    momentum_std: float,
+) -> torch.Tensor:
     """
     Cross-Entropy Method (CEM) for planning.
-    
+
         Args:
         z: embedding of the current frame [1, 1, N, D].
         state: current state [1, 1, 2].
@@ -60,14 +59,15 @@ def cem(
 
     for _ in range(iterations):
         plans = (mean + std * torch.randn(samples, horizon, 2, device=z.device)).clamp(
-            -toy_env.MAX_STEP, toy_env.MAX_STEP)  # [S, H, 2]
+            -toy_env.MAX_STEP, toy_env.MAX_STEP
+        )  # [S, H, 2]
 
         # imagined rollout.
         frames, states = z.expand(samples, -1, -1, -1), state.expand(samples, -1, -1)
         for h in range(horizon):
-            prediction = predictor(frames, plans[:, :h + 1], states)[:, -1:]  # [S, 1, N, D]
+            prediction = predictor(frames, plans[:, : h + 1], states)[:, -1:]  # [S, 1, N, D]
             frames = torch.cat([frames, F.layer_norm(prediction, (prediction.size(-1),))], dim=1)
-            states = torch.cat([states, toy_env.step(states[:, -1:], plans[:, h:h + 1])], dim=1)
+            states = torch.cat([states, toy_env.step(states[:, -1:], plans[:, h : h + 1])], dim=1)
 
         energy = (frames[:, -1] - goal[:, 0]).abs().sum(dim=-1).mean(dim=-1)  # [S]
         best = plans[energy.topk(topk, largest=False).indices]  # [topk, H, 2]
@@ -76,19 +76,23 @@ def cem(
 
     return mean
 
+
 def run_episode(
-        vit: encoder.VisionTransformer, predictor: ACPredictor, generator: torch.Generator,
-        plan_config: dict[str, Any], device: torch.device,
+    vit: encoder.VisionTransformer,
+    predictor: ACPredictor,
+    generator: torch.Generator,
+    plan_config: dict[str, Any],
+    device: torch.device,
 ) -> tuple[float, float]:
     """Run a single episode of planning.
-    
+
     Args:
         vit: frozen V-JEPA 2 encoder.
         predictor: trained action-conditioned predictor.
         generator: random number generator for reproducibility.
         plan_config: planning hyperparameters.
         device: device to run on.
-        
+
     Returns:
         (start distance, final distance) between the disc and the goal.
 
@@ -101,9 +105,18 @@ def run_episode(
 
     for _ in range(plan_config["max_steps"]):
         z = encode_frames(vit, toy_env.render(state, background)[None, None].to(device))
-        plan = cem(predictor, z, state[None, None].to(device), goal, plan_config["horizon"], plan_config["samples"],
-                   plan_config["topk"], plan_config["iterations"], plan_config["momentum_mean"],
-                   plan_config["momentum_std"])
+        plan = cem(
+            predictor,
+            z,
+            state[None, None].to(device),
+            goal,
+            plan_config["horizon"],
+            plan_config["samples"],
+            plan_config["topk"],
+            plan_config["iterations"],
+            plan_config["momentum_mean"],
+            plan_config["momentum_std"],
+        )
         state = toy_env.step(state, plan[0].cpu())  # execute the first action only, then re-plan
 
     return start, (state - goal_state).norm().item()
@@ -140,8 +153,10 @@ def main() -> None:
         print(f"episode {i}: distance to goal {start:.3f} -> {end:.3f}")
 
     starts, ends = torch.tensor(results).unbind(1)
-    print(f"mean distance {starts.mean():.3f} -> {ends.mean():.3f}; "
-          f"reached (< {plan_config['success_radius']}): {(ends < plan_config['success_radius']).float().mean():.0%}")
+    print(
+        f"mean distance {starts.mean():.3f} -> {ends.mean():.3f}; "
+        f"reached (< {plan_config['success_radius']}): {(ends < plan_config['success_radius']).float().mean():.0%}"
+    )
 
 
 if __name__ == "__main__":

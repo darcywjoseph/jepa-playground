@@ -24,7 +24,11 @@ def train(config: dict[str, Any]) -> VJEPA:
     """
 
     data_config, mask_config, optimiser_config, logs_config = (
-        config["data"], config["mask"], config["optimization"], config["logging"])
+        config["data"],
+        config["mask"],
+        config["optimization"],
+        config["logging"],
+    )
     model_config = config["model"]
 
     device = training_utils.pick_device()
@@ -79,23 +83,30 @@ def train(config: dict[str, Any]) -> VJEPA:
     checkpoint = pathlib.Path(logs_config["checkpoint"])
     checkpoint.parent.mkdir(parents=True, exist_ok=True)
 
-    print(f"device {device}, {len(dataset)} videos, {len(loader)} steps per epoch, "
-          f"{total_steps} steps, {warmup_steps} warmup steps")
+    print(
+        f"device {device}, {len(dataset)} videos, {len(loader)} steps per epoch, "
+        f"{total_steps} steps, {warmup_steps} warmup steps"
+    )
 
     step = 0
     for epoch in range(optimiser_config["epochs"]):
-
         for videos, _, context_idxs, target_idxs in loader:
-
             if step >= total_steps:
                 break
 
             learning_rate = training_utils.warmup_cosine_schedule(
-                step, schedule_steps, warmup_steps, optimiser_config["start_lr"],
-                optimiser_config["lr"], optimiser_config["final_lr"],
+                step,
+                schedule_steps,
+                warmup_steps,
+                optimiser_config["start_lr"],
+                optimiser_config["lr"],
+                optimiser_config["final_lr"],
             )
             weight_decay = training_utils.linear_schedule(
-                step, schedule_steps, optimiser_config["weight_decay"], optimiser_config["final_weight_decay"],
+                step,
+                schedule_steps,
+                optimiser_config["weight_decay"],
+                optimiser_config["final_weight_decay"],
             )
 
             for group in optimizer.param_groups:

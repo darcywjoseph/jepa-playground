@@ -13,16 +13,16 @@ from jepa_playground import encoder
 
 
 class ACPredictor(nn.Module):
-    """Action-conditioned predictor i.e. predict embeddings from previous frame, actions and states."""    
+    """Action-conditioned predictor i.e. predict embeddings from previous frame, actions and states."""
 
     def __init__(
-            self,
-            grid_size: int,
-            embedding_dimension: int = 192,
-            predictor_dimension: int = 192,
-            depth: int = 6,
-            num_heads: int = 3,
-            action_dimension: int = 2,
+        self,
+        grid_size: int,
+        embedding_dimension: int = 192,
+        predictor_dimension: int = 192,
+        depth: int = 6,
+        num_heads: int = 3,
+        action_dimension: int = 2,
     ) -> None:
         super().__init__()
 
@@ -32,7 +32,8 @@ class ACPredictor(nn.Module):
         self.state_encoder = nn.Linear(action_dimension, predictor_dimension)
 
         self.blocks = nn.ModuleList(
-            [encoder.Block(predictor_dimension, num_heads, rope_grid_size=grid_size) for _ in range(depth)])
+            [encoder.Block(predictor_dimension, num_heads, rope_grid_size=grid_size) for _ in range(depth)]
+        )
         self.norm = nn.LayerNorm(predictor_dimension)
         self.output_projection = nn.Linear(predictor_dimension, embedding_dimension)
 
@@ -51,7 +52,7 @@ class ACPredictor(nn.Module):
         """
 
         batch, steps, tokens, _ = frames.shape
-        group = tokens + 2 # action + state + frame tokens for each step
+        group = tokens + 2  # action + state + frame tokens for each step
 
         x = self.input_projection(frames)  # [B, T, N, P]
         a = self.action_encoder(actions).unsqueeze(2)  # [B, T, 1, P]
@@ -68,7 +69,6 @@ class ACPredictor(nn.Module):
 
         for block in self.blocks:
             x = block(x, token_idx, attn_mask)
-        
+
         x = x.view(batch, steps, group, -1)[:, :, 2:]  # drop action and state outputs: [B, T, N, P]
         return self.output_projection(self.norm(x))
-

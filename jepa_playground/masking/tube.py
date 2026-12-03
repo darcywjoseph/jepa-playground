@@ -20,7 +20,7 @@ class TubeMaskCollator:
     ) -> None:
 
         if len(num_blocks) != len(spatial_scales):
-            raise ValueError ("one scale per mask type required.")
+            raise ValueError("one scale per mask type required.")
 
         self.grid_size = grid_size
         self.num_time_steps = num_time_steps
@@ -55,12 +55,12 @@ class TubeMaskCollator:
 
         mask = torch.zeros(self.num_time_steps, self.grid_size, self.grid_size, dtype=torch.bool)
         mask[:, top : top + height, left : left + width] = True
-        
+
         return mask
 
     def _sample_mask(self, batch_size: int, num_blocks: int, scale: float) -> tuple[torch.Tensor, torch.Tensor]:
         """Sample one mask type on a batch.
-        
+
         Args:
             batch_size: number of videos.
             num_blocks: how many tubes merged into the target.
@@ -75,7 +75,6 @@ class TubeMaskCollator:
         context_masks, target_masks = [], []
 
         for _ in range(batch_size):
-
             # resample if the tubes accidently cover whole video
             for _ in range(20):
                 target = torch.stack([self._sample_tube(height, width) for _ in range(num_blocks)]).any(dim=0)

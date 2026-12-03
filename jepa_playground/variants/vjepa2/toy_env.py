@@ -1,11 +1,11 @@
 """Toy 2D reacher-type world to stand in for robot data the true V-JEPA 2 trains on.
 
 official implementation trains on 62 hours of DROID robot-arm videos.
-Each frame comes with the arm's state and the action between frames. 
+Each frame comes with the arm's state and the action between frames.
 This toy implementation keeps that structure:
     state = (x,y) of a red disc, in [0,1]
     action = (dx, dy), the requested move, at most MAX_STEP per axis
-    frame = 64x64 RGB image of the disc on a background of random colours. 
+    frame = 64x64 RGB image of the disc on a background of random colours.
 """
 
 import torch
@@ -18,6 +18,7 @@ RADIUS = 8  # pixels: big enough to cover several patches, so moving it matters 
 MAX_STEP = 0.1  # largest move per axis per step
 MARGIN = RADIUS / SIZE  # keep the whole disc inside the frame
 
+
 def random_background(generator: torch.Generator) -> torch.Tensor:
     """Grey canvas with 4 coloured boxes, shape [3, SIZE, SIZE] in [0, 1]."""
 
@@ -25,15 +26,16 @@ def random_background(generator: torch.Generator) -> torch.Tensor:
     for _ in range(4):
         top, left = torch.randint(0, SIZE - 12, (2,), generator=generator).tolist()
         height, width = torch.randint(6, 20, (2,), generator=generator).tolist()
-        canvas[:, top:top + height, left:left + width] = torch.rand(3, 1, 1, generator=generator) * 0.6
+        canvas[:, top : top + height, left : left + width] = torch.rand(3, 1, 1, generator=generator) * 0.6
     return canvas
+
 
 def render(states: torch.Tensor, background: torch.Tensor) -> torch.Tensor:
     """Draw the disc at each state. states [..., 2] -> normalised frames [..., 3, SIZE, SIZE]."""
 
     pixel = (torch.arange(SIZE) + 0.5) / SIZE
     x, y = states[..., 0, None, None], states[..., 1, None, None]  # [..., 1, 1]
-    inside = ((pixel[None, :] - x) ** 2 + (pixel[:, None] - y) ** 2) < MARGIN ** 2  # [..., SIZE, SIZE]
+    inside = ((pixel[None, :] - x) ** 2 + (pixel[:, None] - y) ** 2) < MARGIN**2  # [..., SIZE, SIZE]
     red = torch.tensor([0.9, 0.1, 0.1])[:, None, None]
     frames = torch.where(inside.unsqueeze(-3), red, background)
     mean, std = torch.tensor(IMAGENET_MEAN)[:, None, None], torch.tensor(IMAGENET_STD)[:, None, None]

@@ -21,20 +21,24 @@ from jepa_playground.utils import training_utils, video_utils
 from jepa_playground.variants.vjepa2.model import VJEPA2
 
 
-def train_phase(config: dict[str, Any], phase: str, init: dict[str, torch.Tensor] | None ) -> VJEPA2:
+def train_phase(config: dict[str, Any], phase: str, init: dict[str, torch.Tensor] | None) -> VJEPA2:
     """Train V-JEPA 2 model for a given phase + save the checkpoint.
-    
+
     Args:
-        config: config dict via yaml file 
+        config: config dict via yaml file
         phase: key into config["phases"]
         init: state dict to start from, or None for a fresh model.
 
     Returns:
-        The trained checkpoint. 
+        The trained checkpoint.
     """
 
     data_config, mask_config, optimiser_config, logs_config = (
-        config["data"], config["mask"], config["optimization"], config["logging"])
+        config["data"],
+        config["mask"],
+        config["optimization"],
+        config["logging"],
+    )
 
     phase_config = config["phases"][phase]
     # phase must override certain config values
@@ -87,36 +91,44 @@ def train_phase(config: dict[str, Any], phase: str, init: dict[str, torch.Tensor
 
     total_steps = phase_config["epochs"] * len(loader)
     if phase_config["max_steps"] is not None:
-            total_steps = min(total_steps, phase_config["max_steps"])
+        total_steps = min(total_steps, phase_config["max_steps"])
     warmup_steps = round(total_steps * phase_config["warmup_fraction"])
 
     checkpoint = pathlib.Path(logs_config["checkpoint"].format(phase=phase))
     checkpoint.parent.mkdir(parents=True, exist_ok=True)
 
-    print(f"[{phase}] device {device}, {len(dataset)} videos, {phase_config['num_frames']} frames, "
-            f"{len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps")
+    print(
+        f"[{phase}] device {device}, {len(dataset)} videos, {phase_config['num_frames']} frames, "
+        f"{len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps"
+    )
 
-    step = 0 
+    step = 0
     for epoch in range(phase_config["epochs"]):
-
         for videos, _, context_idxs, target_idxs in loader:
             if step >= total_steps:
                 break
 
             if phase == "pretrain":
                 learning_rate = training_utils.warmup_cosine_schedule(
-                    step, total_steps, warmup_steps, optimiser_config["start_lr"],
-                    optimiser_config["lr"], optimiser_config["lr"],
+                    step,
+                    total_steps,
+                    warmup_steps,
+                    optimiser_config["start_lr"],
+                    optimiser_config["lr"],
+                    optimiser_config["lr"],
                 )
             else:
                 learning_rate = training_utils.linear_schedule(
-                    step, total_steps, optimiser_config["lr"], optimiser_config["final_lr"],
+                    step,
+                    total_steps,
+                    optimiser_config["lr"],
+                    optimiser_config["final_lr"],
                 )
 
             for group in optimizer.param_groups:
-                 group["lr"] = learning_rate
-                 if group["decay"]:
-                      group["weight_decay"] = optimiser_config["weight_decay"]
+                group["lr"] = learning_rate
+                if group["decay"]:
+                    group["weight_decay"] = optimiser_config["weight_decay"]
 
             videos = videos.to(device)
             context_idxs = [context_idx.to(device) for context_idx in context_idxs]
@@ -130,23 +142,25 @@ def train_phase(config: dict[str, Any], phase: str, init: dict[str, torch.Tensor
             model.update_target_encoder(optimiser_config["ema"])
 
             if step % logs_config["log_every"] == 0:
-
                 # check for encoder collapse
                 with torch.no_grad():
                     clip_embeddings = model.target_encoder(videos).mean(dim=1)  # [B, D]
                     emb_std = clip_embeddings.std(dim=0).mean().item()
-                
-                print(f"[{phase}] epoch {epoch} step {step} loss {loss.item():.2f} lr {learning_rate:.2e} "
-                        f"emb_std {emb_std:.4f}")
+
+                print(
+                    f"[{phase}] epoch {epoch} step {step} loss {loss.item():.2f} lr {learning_rate:.2e} "
+                    f"emb_std {emb_std:.4f}"
+                )
 
             step += 1
 
         torch.save({"model": model.state_dict(), "epoch": epoch, "phase": phase, "config": config}, checkpoint)
 
         if step >= total_steps:
-             break
+            break
 
     return model
+
 
 def main() -> None:
     """Read config and run two stage training."""
@@ -156,7 +170,7 @@ def main() -> None:
         "config", help="Path to a YAML config, e.g. jepa_playground/variants/vjepa2/configs/kinetics400_VJEPA2.yaml"
     )
     parser.add_argument("--skip-pretrain", action="store_true", help="cooldown only, from the saved pretrain weights")
-    args = parser.parse_args()    
+    args = parser.parse_args()
 
     config = training_utils.load_config(args.config)
 
@@ -169,10 +183,5 @@ def main() -> None:
     print(f"saved {config['logging']['checkpoint'].format(phase='cooldown')}")
 
 
-
 if __name__ == "__main__":
     main()
- 
-
-                 
-                   

@@ -13,8 +13,8 @@ from torch.utils.data import default_collate
 
 class MultiBlockMaskCollator:
     """Batches image and label pairs with multi-block masks.
-    
-    Passed to dataloader to collate a batch of images into a single batch with multi-block masks. 
+
+    Passed to dataloader to collate a batch of images into a single batch with multi-block masks.
     Each batch is [images, labels, context_idx, target_idxs].
     """
 
@@ -34,24 +34,25 @@ class MultiBlockMaskCollator:
         self.target_scale = target_scale
         self.target_aspect_ratio = target_aspect_ratio
         self.context_scale = context_scale
-        self.min_keep = min_keep    
+        self.min_keep = min_keep
 
     def _sample_uniform(self, low: float, high: float) -> float:
         """Get a random float drawn uniformly from given range [low, high]."""
         return low + torch.rand(1).item() * (high - low)
 
     def _sample_target_block_size(
-            self, scale: tuple[float, float], aspect_ratio: tuple[float, float]) -> tuple[int, int]:
+        self, scale: tuple[float, float], aspect_ratio: tuple[float, float]
+    ) -> tuple[int, int]:
         """sample a (height, width) in patches covering approx 'scale' of image."""
 
         area = self._sample_uniform(*scale) * self.num_patches
         ratio = self._sample_uniform(*aspect_ratio)
 
         height = round(math.sqrt(area * ratio))
-        width = round(math.sqrt(area/ratio))
+        width = round(math.sqrt(area / ratio))
 
-        height = min(max(height,1), self.grid_size)
-        width = min(max(width,1), self.grid_size)
+        height = min(max(height, 1), self.grid_size)
+        width = min(max(width, 1), self.grid_size)
 
         return height, width
 
@@ -67,34 +68,33 @@ class MultiBlockMaskCollator:
 
     def __call__(self, batch: list) -> tuple:
         """Collate a batch of images and labels and attach masks.
-        
+
         Args:
             batch: list of (image, label) pairs.
-        
+
         Returns:
         (images, labels, context_idx, target_idxs).
         """
 
         images, labels = default_collate(batch)
 
-        # block sizes are shared across the whole batch, 
+        # block sizes are shared across the whole batch,
         #   but positions are samples independently for each image, label pair.
 
         target_height, target_width = self._sample_target_block_size(self.target_scale, self.target_aspect_ratio)
-        context_height, context_width = self._sample_target_block_size(self.context_scale, (1.0,1.0))
+        context_height, context_width = self._sample_target_block_size(self.context_scale, (1.0, 1.0))
 
         context_masks = []
         target_masks: list[list[torch.Tensor]] = [[] for _ in range(self.num_targets)]
 
         for _ in range(len(images)):
-            targets = [self._sample_target_block(target_height, target_width) 
-                       for _ in range(self.num_targets)]
+            targets = [self._sample_target_block(target_height, target_width) for _ in range(self.num_targets)]
             covered = torch.stack(targets).any(dim=0)
 
             # remove target patches from the context so model cannot see them.
-            # 20 is from the I-JEPA implementation, 
-            # used to resample up to 20 times if the context block 
-            #   is too small (less than min_keep patches).            
+            # 20 is from the I-JEPA implementation,
+            # used to resample up to 20 times if the context block
+            #   is too small (less than min_keep patches).
             for _ in range(20):
                 context = self._sample_target_block(context_height, context_width) & ~covered
                 if context.sum() >= self.min_keep:
@@ -109,12 +109,7 @@ class MultiBlockMaskCollator:
 
         # Context differ in size per image. Ensure they are kept at the smallest size in the batch.
         min_context_size = min(mask.sum().item() for mask in context_masks)
-        context_idx = torch.stack([mask.nonzero().squeeze(-1)[:min_context_size] 
-                                   for mask in context_masks])
-        target_idxs = [
-            torch.stack([m.nonzero().squeeze(-1) for m in masks]) for masks in target_masks
-            ]
+        context_idx = torch.stack([mask.nonzero().squeeze(-1)[:min_context_size] for mask in context_masks])
+        target_idxs = [torch.stack([m.nonzero().squeeze(-1) for m in masks]) for masks in target_masks]
 
         return images, labels, context_idx, target_idxs
-
-            

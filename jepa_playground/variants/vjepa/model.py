@@ -13,17 +13,17 @@ class VJEPA(nn.Module):
     """V-JEPA. Context encoder, target encoder + predictor."""
 
     def __init__(
-            self,
-            image_size: int = 32,
-            patch_size: int = 4,
-            num_frames: int = 16,
-            tubelet_size: int = 2,
-            embedding_dimension: int = 192,
-            depth: int = 6,
-            num_heads: int = 3,
-            predictor_dimension: int = 96,
-            predictor_depth: int = 4,
-            use_rope: bool = False,
+        self,
+        image_size: int = 32,
+        patch_size: int = 4,
+        num_frames: int = 16,
+        tubelet_size: int = 2,
+        embedding_dimension: int = 192,
+        depth: int = 6,
+        num_heads: int = 3,
+        predictor_dimension: int = 96,
+        predictor_depth: int = 4,
+        use_rope: bool = False,
     ) -> None:
         super().__init__()
 
@@ -52,10 +52,10 @@ class VJEPA(nn.Module):
         )
 
     def forward(
-            self,
-            videos: torch.Tensor,
-            context_idxs: list[torch.Tensor],
-            target_idxs: list[torch.Tensor],
+        self,
+        videos: torch.Tensor,
+        context_idxs: list[torch.Tensor],
+        target_idxs: list[torch.Tensor],
     ) -> torch.Tensor:
         """Compute loss on a batch.
 
@@ -69,7 +69,6 @@ class VJEPA(nn.Module):
         """
 
         with torch.no_grad():
-          
             target_embeddings = self.target_encoder(videos)  # [B, N, D]
             target_embeddings = F.layer_norm(target_embeddings, (target_embeddings.size(-1),))
 

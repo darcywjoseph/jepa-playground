@@ -1,6 +1,5 @@
 """Utility functions related to training."""
 
-
 import math
 from collections.abc import Sequence
 from typing import Any
@@ -14,16 +13,18 @@ from torchvision import datasets, transforms
 CIFAR_MEAN = (0.4914, 0.4822, 0.4465)
 CIFAR_STD = (0.2470, 0.2435, 0.2616)
 
+
 def pick_device() -> torch.device:
     """Returns the fastest available device."""
 
     if torch.cuda.is_available():
         return torch.device("cuda")
-    
+
     if torch.backends.mps.is_available():
         return torch.device("mps")
-    
+
     return torch.device("cpu")
+
 
 def load_config(path: str) -> dict[str, Any]:
     """Reads YAML config to nested dictionaries.
@@ -37,6 +38,7 @@ def load_config(path: str) -> dict[str, Any]:
 
     with open(path) as file:
         return yaml.safe_load(file)
+
 
 def load_cifar(data_dir: str, train: bool, augmentations: Sequence[nn.Module] = (), fake: bool = False) -> Dataset:
     """Load CIFAR-10 dataset.
@@ -52,11 +54,12 @@ def load_cifar(data_dir: str, train: bool, augmentations: Sequence[nn.Module] = 
     """
 
     transform = transforms.Compose([*augmentations, transforms.ToTensor(), transforms.Normalize(CIFAR_MEAN, CIFAR_STD)])
-    
+
     if fake:
         return datasets.FakeData(512, (3, 32, 32), 10, transform=transform)
-    
+
     return datasets.CIFAR10(data_dir, train=train, download=True, transform=transform)
+
 
 def sort_parameter_groups(*modules: nn.Module) -> list[dict]:
     """Split parameters into two groups; 1. with weight decay 2. without weight decay.
@@ -76,11 +79,12 @@ def sort_parameter_groups(*modules: nn.Module) -> list[dict]:
     for module in modules:
         for param in module.parameters():
             (without_decay if param.ndim == 1 else with_decay).append(param)
-    
+
     return [
         {"params": with_decay, "decay": True},
         {"params": without_decay, "decay": False, "weight_decay": 0.0},
     ]
+
 
 def warmup_cosine_schedule(
     step: int,
@@ -106,10 +110,11 @@ def warmup_cosine_schedule(
 
     if step < warmup_steps:
         return start + step / warmup_steps * (peak - start)
-    
+
     progress = min((step - warmup_steps) / max(total_steps - warmup_steps, 1), 1.0)  # 0 -> 1 after warmup
-    
+
     return end + (peak - end) * 0.5 * (1.0 + math.cos(math.pi * progress))
+
 
 def linear_schedule(step: int, total_steps: int, start: float, end: float) -> float:
     """Returns linear schedule.
@@ -119,11 +124,11 @@ def linear_schedule(step: int, total_steps: int, start: float, end: float) -> fl
         total_steps: Total optimizer steps in training.
         start: Value at step 0.
         end: Value at the last step.
-    
+
     Returns:
         The value for this step.
     """
-    
+
     progress = min(step / max(total_steps, 1), 1.0)
 
     return start + progress * (end - start)

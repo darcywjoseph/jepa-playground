@@ -4,7 +4,7 @@ as per official implementation, the encoder is frozen and the predictor is train
 
 differences:
  - L1 is summed over D per token (as in the paper not official impl), not averaged over D
- - trained on toy_env not DROID robot videos. 
+ - trained on toy_env not DROID robot videos.
 """
 
 import argparse
@@ -36,8 +36,9 @@ def load_frozen_encoder(checkpoint: str | None, model_config: dict[str, Any]) ->
     if checkpoint is not None:
         state = torch.load(checkpoint)["model"]
         prefix = "target_encoder."
-        vit.load_state_dict({k[len(prefix):]: v for k, v in state.items() if k.startswith(prefix)})
-    return vit.requires_grad_(False).eval() 
+        vit.load_state_dict({k[len(prefix) :]: v for k, v in state.items() if k.startswith(prefix)})
+    return vit.requires_grad_(False).eval()
+
 
 @torch.no_grad()
 def encode_frames(vit: encoder.VisionTransformer, frames: torch.Tensor) -> torch.Tensor:
@@ -49,13 +50,19 @@ def encode_frames(vit: encoder.VisionTransformer, frames: torch.Tensor) -> torch
     z = F.layer_norm(z, (z.size(-1),))
     return z.view(batch, steps, *z.shape[1:])
 
+
 def l1(prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
     """L1 per token, summed over D, averaged over everything else."""
 
     return (prediction - target).abs().sum(dim=-1).mean()
 
+
 def ac_loss(
-        predictor: ACPredictor, z: torch.Tensor, actions: torch.Tensor, states: torch.Tensor, auto_steps: int,
+    predictor: ACPredictor,
+    z: torch.Tensor,
+    actions: torch.Tensor,
+    states: torch.Tensor,
+    auto_steps: int,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Teacher-forcing and rollout losses.
 
@@ -83,7 +90,7 @@ def ac_loss(
     for n in range(1, auto_steps):
         next_frame = predict(rolled, n + 1)[:, -1:]  # guess for frame n + 1
         rolled = torch.cat([rolled, next_frame], dim=1)
-    rollout_loss = l1(rolled[:, 1:], z[:, 1:auto_steps + 1])
+    rollout_loss = l1(rolled[:, 1:], z[:, 1 : auto_steps + 1])
 
     return teacher_loss, rollout_loss
 
@@ -92,7 +99,11 @@ def train(config: dict[str, Any]) -> ACPredictor:
     """Train the predictor and save it after each epoch."""
 
     data_config, model_config, optimiser_config, logs_config = (
-        config["data"], config["model"], config["optimization"], config["logging"])
+        config["data"],
+        config["model"],
+        config["optimization"],
+        config["logging"],
+    )
 
     device = training_utils.pick_device()
     vit = load_frozen_encoder(config["encoder_checkpoint"], model_config).to(device)
@@ -118,10 +129,13 @@ def train(config: dict[str, Any]) -> ACPredictor:
     step = 0
     for epoch in range(optimiser_config["epochs"]):
         for frames, states, actions in loader:
-
             learning_rate = training_utils.warmup_cosine_schedule(
-                step, total_steps, warmup_steps, optimiser_config["start_lr"],
-                optimiser_config["lr"], optimiser_config["final_lr"],
+                step,
+                total_steps,
+                warmup_steps,
+                optimiser_config["start_lr"],
+                optimiser_config["lr"],
+                optimiser_config["final_lr"],
             )
             for group in optimizer.param_groups:
                 group["lr"] = learning_rate
@@ -138,13 +152,17 @@ def train(config: dict[str, Any]) -> ACPredictor:
             optimizer.step()
 
             if step % logs_config["log_every"] == 0:
-                print(f"epoch {epoch} step {step} loss {loss.item():.2f} (teacher {teacher_loss.item():.2f}, "
-                      f"rollout {rollout_loss.item():.2f}) lr {learning_rate:.2e}")
+                print(
+                    f"epoch {epoch} step {step} loss {loss.item():.2f} (teacher {teacher_loss.item():.2f}, "
+                    f"rollout {rollout_loss.item():.2f}) lr {learning_rate:.2e}"
+                )
             step += 1
 
         # save the frozen encoder. planning must use the encoder the predictor was trained with.
-        torch.save({"predictor": predictor.state_dict(), "encoder": vit.state_dict(), "epoch": epoch,
-                    "config": config}, checkpoint)
+        torch.save(
+            {"predictor": predictor.state_dict(), "encoder": vit.state_dict(), "epoch": epoch, "config": config},
+            checkpoint,
+        )
 
     return predictor
 
