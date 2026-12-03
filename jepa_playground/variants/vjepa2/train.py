@@ -1,7 +1,7 @@
 """Training script for V-JEPA 2 model.
 
 Usage:
-    python -m jepa_playground.variants.vjepa2.train <config.yaml> phases.pretrain.max_steps=100 [--skip-pretrain]
+    python -m jepa_playground.variants.vjepa2.train <config.yaml> phases.pretrain.max_steps=100
 
 as per the paper section 2 we implement a two stage training.
 1. main phase training on shorter clips with a warmup-constant learning rate schedule
@@ -20,6 +20,7 @@ from typing import Any, cast
 import torch
 from torchvision.transforms import v2
 
+from jepa_playground import run
 from jepa_playground.config import load_config
 from jepa_playground.masking import tube
 from jepa_playground.utils import training_utils, video_utils
@@ -93,13 +94,14 @@ def build(
     return model, optimizer, loader
 
 
-def train_phase(config: dict[str, Any], phase: str, init: dict[str, torch.Tensor] | None) -> VJEPA2:
-    """Train V-JEPA 2 model for a given phase + save the checkpoint.
+def train_phase(config: dict[str, Any], phase: str, init: dict[str, torch.Tensor] | None, path: pathlib.Path) -> VJEPA2:
+    """Train V-JEPA 2 model for a given phase + save the checkpoint in the run directory.
 
     Args:
         config: config dict via yaml file
         phase: key into config["phases"]
         init: state dict to start from, or None for a fresh model.
+        path: the run directory from `run.start_run`.
 
     Returns:
         The trained checkpoint.
@@ -118,8 +120,7 @@ def train_phase(config: dict[str, Any], phase: str, init: dict[str, torch.Tensor
         total_steps = min(total_steps, phase_config["max_steps"])
     warmup_steps = round(total_steps * phase_config["warmup_fraction"])
 
-    checkpoint = pathlib.Path(logs_config["checkpoint"].format(phase=phase))
-    checkpoint.parent.mkdir(parents=True, exist_ok=True)
+    checkpoint = path / ("ckpt-pretrain.pt" if phase == "pretrain" else "ckpt.pt")
 
     print(
         f"[{phase}] device {device}, {len(cast(Sized, loader.dataset))} videos, {phase_config['num_frames']} frames, "
@@ -171,9 +172,21 @@ def train_phase(config: dict[str, Any], phase: str, init: dict[str, torch.Tensor
                     clip_embeddings = model.target_encoder(videos).mean(dim=1)  # [B, D]
                     emb_std = clip_embeddings.std(dim=0).mean().item()
 
+                loss_value = loss.item()
                 print(
-                    f"[{phase}] epoch {epoch} step {step} loss {loss.item():.2f} lr {learning_rate:.2e} "
+                    f"[{phase}] epoch {epoch} step {step} loss {loss_value:.2f} lr {learning_rate:.2e} "
                     f"emb_std {emb_std:.4f}"
+                )
+                run.log(
+                    path,
+                    {
+                        "phase": phase,
+                        "step": step,
+                        "epoch": epoch,
+                        "loss": loss_value,
+                        "lr": learning_rate,
+                        "emb_std": emb_std,
+                    },
                 )
 
             step += 1
@@ -196,22 +209,25 @@ def main() -> None:
     parser.add_argument(
         "overrides", nargs="*", help="config values to replace, as section.key=value, e.g. optimization.lr=3e-4"
     )
-    parser.add_argument("--skip-pretrain", action="store_true", help="cooldown only, from the saved pretrain weights")
-    # On Python 3.11, parse_args rejects overrides that follow --skip-pretrain; this form accepts any order.
-    args = parser.parse_intermixed_args()
+    args = parser.parse_args()
 
     try:
         config = load_config(args.config, args.overrides)
     except ValueError as error:
         parser.error(str(error))
 
-    if args.skip_pretrain:
-        init = torch.load(config["logging"]["checkpoint"].format(phase="pretrain"), map_location="cpu")["model"]
-    else:
-        init = train_phase(config, "pretrain", init=None).state_dict()
+    try:
+        path = run.start_run(config, training_utils.pick_device(config["runtime"]["device"]))
+    except FileExistsError as error:
+        parser.error(str(error))
 
-    train_phase(config, "cooldown", init=init)
-    print(f"saved {config['logging']['checkpoint'].format(phase='cooldown')}")
+    if config["pretrain_checkpoint"] is None:
+        init = train_phase(config, "pretrain", None, path).state_dict()
+    else:
+        init = torch.load(config["pretrain_checkpoint"], map_location="cpu")["model"]
+
+    train_phase(config, "cooldown", init, path)
+    print(f"saved {path / 'ckpt.pt'}")
 
 
 if __name__ == "__main__":

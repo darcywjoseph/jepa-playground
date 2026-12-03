@@ -229,32 +229,22 @@ def test_a_bad_override_on_the_command_line_exits_with_usage_and_one_line_naming
     assert error.startswith("train.py: error: Unknown config key optimization.learning_rate. Keys under optimization:")
 
 
-@pytest.mark.parametrize(
-    "order",
-    [
-        ["--skip-pretrain", "config", "overrides"],
-        ["config", "--skip-pretrain", "overrides"],
-        ["config", "overrides", "--skip-pretrain"],
-    ],
-)
-def test_vjepa2_takes_skip_pretrain_before_between_or_after_the_overrides(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, order: list[str]
+def test_vjepa2_with_a_pretrain_checkpoint_skips_pretrain_and_starts_the_cooldown_from_it(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pretrained = {"weight": torch.arange(3.0)}
-    torch.save({"model": pretrained}, tmp_path / "vjepa2_pretrain.pt")
-    parts = {
-        "--skip-pretrain": ["--skip-pretrain"],
-        "config": [str(VARIANTS / "vjepa2/configs/kinetics400_VJEPA2.yaml")],
-        "overrides": [f"logging.checkpoint={tmp_path}/vjepa2_{{phase}}.pt", "runtime.device=cpu"],
-    }
-    monkeypatch.setattr(sys, "argv", ["train.py", *(arg for part in order for arg in parts[part])])
-    calls: list[tuple[dict[str, Any], str, dict[str, torch.Tensor] | None]] = []
-    monkeypatch.setattr(vjepa2_train, "train_phase", lambda config, phase, init: calls.append((config, phase, init)))
+    torch.save({"model": pretrained}, tmp_path / "pretrain.pt")
+    config_path = str(VARIANTS / "vjepa2/configs/kinetics400_VJEPA2.yaml")
+    overrides = [f"pretrain_checkpoint={tmp_path}/pretrain.pt", f"run.dir={tmp_path}/runs", "runtime.device=cpu"]
+    monkeypatch.setattr(sys, "argv", ["train.py", config_path, *overrides])
+    calls: list[tuple[str, dict[str, torch.Tensor] | None, pathlib.Path]] = []
+    monkeypatch.setattr(
+        vjepa2_train, "train_phase", lambda config, phase, init, path: calls.append((phase, init, path))
+    )
 
     vjepa2_train.main()
 
-    [(config, phase, init)] = calls
+    [(phase, init, path)] = calls
     assert phase == "cooldown"
     assert init is not None and torch.equal(init["weight"], pretrained["weight"])
-    assert config["logging"]["checkpoint"] == f"{tmp_path}/vjepa2_{{phase}}.pt"
-    assert config["runtime"]["device"] == "cpu"
+    assert path == tmp_path / "runs" / "vjepa2_kinetics400"

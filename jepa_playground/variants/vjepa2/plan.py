@@ -22,7 +22,7 @@ from typing import Any
 import torch
 from torch.nn import functional as F
 
-from jepa_playground import encoder
+from jepa_playground import encoder, run
 from jepa_playground.config import load_config
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.vjepa2 import toy_env
@@ -152,7 +152,7 @@ def main() -> None:
     plan_config = config["planning"]
 
     device = training_utils.pick_device(config["runtime"]["device"])
-    checkpoint = torch.load(config["logging"]["checkpoint"], map_location="cpu")
+    checkpoint = torch.load(run.run_dir(config) / "ckpt.pt", map_location="cpu")
     vit = load_frozen_encoder(None, config["model"])
     vit.load_state_dict(checkpoint["encoder"])  # the exact encoder the predictor was trained with
     vit.to(device)

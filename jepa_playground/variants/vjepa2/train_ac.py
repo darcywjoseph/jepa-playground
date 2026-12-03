@@ -7,14 +7,13 @@ as per official implementation, the encoder is frozen and the predictor is train
 """
 
 import argparse
-import pathlib
 from collections.abc import Sized
 from typing import Any, cast
 
 import torch
 from torch.nn import functional as F
 
-from jepa_playground import encoder
+from jepa_playground import encoder, run
 from jepa_playground.config import load_config
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.vjepa2 import toy_env
@@ -131,11 +130,12 @@ def build(
 
 
 def train(config: dict[str, Any]) -> ACPredictor:
-    """Train the predictor and save it after each epoch."""
+    """Train the predictor in a new run directory and save it after each epoch."""
 
     optimiser_config, logs_config = config["optimization"], config["logging"]
 
     device = training_utils.pick_device(config["runtime"]["device"])
+    path = run.start_run(config, device)
     vit, predictor, optimizer, loader = build(config, device)
 
     total_steps = optimiser_config["epochs"] * len(loader)
@@ -143,8 +143,7 @@ def train(config: dict[str, Any]) -> ACPredictor:
         total_steps = min(total_steps, optimiser_config["max_steps"])
     warmup_steps = round(total_steps * optimiser_config["warmup_fraction"])
 
-    checkpoint = pathlib.Path(logs_config["checkpoint"])
-    checkpoint.parent.mkdir(parents=True, exist_ok=True)
+    checkpoint = path / "ckpt.pt"
     print(f"device {device}, {len(cast(Sized, loader.dataset))} episodes, {total_steps} steps")
 
     step = 0
@@ -176,9 +175,21 @@ def train(config: dict[str, Any]) -> ACPredictor:
             optimizer.step()
 
             if step % logs_config["log_every"] == 0:
+                loss_value, teacher_value, rollout_value = loss.item(), teacher_loss.item(), rollout_loss.item()
                 print(
-                    f"epoch {epoch} step {step} loss {loss.item():.2f} (teacher {teacher_loss.item():.2f}, "
-                    f"rollout {rollout_loss.item():.2f}) lr {learning_rate:.2e}"
+                    f"epoch {epoch} step {step} loss {loss_value:.2f} (teacher {teacher_value:.2f}, "
+                    f"rollout {rollout_value:.2f}) lr {learning_rate:.2e}"
+                )
+                run.log(
+                    path,
+                    {
+                        "step": step,
+                        "epoch": epoch,
+                        "loss": loss_value,
+                        "lr": learning_rate,
+                        "teacher_loss": teacher_value,
+                        "rollout_loss": rollout_value,
+                    },
                 )
             step += 1
 
@@ -211,8 +222,11 @@ def main() -> None:
     except ValueError as error:
         parser.error(str(error))
 
-    train(config)
-    print(f"saved {config['logging']['checkpoint']}")
+    try:
+        train(config)
+    except FileExistsError as error:
+        parser.error(str(error))
+    print(f"saved {run.run_dir(config) / 'ckpt.pt'}")
 
 
 if __name__ == "__main__":

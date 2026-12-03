@@ -16,18 +16,15 @@ import argparse
 import json
 import math
 import pathlib
-import platform
-import subprocess
 import time
 from collections.abc import Callable, Sequence, Sized
-from datetime import UTC, datetime
 from typing import Any, NamedTuple, cast
 
 import torch
 from torch import nn
 from torch.utils.data import DataLoader
 
-from jepa_playground import runtime
+from jepa_playground import run, runtime
 from jepa_playground.config import load_config
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.ijepa import train as ijepa_train
@@ -40,7 +37,6 @@ from jepa_playground.variants.vjepa2 import train_ac
 SCHEMA = "jepa.result/v1"
 SKIPPED_BATCHES = 2  # worker start-up and first touch of the data
 CPU = torch.device("cpu")
-PACKAGE_DIR = pathlib.Path(__file__).parent
 
 
 class Setup(NamedTuple):
@@ -334,18 +330,6 @@ def time_data(loader: DataLoader, batches: int) -> tuple[float, int]:
     return samples / seconds, timed
 
 
-def git_state(directory: pathlib.Path = PACKAGE_DIR) -> tuple[str | None, bool | None]:
-    """Returns (HEAD commit, whether the work tree has changes) for the repo holding directory, or (None, None)."""
-
-    def git(*args: str) -> str:
-        return subprocess.run(["git", *args], cwd=directory, capture_output=True, text=True, check=True).stdout
-
-    try:
-        return git("rev-parse", "HEAD").strip(), bool(git("status", "--porcelain").strip())
-    except (OSError, subprocess.CalledProcessError):
-        return None, None
-
-
 def run_bench(
     config: dict[str, Any], phase: str | None = None, warmup: int = 10, steps: int = 30, data_batches: int = 20
 ) -> dict[str, Any]:
@@ -365,9 +349,9 @@ def run_bench(
         ValueError: if the variant or phase is wrong (see resolve_variant), or the loader is too short to time.
     """
 
-    started = datetime.now(UTC)
     variant = resolve_variant(config, phase)
     device = training_utils.pick_device(config["runtime"]["device"])
+    meta = run.run_metadata(device)
     setup = SETUPS[variant](config, phase, device)
 
     seconds, memory = time_model_steps(setup.step, warmup, steps, device)
@@ -392,7 +376,6 @@ def run_bench(
         metrics["data_samples_per_second"] = data_rate
         verdict = bottleneck(model_rate, data_rate)
 
-    commit, dirty = git_state()
     return {
         "schema": SCHEMA,
         "kind": "bench",
@@ -404,21 +387,7 @@ def run_bench(
             "fake_data": config["data"].get("fake_data"),
             "batches_timed": batches_timed,
         },
-        "meta": {
-            "variant": variant,
-            "phase": phase,
-            "bottleneck": verdict,
-            "device": device.type,
-            "device_name": runtime.device_name(device),
-            "warmup": warmup,
-            "steps": steps,
-            "torch": torch.__version__,
-            "python": platform.python_version(),
-            "platform": platform.platform(),
-            "git_commit": commit,
-            "git_dirty": dirty,
-            "time": started.isoformat(timespec="seconds"),
-        },
+        "meta": {"variant": variant, "phase": phase, "bottleneck": verdict, "warmup": warmup, "steps": steps, **meta},
     }
 
 
