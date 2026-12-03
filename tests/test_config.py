@@ -1,0 +1,260 @@
+"""Tests for load_config: reading a YAML config and applying `dotted.key=value` overrides."""
+
+import pathlib
+import re
+import sys
+from typing import Any
+
+import pytest
+import torch
+
+import jepa_playground
+from jepa_playground.config import load_config
+from jepa_playground.variants.ijepa import train as ijepa_train
+from jepa_playground.variants.vjepa2 import train as vjepa2_train
+
+VARIANTS = pathlib.Path(jepa_playground.__file__).parent / "variants"
+
+CONFIG_YAML = """
+name: baseline
+checkpoint: null
+data:
+  path: data/cifar
+  batch_size: 256
+  fake_data: false
+  crop_scale: [0.3, 1.0]
+optimization:
+  lr: 1.0e-3
+  max_steps: 1000
+phases:
+  pretrain:
+    epochs: 90
+    max_steps: null
+"""
+
+CONFIG: dict[str, Any] = {
+    "name": "baseline",
+    "checkpoint": None,
+    "data": {"path": "data/cifar", "batch_size": 256, "fake_data": False, "crop_scale": [0.3, 1.0]},
+    "optimization": {"lr": 0.001, "max_steps": 1000},
+    "phases": {"pretrain": {"epochs": 90, "max_steps": None}},
+}
+
+
+@pytest.fixture
+def path(tmp_path: pathlib.Path) -> str:
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(CONFIG_YAML)
+    return str(config_path)
+
+
+def changed(section: str, key: str, value: Any) -> dict[str, Any]:
+    """Returns CONFIG with one key of one section replaced."""
+
+    return {**CONFIG, section: {**CONFIG[section], key: value}}
+
+
+def test_no_overrides_returns_the_file_content(path: str) -> None:
+    assert load_config(path) == CONFIG
+
+
+def test_two_loads_return_independent_dicts(path: str) -> None:
+    first = load_config(path)
+    first["data"]["batch_size"] = 1
+    first["data"]["crop_scale"].append(2.0)
+
+    assert load_config(path) == CONFIG
+
+
+def test_a_nested_key_is_overridden_and_nothing_else_changes(path: str) -> None:
+    assert load_config(path, ["data.batch_size=64"]) == changed("data", "batch_size", 64)
+
+
+def test_a_two_level_nested_key_is_overridden(path: str) -> None:
+    assert load_config(path, ["phases.pretrain.epochs=10"]) == {
+        **CONFIG,
+        "phases": {"pretrain": {"epochs": 10, "max_steps": None}},
+    }
+
+
+def test_a_top_level_key_is_overridden(path: str) -> None:
+    assert load_config(path, ["name=long_run"]) == {**CONFIG, "name": "long_run"}
+
+
+def test_the_later_override_of_a_key_wins(path: str) -> None:
+    assert load_config(path, ["data.batch_size=64", "data.batch_size=8"])["data"]["batch_size"] == 8
+
+
+def test_an_exponent_without_a_dot_is_a_float(path: str) -> None:
+    lr = load_config(path, ["optimization.lr=3e-4"])["optimization"]["lr"]
+
+    assert isinstance(lr, float)
+    assert lr == 0.0003
+
+
+def test_an_int_for_a_float_key_is_stored_as_a_float(path: str) -> None:
+    lr = load_config(path, ["optimization.lr=1"])["optimization"]["lr"]
+
+    assert isinstance(lr, float)
+    assert lr == 1.0
+
+
+def test_a_whole_number_in_exponent_form_is_an_int_for_an_int_key(path: str) -> None:
+    max_steps = load_config(path, ["optimization.max_steps=1e3"])["optimization"]["max_steps"]
+
+    assert isinstance(max_steps, int)
+    assert max_steps == 1000
+
+
+@pytest.mark.parametrize("value", ["1.5", "2.5e0"])
+def test_a_fraction_for_an_int_key_is_an_error(path: str, value: str) -> None:
+    with pytest.raises(ValueError, match=r"optimization\.max_steps is 1000 \(int\)"):
+        load_config(path, [f"optimization.max_steps={value}"])
+
+
+@pytest.mark.parametrize(
+    "override",
+    ["data.fake_data=1", "data.fake_data=0.0", "optimization.max_steps=true", "optimization.lr=false"],
+)
+def test_a_bool_and_a_number_never_stand_in_for_each_other(path: str, override: str) -> None:
+    with pytest.raises(ValueError, match=re.escape(override.split("=")[0])):
+        load_config(path, [override])
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_a_bool_key_takes_true_and_false(path: str, value: bool) -> None:
+    override = f"data.fake_data={str(value).lower()}"
+
+    assert load_config(path, [override]) == changed("data", "fake_data", value)
+
+
+@pytest.mark.parametrize(("text", "value"), [("5", 5), ("runs/a.pt", "runs/a.pt"), ("[1, 2]", [1, 2])])
+def test_a_null_key_takes_any_type(path: str, text: str, value: Any) -> None:
+    assert load_config(path, [f"checkpoint={text}"]) == {**CONFIG, "checkpoint": value}
+
+
+@pytest.mark.parametrize("override", ["data.batch_size=null", "data.batch_size=", "data.path=null"])
+def test_null_switches_off_any_key(path: str, override: str) -> None:
+    key = override.split("=")[0].split(".")[1]
+
+    assert load_config(path, [override]) == changed("data", key, None)
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("/datasets/cifar-10", "/datasets/cifar-10"),
+        ("a=b", "a=b"),
+        ("checkpoints/x_{phase}.pt", "checkpoints/x_{phase}.pt"),
+        ("'123'", "123"),
+    ],
+)
+def test_a_string_key_takes_strings(path: str, text: str, value: str) -> None:
+    assert load_config(path, [f"data.path={text}"]) == changed("data", "path", value)
+
+
+def test_a_number_for_a_string_key_is_an_error_that_says_to_quote_it(path: str) -> None:
+    with pytest.raises(ValueError, match=re.escape("""quote it: data.path="'123'\"""")):
+        load_config(path, ["data.path=123"])
+
+
+def test_a_list_key_takes_a_list(path: str) -> None:
+    assert load_config(path, ["data.crop_scale=[0.5, 1.0]"]) == changed("data", "crop_scale", [0.5, 1.0])
+
+
+def test_a_scalar_for_a_list_key_is_an_error(path: str) -> None:
+    with pytest.raises(ValueError, match=r"data\.crop_scale is \[0\.3, 1\.0\] \(list\)"):
+        load_config(path, ["data.crop_scale=0.5"])
+
+
+def test_an_unknown_top_level_key_is_an_error_listing_the_top_level_keys(path: str) -> None:
+    with pytest.raises(ValueError, match="nmae. Keys at the top level: checkpoint, data, name, optimization, phases"):
+        load_config(path, ["nmae=x"])
+
+
+def test_an_unknown_nested_key_is_an_error_listing_the_keys_of_its_section(path: str) -> None:
+    with pytest.raises(ValueError, match=r"optimization\.learning_rate\. Keys under optimization: lr, max_steps"):
+        load_config(path, ["optimization.learning_rate=3e-4"])
+
+
+def test_a_key_below_a_value_is_an_error(path: str) -> None:
+    with pytest.raises(ValueError, match=r"optimization\.lr\.x: optimization\.lr is a value"):
+        load_config(path, ["optimization.lr.x=1"])
+
+
+def test_overriding_a_whole_section_is_an_error_naming_its_keys(path: str) -> None:
+    with pytest.raises(ValueError, match=r"optimization is a section.*optimization\.lr, optimization\.max_steps"):
+        load_config(path, ["optimization=1"])
+
+
+@pytest.mark.parametrize("override", ["optimization.lr", "=1", "a..b=1", "optimization.=1"])
+def test_a_malformed_override_is_an_error_showing_the_expected_form(path: str, override: str) -> None:
+    with pytest.raises(ValueError, match=re.escape(f"Override {override!r} is not of the form section.key=value")):
+        load_config(path, [override])
+
+
+def test_a_value_that_is_not_yaml_is_an_error(path: str) -> None:
+    with pytest.raises(ValueError, match=r"data\.crop_scale .* is not valid YAML"):
+        load_config(path, ["data.crop_scale=[0.5,"])
+
+
+@pytest.mark.parametrize("content", ["", "- 1\n- 2\n"])
+def test_a_file_whose_top_level_is_not_a_mapping_is_an_error_naming_it(tmp_path: pathlib.Path, content: str) -> None:
+    config_path = tmp_path / "bad.yaml"
+    config_path.write_text(content)
+
+    with pytest.raises(ValueError, match=re.escape(f"{config_path} must hold a mapping")):
+        load_config(str(config_path))
+
+
+def test_a_missing_file_is_a_file_not_found_error(tmp_path: pathlib.Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        load_config(str(tmp_path / "missing.yaml"))
+
+
+def test_a_bad_override_on_the_command_line_exits_with_usage_and_one_line_naming_the_key(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config_path = str(VARIANTS / "ijepa/configs/cifar10_IJEPA.yaml")
+    monkeypatch.setattr(sys, "argv", ["train.py", config_path, "optimization.learning_rate=3e-4"])
+    # If the override were wrongly accepted, fail here rather than start a real CIFAR-10 training.
+    monkeypatch.setattr(ijepa_train, "train", lambda config: pytest.fail("main() trained despite a bad override"))
+
+    with pytest.raises(SystemExit) as exit_info:
+        ijepa_train.main()
+
+    assert exit_info.value.code == 2
+    usage, error = capsys.readouterr().err.splitlines()
+    assert usage.startswith("usage: train.py")
+    assert error.startswith("train.py: error: Unknown config key optimization.learning_rate. Keys under optimization:")
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        ["--skip-pretrain", "config", "overrides"],
+        ["config", "--skip-pretrain", "overrides"],
+        ["config", "overrides", "--skip-pretrain"],
+    ],
+)
+def test_vjepa2_takes_skip_pretrain_before_between_or_after_the_overrides(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, order: list[str]
+) -> None:
+    pretrained = {"weight": torch.arange(3.0)}
+    torch.save({"model": pretrained}, tmp_path / "vjepa2_pretrain.pt")
+    parts = {
+        "--skip-pretrain": ["--skip-pretrain"],
+        "config": [str(VARIANTS / "vjepa2/configs/kinetics400_VJEPA2.yaml")],
+        "overrides": [f"logging.checkpoint={tmp_path}/vjepa2_{{phase}}.pt", "runtime.device=cpu"],
+    }
+    monkeypatch.setattr(sys, "argv", ["train.py", *(arg for part in order for arg in parts[part])])
+    calls: list[tuple[dict[str, Any], str, dict[str, torch.Tensor] | None]] = []
+    monkeypatch.setattr(vjepa2_train, "train_phase", lambda config, phase, init: calls.append((config, phase, init)))
+
+    vjepa2_train.main()
+
+    [(config, phase, init)] = calls
+    assert phase == "cooldown"
+    assert init is not None and torch.equal(init["weight"], pretrained["weight"])
+    assert config["logging"]["checkpoint"] == f"{tmp_path}/vjepa2_{{phase}}.pt"
+    assert config["runtime"]["device"] == "cpu"

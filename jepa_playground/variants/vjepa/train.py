@@ -1,4 +1,8 @@
-"""Train V-JEPA"""
+"""Train V-JEPA
+
+Usage:
+    python -m jepa_playground.variants.vjepa.train <config.yaml> optimization.lr=3e-4 data.fake_data=true
+"""
 
 import argparse
 import pathlib
@@ -8,6 +12,7 @@ import torch
 from torchvision.transforms import v2
 
 from jepa_playground import ema
+from jepa_playground.config import load_config
 from jepa_playground.masking import tube
 from jepa_playground.utils import training_utils, video_utils
 from jepa_playground.variants.vjepa.model import VJEPA
@@ -157,8 +162,15 @@ def main() -> None:
     parser.add_argument(
         "config", help="Path to a YAML config, e.g. jepa_playground/variants/vjepa/configs/kinetics400_VJEPA.yaml"
     )
+    parser.add_argument(
+        "overrides", nargs="*", help="config values to replace, as section.key=value, e.g. optimization.lr=3e-4"
+    )
+    args = parser.parse_args()
 
-    config = training_utils.load_config(parser.parse_args().config)
+    try:
+        config = load_config(args.config, args.overrides)
+    except ValueError as error:
+        parser.error(str(error))
 
     train(config)
     print(f"saved {config['logging']['checkpoint']}")

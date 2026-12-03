@@ -1,5 +1,8 @@
 """Plan with V-JEPA 2-AC.
 
+Usage:
+    python -m jepa_playground.variants.vjepa2.plan <config.yaml> planning.episodes=5 planning.samples=200
+
 Pick actions whose predicted future looks most like the goal state.
 
 Energy = L1 distance between the predicted embedding after the planned actions and the goal image's embedding.
@@ -20,6 +23,7 @@ import torch
 from torch.nn import functional as F
 
 from jepa_playground import encoder
+from jepa_playground.config import load_config
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.vjepa2 import toy_env
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
@@ -135,7 +139,16 @@ def main() -> None:
     parser.add_argument(
         "config", help="the V-JEPA 2-AC config, e.g. jepa_playground/variants/vjepa2/configs/toy_VJEPA2_AC.yaml"
     )
-    config = training_utils.load_config(parser.parse_args().config)
+    parser.add_argument(
+        "overrides", nargs="*", help="config values to replace, as section.key=value, e.g. planning.samples=200"
+    )
+    args = parser.parse_args()
+
+    try:
+        config = load_config(args.config, args.overrides)
+    except ValueError as error:
+        parser.error(str(error))
+
     plan_config = config["planning"]
 
     device = training_utils.pick_device(config["runtime"]["device"])

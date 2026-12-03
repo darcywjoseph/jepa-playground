@@ -1,5 +1,8 @@
 """Train V-JEPA 2-AC as an action-conditioned predictor on top of a frozen V-JEPA 2 encoder.
 
+Usage:
+    python -m jepa_playground.variants.vjepa2.train_ac <config.yaml> encoder_checkpoint=null optimization.epochs=5
+
 as per official implementation, the encoder is frozen and the predictor is trained.
 """
 
@@ -11,6 +14,7 @@ import torch
 from torch.nn import functional as F
 
 from jepa_playground import encoder
+from jepa_playground.config import load_config
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.vjepa2 import toy_env
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
@@ -178,7 +182,16 @@ def main() -> None:
     parser.add_argument(
         "config", help="Path to a YAML config, e.g. jepa_playground/variants/vjepa2/configs/toy_VJEPA2_AC.yaml"
     )
-    config = training_utils.load_config(parser.parse_args().config)
+    parser.add_argument(
+        "overrides", nargs="*", help="config values to replace, as section.key=value, e.g. optimization.lr=3e-4"
+    )
+    args = parser.parse_args()
+
+    try:
+        config = load_config(args.config, args.overrides)
+    except ValueError as error:
+        parser.error(str(error))
+
     train(config)
     print(f"saved {config['logging']['checkpoint']}")
 
