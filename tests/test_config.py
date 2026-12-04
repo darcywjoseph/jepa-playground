@@ -239,7 +239,7 @@ def test_vjepa2_with_a_pretrain_checkpoint_skips_pretrain_and_starts_the_cooldow
     monkeypatch.setattr(sys, "argv", ["train.py", config_path, *overrides])
     calls: list[tuple[str, dict[str, torch.Tensor] | None, pathlib.Path]] = []
     monkeypatch.setattr(
-        vjepa2_train, "train_phase", lambda config, phase, init, path: calls.append((phase, init, path))
+        vjepa2_train, "train_phase", lambda config, phase, init, path, probe: calls.append((phase, init, path))
     )
 
     vjepa2_train.main()

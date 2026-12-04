@@ -14,7 +14,7 @@ from jepa_playground import encoder, run
 from jepa_playground.config import load_config
 from jepa_playground.eval import features
 from jepa_playground.variants.ijepa.model import IJEPA
-from tests.test_train_smoke import TINY_IMAGE_MODEL, VJEPA_CONFIG, shipped_config
+from tests.test_train_smoke import AC_CONFIG, TINY_IMAGE_MODEL, shipped_config
 
 CPU = torch.device("cpu")
 FAKE_IMAGES = 512
@@ -95,10 +95,12 @@ def test_a_run_with_cached_features_still_resumes(run_dir: pathlib.Path) -> None
     assert (run_dir / "metrics.jsonl").read_text() == metrics
 
 
-def test_run_features_refuses_a_video_run_in_one_line(tmp_path: pathlib.Path) -> None:
-    path = run.start_run(shipped_config(VJEPA_CONFIG, [f"run.dir={tmp_path}"]), CPU)
+def test_run_features_refuses_an_action_conditioned_run_in_one_line(tmp_path: pathlib.Path) -> None:
+    path = run.start_run(shipped_config(AC_CONFIG, [f"run.dir={tmp_path}"]), CPU)
 
-    with pytest.raises(ValueError, match=r"^variant 'vjepa' has no feature extraction yet; supported: ijepa\.$"):
+    with pytest.raises(
+        ValueError, match=r"^variant 'vjepa2_ac' has no feature extraction yet; supported: ijepa, vjepa, vjepa2\.$"
+    ):
         features.run_features(path)
 
 
@@ -119,10 +121,10 @@ def test_cli_prints_the_shape_cache_and_diagnostics(
     assert re.match(pattern, capsys.readouterr().out)
 
 
-def test_cli_exits_with_one_line_for_a_video_run(
+def test_cli_exits_with_one_line_for_an_action_conditioned_run(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    path = run.start_run(shipped_config(VJEPA_CONFIG, [f"run.dir={tmp_path}"]), CPU)
+    path = run.start_run(shipped_config(AC_CONFIG, [f"run.dir={tmp_path}"]), CPU)
 
     with pytest.raises(SystemExit) as exit_info:
         run_cli(monkeypatch, str(path), "--device", "cpu")
@@ -130,7 +132,9 @@ def test_cli_exits_with_one_line_for_a_video_run(
     assert exit_info.value.code == 2
     err = capsys.readouterr().err
     assert err.startswith("usage: features")
-    assert err.endswith("\nfeatures: error: variant 'vjepa' has no feature extraction yet; supported: ijepa.\n")
+    assert err.endswith(
+        "\nfeatures: error: variant 'vjepa2_ac' has no feature extraction yet; supported: ijepa, vjepa, vjepa2.\n"
+    )
 
 
 def test_cli_extracts_from_a_checkpoint_outside_a_run_directory_without_caching(

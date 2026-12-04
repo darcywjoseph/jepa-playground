@@ -13,8 +13,7 @@ import torch
 import yaml
 
 from jepa_playground import bench, run, runtime
-from jepa_playground.data import images
-from jepa_playground.utils import video_utils
+from jepa_playground.data import images, video
 from jepa_playground.variants.ijepa.model import IJEPA
 from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
@@ -243,7 +242,7 @@ def test_the_model_half_never_builds_the_real_dataset(
         return guarded
 
     monkeypatch.setattr(images, "load_images", fake_only(images.load_images))
-    monkeypatch.setattr(video_utils, "load_kinetics", fake_only(video_utils.load_kinetics))
+    monkeypatch.setattr(video, "load_videos", fake_only(video.load_videos))
     config = tiny_config(variant, tmp_path / "no-data", fake_data=False)
 
     result = bench.run_bench(config, phase, warmup=1, steps=2, data_batches=0)

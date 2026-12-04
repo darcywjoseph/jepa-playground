@@ -15,7 +15,9 @@ run:
   resume: false # true = continue the run in <dir>/<name> from its last checkpoint
 
 data:
+  dataset: kinetics400
   data_dir: data/kinetics400
+  test_fraction: 0.1 # of each class's videos, held out of training to test on; 0 = train on all
   frame_stride: 4
   crop_scale: [0.3, 1.0]
   crop_aspect_ratio: [0.75, 1.35]
@@ -62,3 +64,8 @@ phases:
 
 logging:
   log_every: 20
+
+eval: # watch the target encoder while it trains
+  online_probe: false
+  probe_lr: 1.0e-3
+  knn_every: null

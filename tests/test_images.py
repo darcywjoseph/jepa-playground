@@ -10,7 +10,7 @@ import torch
 
 import jepa_playground
 from jepa_playground import run
-from jepa_playground.data import images
+from jepa_playground.data import SPLITS, Labelled, images
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.variants.ijepa import train as ijepa_train
 from tests.test_train_smoke import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, run_main, shipped_config
@@ -22,7 +22,7 @@ FOLDERS = {"cifar10": "cifar-10-batches-py", "cifar100": "cifar-100-python"}
 SIZES = {"train": 50_000, "test": 10_000}
 
 
-def assert_images(labelled: images.Labelled, name: str) -> None:
+def assert_images(labelled: Labelled, name: str) -> None:
     image, label = labelled.dataset[0]
     assert labelled.num_classes == CLASSES[name]
     assert image.shape == (3, 32, 32) and image.dtype == torch.float32
@@ -33,7 +33,7 @@ def test_every_supported_dataset_is_tested() -> None:
     assert set(images.IMAGE_DATASETS) == set(CLASSES) == set(FOLDERS)
 
 
-@pytest.mark.parametrize("split", images.SPLITS)
+@pytest.mark.parametrize("split", SPLITS)
 @pytest.mark.parametrize("name", CLASSES)
 def test_fake_images_take_the_size_and_class_count_of_the_named_dataset(
     name: str, split: str, tmp_path: pathlib.Path
@@ -45,7 +45,7 @@ def test_fake_images_take_the_size_and_class_count_of_the_named_dataset(
     assert not (tmp_path / "no-data").exists()
 
 
-@pytest.mark.parametrize("split", images.SPLITS)
+@pytest.mark.parametrize("split", SPLITS)
 @pytest.mark.parametrize("name", CLASSES)
 def test_real_images_have_the_named_datasets_size_and_class_count(name: str, split: str) -> None:
     if not (REPO_DATA / FOLDERS[name]).is_dir():

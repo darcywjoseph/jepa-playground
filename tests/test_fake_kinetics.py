@@ -2,13 +2,14 @@
 
 import pathlib
 from collections.abc import Callable
+from typing import Any, cast
 
 import pytest
 import torch
 from torch import nn
 from torchvision.transforms import v2
 
-from jepa_playground.utils import video_utils
+from jepa_playground.data import SPLITS, video
 
 # (num_frames, size, frame_stride, augmentations, output size): bare clips, and a crop and flip as in training.
 SETTINGS = [
@@ -19,31 +20,43 @@ SETTINGS = [
 ]
 
 
-def items_under_seed(dataset: video_utils.VideoClips, seed: int) -> list[tuple[torch.Tensor, int]]:
+def items_under_seed(dataset: video.VideoClips, seed: int) -> list[tuple[torch.Tensor, int]]:
     torch.manual_seed(seed)
     return [dataset[i] for i in range(len(dataset))]
 
 
+def load(
+    data_dir: pathlib.Path, split: str, num_frames: int, frame_stride: int, size: int, *args: Any, **kwargs: Any
+) -> video.VideoClips:
+    """The shipped dataset and held-out fraction; the rest as load_videos takes it."""
+
+    labelled = video.load_videos(
+        "kinetics400", str(data_dir), split, num_frames, frame_stride, size, 0.1, *args, **kwargs
+    )
+    return cast(video.VideoClips, labelled.dataset)
+
+
+@pytest.mark.parametrize("split", SPLITS)
 @pytest.mark.parametrize(("num_frames", "size", "frame_stride", "augmentations", "output_size"), SETTINGS)
 def test_fake_clips_are_served_exactly_as_the_real_loader_serves_the_same_videos(
     tmp_path: pathlib.Path,
+    split: str,
     num_frames: int,
     size: int,
     frame_stride: int,
     augmentations: Callable[[], list[nn.Module]],
     output_size: int,
 ) -> None:
-    fake = video_utils.load_kinetics(
-        str(tmp_path / "missing"), num_frames, frame_stride, size, augmentations(), fake=True
-    )
+    every = video.FakeVideoClips(num_frames, size, "train", test_fraction=None)  # holds nothing out
+    fake = load(tmp_path / "missing", split, num_frames, frame_stride, size, augmentations(), fake=True)
     # The real loader reads a cache named after size and stride, so it never decodes anything here.
     torch.save(
-        {"frames": fake.frames, "labels": fake.labels, "classes": fake.classes},
+        {"frames": every.frames, "labels": every.labels, "classes": every.classes},
         tmp_path / f"cache_{size}px_stride{frame_stride}.pt",
     )
-    real = video_utils.load_kinetics(str(tmp_path), num_frames, frame_stride, size, augmentations())
+    real = load(tmp_path, split, num_frames, frame_stride, size, augmentations())
 
-    assert len(fake) == len(real) == 16
+    assert len(fake) == len(real) == {"train": 18, "test": 2}[split]
     for (fake_clip, fake_label), (real_clip, real_label) in zip(
         items_under_seed(fake, 0), items_under_seed(real, 0), strict=True
     ):
@@ -60,10 +73,8 @@ def test_fake_clips_have_the_promised_shape_dtype_label_and_normalised_range(
     augmentations: Callable[[], list[nn.Module]],
     output_size: int,
 ) -> None:
-    dataset = video_utils.load_kinetics(
-        str(tmp_path / "missing"), num_frames, frame_stride, size, augmentations(), fake=True
-    )
-    mean, std = torch.tensor(video_utils.IMAGENET_MEAN), torch.tensor(video_utils.IMAGENET_STD)
+    dataset = load(tmp_path / "missing", "train", num_frames, frame_stride, size, augmentations(), fake=True)
+    mean, std = torch.tensor(video.IMAGENET_MEAN), torch.tensor(video.IMAGENET_STD)
     low, high = (-mean / std)[:, None, None, None], ((1 - mean) / std)[:, None, None, None]
 
     for clip, label in items_under_seed(dataset, 0):
@@ -77,15 +88,13 @@ def test_fake_clips_have_the_promised_shape_dtype_label_and_normalised_range(
 
 def test_fake_kinetics_reads_and_creates_no_files(tmp_path: pathlib.Path) -> None:
     missing = tmp_path / "missing"
-    video_utils.load_kinetics(str(missing), num_frames=4, frame_stride=4, size=16, fake=True)
+    load(missing, "train", num_frames=4, frame_stride=4, size=16, fake=True)
     assert not missing.exists()
     assert list(tmp_path.iterdir()) == []
 
 
 def test_two_fake_kinetics_datasets_hold_identical_videos(tmp_path: pathlib.Path) -> None:
-    first, second = (
-        video_utils.load_kinetics(str(tmp_path), num_frames=4, frame_stride=4, size=16, fake=True) for _ in range(2)
-    )
+    first, second = (load(tmp_path, "train", num_frames=4, frame_stride=4, size=16, fake=True) for _ in range(2))
 
     assert all(torch.equal(a, b) for a, b in zip(first.frames, second.frames, strict=True))
     assert torch.equal(first.labels, second.labels)

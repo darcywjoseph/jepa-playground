@@ -13,10 +13,12 @@ from torch import nn
 from torch.utils.data import DataLoader, Dataset
 
 from jepa_playground.config import load_config
-from jepa_playground.data import images
+from jepa_playground.data import SPLITS, images, video
 from jepa_playground.eval import diagnostics
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.ijepa.model import IJEPA
+from jepa_playground.variants.vjepa.model import VJEPA
+from jepa_playground.variants.vjepa2.model import VJEPA2
 
 
 @torch.no_grad()
@@ -39,16 +41,55 @@ def extract_features(encoder: nn.Module, loader: DataLoader, device: torch.devic
     return torch.cat(features), torch.cat(labels)
 
 
-def ijepa_source(config: dict[str, Any], split: str) -> tuple[nn.Module, Dataset]:
+def ijepa_source(config: dict[str, Any], split: str) -> tuple[nn.Module, Dataset, int]:
     """I-JEPA: the untrained model, and its image dataset (or its fake data) without augmentation."""
 
     data_config = config["data"]
     labelled = images.load_images(data_config["dataset"], data_config["data_dir"], split, fake=data_config["fake_data"])
-    return IJEPA(**config["model"]), labelled.dataset
+    return IJEPA(**config["model"]), labelled.dataset, data_config["batch_size"]
 
 
-# variant -> (model to load the checkpoint into, dataset of split)
-SOURCES: dict[str, Callable[[dict[str, Any], str], tuple[nn.Module, Dataset]]] = {"ijepa": ijepa_source}
+def vjepa_source(config: dict[str, Any], split: str) -> tuple[nn.Module, Dataset, int]:
+    """V-JEPA: the untrained model, and the centre clip of each video of its dataset (or its fake data)."""
+
+    data_config, model_config = config["data"], config["model"]
+    labelled = video.load_videos(
+        data_config["dataset"],
+        data_config["data_dir"],
+        split,
+        model_config["num_frames"],
+        data_config["frame_stride"],
+        model_config["image_size"],
+        data_config["test_fraction"],
+        fake=data_config["fake_data"],
+    )
+    return VJEPA(**model_config), labelled.dataset, data_config["batch_size"]
+
+
+def vjepa2_source(config: dict[str, Any], split: str) -> tuple[nn.Module, Dataset, int]:
+    """V-JEPA 2: as V-JEPA, at the clip length and batch size of the cooldown, the phase that writes ckpt.pt."""
+
+    data_config, cooldown = config["data"], config["phases"]["cooldown"]
+    labelled = video.load_videos(
+        data_config["dataset"],
+        data_config["data_dir"],
+        split,
+        cooldown["num_frames"],
+        data_config["frame_stride"],
+        config["model"]["image_size"],
+        data_config["test_fraction"],
+        fake=data_config["fake_data"],
+    )
+    model = VJEPA2(**{**config["model"], "num_frames": cooldown["num_frames"]})
+    return model, labelled.dataset, cooldown["batch_size"]
+
+
+# variant -> (model to load the checkpoint into, dataset of split, batch size)
+SOURCES: dict[str, Callable[[dict[str, Any], str], tuple[nn.Module, Dataset, int]]] = {
+    "ijepa": ijepa_source,
+    "vjepa": vjepa_source,
+    "vjepa2": vjepa2_source,
+}
 
 
 def cache_path(run_dir: pathlib.Path, split: str) -> pathlib.Path:
@@ -60,8 +101,8 @@ def cache_path(run_dir: pathlib.Path, split: str) -> pathlib.Path:
 def _check_source(config: dict[str, Any], split: str) -> None:
     """Raises ValueError unless split and the config's variant have feature extraction."""
 
-    if split not in images.SPLITS:
-        raise ValueError(f"split is {split!r}; use one of: {', '.join(images.SPLITS)}.")
+    if split not in SPLITS:
+        raise ValueError(f"split is {split!r}; use one of: {', '.join(SPLITS)}.")
     if config.get("variant") not in SOURCES:
         raise ValueError(
             f"variant {config.get('variant')!r} has no feature extraction yet; supported: {', '.join(SOURCES)}."
@@ -78,14 +119,14 @@ def checkpoint_features(
         checkpoint: holds the model's weights under "model".
         device: where the encoder runs; None picks as runtime.device=auto does.
     Raises:
-        ValueError: if split is not train or test, or the config's variant has no feature extraction.
+        ValueError: if split is not train or test, the config's variant has no feature extraction or split is empty.
     """
 
     _check_source(config, split)
-    model, dataset = SOURCES[config["variant"]](config, split)
+    model, dataset, batch_size = SOURCES[config["variant"]](config, split)
     model.load_state_dict(checkpoint["model"])
     device = device or training_utils.pick_device("auto")
-    loader = DataLoader(dataset, batch_size=config["data"]["batch_size"], num_workers=config["data"]["num_workers"])
+    loader = DataLoader(dataset, batch_size=batch_size, num_workers=config["data"]["num_workers"])
     return extract_features(model.get_submodule("target_encoder").to(device), loader, device)
 
 
@@ -100,7 +141,7 @@ def run_features(
         device: where the encoder runs; None picks as runtime.device=auto does.
     Raises:
         FileNotFoundError: if run_dir has no config.yaml or no ckpt.pt.
-        ValueError: if split is not train or test, or the run's variant has no feature extraction.
+        ValueError: if split is not train or test, the run's variant has no feature extraction or split is empty.
     """
 
     if not (run_dir / "config.yaml").is_file():
@@ -131,7 +172,7 @@ def main() -> None:
     parser.add_argument("run_dir", type=pathlib.Path, nargs="?", help="a run directory, e.g. runs/ijepa_cifar10")
     parser.add_argument("--checkpoint", type=pathlib.Path, help="a checkpoint outside a run directory; needs --config")
     parser.add_argument("--config", help="the YAML config --checkpoint was trained with")
-    parser.add_argument("--split", choices=images.SPLITS, default="train", help="the dataset split (default train)")
+    parser.add_argument("--split", choices=SPLITS, default="train", help="the dataset split (default train)")
     parser.add_argument(
         "--device", choices=("auto", "cuda", "mps", "cpu"), default="auto", help="where the encoder runs (default auto)"
     )

@@ -64,7 +64,7 @@ def with_fake_data(config: dict[str, Any]) -> dict[str, Any]:
 def fixed_batch(loader: DataLoader) -> tuple[Any, int]:
     """Returns one batch made in this process from the loader's dataset and collator, and its size.
 
-    Samples wrap around when the dataset is smaller than a batch. Fake Kinetics holds 16 clips and the shipped
+    Samples wrap around when the dataset is smaller than a batch. Fake Kinetics trains on 18 clips and the shipped
     batch is 32, so the loader itself, which drops a partial last batch, would yield nothing.
 
     Args:
@@ -125,7 +125,7 @@ def setup_ijepa(config: dict[str, Any], phase: str | None, device: torch.device)
 def setup_vjepa(config: dict[str, Any], phase: str | None, device: torch.device) -> Setup:
     """V-JEPA: the model and optimiser from vjepa/train.py, and one fake Kinetics batch with tube masks."""
 
-    model, optimizer, loader = vjepa_train.build(with_fake_data(config), device)
+    model, optimizer, loader, _ = vjepa_train.build(with_fake_data(config), device)
     (videos, _, context_idxs, target_idxs), batch_size = fixed_batch(loader)
     set_peak_hyperparameters(optimizer, config["optimization"])
     momentum = config["optimization"]["ema"][0]
@@ -145,7 +145,7 @@ def setup_vjepa2(config: dict[str, Any], phase: str | None, device: torch.device
 
     if phase is None:
         raise ValueError(f"V-JEPA 2 trains in phases; pass one of: {', '.join(config['phases'])}.")
-    model, optimizer, loader = vjepa2_train.build(with_fake_data(config), phase, device)
+    model, optimizer, loader, _ = vjepa2_train.build(with_fake_data(config), phase, device)
     (videos, _, context_idxs, target_idxs), batch_size = fixed_batch(loader)
     set_peak_hyperparameters(optimizer, config["optimization"])
     step = ema_jepa_step(

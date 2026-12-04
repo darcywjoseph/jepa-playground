@@ -61,8 +61,9 @@ def main() -> None:
         parser.error(str(error))
 
     try:
-        train = features.run_features(args.run_dir, "train", device)
+        # test first: a run that held no videos out refuses before the longer train extraction.
         test = features.run_features(args.run_dir, "test", device)
+        train = features.run_features(args.run_dir, "train", device)
     except (FileNotFoundError, ValueError) as error:
         parser.error(str(error))
 

@@ -23,6 +23,8 @@ from torch import nn
 from torch.utils.data import Dataset
 from torchvision.transforms import v2
 
+from jepa_playground.data import SPLITS, Labelled
+
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
 
@@ -136,23 +138,51 @@ def build_kinetics_cache(data_dir: str, frame_stride: int, size: int, min_frames
     return cache
 
 
-class VideoClips(Dataset):
-    """num_frames long clips from a video cache.
+def held_out(labels: torch.Tensor, test_fraction: float | None) -> torch.Tensor:
+    """Returns a bool mask [N] that holds out test_fraction (floor or ceiling) of each class, fixed by labels alone.
 
-    Each __getitem__ gets a random start frame meaning every epoch sees different clips.
+    Returns:
+        True for a held-out video. A class of one video is never held out, so every test class is also trained on.
+    """
+
+    # shuffle with a fixed seed, sort by class, then hold out every (1 / test_fraction)-th video of that order.
+    order = torch.randperm(len(labels), generator=torch.Generator().manual_seed(0))
+    order = order[labels[order].argsort(stable=True)]
+    position = torch.arange(len(labels) + 1, dtype=torch.float64) * (test_fraction or 0)
+    test = torch.zeros(len(labels), dtype=torch.bool)
+    test[order] = position[1:].floor() > position[:-1].floor()
+    return test & (torch.bincount(labels)[labels] > 1)
+
+
+class VideoClips(Dataset):
+    """num_frames long clips from the videos of one split of a video cache.
+
+    With augmentations, each __getitem__ gets a random start frame meaning every epoch sees different clips.
+    Without, it gets the centre clip, so evaluation sees the same clip every time.
 
     Augmentations are applied with the same random parameters to every frame of a clip.
     """
 
-    def __init__(self, cache: pathlib.Path, num_frames: int, augmentations: Sequence[nn.Module] = ()) -> None:
+    def __init__(
+        self,
+        cache: pathlib.Path,
+        num_frames: int,
+        split: str,
+        test_fraction: float | None,
+        augmentations: Sequence[nn.Module] = (),
+    ) -> None:
 
         data = torch.load(cache)
-        # skip videos too short for one clip
-        keep = [i for i, frames in enumerate(data["frames"]) if len(frames) >= num_frames]
+        test = held_out(data["labels"], test_fraction).tolist()
+        # skip videos too short for one clip, and those of the other split
+        keep = [
+            i for i, frames in enumerate(data["frames"]) if len(frames) >= num_frames and test[i] == (split == "test")
+        ]
         self.frames: list[torch.Tensor] = [data["frames"][i] for i in keep]
         self.labels: torch.Tensor = data["labels"][keep]
         self.classes: list[str] = data["classes"]
         self.num_frames = num_frames
+        self.random_start = bool(augmentations)
         self.transform = v2.Compose(
             [
                 *augmentations,
@@ -165,10 +195,11 @@ class VideoClips(Dataset):
         return len(self.frames)
 
     def __getitem__(self, index: int) -> tuple[torch.Tensor, int]:
-        """Returns (video [C, T, H, W], label) for one random clip of video `index`."""
+        """Returns (video [C, T, H, W], label) for one clip of video `index`."""
 
         frames = self.frames[index]
-        start = torch.randint(0, len(frames) - self.num_frames + 1, (1,)).item()
+        last = len(frames) - self.num_frames
+        start = torch.randint(0, last + 1, (1,)).item() if self.random_start else last // 2
         clip = frames[start : start + self.num_frames].permute(0, 3, 1, 2)  # [T, C, H, W]
 
         clip = self.transform(clip)
@@ -181,26 +212,33 @@ class FakeVideoClips(VideoClips):
 
     Each video is uint8 [num_frames + 4, size, size, 3], the layout of a decoded cache video, so clips
     are cut, augmented and normalised exactly as in VideoClips. The videos are the same for the same seed.
+    The split is held out from num_videos videos as from a cache.
     """
 
     def __init__(
         self,
         num_frames: int,
         size: int,
+        split: str,
+        test_fraction: float | None,
         augmentations: Sequence[nn.Module] = (),
-        num_videos: int = 16,
+        num_videos: int = 20,
         num_classes: int = 4,
         seed: int = 0,
     ) -> None:
 
         generator = torch.Generator().manual_seed(seed)
-        self.frames = [
+        frames = [
             torch.randint(0, 256, (num_frames + 4, size, size, 3), dtype=torch.uint8, generator=generator)
             for _ in range(num_videos)
         ]
-        self.labels = torch.randint(0, num_classes, (num_videos,), generator=generator)
+        labels = torch.randint(0, num_classes, (num_videos,), generator=generator)
+        keep = held_out(labels, test_fraction) == (split == "test")
+        self.frames = [video for video, kept in zip(frames, keep, strict=True) if kept]
+        self.labels = labels[keep]
         self.classes = [f"fake_{i}" for i in range(num_classes)]
         self.num_frames = num_frames
+        self.random_start = bool(augmentations)
         self.transform = v2.Compose(
             [
                 *augmentations,
@@ -210,33 +248,53 @@ class FakeVideoClips(VideoClips):
         )
 
 
-def load_kinetics(
+# name -> function that decodes the dataset into a cache of videos, if not already done, and returns its path
+VIDEO_DATASETS = {"kinetics400": build_kinetics_cache}
+
+
+def check_dataset(name: str) -> None:
+    """Raises ValueError, in one line, unless name is in VIDEO_DATASETS."""
+
+    if name not in VIDEO_DATASETS:
+        raise ValueError(f"data.dataset is {name!r}; use one of: {', '.join(VIDEO_DATASETS)}.")
+
+
+def load_videos(
+    name: str,
     data_dir: str,
+    split: str,
     num_frames: int,
     frame_stride: int,
     size: int,
+    test_fraction: float | None,
     augmentations: Sequence[nn.Module] = (),
     fake: bool = False,
-) -> VideoClips:
-    """Load the Kinetics-400 subset as random clips.
-
-    If not already done, build the cache
+) -> Labelled:
+    """Returns clips of split of the video dataset name, building its cache in data_dir if it is not there.
 
     Args:
-        data_dir: Kinetics-400 folder (train.csv + targz/).
-        num_frames: frames per clip.
-        frame_stride: which n-th frames to keep.
-        size: frame height and width in pixels.
-        augmentations: random transforms applied identically to every frame of a clip.
-        fake: Use 16 random videos instead, without touching data_dir. useful for tests.
+        name: a key of VIDEO_DATASETS, e.g. "kinetics400".
+        split: "test" is test_fraction of each class's videos, the same in every run; "train" is the rest.
+        num_frames: frames per clip; shorter videos are skipped.
+        test_fraction: 0 or None holds nothing out, so there is no test split.
+        augmentations: random transforms applied alike to every frame of a clip; with none, clips are centred.
+        fake: 20 random videos of 4 classes instead, read from nowhere.
 
-    Returns:
-        A dataset of (video [3, num_frames, size, size], label) pairs.
+    Raises:
+        ValueError: if name or split is unknown, test_fraction is outside [0, 1), or the test split holds nothing.
     """
 
+    check_dataset(name)
+    if split not in SPLITS:
+        raise ValueError(f"split is {split!r}; use one of: {', '.join(SPLITS)}.")
+    if not 0 <= (test_fraction or 0) < 1:
+        raise ValueError(f"data.test_fraction is {test_fraction}; use a fraction from 0 up to, but not including, 1.")
+    if split == "test" and not test_fraction:
+        raise ValueError("data.test_fraction is 0, so the run trained on every video and holds none out to test on.")
+
     if fake:
-        return FakeVideoClips(num_frames, size, augmentations)
-
-    cache = build_kinetics_cache(data_dir, frame_stride, size, min_frames=num_frames)
-
-    return VideoClips(cache, num_frames, augmentations)
+        dataset: VideoClips = FakeVideoClips(num_frames, size, split, test_fraction, augmentations)
+    else:
+        cache = VIDEO_DATASETS[name](data_dir, frame_stride, size, min_frames=num_frames)
+        dataset = VideoClips(cache, num_frames, split, test_fraction, augmentations)
+    return Labelled(dataset, len(dataset.classes))
