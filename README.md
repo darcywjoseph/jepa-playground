@@ -112,6 +112,17 @@ A checkpoint outside a run directory works too, given the config it was trained 
 uv run python -m jepa_playground.eval.features --checkpoint old/ijepa.pt --config old/ijepa.yaml
 ```
 
+### Probes
+
+`jepa_playground.eval` scores a run's cached train and test features with a kNN probe and
+a linear probe. 
+It prints each test accuracy and writes `runs/<name>/result-knn.json` and `result-linear.json`. 
+`probe=knn` can be used to select only one.
+
+```bash
+uv run python -m jepa_playground.eval runs/ijepa_cifar10 probe=knn,linear
+```
+
 ---
 
 ## Other Resources

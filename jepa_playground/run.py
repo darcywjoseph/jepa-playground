@@ -1,4 +1,4 @@
-"""One directory per training run: its config, metadata, metrics and checkpoints."""
+"""One directory per training run: its config, metadata, metrics, checkpoints and result files."""
 
 import json
 import os
@@ -18,6 +18,7 @@ import yaml
 from jepa_playground import runtime
 
 PACKAGE_DIR = pathlib.Path(__file__).parent
+SCHEMA = "jepa.result/v1"
 # a different data.num_workers would change the random streams, so it is not here.
 RESUME_MAY_CHANGE = {"run.resume", "run.dir", "data.data_dir", "logging.log_every"}
 
@@ -179,3 +180,10 @@ def log(path: pathlib.Path, record: dict[str, Any]) -> None:
 
     with open(path / "metrics.jsonl", "a") as file:
         file.write(json.dumps(record) + "\n")
+
+
+def write_result(result: dict[str, Any], path: pathlib.Path) -> None:
+    """Writes result as indented JSON with a trailing newline, creating parent directories."""
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(result, indent=2) + "\n")

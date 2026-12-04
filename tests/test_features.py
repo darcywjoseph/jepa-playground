@@ -13,9 +13,8 @@ from torch.utils.data import DataLoader, TensorDataset
 from jepa_playground import encoder, run
 from jepa_playground.config import load_config
 from jepa_playground.eval import features
-from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.ijepa.model import IJEPA
-from tests.test_train_smoke import IJEPA_CONFIG, TINY_IMAGE_MODEL, VJEPA_CONFIG, as_overrides, shipped_config
+from tests.test_train_smoke import TINY_IMAGE_MODEL, VJEPA_CONFIG, shipped_config
 
 CPU = torch.device("cpu")
 FAKE_IMAGES = 512
@@ -50,34 +49,6 @@ def test_extract_features_leaves_an_encoder_in_eval_mode_in_eval_mode() -> None:
     model = TokenEncoder().eval()
     features.extract_features(model, DataLoader(TensorDataset(torch.randn(2, 5, 3), torch.arange(2))), CPU)
     assert not model.training
-
-
-@pytest.fixture(scope="module")
-def trained_run(tmp_path_factory: pytest.TempPathFactory) -> pathlib.Path:
-    """A tiny I-JEPA run on fake data, trained for one step."""
-
-    tmp_path = tmp_path_factory.mktemp("ijepa")
-    config = shipped_config(
-        IJEPA_CONFIG,
-        as_overrides(
-            {
-                "runtime": {"device": "cpu"},
-                "data": {"data_dir": str(tmp_path / "no-data"), "batch_size": 128, "num_workers": 0, "fake_data": True},
-                "model": TINY_IMAGE_MODEL,
-                "optimization": {"max_steps": 1},
-                "run": {"dir": str(tmp_path / "runs")},
-            }
-        ),
-    )
-    ijepa_train.train(config)
-    return run.run_dir(config)
-
-
-@pytest.fixture
-def run_dir(trained_run: pathlib.Path, tmp_path: pathlib.Path) -> pathlib.Path:
-    """A copy of the trained run that a test may change."""
-
-    return shutil.copytree(trained_run, tmp_path / trained_run.name)
 
 
 def forbid_encoding(monkeypatch: pytest.MonkeyPatch) -> None:

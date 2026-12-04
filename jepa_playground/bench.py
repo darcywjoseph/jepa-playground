@@ -13,7 +13,6 @@ The bottleneck is whichever half delivers fewer samples per second.
 """
 
 import argparse
-import json
 import math
 import pathlib
 import time
@@ -34,7 +33,6 @@ from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from jepa_playground.variants.vjepa2 import train_ac
 
-SCHEMA = "jepa.result/v1"
 SKIPPED_BATCHES = 2  # worker start-up and first touch of the data
 CPU = torch.device("cpu")
 
@@ -377,7 +375,7 @@ def run_bench(
         verdict = bottleneck(model_rate, data_rate)
 
     return {
-        "schema": SCHEMA,
+        "schema": run.SCHEMA,
         "kind": "bench",
         "metrics": metrics,
         "config": config,
@@ -428,13 +426,6 @@ def summary(result: dict[str, Any]) -> str:
     )
 
 
-def write_result(result: dict[str, Any], path: pathlib.Path) -> None:
-    """Writes result as indented JSON with a trailing newline, creating parent directories."""
-
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(result, indent=2) + "\n")
-
-
 def main() -> None:
     """Reads the config and flags, runs the benchmark, prints a summary and writes the result if asked."""
 
@@ -470,7 +461,7 @@ def main() -> None:
     result = run_bench(config, args.phase, args.warmup, args.steps, args.data_batches)
     print(summary(result))
     if args.out is not None:
-        write_result(result, args.out)
+        run.write_result(result, args.out)
         print(f"wrote {args.out}")
 
 
