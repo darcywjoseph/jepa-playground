@@ -45,6 +45,20 @@ def test_momentum_one_freezes_target_and_zero_copies_source(momentum: float, exp
     assert target.weight.item() == pytest.approx(expected)
 
 
+def test_update_of_many_parameters_matches_the_formula_for_each() -> None:
+    torch.manual_seed(0)
+    target, source = nn.Sequential(nn.Linear(4, 8), nn.LayerNorm(8)), nn.Sequential(nn.Linear(4, 8), nn.LayerNorm(8))
+    expected = [
+        0.9 * target_param + 0.1 * source_param
+        for target_param, source_param in zip(target.parameters(), source.parameters(), strict=True)
+    ]
+
+    ema_update(target, source, momentum=0.9)
+
+    for param, value in zip(target.parameters(), expected, strict=True):
+        torch.testing.assert_close(param, value)
+
+
 def test_update_leaves_source_alone_and_builds_no_graph() -> None:
     target, source = scalar_module(1.0), scalar_module(3.0)
     ema_update(target, source, momentum=0.75)

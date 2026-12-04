@@ -35,5 +35,7 @@ def ema_update(target: nn.Module, source: nn.Module, momentum: float) -> None:
         momentum: value between 0 and 1. 1 indicates a slower change.
     """
 
-    for target_param, source_param in zip(target.parameters(), source.parameters(), strict=True):
-        target_param.mul_(momentum).add_(source_param, alpha=1.0 - momentum)
+    target_params, source_params = tuple(target.parameters()), tuple(source.parameters())
+    if len(target_params) != len(source_params):
+        raise ValueError(f"target has {len(target_params)} parameters but source has {len(source_params)}.")
+    torch._foreach_lerp_(target_params, source_params, 1.0 - momentum)
