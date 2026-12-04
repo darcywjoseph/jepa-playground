@@ -96,6 +96,22 @@ It takes the same overrides; V-JEPA 2 configs also need `--phase pretrain` or `-
 uv run python -m jepa_playground.bench jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml --out result.json
 ```
 
+### Features
+
+`jepa_playground.eval.features` runs a trained model's target encoder over CIFAR-10, without augmentation, and caches
+the mean-pooled features and labels as `runs/<name>/features-<split>.pt`. It prints their spread and effective rank.
+Training logs the same two signs of collapse at each log step as `emb_std`, `emb_std_min` and `emb_rank`.
+
+```bash
+uv run python -m jepa_playground.eval.features runs/ijepa_cifar10 --split test
+```
+
+A checkpoint outside a run directory works too, given the config it was trained with. Nothing is cached for it.
+
+```bash
+uv run python -m jepa_playground.eval.features --checkpoint old/ijepa.pt --config old/ijepa.yaml
+```
+
 ---
 
 ## Other Resources

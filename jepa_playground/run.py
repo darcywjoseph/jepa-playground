@@ -79,7 +79,7 @@ def check_resume(config: dict[str, Any]) -> bool:
     """
 
     path = run_dir(config)
-    if not (config["run"]["resume"] and any(path.glob("*.pt"))):
+    if not (config["run"]["resume"] and any(path.glob("ckpt*.pt"))):
         return False
 
     saved = yaml.safe_load((path / "config.yaml").read_text())
@@ -139,7 +139,7 @@ def _drop_uncovered_metrics(path: pathlib.Path) -> None:
     """Drops each record whose step is not before the "step" of a checkpoint with the record's "phase"."""
 
     covered: dict[str | None, int] = {}
-    for file in path.glob("*.pt"):
+    for file in path.glob("ckpt*.pt"):  # not the features-*.pt caches
         state = torch.load(file, map_location="cpu", mmap=True)
         covered[state.get("phase")] = max(state["step"], covered.get(state.get("phase"), 0))
 

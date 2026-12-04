@@ -13,6 +13,7 @@ from torchvision.transforms import v2
 
 from jepa_playground import ema, run
 from jepa_playground.config import load_config
+from jepa_playground.eval import diagnostics
 from jepa_playground.masking import tube
 from jepa_playground.utils import training_utils, video_utils
 from jepa_playground.variants.vjepa.model import VJEPA
@@ -156,12 +157,13 @@ def train(config: dict[str, Any]) -> VJEPA:
 
             if step % logs_config["log_every"] == 0:
                 # check for collapse.
-                emb_std = training_utils.embedding_std(model.target_encoder, videos)
+                emb = diagnostics.embedding_diagnostics(model.target_encoder, videos)
 
                 loss_value = loss.item()
                 print(
                     f"epoch {epoch} step {step} loss {loss_value:.2f} lr {learning_rate:.2e} "
-                    f"wd {weight_decay:.3f} emb_std {emb_std:.4f}"
+                    f"wd {weight_decay:.3f} emb_std {emb['emb_std']:.4f} emb_std_min {emb['emb_std_min']:.4f} "
+                    f"emb_rank {emb['emb_rank']:.1f}"
                 )
                 run.log(
                     path,
@@ -171,7 +173,7 @@ def train(config: dict[str, Any]) -> VJEPA:
                         "loss": loss_value,
                         "lr": learning_rate,
                         "wd": weight_decay,
-                        "emb_std": emb_std,
+                        **emb,
                     },
                 )
 
