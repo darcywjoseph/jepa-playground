@@ -41,14 +41,18 @@ class OnlineProbe:
         self.optimizer.load_state_dict(state["optimizer"])
 
 
-def knn_check(encoder: nn.Module, train: Dataset, test: Dataset, batch_size: int, device: torch.device) -> float:
-    """Returns `probes.knn_accuracy` of the encoder's mean-pooled features of two datasets of (input, class index)."""
+def knn_check(model: nn.Module, train: Dataset, test: Dataset, batch_size: int, device: torch.device) -> float:
+    """Returns `probes.knn_accuracy` of the mean-pooled features of two datasets of (input, class index).
+
+    Args:
+        model: a model with `encode`, or a bare encoder; see `features.extract_features`.
+    """
 
     found = []
     for dataset in (train, test):
         # no workers (start-up outweighs unaugmented reads) and its own generator, so the global RNG is untouched.
         loader = DataLoader(dataset, batch_size=batch_size, generator=torch.Generator())
-        found.append(features.extract_features(encoder, loader, device))
+        found.append(features.extract_features(model, loader, device))
     (train_features, train_labels), (test_features, test_labels) = found
     num_classes = int(train_labels.max()) + 1
     return probes.knn_accuracy(train_features, train_labels, test_features, test_labels, num_classes, device=device)

@@ -1,6 +1,6 @@
 # train V-JEPA on a subset of Kinetics-400.
 
-variant: vjepa # picks the builder in jepa_playground.bench
+variant: vjepa # picks the train module in jepa_playground.variants
 
 runtime:
   device: auto # auto | cuda | mps | cpu

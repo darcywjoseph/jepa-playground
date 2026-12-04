@@ -1,7 +1,7 @@
 # train V-JEPA 2 on a subset of Kinetics-400.
 # main phase on 16-frame clips, then a cooldown on 32-frame clips.
 
-variant: vjepa2 # picks the builder in jepa_playground.bench
+variant: vjepa2 # picks the train module in jepa_playground.variants
 
 pretrain_checkpoint: null # null = run pretrain; a checkpoint path = skip it, start the cooldown from its "model"
 

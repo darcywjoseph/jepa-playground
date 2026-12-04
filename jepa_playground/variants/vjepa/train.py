@@ -38,14 +38,21 @@ def load_clips(config: dict[str, Any], split: str, augmentations: Sequence[nn.Mo
     )
 
 
+def load_split(config: dict[str, Any], split: str, phase: str | None = None) -> Labelled:
+    """Returns split of data.dataset as centre clips without augmentation, for evaluation; phase is unused."""
+
+    return load_clips(config, split)
+
+
 def build(
-    config: dict[str, Any], device: torch.device
+    config: dict[str, Any], device: torch.device, phase: str | None = None
 ) -> tuple[VJEPA, torch.optim.Optimizer, torch.utils.data.DataLoader, int]:
     """Builds the model, its optimiser and the training loader of data.dataset with the tube-mask collator.
 
     Args:
         config: config dict loaded from a yaml file.
         device: where the model lives.
+        phase: unused; V-JEPA trains in one phase.
 
     Returns:
         (model, optimizer, loader, num_classes). The optimiser's param groups have no learning rate or weight decay
@@ -91,6 +98,19 @@ def build(
     )
 
     return model, optimizer, loader, train_set.num_classes
+
+
+def training_step(model: VJEPA, batch: Sequence[Any], step: int) -> dict[str, torch.Tensor]:
+    """Returns {"loss": the loss to backpropagate} for one batch already on the model's device.
+
+    Args:
+        batch: (videos [B, 3, T, H, W], labels [B], context_idxs list of [B, N_context], target_idxs list of
+            [B, N_target]).
+        step: the optimiser step; unused.
+    """
+
+    videos, _, context_idxs, target_idxs = batch
+    return {"loss": model(videos, context_idxs, target_idxs)}
 
 
 def train(config: dict[str, Any]) -> VJEPA:
@@ -171,7 +191,7 @@ def train(config: dict[str, Any]) -> VJEPA:
             context_idxs = [context_idx.to(device) for context_idx in context_idxs]
             target_idxs = [target_idx.to(device) for target_idx in target_idxs]
             with runtime.autocast(device, settings):
-                loss = model(videos, context_idxs, target_idxs)
+                loss = training_step(model, (videos, labels, context_idxs, target_idxs), step)["loss"]
 
             # backprop
             optimizer.zero_grad()
@@ -214,9 +234,7 @@ def train(config: dict[str, Any]) -> VJEPA:
         knn_every = eval_config["knn_every"]
         if knn_every is not None and (epoch + 1) % knn_every == 0:
             train_data, test_data = (load_clips(config, split).dataset for split in SPLITS)
-            knn_acc = online.knn_check(
-                model.target_encoder, train_data, test_data, config["data"]["batch_size"], device
-            )
+            knn_acc = online.knn_check(model, train_data, test_data, config["data"]["batch_size"], device)
             print(f"epoch {epoch} knn_acc {knn_acc:.4f}")
             # logged as the last step trained and before the checkpoint, so a resume keeps it only if that was saved.
             run.log(path, {"step": step - 1, "epoch": epoch, "knn_acc": knn_acc})

@@ -5,91 +5,42 @@ Usage: python -m jepa_playground.eval.features <run_dir> | --checkpoint <file> -
 
 import argparse
 import pathlib
-from collections.abc import Callable
 from typing import Any
 
 import torch
 from torch import nn
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader
 
+from jepa_playground import variants
 from jepa_playground.config import load_config
-from jepa_playground.data import SPLITS, images, video
+from jepa_playground.data import SPLITS
 from jepa_playground.eval import diagnostics
 from jepa_playground.utils import training_utils
-from jepa_playground.variants.ijepa.model import IJEPA
-from jepa_playground.variants.vjepa.model import VJEPA
-from jepa_playground.variants.vjepa2.model import VJEPA2
 
 
 @torch.no_grad()
-def extract_features(encoder: nn.Module, loader: DataLoader, device: torch.device) -> tuple[torch.Tensor, torch.Tensor]:
-    """Runs encoder in eval mode over a loader of (inputs, labels) batches and mean-pools its tokens.
+def extract_features(model: nn.Module, loader: DataLoader, device: torch.device) -> tuple[torch.Tensor, torch.Tensor]:
+    """Runs a model in eval mode over a loader of (inputs, labels) batches and mean-pools its tokens.
+
+    Args:
+        model: its `encode` gives the tokens [B, N, D]; a module without one, a bare encoder, is called itself.
 
     Returns:
         (features [N, D] float32, labels [N]), both on the CPU, in the loader's order.
     """
 
-    was_training = encoder.training
-    encoder.eval()
+    encode = getattr(model, "encode", model)
+    modes = [(module, module.training) for module in model.modules()]
+    model.eval()
     features, labels = [], []
     try:
         for inputs, batch_labels in loader:
-            features.append(encoder(inputs.to(device)).mean(dim=1).float().cpu())  # [B, N, D] -> [B, D]
+            features.append(encode(inputs.to(device)).mean(dim=1).float().cpu())  # [B, N, D] -> [B, D]
             labels.append(batch_labels)
     finally:
-        encoder.train(was_training)
+        for module, mode in modes:
+            module.training = mode
     return torch.cat(features), torch.cat(labels)
-
-
-def ijepa_source(config: dict[str, Any], split: str) -> tuple[nn.Module, Dataset, int]:
-    """I-JEPA: the untrained model, and its image dataset (or its fake data) without augmentation."""
-
-    data_config = config["data"]
-    labelled = images.load_images(data_config["dataset"], data_config["data_dir"], split, fake=data_config["fake_data"])
-    return IJEPA(**config["model"]), labelled.dataset, data_config["batch_size"]
-
-
-def vjepa_source(config: dict[str, Any], split: str) -> tuple[nn.Module, Dataset, int]:
-    """V-JEPA: the untrained model, and the centre clip of each video of its dataset (or its fake data)."""
-
-    data_config, model_config = config["data"], config["model"]
-    labelled = video.load_videos(
-        data_config["dataset"],
-        data_config["data_dir"],
-        split,
-        model_config["num_frames"],
-        data_config["frame_stride"],
-        model_config["image_size"],
-        data_config["test_fraction"],
-        fake=data_config["fake_data"],
-    )
-    return VJEPA(**model_config), labelled.dataset, data_config["batch_size"]
-
-
-def vjepa2_source(config: dict[str, Any], split: str) -> tuple[nn.Module, Dataset, int]:
-    """V-JEPA 2: as V-JEPA, at the clip length and batch size of the cooldown, the phase that writes ckpt.pt."""
-
-    data_config, cooldown = config["data"], config["phases"]["cooldown"]
-    labelled = video.load_videos(
-        data_config["dataset"],
-        data_config["data_dir"],
-        split,
-        cooldown["num_frames"],
-        data_config["frame_stride"],
-        config["model"]["image_size"],
-        data_config["test_fraction"],
-        fake=data_config["fake_data"],
-    )
-    model = VJEPA2(**{**config["model"], "num_frames": cooldown["num_frames"]})
-    return model, labelled.dataset, cooldown["batch_size"]
-
-
-# variant -> (model to load the checkpoint into, dataset of split, batch size)
-SOURCES: dict[str, Callable[[dict[str, Any], str], tuple[nn.Module, Dataset, int]]] = {
-    "ijepa": ijepa_source,
-    "vjepa": vjepa_source,
-    "vjepa2": vjepa2_source,
-}
 
 
 def cache_path(run_dir: pathlib.Path, split: str) -> pathlib.Path:
@@ -99,14 +50,12 @@ def cache_path(run_dir: pathlib.Path, split: str) -> pathlib.Path:
 
 
 def _check_source(config: dict[str, Any], split: str) -> None:
-    """Raises ValueError unless split and the config's variant have feature extraction."""
+    """Raises ValueError unless split is known and the config's variant has feature extraction."""
 
     if split not in SPLITS:
         raise ValueError(f"split is {split!r}; use one of: {', '.join(SPLITS)}.")
-    if config.get("variant") not in SOURCES:
-        raise ValueError(
-            f"variant {config.get('variant')!r} has no feature extraction yet; supported: {', '.join(SOURCES)}."
-        )
+    if not hasattr(variants.train_module(config), "load_split"):
+        raise ValueError(f"variant {config['variant']!r} has no feature extraction: its data has no labelled splits.")
 
 
 def checkpoint_features(
@@ -123,11 +72,13 @@ def checkpoint_features(
     """
 
     _check_source(config, split)
-    model, dataset, batch_size = SOURCES[config["variant"]](config, split)
-    model.load_state_dict(checkpoint["model"])
+    module, phase = variants.train_module(config), variants.final_phase(config)
     device = device or training_utils.pick_device("auto")
-    loader = DataLoader(dataset, batch_size=batch_size, num_workers=config["data"]["num_workers"])
-    return extract_features(model.get_submodule("target_encoder").to(device), loader, device)
+    model, _, train_loader, *_ = module.build(config, device, phase)
+    model.load_state_dict(checkpoint["model"])
+    dataset = module.load_split(config, split, phase).dataset
+    loader = DataLoader(dataset, batch_size=train_loader.batch_size, num_workers=config["data"]["num_workers"])
+    return extract_features(model, loader, device)
 
 
 def run_features(

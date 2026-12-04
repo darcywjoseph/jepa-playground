@@ -23,22 +23,17 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader
 
-from jepa_playground import run, runtime
+from jepa_playground import run, runtime, variants
 from jepa_playground.config import load_config
 from jepa_playground.utils import training_utils
-from jepa_playground.variants.ijepa import train as ijepa_train
-from jepa_playground.variants.ijepa.model import IJEPA
-from jepa_playground.variants.vjepa import train as vjepa_train
-from jepa_playground.variants.vjepa.model import VJEPA
-from jepa_playground.variants.vjepa2 import train as vjepa2_train
-from jepa_playground.variants.vjepa2 import train_ac
 
 SKIPPED_BATCHES = 2  # worker start-up and first touch of the data
+EMA_MOMENTUM = 0.996  # the target update costs the same at any momentum
 CPU = torch.device("cpu")
 
 
 class Setup(NamedTuple):
-    """What bench needs from one variant, made by that variant's function in SETUPS.
+    """What bench needs from one variant, made by `make_setup`.
 
     Attributes:
         step: runs one training step on the fixed batch, as the variant's training loop does.
@@ -88,119 +83,38 @@ def set_peak_hyperparameters(optimizer: torch.optim.Optimizer, optimization: dic
             group["weight_decay"] = optimization["weight_decay"]
 
 
-def ema_jepa_step(
-    model: IJEPA | VJEPA,
-    optimizer: torch.optim.Optimizer,
-    momentum: float,
-    inputs: torch.Tensor,
-    context: torch.Tensor | list[torch.Tensor],
-    targets: list[torch.Tensor],
-    settings: runtime.Settings,
-) -> Callable[[], None]:
-    """Returns one training step of a model with an EMA target encoder, on a fixed batch already on the device."""
+def to_device(batch: Any, device: torch.device) -> Any:
+    """Returns batch with every tensor in it, however nested in lists and tuples, moved to device."""
 
-    runtime.compile_modules(settings, model.context_encoder, model.target_encoder, model.predictor)
-
-    def step() -> None:  # mirrors the loop body in variants/{ijepa,vjepa,vjepa2}/train.py
-        with runtime.autocast(inputs.device, settings):
-            loss = model(inputs, context, targets)
-        optimizer.zero_grad()
-        loss.backward()
-        optimizer.step()
-        model.update_target_encoder(momentum)
-
-    return step
+    if isinstance(batch, torch.Tensor):
+        return batch.to(device)
+    if isinstance(batch, list | tuple):
+        return type(batch)(to_device(item, device) for item in batch)
+    return batch
 
 
-def setup_ijepa(config: dict[str, Any], phase: str | None, device: torch.device, settings: runtime.Settings) -> Setup:
-    """I-JEPA: the model and optimiser from ijepa/train.py, and one fake batch of its dataset with block masks."""
+def make_setup(config: dict[str, Any], phase: str | None, device: torch.device, settings: runtime.Settings) -> Setup:
+    """Builds the config's variant on fake data and returns its training step on one fixed batch."""
 
-    model, optimizer, loader, _ = ijepa_train.build(with_fake_data(config), device)
-    (images, _, context_idx, target_idxs), batch_size = fixed_batch(loader)
+    module = variants.train_module(config)
+    model, optimizer, loader, *_ = module.build(with_fake_data(config), device, phase)
+    batch, batch_size = fixed_batch(loader)
+    batch = to_device(batch, device)
     set_peak_hyperparameters(optimizer, config["optimization"])
-    # the EMA schedule's first value; the update costs the same at any momentum.
-    momentum = config["optimization"]["ema"][0]
-    step = ema_jepa_step(
-        model,
-        optimizer,
-        momentum,
-        images.to(device),
-        context_idx.to(device),
-        [t.to(device) for t in target_idxs],
-        settings,
-    )
-    return Setup(step, batch_size, optimizer, (model,), lambda: ijepa_train.build(config, CPU)[2])
+    runtime.compile_modules(settings, *model.children())
+    # a model without a target encoder to move has no such method.
+    update_target = getattr(model, "update_target_encoder", None)
 
-
-def setup_vjepa(config: dict[str, Any], phase: str | None, device: torch.device, settings: runtime.Settings) -> Setup:
-    """V-JEPA: the model and optimiser from vjepa/train.py, and one fake Kinetics batch with tube masks."""
-
-    model, optimizer, loader, _ = vjepa_train.build(with_fake_data(config), device)
-    (videos, _, context_idxs, target_idxs), batch_size = fixed_batch(loader)
-    set_peak_hyperparameters(optimizer, config["optimization"])
-    momentum = config["optimization"]["ema"][0]
-    step = ema_jepa_step(
-        model,
-        optimizer,
-        momentum,
-        videos.to(device),
-        [c.to(device) for c in context_idxs],
-        [t.to(device) for t in target_idxs],
-        settings,
-    )
-    return Setup(step, batch_size, optimizer, (model,), lambda: vjepa_train.build(config, CPU)[2])
-
-
-def setup_vjepa2(config: dict[str, Any], phase: str | None, device: torch.device, settings: runtime.Settings) -> Setup:
-    """V-JEPA 2: one phase's model and optimiser from vjepa2/train.py, and one fake Kinetics batch."""
-
-    if phase is None:
-        raise ValueError(f"V-JEPA 2 trains in phases; pass one of: {', '.join(config['phases'])}.")
-    model, optimizer, loader, _ = vjepa2_train.build(with_fake_data(config), phase, device)
-    (videos, _, context_idxs, target_idxs), batch_size = fixed_batch(loader)
-    set_peak_hyperparameters(optimizer, config["optimization"])
-    step = ema_jepa_step(
-        model,
-        optimizer,
-        config["optimization"]["ema"],
-        videos.to(device),
-        [c.to(device) for c in context_idxs],
-        [t.to(device) for t in target_idxs],
-        settings,
-    )
-    return Setup(step, batch_size, optimizer, (model,), lambda: vjepa2_train.build(config, phase, CPU)[2])
-
-
-def setup_vjepa2_ac(
-    config: dict[str, Any], phase: str | None, device: torch.device, settings: runtime.Settings
-) -> Setup:
-    """V-JEPA 2-AC: the frozen encoder, predictor and optimiser from train_ac.py, and one toy-episode batch."""
-
-    vit, predictor, optimizer, loader = train_ac.build(config, device)
-    (frames, states, actions), batch_size = fixed_batch(loader)
-    frames, states, actions = frames.to(device), states.to(device), actions.to(device)
-    set_peak_hyperparameters(optimizer, config["optimization"])
-    auto_steps = config["loss"]["auto_steps"]
-    runtime.compile_modules(settings, vit, predictor)
-
-    def step() -> None:  # mirrors the loop body in variants/vjepa2/train_ac.py
+    def step() -> None:  # mirrors the loop body of the variant's train script
         with runtime.autocast(device, settings):
-            z = train_ac.encode_frames(vit, frames)
-            teacher_loss, rollout_loss = train_ac.ac_loss(predictor, z, actions, states, auto_steps)
-        loss = teacher_loss + rollout_loss
+            loss = module.training_step(model, batch, 0)["loss"]
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
+        if update_target is not None:
+            update_target(EMA_MOMENTUM)
 
-    return Setup(step, batch_size, optimizer, (vit, predictor), lambda: train_ac.build(config, CPU)[3])
-
-
-SETUPS: dict[str, Callable[[dict[str, Any], str | None, torch.device, runtime.Settings], Setup]] = {
-    "ijepa": setup_ijepa,
-    "vjepa": setup_vjepa,
-    "vjepa2": setup_vjepa2,
-    "vjepa2_ac": setup_vjepa2_ac,
-}
+    return Setup(step, batch_size, optimizer, (model,), lambda: module.build(config, CPU, phase)[2])
 
 
 def resolve_variant(config: dict[str, Any], phase: str | None) -> str:
@@ -211,18 +125,14 @@ def resolve_variant(config: dict[str, Any], phase: str | None) -> str:
         phase: the phase to measure. Required for a config with `phases` (V-JEPA 2), refused for any other.
 
     Returns:
-        The variant name, a key of SETUPS.
+        The variant name, a key of variants.VARIANTS.
 
     Raises:
         ValueError: if the variant key is missing or unknown, or phase is missing, unwanted or unknown.
     """
 
-    known = ", ".join(SETUPS)
-    if "variant" not in config:
-        raise ValueError(f"The config has no variant key. Add a top-level `variant:` set to one of: {known}.")
+    variants.train_module(config)
     variant = config["variant"]
-    if variant not in SETUPS:
-        raise ValueError(f"variant is {variant!r}, which bench does not know. Set it to one of: {known}.")
 
     phases = config.get("phases")
     if phases is None and phase is not None:
@@ -367,7 +277,7 @@ def run_bench(
     device = training_utils.pick_device(config["runtime"]["device"])
     settings = runtime.setup(device, config["runtime"])
     meta = run.run_metadata(device, settings)
-    setup = SETUPS[variant](config, phase, device, settings)
+    setup = make_setup(config, phase, device, settings)
 
     seconds, memory = time_model_steps(setup.step, warmup, steps, device)
     milliseconds = [1000 * s for s in seconds]

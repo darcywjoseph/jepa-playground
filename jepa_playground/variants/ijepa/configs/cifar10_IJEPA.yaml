@@ -1,6 +1,6 @@
 # I-JEPA on CIFAR-10; data.dataset=cifar100 trains on CIFAR-100 instead.
 
-variant: ijepa # picks the builder in jepa_playground.bench
+variant: ijepa # picks the train module in jepa_playground.variants
 
 runtime:
   device: auto # auto | cuda | mps | cpu
