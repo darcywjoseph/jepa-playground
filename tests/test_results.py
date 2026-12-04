@@ -1,0 +1,69 @@
+"""The results table: grouping result files by everything but the seed, and the statistics of each group."""
+
+import pathlib
+import sys
+from typing import Any
+
+import pytest
+
+from jepa_playground import results, run
+
+
+def result(seed: int, accuracy: float, lr: float = 0.1, kind: str = "knn") -> dict[str, Any]:
+    return {
+        "schema": run.SCHEMA,
+        "kind": kind,
+        "metrics": {"accuracy": accuracy},
+        "config": {"optimization": {"lr": lr}, "run": {"name": f"ijepa_s{seed}", "seed": seed}},
+        "data": {"k": 20},
+        "meta": {"time": f"t{seed}"},
+    }
+
+
+def test_aggregate_averages_the_seeds_of_one_experiment() -> None:
+    (row,) = results.aggregate([result(0, 0.5), result(1, 0.6), result(2, 0.7)])
+
+    assert (row["name"], row["kind"], row["metric"], row["n"]) == ("ijepa_s", "knn", "accuracy", 3)
+    assert row["mean"] == pytest.approx(0.6)
+    assert row["std"] == pytest.approx(0.1)
+    assert row["half_width"] == pytest.approx(4.303 * 0.1 / 3**0.5)
+
+
+def test_aggregate_keeps_apart_results_that_differ_in_more_than_the_run_section() -> None:
+    rows = results.aggregate([result(0, 0.5), result(1, 0.6, lr=0.2), result(2, 0.7, kind="linear")])
+
+    assert [row["n"] for row in rows] == [1, 1, 1]
+    assert all(row["std"] is None and row["half_width"] is None for row in rows)
+
+
+def test_cli_prints_one_row_for_three_seeds(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for seed, accuracy in enumerate((0.5, 0.6, 0.7)):
+        run.write_result(result(seed, accuracy), tmp_path / f"ijepa_s{seed}" / "result-knn.json")
+    monkeypatch.setattr(sys, "argv", ["results", *(str(path) for path in sorted(tmp_path.iterdir()))])
+
+    results.main()
+
+    header, row = capsys.readouterr().out.splitlines()
+    assert header.split() == ["run", "kind", "metric", "n", "mean", "std", "±95%"]
+    assert row.split() == ["ijepa_s", "knn", "accuracy", "3", "0.6", "0.1", "0.2484"]
+
+
+@pytest.mark.parametrize("content, message", [(None, "no result-*.json files found."), ("{}", "result file.")])
+def test_cli_exits_with_one_line_without_usable_results(
+    content: str | None,
+    message: str,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    if content is not None:
+        (tmp_path / "result-knn.json").write_text(content)
+    monkeypatch.setattr(sys, "argv", ["results", str(tmp_path)])
+
+    with pytest.raises(SystemExit) as exit_info:
+        results.main()
+
+    assert exit_info.value.code == 2
+    assert capsys.readouterr().err.endswith(message + "\n")
