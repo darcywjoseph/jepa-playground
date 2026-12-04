@@ -11,7 +11,6 @@ import torch
 
 from jepa_playground import bench, ema, run, runtime, variants
 from jepa_playground.variants.ijepa import train as ijepa_train
-from jepa_playground.variants.ijepa.model import IJEPA
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from jepa_playground.variants.vjepa2 import train_ac
@@ -136,9 +135,9 @@ def test_setup_caps_the_threads_at_the_allowed_cores(monkeypatch: pytest.MonkeyP
     assert torch.get_num_threads() == settings.threads == 2
 
 
-def test_a_compiled_model_keeps_its_checkpoint_keys_hooks_and_ema() -> None:
+def test_a_compiled_model_keeps_its_checkpoint_keys_hooks_and_ema(tmp_path: pathlib.Path) -> None:
     torch.manual_seed(0)
-    model, eager = (IJEPA(embedding_dimension=16, depth=1, num_heads=2, predictor_depth=1) for _ in range(2))
+    model, eager = (ijepa_train.build_model(tiny_config("ijepa", tmp_path)) for _ in range(2))
     keys = list(model.state_dict())
     outputs: list[torch.Tensor] = []
     model.target_encoder.register_forward_hook(lambda module, inputs, output: outputs.append(output))

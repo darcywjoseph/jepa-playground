@@ -1,0 +1,42 @@
+"""The parts a method is built from, each chosen by name in the config."""
+
+from collections.abc import Mapping
+from typing import Any, TypeVar
+
+from jepa_playground import encoder, losses, predictor
+
+Part = TypeVar("Part")
+
+ENCODERS = {"vit": encoder.VisionTransformer}
+PREDICTORS = {"transformer": predictor.Predictor}
+PREDICTION_LOSSES = {"smooth_l1": losses.smooth_l1, "l1": losses.l1, "mse": losses.mse}
+
+# map config key to the registry its value is looked up in.
+REGISTRIES: dict[str, Mapping[str, Any]] = {
+    "model.encoder": ENCODERS,
+    "model.predictor": PREDICTORS,
+    "loss.prediction": PREDICTION_LOSSES,
+}
+
+
+def lookup(registry: Mapping[str, Part], name: str, key: str) -> Part:
+    """Returns the part called name.
+
+    Args:
+        key: the config key that holds name, for the error.
+
+    Raises:
+        ValueError: if name is not in registry.
+    """
+
+    if name not in registry:
+        raise ValueError(f"{key} is {name!r}; use one of: {', '.join(registry)}.")
+    return registry[name]
+
+
+def check(config: dict[str, Any]) -> None:
+    """Raises ValueError unless every part the config names is in its registry."""
+
+    for key, registry in REGISTRIES.items():
+        section, name = key.split(".")
+        lookup(registry, config[section][name], key)

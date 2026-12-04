@@ -29,6 +29,8 @@ mask:
   min_keep: 4
 
 model:
+  encoder: vit # a key of ENCODERS in jepa_playground.components
+  predictor: transformer # a key of PREDICTORS
   image_size: 32
   patch_size: 4
   embedding_dimension: 192
@@ -36,6 +38,9 @@ model:
   num_heads: 3
   predictor_dimension: 96
   predictor_depth: 4
+
+loss:
+  prediction: smooth_l1 # smooth_l1 (official code) | mse (the paper) | l1
 
 optimization:
   epochs: 300

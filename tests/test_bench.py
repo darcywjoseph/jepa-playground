@@ -14,6 +14,7 @@ import yaml
 
 from jepa_playground import bench, run, runtime
 from jepa_playground.data import images, video
+from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.ijepa.model import IJEPA
 from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
@@ -96,7 +97,7 @@ def trainable_count(config: dict[str, Any], phase: str | None) -> int:
 
     model: IJEPA | VJEPA
     if config["variant"] == "ijepa":
-        model = IJEPA(**model_config)
+        model = ijepa_train.build_model(config)
     elif config["variant"] == "vjepa":
         model = VJEPA(**model_config)
     else:

@@ -14,12 +14,12 @@ Note:
 
 import argparse
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, cast
 
 import torch
 from torchvision import transforms
 
-from jepa_playground import ema, run, runtime
+from jepa_playground import components, ema, run, runtime
 from jepa_playground.config import load_config
 from jepa_playground.data import Labelled, images
 from jepa_playground.eval import diagnostics, online
@@ -33,6 +33,28 @@ def load_split(config: dict[str, Any], split: str, phase: str | None = None) -> 
 
     data_config = config["data"]
     return images.load_images(data_config["dataset"], data_config["data_dir"], split, fake=data_config["fake_data"])
+
+
+def build_model(config: dict[str, Any]) -> IJEPA:
+    """Builds I-JEPA from the parts the config names in model.encoder, model.predictor and loss.prediction."""
+
+    model_config = config["model"]
+    encoder = components.lookup(components.ENCODERS, model_config["encoder"], "model.encoder")(
+        image_size=model_config["image_size"],
+        patch_size=model_config["patch_size"],
+        embedding_dimension=model_config["embedding_dimension"],
+        depth=model_config["depth"],
+        num_heads=model_config["num_heads"],
+    )
+    predictor = components.lookup(components.PREDICTORS, model_config["predictor"], "model.predictor")(
+        encoder.grid_size,
+        embedding_dimension=model_config["embedding_dimension"],
+        predictor_dimension=model_config["predictor_dimension"],
+        depth=model_config["predictor_depth"],
+        num_heads=model_config["num_heads"],
+    )
+    prediction_loss = components.lookup(components.PREDICTION_LOSSES, config["loss"]["prediction"], "loss.prediction")
+    return IJEPA(encoder, predictor, prediction_loss)
 
 
 def build(
@@ -53,10 +75,10 @@ def build(
 
     data_config, mask_config = config["data"], config["mask"]
 
-    model = IJEPA(**config["model"]).to(device)
+    model = build_model(config).to(device)
 
     collator = block.MultiBlockMaskCollator(
-        model.context_encoder.grid_size,
+        cast(int, model.context_encoder.grid_size),
         num_target_blocks=mask_config["num_target_blocks"],
         target_scale=tuple(mask_config["target_scale"]),
         target_aspect_ratio=tuple(mask_config["target_aspect_ratio"]),
@@ -245,6 +267,7 @@ def main() -> None:
     try:
         config = load_config(args.config, args.overrides)
         images.check_dataset(config["data"]["dataset"])
+        components.check(config)
         runtime.check(config["runtime"])
         run.check_resume(config)
     except ValueError as error:
