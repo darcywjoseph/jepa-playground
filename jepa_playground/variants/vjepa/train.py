@@ -12,7 +12,7 @@ import torch
 from torch import nn
 from torchvision.transforms import v2
 
-from jepa_playground import ema, run
+from jepa_playground import ema, run, runtime
 from jepa_playground.config import load_config
 from jepa_playground.data import SPLITS, Labelled, video
 from jepa_playground.eval import diagnostics, online
@@ -86,7 +86,9 @@ def build(
     )
 
     # context encoder and predictor are trained by gradients; the target encoder by EMA.
-    optimizer = torch.optim.AdamW(training_utils.sort_parameter_groups(model.context_encoder, model.predictor))
+    optimizer = torch.optim.AdamW(
+        training_utils.sort_parameter_groups(model.context_encoder, model.predictor), **runtime.adamw_options(device)
+    )
 
     return model, optimizer, loader, train_set.num_classes
 
@@ -104,7 +106,8 @@ def train(config: dict[str, Any]) -> VJEPA:
     optimiser_config, logs_config, eval_config = config["optimization"], config["logging"], config["eval"]
 
     device = training_utils.pick_device(config["runtime"]["device"])
-    path = run.start_run(config, device)
+    settings = runtime.setup(device, config["runtime"])
+    path = run.start_run(config, device, settings)
     model, optimizer, loader, num_classes = build(config, device)
 
     probe = None
@@ -133,6 +136,7 @@ def train(config: dict[str, Any]) -> VJEPA:
         optimizer.load_state_dict(state["optimizer"])
         if probe is not None:
             probe.load_state_dict(state["probe"])
+    runtime.compile_modules(settings, model.context_encoder, model.target_encoder, model.predictor)
     first_epoch, step = (0, 0) if state is None else (state["epoch"] + 1, state["step"])
     if step >= total_steps or first_epoch >= optimiser_config["epochs"]:
         print("already finished, nothing to run")
@@ -166,7 +170,8 @@ def train(config: dict[str, Any]) -> VJEPA:
             videos = videos.to(device)
             context_idxs = [context_idx.to(device) for context_idx in context_idxs]
             target_idxs = [target_idx.to(device) for target_idx in target_idxs]
-            loss = model(videos, context_idxs, target_idxs)
+            with runtime.autocast(device, settings):
+                loss = model(videos, context_idxs, target_idxs)
 
             # backprop
             optimizer.zero_grad()
@@ -247,6 +252,7 @@ def main() -> None:
         video.check_dataset(config["data"]["dataset"])
         if config["eval"]["knn_every"] is not None and not config["data"]["test_fraction"]:
             raise ValueError("eval.knn_every tests on held-out videos, but data.test_fraction is 0.")
+        runtime.check(config["runtime"])
         run.check_resume(config)
     except ValueError as error:
         parser.error(str(error))

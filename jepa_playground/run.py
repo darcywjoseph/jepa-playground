@@ -55,8 +55,8 @@ def git_state(directory: pathlib.Path = PACKAGE_DIR) -> tuple[str | None, bool |
         return None, None
 
 
-def run_metadata(device: torch.device) -> dict[str, Any]:
-    """Returns where and how a run started: git state, command line, versions, device and UTC start time."""
+def run_metadata(device: torch.device, settings: runtime.Settings | None = None) -> dict[str, Any]:
+    """Returns where and how a run started: git state, command line, versions, device, speed settings, UTC time."""
 
     commit, dirty = git_state()
     return {
@@ -68,6 +68,7 @@ def run_metadata(device: torch.device) -> dict[str, Any]:
         "platform": platform.platform(),
         "device": device.type,
         "device_name": runtime.device_name(device),
+        "runtime": None if settings is None else settings._asdict(),
         "time": datetime.now(UTC).isoformat(timespec="seconds"),
     }
 
@@ -104,7 +105,7 @@ def _first_difference(config: dict[str, Any], saved: dict[str, Any], prefix: str
     return None
 
 
-def start_run(config: dict[str, Any], device: torch.device) -> pathlib.Path:
+def start_run(config: dict[str, Any], device: torch.device, settings: runtime.Settings | None = None) -> pathlib.Path:
     """Starts or, with `run.resume=true`, continues the run directory, then seeds from `run.seed`.
 
     Returns:
@@ -123,13 +124,13 @@ def start_run(config: dict[str, Any], device: torch.device) -> pathlib.Path:
 
     if check_resume(config):
         meta = json.loads((path / "meta.json").read_text())
-        meta.setdefault("resumes", []).append(run_metadata(device))
+        meta.setdefault("resumes", []).append(run_metadata(device, settings))
         (path / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
         _drop_uncovered_metrics(path)
     else:
         path.mkdir(parents=True, exist_ok=True)
         (path / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
-        (path / "meta.json").write_text(json.dumps(run_metadata(device), indent=2) + "\n")
+        (path / "meta.json").write_text(json.dumps(run_metadata(device, settings), indent=2) + "\n")
         (path / "metrics.jsonl").unlink(missing_ok=True)
 
     seed_everything(config["run"]["seed"])

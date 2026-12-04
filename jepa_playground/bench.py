@@ -95,11 +95,15 @@ def ema_jepa_step(
     inputs: torch.Tensor,
     context: torch.Tensor | list[torch.Tensor],
     targets: list[torch.Tensor],
+    settings: runtime.Settings,
 ) -> Callable[[], None]:
     """Returns one training step of a model with an EMA target encoder, on a fixed batch already on the device."""
 
+    runtime.compile_modules(settings, model.context_encoder, model.target_encoder, model.predictor)
+
     def step() -> None:  # mirrors the loop body in variants/{ijepa,vjepa,vjepa2}/train.py
-        loss = model(inputs, context, targets)
+        with runtime.autocast(inputs.device, settings):
+            loss = model(inputs, context, targets)
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
@@ -108,7 +112,7 @@ def ema_jepa_step(
     return step
 
 
-def setup_ijepa(config: dict[str, Any], phase: str | None, device: torch.device) -> Setup:
+def setup_ijepa(config: dict[str, Any], phase: str | None, device: torch.device, settings: runtime.Settings) -> Setup:
     """I-JEPA: the model and optimiser from ijepa/train.py, and one fake batch of its dataset with block masks."""
 
     model, optimizer, loader, _ = ijepa_train.build(with_fake_data(config), device)
@@ -117,12 +121,18 @@ def setup_ijepa(config: dict[str, Any], phase: str | None, device: torch.device)
     # the EMA schedule's first value; the update costs the same at any momentum.
     momentum = config["optimization"]["ema"][0]
     step = ema_jepa_step(
-        model, optimizer, momentum, images.to(device), context_idx.to(device), [t.to(device) for t in target_idxs]
+        model,
+        optimizer,
+        momentum,
+        images.to(device),
+        context_idx.to(device),
+        [t.to(device) for t in target_idxs],
+        settings,
     )
     return Setup(step, batch_size, optimizer, (model,), lambda: ijepa_train.build(config, CPU)[2])
 
 
-def setup_vjepa(config: dict[str, Any], phase: str | None, device: torch.device) -> Setup:
+def setup_vjepa(config: dict[str, Any], phase: str | None, device: torch.device, settings: runtime.Settings) -> Setup:
     """V-JEPA: the model and optimiser from vjepa/train.py, and one fake Kinetics batch with tube masks."""
 
     model, optimizer, loader, _ = vjepa_train.build(with_fake_data(config), device)
@@ -136,11 +146,12 @@ def setup_vjepa(config: dict[str, Any], phase: str | None, device: torch.device)
         videos.to(device),
         [c.to(device) for c in context_idxs],
         [t.to(device) for t in target_idxs],
+        settings,
     )
     return Setup(step, batch_size, optimizer, (model,), lambda: vjepa_train.build(config, CPU)[2])
 
 
-def setup_vjepa2(config: dict[str, Any], phase: str | None, device: torch.device) -> Setup:
+def setup_vjepa2(config: dict[str, Any], phase: str | None, device: torch.device, settings: runtime.Settings) -> Setup:
     """V-JEPA 2: one phase's model and optimiser from vjepa2/train.py, and one fake Kinetics batch."""
 
     if phase is None:
@@ -155,11 +166,14 @@ def setup_vjepa2(config: dict[str, Any], phase: str | None, device: torch.device
         videos.to(device),
         [c.to(device) for c in context_idxs],
         [t.to(device) for t in target_idxs],
+        settings,
     )
     return Setup(step, batch_size, optimizer, (model,), lambda: vjepa2_train.build(config, phase, CPU)[2])
 
 
-def setup_vjepa2_ac(config: dict[str, Any], phase: str | None, device: torch.device) -> Setup:
+def setup_vjepa2_ac(
+    config: dict[str, Any], phase: str | None, device: torch.device, settings: runtime.Settings
+) -> Setup:
     """V-JEPA 2-AC: the frozen encoder, predictor and optimiser from train_ac.py, and one toy-episode batch."""
 
     vit, predictor, optimizer, loader = train_ac.build(config, device)
@@ -167,10 +181,12 @@ def setup_vjepa2_ac(config: dict[str, Any], phase: str | None, device: torch.dev
     frames, states, actions = frames.to(device), states.to(device), actions.to(device)
     set_peak_hyperparameters(optimizer, config["optimization"])
     auto_steps = config["loss"]["auto_steps"]
+    runtime.compile_modules(settings, vit, predictor)
 
     def step() -> None:  # mirrors the loop body in variants/vjepa2/train_ac.py
-        z = train_ac.encode_frames(vit, frames)
-        teacher_loss, rollout_loss = train_ac.ac_loss(predictor, z, actions, states, auto_steps)
+        with runtime.autocast(device, settings):
+            z = train_ac.encode_frames(vit, frames)
+            teacher_loss, rollout_loss = train_ac.ac_loss(predictor, z, actions, states, auto_steps)
         loss = teacher_loss + rollout_loss
         optimizer.zero_grad()
         loss.backward()
@@ -179,7 +195,7 @@ def setup_vjepa2_ac(config: dict[str, Any], phase: str | None, device: torch.dev
     return Setup(step, batch_size, optimizer, (vit, predictor), lambda: train_ac.build(config, CPU)[3])
 
 
-SETUPS: dict[str, Callable[[dict[str, Any], str | None, torch.device], Setup]] = {
+SETUPS: dict[str, Callable[[dict[str, Any], str | None, torch.device, runtime.Settings], Setup]] = {
     "ijepa": setup_ijepa,
     "vjepa": setup_vjepa,
     "vjepa2": setup_vjepa2,
@@ -349,8 +365,9 @@ def run_bench(
 
     variant = resolve_variant(config, phase)
     device = training_utils.pick_device(config["runtime"]["device"])
-    meta = run.run_metadata(device)
-    setup = SETUPS[variant](config, phase, device)
+    settings = runtime.setup(device, config["runtime"])
+    meta = run.run_metadata(device, settings)
+    setup = SETUPS[variant](config, phase, device, settings)
 
     seconds, memory = time_model_steps(setup.step, warmup, steps, device)
     milliseconds = [1000 * s for s in seconds]

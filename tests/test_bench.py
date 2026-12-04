@@ -220,6 +220,7 @@ def test_bench_result_reports_every_metric_and_round_trips_through_json(
     assert result["meta"]["phase"] == phase
     assert result["meta"]["bottleneck"] in {"data", "model"}
     assert result["meta"]["device"] == "cpu"
+    assert (result["meta"]["runtime"]["amp"], result["meta"]["runtime"]["compile"]) == ("none", False)
     assert (result["meta"]["warmup"], result["meta"]["steps"]) == (1, 2)
     assert not (tmp_path / "no-data").exists()
     assert not (tmp_path / "runs").exists()
@@ -258,7 +259,8 @@ def test_the_model_half_never_builds_the_real_dataset(
 def test_a_step_trains_the_model_and_moves_the_ema_target(
     variant: str, phase: str | None, tmp_path: pathlib.Path
 ) -> None:
-    setup = bench.SETUPS[variant](tiny_config(variant, tmp_path), phase, CPU)
+    config = tiny_config(variant, tmp_path)
+    setup = bench.SETUPS[variant](config, phase, CPU, runtime.setup(CPU, config["runtime"]))
     (model,) = setup.modules
     start = clone_state(model)
 
@@ -268,7 +270,8 @@ def test_a_step_trains_the_model_and_moves_the_ema_target(
 
 
 def test_an_ac_step_trains_the_predictor_and_leaves_the_frozen_encoder(tmp_path: pathlib.Path) -> None:
-    setup = bench.SETUPS["vjepa2_ac"](tiny_config("vjepa2_ac", tmp_path), None, CPU)
+    config = tiny_config("vjepa2_ac", tmp_path)
+    setup = bench.SETUPS["vjepa2_ac"](config, None, CPU, runtime.setup(CPU, config["runtime"]))
     vit, predictor = setup.modules
     vit_start, predictor_start = clone_state(vit), clone_state(predictor)
 

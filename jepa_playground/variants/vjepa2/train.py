@@ -21,7 +21,7 @@ import torch
 from torch import nn
 from torchvision.transforms import v2
 
-from jepa_playground import run
+from jepa_playground import run, runtime
 from jepa_playground.config import load_config
 from jepa_playground.data import SPLITS, Labelled, video
 from jepa_playground.eval import diagnostics, online
@@ -101,7 +101,9 @@ def build(
     )
 
     # each phase uses a new optimiser.
-    optimizer = torch.optim.AdamW(training_utils.sort_parameter_groups(model.context_encoder, model.predictor))
+    optimizer = torch.optim.AdamW(
+        training_utils.sort_parameter_groups(model.context_encoder, model.predictor), **runtime.adamw_options(device)
+    )
 
     return model, optimizer, loader, train_set.num_classes
 
@@ -111,6 +113,7 @@ def train_phase(
     phase: str,
     init: dict[str, torch.Tensor] | None,
     path: pathlib.Path,
+    settings: runtime.Settings,
     probe: online.OnlineProbe | None = None,
 ) -> tuple[VJEPA2, online.OnlineProbe | None]:
     """Train V-JEPA 2 model for a given phase + save the checkpoint in the run directory.
@@ -120,6 +123,7 @@ def train_phase(
         phase: key into config["phases"]
         init: state dict to start from, or None for a fresh model.
         path: the run directory from `run.start_run`.
+        settings: the speed settings from `runtime.setup`.
         probe: the previous phase's online probe to keep training; None starts one if eval.online_probe is on.
 
     Returns:
@@ -161,6 +165,7 @@ def train_phase(
         optimizer.load_state_dict(state["optimizer"])
         if probe is not None:
             probe.load_state_dict(state["probe"])
+    runtime.compile_modules(settings, model.context_encoder, model.target_encoder, model.predictor)
     first_epoch, step = (0, 0) if state is None else (state["epoch"] + 1, state["step"])
     if step >= total_steps or first_epoch >= phase_config["epochs"]:
         print(f"[{phase}] already finished, nothing to run")
@@ -195,7 +200,8 @@ def train_phase(
             videos = videos.to(device)
             context_idxs = [context_idx.to(device) for context_idx in context_idxs]
             target_idxs = [target_idx.to(device) for target_idx in target_idxs]
-            loss = model(videos, context_idxs, target_idxs)
+            with runtime.autocast(device, settings):
+                loss = model(videos, context_idxs, target_idxs)
 
             optimizer.zero_grad()
             loss.backward()
@@ -276,18 +282,20 @@ def main() -> None:
         parser.error(str(error))
 
     try:
-        path = run.start_run(config, training_utils.pick_device(config["runtime"]["device"]))
+        device = training_utils.pick_device(config["runtime"]["device"])
+        settings = runtime.setup(device, config["runtime"])
+        path = run.start_run(config, device, settings)
     except (FileExistsError, ValueError) as error:
         parser.error(str(error))
 
     probe = None
     if config["pretrain_checkpoint"] is None:
-        model, probe = train_phase(config, "pretrain", None, path)
+        model, probe = train_phase(config, "pretrain", None, path, settings)
         init = model.state_dict()
     else:
         init = torch.load(config["pretrain_checkpoint"], map_location="cpu")["model"]
 
-    train_phase(config, "cooldown", init, path, probe)
+    train_phase(config, "cooldown", init, path, settings, probe)
     print(f"saved {path / 'ckpt.pt'}")
 
 
