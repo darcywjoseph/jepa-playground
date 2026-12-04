@@ -1,12 +1,14 @@
 """I-JEPA (Image-JEPA): context encoder, EMA target encoder + predictor."""
 
 import copy
+from collections.abc import Callable
 
 import torch
 from torch import nn
 from torch.nn import functional as F
 
-from jepa_playground import ema, encoder, predictor
+from jepa_playground import ema, losses
+from jepa_playground.encoder import gather_tokens
 
 
 class IJEPA(nn.Module):
@@ -14,35 +16,27 @@ class IJEPA(nn.Module):
 
     def __init__(
         self,
-        image_size: int = 32,
-        patch_size: int = 4,
-        embedding_dimension: int = 192,
-        depth: int = 6,
-        num_heads: int = 3,
-        predictor_dimension: int = 96,
-        predictor_depth: int = 4,
+        encoder: nn.Module,
+        predictor: nn.Module,
+        prediction_loss: Callable[[torch.Tensor, torch.Tensor], torch.Tensor] = losses.smooth_l1,
     ) -> None:
+        """
+        Args:
+            encoder: the context encoder; the target encoder starts as a copy of it.
+            predictor: predicts target tokens from context tokens.
+            prediction_loss: scalar loss between predictions and targets; see jepa_playground.losses.
+        """
+
         super().__init__()
 
-        self.context_encoder = encoder.VisionTransformer(
-            image_size=image_size,
-            patch_size=patch_size,
-            embedding_dimension=embedding_dimension,
-            depth=depth,
-            num_heads=num_heads,
-        )
+        self.prediction_loss = prediction_loss
+        self.context_encoder = encoder
 
         # target encoder starts as an exact copy of the context encoder.
         self.target_encoder = copy.deepcopy(self.context_encoder)
         self.target_encoder.requires_grad_(False)
 
-        self.predictor = predictor.Predictor(
-            self.context_encoder.grid_size,
-            embedding_dimension=embedding_dimension,
-            predictor_dimension=predictor_dimension,
-            depth=predictor_depth,
-            num_heads=num_heads,
-        )
+        self.predictor = predictor
 
     def forward(
         self,
@@ -58,8 +52,8 @@ class IJEPA(nn.Module):
             target_idxs: one [B, M] tensor of patch indices to predict per target block.
 
         Returns:
-            Scalar loss: smooth L1 between predictions and layer-normed targets, averaged over every element.
-            This follows the official code. The paper (equation 1) states a squared L2 distance.
+            Scalar loss: the prediction loss between predictions and layer-normed targets. The default, smooth L1,
+            follows the official code. The paper (equation 1) states a squared L2 distance, which is mse.
         """
 
         with torch.no_grad():
@@ -78,9 +72,9 @@ class IJEPA(nn.Module):
         prediction = self.predictor(
             context_embeddings.repeat(num_blocks, 1, 1), context_idx.repeat(num_blocks, 1), all_target_idx
         )
-        target = torch.cat([encoder.gather_tokens(target_embeddings, idx) for idx in target_idxs], dim=0)
+        target = torch.cat([gather_tokens(target_embeddings, idx) for idx in target_idxs], dim=0)
 
-        return F.smooth_l1_loss(prediction, target)
+        return self.prediction_loss(prediction, target)
 
     def encode(self, images: torch.Tensor) -> torch.Tensor:
         """Returns the target encoder's tokens [B, N, D] of unmasked images, the features evaluation uses."""

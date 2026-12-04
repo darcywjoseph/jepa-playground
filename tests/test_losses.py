@@ -1,15 +1,21 @@
 """Tests for the I-JEPA and V-JEPA losses, gradient flow and target-encoder updates."""
 
+from collections.abc import Callable
+
 import pytest
 import torch
 from torch import nn
 
+from jepa_playground import losses
+from jepa_playground.encoder import VisionTransformer
 from jepa_playground.masking.block import MultiBlockMaskCollator
 from jepa_playground.masking.tube import TubeMaskCollator
+from jepa_playground.predictor import Predictor
 from jepa_playground.variants.ijepa.model import IJEPA
 from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa2.model import VJEPA2
 
+Loss = Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
 # Mean 0 and spread 1, so layer norm leaves it unchanged (up to its eps of 1e-5).
 PATTERN = torch.tensor([1.0, -1.0, 1.0, -1.0])
 
@@ -36,17 +42,19 @@ class OffsetPredictor(nn.Module):
         return PATTERN + self.offsets[target_idx][..., None]
 
 
-def tiny_ijepa(embedding_dimension: int = 4, patch_size: int = 4) -> IJEPA:
+def tiny_ijepa(embedding_dimension: int = 4, patch_size: int = 4, prediction_loss: Loss = losses.smooth_l1) -> IJEPA:
     torch.manual_seed(0)
-    return IJEPA(
-        image_size=8,
-        patch_size=patch_size,
+    vit = VisionTransformer(
+        image_size=8, patch_size=patch_size, embedding_dimension=embedding_dimension, depth=1, num_heads=1
+    )
+    predictor = Predictor(
+        vit.grid_size,
         embedding_dimension=embedding_dimension,
+        predictor_dimension=embedding_dimension,
         depth=1,
         num_heads=1,
-        predictor_dimension=embedding_dimension,
-        predictor_depth=1,
     )
+    return IJEPA(vit, predictor, prediction_loss)
 
 
 def tiny_vjepa(use_rope: bool = False, embedding_dimension: int = 4, patch_size: int = 4) -> VJEPA:

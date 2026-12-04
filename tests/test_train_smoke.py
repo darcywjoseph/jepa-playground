@@ -208,7 +208,7 @@ def test_ijepa_trains_max_steps_and_saves_a_checkpoint_that_loads(
     assert checkpoint["epoch"] == 0
     assert checkpoint["config"] == config
     assert same_state(checkpoint["model"], model.state_dict())
-    IJEPA(**config["model"]).load_state_dict(checkpoint["model"], strict=True)
+    ijepa_train.build_model(config).load_state_dict(checkpoint["model"], strict=True)
     assert_trained_with_ema(model, start=built[0][1], end=checkpoint["model"])
     steps = logged_steps(capsys.readouterr().out, r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+) " + DIAGNOSTICS)
     assert len(steps) == STEPS

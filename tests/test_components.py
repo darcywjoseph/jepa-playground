@@ -1,0 +1,88 @@
+"""Parts chosen by name: the registries, the prediction losses, and I-JEPA built from config names."""
+
+import json
+import pathlib
+import re
+
+import pytest
+import torch
+
+from jepa_playground import components, losses, run
+from jepa_playground.variants.ijepa import train as ijepa_train
+from tests.test_losses import ConstantEncoder, OffsetPredictor, tiny_ijepa
+from tests.test_train_smoke import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, run_main, shipped_config
+
+# differences of 0.5 and 2.0
+PREDICTION, TARGET = torch.tensor([[0.5, 2.0]]), torch.zeros(1, 2)
+
+
+@pytest.mark.parametrize(("name", "expected"), [("smooth_l1", 0.8125), ("l1", 1.25), ("mse", 2.125)])
+def test_a_prediction_loss_averages_its_error_over_every_element(name: str, expected: float) -> None:
+    assert components.PREDICTION_LOSSES[name](PREDICTION, TARGET).item() == pytest.approx(expected)
+
+
+def test_lookup_returns_the_part_and_refuses_an_unknown_name_with_the_key_and_the_known_names() -> None:
+    assert components.lookup(components.PREDICTION_LOSSES, "mse", "loss.prediction") is losses.mse
+
+    with pytest.raises(ValueError, match=r"^loss\.prediction is 'huber'; use one of: smooth_l1, l1, mse\.$"):
+        components.lookup(components.PREDICTION_LOSSES, "huber", "loss.prediction")
+
+
+@pytest.mark.parametrize("key", ["model.encoder", "model.predictor", "loss.prediction"])
+def test_ijepa_is_not_built_from_a_part_that_is_not_registered(key: str) -> None:
+    config = shipped_config(IJEPA_CONFIG, [f"{key}=mystery"])
+
+    with pytest.raises(ValueError, match=f"^{re.escape(key)} is 'mystery'; use one of: "):
+        ijepa_train.build_model(config)
+
+
+def test_ijepa_with_the_mse_loss_averages_squared_error() -> None:
+    # offsets 0.5, 1.0, 1.5, 2.0 for tokens 0..3, each a target once: (0.25 + 1 + 2.25 + 4) / 4.
+    model = tiny_ijepa(prediction_loss=losses.mse)
+    model.add_module("target_encoder", ConstantEncoder(num_tokens=4))
+    model.add_module("predictor", OffsetPredictor(torch.tensor([0.5, 1.0, 1.5, 2.0])))
+
+    loss = model(torch.randn(2, 3, 8, 8), torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])
+
+    assert loss.item() == pytest.approx(1.875, rel=1e-4)
+
+
+def tiny_overrides(tmp_path: pathlib.Path, loss: str) -> list[str]:
+    return as_overrides(
+        {
+            "runtime": {"device": "cpu"},
+            "data": {"data_dir": str(tmp_path / "no-data"), "batch_size": 4, "num_workers": 0, "fake_data": True},
+            "model": TINY_IMAGE_MODEL,
+            "loss": {"prediction": loss},
+            "optimization": {"max_steps": 2},
+            "run": {"dir": str(tmp_path / "runs")},
+            "logging": {"log_every": 1},
+        }
+    )
+
+
+def test_an_override_trains_ijepa_with_another_prediction_loss(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    logged = {}
+    for loss in ("smooth_l1", "mse"):
+        overrides = [*tiny_overrides(tmp_path, loss), f"run.name={loss}"]
+        run_main(monkeypatch, ijepa_train.main, IJEPA_CONFIG, overrides)
+        metrics = run.run_dir(shipped_config(IJEPA_CONFIG, overrides)) / "metrics.jsonl"
+        logged[loss] = json.loads(metrics.read_text().splitlines()[0])["loss"]
+
+    # the first step starts from the same weights and batch, so only the loss function differs.
+    assert logged["mse"] != logged["smooth_l1"]
+
+
+def test_the_train_cli_refuses_an_unknown_part_before_starting_a_run(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        run_main(monkeypatch, ijepa_train.main, IJEPA_CONFIG, tiny_overrides(tmp_path, "huber"))
+
+    assert exit_info.value.code == 2
+    assert capsys.readouterr().err.endswith(
+        "\nmain: error: loss.prediction is 'huber'; use one of: smooth_l1, l1, mse.\n"
+    )
+    assert not any(tmp_path.iterdir())
