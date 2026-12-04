@@ -20,7 +20,7 @@ def target_branch_only(target: targets.Target) -> torch.Tensor:
 
     model = tiny_ijepa(target=target)
     model.add_module("predictor", OffsetPredictor(torch.tensor([0.5, 1.0, 1.5, 2.0])))
-    loss: torch.Tensor = model(torch.randn(2, 3, 8, 8), *BATCH)
+    loss: torch.Tensor = model(torch.randn(2, 3, 8, 8), *BATCH)["loss"]
     return loss
 
 
@@ -33,7 +33,7 @@ def test_a_gradient_reaches_the_encoder_through_the_target_branch_of_none() -> N
     model = tiny_ijepa(target=targets.NONE)
     model.add_module("predictor", OffsetPredictor(torch.tensor([0.5, 1.0, 1.5, 2.0])))
 
-    model(torch.randn(2, 3, 8, 8), *BATCH).backward()
+    model(torch.randn(2, 3, 8, 8), *BATCH)["loss"].backward()
 
     assert sum(param.grad.abs().sum() for param in model.context_encoder.parameters() if param.grad is not None) > 0
 

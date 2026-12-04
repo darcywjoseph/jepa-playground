@@ -87,7 +87,7 @@ def test_ijepa_loss_is_smooth_l1_averaged_over_every_element() -> None:
     context_idx = torch.tensor([[2], [1]])
     target_idxs = [torch.tensor([[0, 1], [2, 3]]), torch.tensor([[1, 3], [0, 2]])]
 
-    loss = model(torch.randn(2, 3, 8, 8), context_idx, target_idxs)
+    loss = model(torch.randn(2, 3, 8, 8), context_idx, target_idxs)["loss"]
     assert loss.item() == pytest.approx(0.78125, rel=1e-4)
 
 
@@ -95,7 +95,7 @@ def test_ijepa_loss_is_zero_when_the_prediction_is_the_normalised_target() -> No
     model = tiny_ijepa()
     model.add_module("target_encoder", ConstantEncoder(num_tokens=4))
     model.add_module("predictor", OffsetPredictor(torch.zeros(4)))
-    loss = model(torch.randn(2, 3, 8, 8), torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])
+    loss = model(torch.randn(2, 3, 8, 8), torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])["loss"]
     assert loss.item() == pytest.approx(0.0, abs=1e-8)
 
 
@@ -107,8 +107,8 @@ def test_ijepa_loss_over_several_blocks_is_the_mean_of_single_block_losses() -> 
     context_idx = torch.tensor([[0, 1, 4, 5], [10, 11, 14, 15]])
     blocks = [torch.tensor([[2, 3], [8, 9]]), torch.tensor([[12, 13], [6, 7]])]
 
-    single = [model(images, context_idx, [block]) for block in blocks]
-    torch.testing.assert_close(model(images, context_idx, blocks), (single[0] + single[1]) / 2)
+    single = [model(images, context_idx, [block])["loss"] for block in blocks]
+    torch.testing.assert_close(model(images, context_idx, blocks)["loss"], (single[0] + single[1]) / 2)
 
 
 def test_vjepa_loss_averages_l1_over_every_element_then_over_mask_types() -> None:
@@ -144,7 +144,7 @@ def build(name: str) -> IJEPA | VJEPA:
 def loss_on_fixed_batch(model: IJEPA | VJEPA) -> torch.Tensor:
     torch.manual_seed(1)
     if isinstance(model, IJEPA):
-        return model(torch.randn(2, 3, 8, 8), torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])
+        return model(torch.randn(2, 3, 8, 8), torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])["loss"]
     videos = torch.randn(2, 3, 4, 8, 8)
     return model(videos, [torch.tensor([[4, 7], [5, 6]])], [torch.tensor([[0, 1], [2, 3]])])
 
@@ -218,7 +218,7 @@ def test_ijepa_loss_with_real_masks_is_finite_and_drops_after_one_step() -> None
 
     losses = []
     for _ in range(2):
-        loss = model(images, context_idx, target_idxs)
+        loss = model(images, context_idx, target_idxs)["loss"]
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()

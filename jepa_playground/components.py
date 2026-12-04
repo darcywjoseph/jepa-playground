@@ -3,13 +3,14 @@
 from collections.abc import Mapping
 from typing import Any, TypeVar
 
-from jepa_playground import encoder, losses, predictor, targets
+from jepa_playground import encoder, losses, predictor, regularizers, targets
 
 Part = TypeVar("Part")
 
 ENCODERS = {"vit": encoder.VisionTransformer}
 PREDICTORS = {"transformer": predictor.Predictor}
 PREDICTION_LOSSES = {"smooth_l1": losses.smooth_l1, "l1": losses.l1, "mse": losses.mse}
+REGULARIZERS = {"none": None, "sigreg": regularizers.sigreg, "vicreg": regularizers.vicreg}
 
 # map config key to the registry its value is looked up in.
 REGISTRIES: dict[str, Mapping[str, Any]] = {
@@ -17,6 +18,7 @@ REGISTRIES: dict[str, Mapping[str, Any]] = {
     "model.predictor": PREDICTORS,
     "loss.prediction": PREDICTION_LOSSES,
     "loss.target": targets.TARGETS,
+    "loss.regularizer": REGULARIZERS,
 }
 
 

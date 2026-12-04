@@ -20,6 +20,8 @@ class IJEPA(nn.Module):
         predictor: nn.Module,
         prediction_loss: Callable[[torch.Tensor, torch.Tensor], torch.Tensor] = losses.smooth_l1,
         target: targets.Target = targets.EMA,
+        regularizer: Callable[[torch.Tensor, int], torch.Tensor] | None = None,
+        regularizer_weight: float = 0.0,
     ) -> None:
         """
         Args:
@@ -27,12 +29,16 @@ class IJEPA(nn.Module):
             predictor: predicts target tokens from context tokens.
             prediction_loss: scalar loss between predictions and targets; see jepa_playground.losses.
             target: how targets are made; see jepa_playground.targets. The default is the paper's EMA copy.
+            regularizer: scalar penalty on the context embeddings; see jepa_playground.regularizers.
+            regularizer_weight: what the penalty is multiplied by before it is added to the loss.
         """
 
         super().__init__()
 
         self.prediction_loss = prediction_loss
         self.target = target
+        self.regularizer = regularizer
+        self.regularizer_weight = regularizer_weight
         self.context_encoder = encoder
 
         if target.copies:
@@ -47,17 +53,21 @@ class IJEPA(nn.Module):
         images: torch.Tensor,
         context_idx: torch.Tensor,
         target_idxs: list[torch.Tensor],
-    ) -> torch.Tensor:
+        step: int = 0,
+    ) -> dict[str, torch.Tensor]:
         """Compute loss for a batch.
 
         Args:
             images: images of shape [B, C, H, W].
             context_idx: visible patch indices, shape [B, K].
             target_idxs: one [B, M] tensor of patch indices to predict per target block.
+            step: the optimiser step, passed to the regulariser.
 
         Returns:
-            Scalar loss: the prediction loss between predictions and layer-normed targets. The default, smooth L1,
-            follows the official code. The paper (equation 1) states a squared L2 distance, which is mse.
+            {"loss": scalar to backpropagate}: the prediction loss between predictions and layer-normed targets. The
+            default, smooth L1, follows the official code. The paper (equation 1) states a squared L2 distance, which
+            is mse. With a regulariser, "loss" also holds its weighted penalty, and "prediction_loss" and
+            "regularizer_loss" (unweighted) hold the two parts.
         """
 
         with torch.set_grad_enabled(self.target.gradient and torch.is_grad_enabled()):
@@ -78,7 +88,17 @@ class IJEPA(nn.Module):
         )
         target = torch.cat([gather_tokens(target_embeddings, idx) for idx in target_idxs], dim=0)
 
-        return self.prediction_loss(prediction, target)
+        prediction_loss = self.prediction_loss(prediction, target)
+        if self.regularizer is None:
+            return {"loss": prediction_loss}
+
+        # one mean-pooled embedding per image, so the penalty is about spread across the batch.
+        regularizer_loss = self.regularizer(context_embeddings.mean(dim=1), step)
+        return {
+            "loss": prediction_loss + self.regularizer_weight * regularizer_loss,
+            "prediction_loss": prediction_loss,
+            "regularizer_loss": regularizer_loss,
+        }
 
     @property
     def evaluation_encoder(self) -> nn.Module:

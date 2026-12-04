@@ -56,7 +56,8 @@ def build_model(config: dict[str, Any]) -> IJEPA:
     loss_config = config["loss"]
     prediction_loss = components.lookup(components.PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction")
     target = components.lookup(targets.TARGETS, loss_config["target"], "loss.target")
-    return IJEPA(encoder, predictor, prediction_loss, target)
+    regularizer = components.lookup(components.REGULARIZERS, loss_config["regularizer"], "loss.regularizer")
+    return IJEPA(encoder, predictor, prediction_loss, target, regularizer, loss_config["regularizer_weight"])
 
 
 def build(
@@ -109,15 +110,16 @@ def build(
 
 
 def training_step(model: IJEPA, batch: Sequence[Any], step: int) -> dict[str, torch.Tensor]:
-    """Returns {"loss": the loss to backpropagate} for one batch already on the model's device.
+    """Returns {"loss": the loss to backpropagate, and its parts if regularised} for a batch on the model's device.
 
     Args:
         batch: (images [B, 3, H, W], labels [B], context_idx [B, N_context], target_idxs list of [B, N_target]).
-        step: the optimiser step; unused.
+        step: the optimiser step, which seeds the regulariser.
     """
 
     images_batch, _, context_idx, target_idxs = batch
-    return {"loss": model(images_batch, context_idx, target_idxs)}
+    terms: dict[str, torch.Tensor] = model(images_batch, context_idx, target_idxs, step)
+    return terms
 
 
 def watch_target_tokens(model: IJEPA) -> dict[str, torch.Tensor]:
@@ -205,7 +207,8 @@ def train(config: dict[str, Any]) -> IJEPA:
             context_idx = context_idx.to(device)
             target_idxs = [target_idx.to(device) for target_idx in target_idxs]
             with runtime.autocast(device, settings):
-                loss = training_step(model, (image_batch, labels, context_idx, target_idxs), step)["loss"]
+                terms = training_step(model, (image_batch, labels, context_idx, target_idxs), step)
+            loss = terms.pop("loss")
 
             # backprop
             optimizer.zero_grad()
@@ -221,7 +224,9 @@ def train(config: dict[str, Any]) -> IJEPA:
             if step % logs_config["log_every"] == 0:
                 # check for training collapse
                 emb = diagnostics.embedding_diagnostics(model.evaluation_encoder, image_batch)
-                probed = {} if probe is None else {"probe_loss": probe_loss.item(), "probe_acc": probe_acc.item()}
+                probed = {name: value.item() for name, value in terms.items()}
+                if probe is not None:
+                    probed |= {"probe_loss": probe_loss.item(), "probe_acc": probe_acc.item()}
 
                 loss_value = loss.item()
                 print(

@@ -1,0 +1,121 @@
+"""Tests for the regularisers against collapse, SIGReg and VICReg, and for I-JEPA trained with one."""
+
+import json
+import pathlib
+
+import pytest
+import torch
+
+from jepa_playground import regularizers, run, targets
+from jepa_playground.variants.ijepa import train as ijepa_train
+from tests.test_losses import tiny_ijepa
+from tests.test_train_smoke import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, run_main, shipped_config
+
+BATCH = (torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])
+
+
+def samples(kind: str) -> torch.Tensor:
+    torch.manual_seed(0)
+    if kind == "normal":
+        return torch.randn(256, 32)
+    if kind == "collapsed":
+        return torch.randn(1, 32).expand(256, -1)
+    return torch.distributions.StudentT(2.0).sample((256, 32))
+
+
+def whitened() -> torch.Tensor:
+    """256 samples whose covariance is the identity."""
+
+    centred = samples("normal") - samples("normal").mean(dim=0)
+    values, vectors = torch.linalg.eigh(centred.T @ centred / 255)
+    return centred @ vectors @ torch.diag(values.rsqrt()) @ vectors.T
+
+
+def test_sigreg_is_small_for_normal_samples_and_large_for_collapsed_or_heavy_tailed_ones() -> None:
+    # a finite standard normal sample scores about 1, not 0: its empirical characteristic function is noisy.
+    assert regularizers.sigreg(samples("normal"), 0) < 2
+    assert regularizers.sigreg(samples("collapsed"), 0) > 50
+    assert regularizers.sigreg(samples("heavy tails"), 0) > 50
+
+
+def test_sigreg_draws_the_same_directions_for_a_step_and_new_ones_for_the_next() -> None:
+    x = samples("heavy tails")
+
+    assert regularizers.sigreg(x, 3) == regularizers.sigreg(x, 3)
+    assert regularizers.sigreg(x, 3) != regularizers.sigreg(x, 4)
+
+
+def test_sigreg_does_not_draw_from_the_global_random_state() -> None:
+    torch.manual_seed(0)
+    expected = torch.rand(1)
+
+    torch.manual_seed(0)
+    regularizers.sigreg(samples("normal"), 0)
+    torch.manual_seed(0)
+    regularizers.sigreg(torch.zeros(4, 8), 5)
+
+    assert torch.equal(torch.rand(1), expected)
+
+
+def test_the_vicreg_terms_are_zero_for_whitened_features_and_positive_for_collapsed_ones() -> None:
+    assert regularizers.variance_term(whitened()).item() == 0
+    assert regularizers.covariance_term(whitened()).item() == pytest.approx(0, abs=1e-6)
+    assert regularizers.vicreg(whitened(), 0).item() == pytest.approx(0, abs=1e-6)
+
+    # every dimension is constant: the standard deviation is sqrt(1e-4), so the hinge is 0.99.
+    assert regularizers.variance_term(samples("collapsed")).item() == pytest.approx(0.99)
+    # every dimension is the same signal: all 32 * 31 off-diagonal covariances are 1.
+    one_signal = whitened()[:, :1].expand(-1, 32)
+    assert regularizers.covariance_term(one_signal).item() == pytest.approx(31, rel=1e-4)
+
+
+@pytest.mark.parametrize("name", ["sigreg", "vicreg"])
+def test_a_regulariser_is_float32_under_bf16_and_its_gradient_reaches_the_embeddings(name: str) -> None:
+    embeddings = (0.1 * samples("normal")).requires_grad_()
+
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        penalty = getattr(regularizers, name)(embeddings.to(torch.bfloat16), 0)
+    penalty.backward()
+
+    assert penalty.dtype == torch.float32
+    assert embeddings.grad is not None and embeddings.grad.abs().sum() > 0
+
+
+def test_ijepa_adds_the_weighted_penalty_to_the_prediction_loss_and_returns_both_parts() -> None:
+    plain = tiny_ijepa()(torch.ones(2, 3, 8, 8), *BATCH)
+    model = tiny_ijepa()
+    model.regularizer, model.regularizer_weight = regularizers.sigreg, 0.5
+
+    terms = model(torch.ones(2, 3, 8, 8), *BATCH, step=1)
+
+    assert plain.keys() == {"loss"}
+    assert torch.equal(terms["prediction_loss"], plain["loss"])
+    context = model.context_encoder(torch.ones(2, 3, 8, 8), keep_idx=BATCH[0]).mean(dim=1)
+    assert torch.equal(terms["regularizer_loss"], regularizers.sigreg(context, 1))
+    assert torch.equal(terms["loss"], terms["prediction_loss"] + 0.5 * terms["regularizer_loss"])
+
+
+@pytest.mark.parametrize("regularizer", ["sigreg", "vicreg"])
+def test_overrides_train_ijepa_without_an_ema_copy_and_log_the_penalty_on_its_own(
+    regularizer: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    overrides = as_overrides(
+        {
+            "runtime": {"device": "cpu"},
+            "data": {"data_dir": str(tmp_path / "no-data"), "batch_size": 4, "num_workers": 0, "fake_data": True},
+            "model": TINY_IMAGE_MODEL,
+            "loss": {"target": "stopgrad", "regularizer": regularizer, "regularizer_weight": 0.25},
+            "optimization": {"max_steps": 2},
+            "run": {"dir": str(tmp_path / "runs")},
+            "logging": {"log_every": 1},
+        }
+    )
+
+    run_main(monkeypatch, ijepa_train.main, IJEPA_CONFIG, overrides)
+
+    config = shipped_config(IJEPA_CONFIG, overrides)
+    assert ijepa_train.build_model(config).target is targets.STOPGRAD
+    for line in (run.run_dir(config) / "metrics.jsonl").read_text().splitlines():
+        record = json.loads(line)
+        assert record["regularizer_loss"] > 0
+        assert record["loss"] == pytest.approx(record["prediction_loss"] + 0.25 * record["regularizer_loss"])
