@@ -3,10 +3,120 @@
 Each function takes the device in use and does what that device supports: CUDA, MPS (Apple silicon) or CPU.
 """
 
+import contextlib
+import os
+import pathlib
 import platform
 import subprocess
+from typing import Any, NamedTuple
 
 import torch
+from torch import nn
+
+from jepa_playground import encoder
+
+CGROUP = pathlib.Path("/sys/fs/cgroup")
+
+
+class Settings(NamedTuple):
+    """The speed settings in effect for a run, after any fallback. Recorded with every run and bench result."""
+
+    amp: str  # "none" or "bf16"
+    compile: bool
+    fused_adamw: bool
+    threads: int
+    matmul_precision: str
+
+
+def allowed_cores(cgroup: pathlib.Path = CGROUP) -> int:
+    """Returns the CPU cores this process may use: its CPU affinity, capped by a Linux cgroup CPU quota."""
+
+    cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
+    try:
+        quota, period = (cgroup / "cpu.max").read_text().split()  # cgroup v2: "800000 100000", or "max 100000"
+    except (OSError, ValueError):
+        try:
+            quota, period = ((cgroup / "cpu" / name).read_text() for name in ("cpu.cfs_quota_us", "cpu.cfs_period_us"))
+        except OSError:
+            return cores
+    if quota.strip() in ("max", "-1"):
+        return cores
+    return max(1, min(cores, int(quota) // int(period)))
+
+
+def _compile_error(device: torch.device) -> str | None:
+    """Returns why torch.compile cannot train a tiny encoder on device, or None if it can."""
+
+    vit = encoder.VisionTransformer(image_size=8, patch_size=4, embedding_dimension=16, depth=1, num_heads=2)
+    try:
+        vit.to(device).compile()
+        vit(torch.randn(2, 3, 8, 8, device=device)).sum().backward()
+    except Exception as error:  # any compiler or backend failure means compile is unusable here
+        return f"{type(error).__name__}: {(str(error).splitlines() or [''])[0]}"
+    return None
+
+
+def check(config: dict[str, Any]) -> None:
+    """Raises ValueError, in one line, unless the runtime section's amp is none or bf16."""
+
+    if config["amp"] not in ("none", "bf16"):
+        raise ValueError(f"runtime.amp is {config['amp']!r}. Set it to none or bf16.")
+
+
+def setup(device: torch.device, config: dict[str, Any]) -> Settings:
+    """Caps the threads at `allowed_cores`, lets CUDA use TF32 for float32 matmuls, and returns the settings in effect.
+
+    Args:
+        config: the runtime section. An amp or compile the device cannot honour falls back, printing one line.
+
+    Raises:
+        ValueError: if runtime.amp is not none or bf16.
+    """
+
+    check(config)
+    torch.set_num_threads(min(torch.get_num_threads(), allowed_cores()))
+    if device.type == "cuda":
+        torch.set_float32_matmul_precision("high")
+
+    amp = config["amp"]
+    # on CPU, autocast keeps layer_norm in bf16, so the V-JEPA 2 losses would not be float32.
+    bf16 = torch.cuda.is_bf16_supported(including_emulation=False) if device.type == "cuda" else device.type == "mps"
+    if amp == "bf16" and not bf16:
+        print(f"runtime.amp=bf16 is not supported on {device.type}; training in float32.")
+        amp = "none"
+
+    compile_ = config["compile"]
+    error = _compile_error(device) if compile_ else None
+    if error is not None:
+        print(f"runtime.compile=true does not work on {device.type} ({error}); training uncompiled.")
+        compile_ = False
+
+    fused = adamw_options(device).get("fused", False)
+    return Settings(amp, compile_, fused, torch.get_num_threads(), torch.get_float32_matmul_precision())
+
+
+def autocast(device: torch.device, settings: Settings) -> contextlib.AbstractContextManager[Any]:
+    """Returns bf16 autocast on device if settings.amp is "bf16", else a context that does nothing."""
+
+    if settings.amp == "bf16":
+        return torch.autocast(device.type, dtype=torch.bfloat16)
+    return contextlib.nullcontext()
+
+
+def compile_modules(settings: Settings, *modules: nn.Module) -> None:
+    """Compiles each module in place if settings.compile, so state dict keys and hooks are unchanged."""
+
+    if settings.compile:
+        # a function the compiler fails on runs uncompiled after PyTorch's warning, instead of ending the run.
+        torch._dynamo.config.suppress_errors = True
+        for module in modules:
+            module.compile()
+
+
+def adamw_options(device: torch.device) -> dict[str, Any]:
+    """Returns the AdamW keyword arguments for device: the fused kernel on CUDA, the default elsewhere."""
+
+    return {"fused": True} if device.type == "cuda" else {}
 
 
 def synchronize(device: torch.device) -> None:

@@ -4,6 +4,8 @@ variant: ijepa # picks the builder in jepa_playground.bench
 
 runtime:
   device: auto # auto | cuda | mps | cpu
+  amp: none # none | bf16 (mixed precision on CUDA and MPS)
+  compile: false # torch.compile the encoders and predictor
 
 run:
   name: ijepa_cifar10 # the run directory is <dir>/<name>

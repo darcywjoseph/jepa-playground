@@ -13,7 +13,7 @@ from typing import Any, cast
 import torch
 from torch.nn import functional as F
 
-from jepa_playground import encoder, run
+from jepa_playground import encoder, run, runtime
 from jepa_playground.config import load_config
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.vjepa2 import toy_env
@@ -124,7 +124,7 @@ def build(
     dataset = toy_env.Trajectories(data_config["num_episodes"], data_config["num_frames"])
     loader = torch.utils.data.DataLoader(dataset, batch_size=data_config["batch_size"], shuffle=True, drop_last=True)
 
-    optimizer = torch.optim.AdamW(training_utils.sort_parameter_groups(predictor))
+    optimizer = torch.optim.AdamW(training_utils.sort_parameter_groups(predictor), **runtime.adamw_options(device))
 
     return vit, predictor, optimizer, loader
 
@@ -135,7 +135,8 @@ def train(config: dict[str, Any]) -> ACPredictor:
     optimiser_config, logs_config = config["optimization"], config["logging"]
 
     device = training_utils.pick_device(config["runtime"]["device"])
-    path = run.start_run(config, device)
+    settings = runtime.setup(device, config["runtime"])
+    path = run.start_run(config, device, settings)
     vit, predictor, optimizer, loader = build(config, device)
 
     total_steps = optimiser_config["epochs"] * len(loader)
@@ -150,6 +151,7 @@ def train(config: dict[str, Any]) -> ACPredictor:
         predictor.load_state_dict(state["predictor"])
         vit.load_state_dict(state["encoder"])
         optimizer.load_state_dict(state["optimizer"])
+    runtime.compile_modules(settings, vit, predictor)
     first_epoch, step = (0, 0) if state is None else (state["epoch"] + 1, state["step"])
     if step >= total_steps or first_epoch >= optimiser_config["epochs"]:
         print("already finished, nothing to run")
@@ -173,8 +175,9 @@ def train(config: dict[str, Any]) -> ACPredictor:
             training_utils.set_lr_and_weight_decay(optimizer, learning_rate, optimiser_config["weight_decay"])
 
             frames, states, actions = frames.to(device), states.to(device), actions.to(device)
-            z = encode_frames(vit, frames)
-            teacher_loss, rollout_loss = ac_loss(predictor, z, actions, states, config["loss"]["auto_steps"])
+            with runtime.autocast(device, settings):
+                z = encode_frames(vit, frames)
+                teacher_loss, rollout_loss = ac_loss(predictor, z, actions, states, config["loss"]["auto_steps"])
             loss = teacher_loss + rollout_loss
 
             optimizer.zero_grad()
@@ -230,6 +233,7 @@ def main() -> None:
 
     try:
         config = load_config(args.config, args.overrides)
+        runtime.check(config["runtime"])
         run.check_resume(config)
     except ValueError as error:
         parser.error(str(error))

@@ -6,6 +6,8 @@ encoder_checkpoint: runs/vjepa2_kinetics400/ckpt.pt # null = random frozen encod
 
 runtime:
   device: auto # auto | cuda | mps | cpu
+  amp: none # none | bf16 (mixed precision on CUDA and MPS)
+  compile: false # torch.compile the encoders and predictor
 
 run:
   name: vjepa2_ac_toy # the run directory is <dir>/<name>

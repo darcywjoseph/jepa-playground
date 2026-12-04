@@ -15,7 +15,7 @@ from jepa_playground.config import load_config
 from tests.test_train_smoke import IJEPA_CONFIG, VARIANTS
 
 CPU = torch.device("cpu")
-META = {"git_commit", "git_dirty", "argv", "python", "torch", "platform", "device", "device_name", "time"}
+META = {"git_commit", "git_dirty", "argv", "python", "torch", "platform", "device", "device_name", "runtime", "time"}
 
 
 def config_in(directory: pathlib.Path, *overrides: str) -> dict[str, Any]:

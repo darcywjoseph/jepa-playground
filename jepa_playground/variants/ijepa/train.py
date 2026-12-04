@@ -18,7 +18,7 @@ from typing import Any
 import torch
 from torchvision import transforms
 
-from jepa_playground import ema, run
+from jepa_playground import ema, run, runtime
 from jepa_playground.config import load_config
 from jepa_playground.data import images
 from jepa_playground.eval import diagnostics, online
@@ -68,7 +68,9 @@ def build(
     )
 
     # context_encoder and predictor trained via gradients. target encoder isnt.
-    optimizer = torch.optim.AdamW(training_utils.sort_parameter_groups(model.context_encoder, model.predictor))
+    optimizer = torch.optim.AdamW(
+        training_utils.sort_parameter_groups(model.context_encoder, model.predictor), **runtime.adamw_options(device)
+    )
 
     return model, optimizer, loader, train_set.num_classes
 
@@ -86,7 +88,8 @@ def train(config: dict[str, Any]) -> IJEPA:
     optimiser_config, logs_config, eval_config = config["optimization"], config["logging"], config["eval"]
 
     device = training_utils.pick_device(config["runtime"]["device"])
-    path = run.start_run(config, device)
+    settings = runtime.setup(device, config["runtime"])
+    path = run.start_run(config, device, settings)
     model, optimizer, loader, num_classes = build(config, device)
 
     probe = None
@@ -111,6 +114,7 @@ def train(config: dict[str, Any]) -> IJEPA:
         optimizer.load_state_dict(state["optimizer"])
         if probe is not None:
             probe.load_state_dict(state["probe"])
+    runtime.compile_modules(settings, model.context_encoder, model.target_encoder, model.predictor)
     first_epoch, step = (0, 0) if state is None else (state["epoch"] + 1, state["step"])
     if step >= total_steps or first_epoch >= optimiser_config["epochs"]:
         print("already finished, nothing to run")
@@ -142,7 +146,8 @@ def train(config: dict[str, Any]) -> IJEPA:
             image_batch = image_batch.to(device)
             context_idx = context_idx.to(device)
             target_idxs = [target_idx.to(device) for target_idx in target_idxs]
-            loss = model(image_batch, context_idx, target_idxs)
+            with runtime.autocast(device, settings):
+                loss = model(image_batch, context_idx, target_idxs)
 
             # backprop
             optimizer.zero_grad()
@@ -225,6 +230,7 @@ def main() -> None:
     try:
         config = load_config(args.config, args.overrides)
         images.check_dataset(config["data"]["dataset"])
+        runtime.check(config["runtime"])
         run.check_resume(config)
     except ValueError as error:
         parser.error(str(error))
