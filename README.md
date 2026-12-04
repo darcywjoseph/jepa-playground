@@ -123,6 +123,15 @@ It prints each test accuracy and writes `runs/<name>/result-knn.json` and `resul
 uv run python -m jepa_playground.eval runs/ijepa_cifar10 probe=knn,linear
 ```
 
+To watch the representation while I-JEPA trains, `eval.online_probe=true` trains a linear head on the target encoder's
+detached embeddings beside the main loss and logs `probe_loss` and `probe_acc` at each log step. `eval.knn_every=N`
+logs the kNN test accuracy as `knn_acc` every N epochs. Neither changes the training: with the same seed, the weights
+and loss curve match a run without them.
+
+```bash
+uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml eval.online_probe=true eval.knn_every=10
+```
+
 ### Results
 
 `jepa_playground.results` prints a table of the result files in the run directories you give it. Runs that differ

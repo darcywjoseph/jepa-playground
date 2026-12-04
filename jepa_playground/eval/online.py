@@ -1,0 +1,54 @@
+"""A linear probe trained beside a model and a kNN check of an encoder, neither drawing on the global RNG."""
+
+from typing import Any
+
+import torch
+import torch.nn.functional as F
+from torch import nn
+from torch.utils.data import DataLoader, Dataset
+
+from jepa_playground.eval import features, probes
+
+
+class OnlineProbe:
+    """A linear classifier, starting from zero weights, trained on detached [B, D] features with its own optimiser."""
+
+    def __init__(self, dimension: int, num_classes: int, lr: float, device: torch.device) -> None:
+        self.head = nn.utils.skip_init(nn.Linear, dimension, num_classes, device=device)
+        nn.init.zeros_(self.head.weight)
+        nn.init.zeros_(self.head.bias)
+        self.optimizer = torch.optim.Adam(self.head.parameters(), lr=lr)
+
+    def step(self, features: torch.Tensor, labels: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Takes one optimiser step and returns the batch's (loss, accuracy) before it, as 0-dim tensors."""
+
+        logits = self.head(features.detach().float())
+        loss = F.cross_entropy(logits, labels)
+        self.optimizer.zero_grad()
+        loss.backward()
+        self.optimizer.step()
+        return loss.detach(), (logits.argmax(dim=1) == labels).float().mean()
+
+    def state_dict(self) -> dict[str, Any]:
+        """Returns the head's and its optimiser's state, for a checkpoint."""
+
+        return {"head": self.head.state_dict(), "optimizer": self.optimizer.state_dict()}
+
+    def load_state_dict(self, state: dict[str, Any]) -> None:
+        """Restores what `state_dict` returned."""
+
+        self.head.load_state_dict(state["head"])
+        self.optimizer.load_state_dict(state["optimizer"])
+
+
+def knn_check(encoder: nn.Module, train: Dataset, test: Dataset, batch_size: int, device: torch.device) -> float:
+    """Returns `probes.knn_accuracy` of the encoder's mean-pooled features of two datasets of (input, class index)."""
+
+    found = []
+    for dataset in (train, test):
+        # no workers (start-up outweighs unaugmented reads) and its own generator, so the global RNG is untouched.
+        loader = DataLoader(dataset, batch_size=batch_size, generator=torch.Generator())
+        found.append(features.extract_features(encoder, loader, device))
+    (train_features, train_labels), (test_features, test_labels) = found
+    num_classes = int(train_labels.max()) + 1
+    return probes.knn_accuracy(train_features, train_labels, test_features, test_labels, num_classes, device=device)
