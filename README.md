@@ -160,6 +160,58 @@ half-width of each metric.
 uv run python -m jepa_playground.results runs/*
 ```
 
+## Add a method
+
+A method is one folder with a train module and a config. `tests/toy_method/` is a complete one in about 90 lines, and
+`tests/test_toy_method.py` runs it through every tool below.
+
+1. Write a train module with three functions:
+   - `build(config, device, phase=None)` returns the model, its optimiser and the training loader.
+   - `training_step(model, batch, step)` returns a dict of scalars. `"loss"` is the one to backpropagate.
+   - `load_split(config, split, phase=None)` returns the `train` or `test` data with labels and no augmentation.
+     Leave it out if the data has no labels; the method then trains and benchmarks but cannot be probed.
+2. Give the model an `encode(inputs)` method that returns tokens of shape `[B, N, D]` for unmasked inputs.
+3. Write the training loop in the same module with the helpers in `jepa_playground/run.py`: `start_run`,
+   `load_checkpoint`, `seed_epoch`, `log` and `save_checkpoint`. A checkpoint holds `model`, `epoch` and `step`.
+4. Write a config with a top-level `variant` key and the `runtime`, `run`, `data` and `optimization` sections the toy
+   config has.
+5. Add one line to `VARIANTS` in `jepa_playground/variants/__init__.py` that maps the variant name to the train module.
+
+The method then works with the shared tools, with no other file edited:
+
+```bash
+uv run python -m tests.toy_method.train tests/toy_method/config.yaml
+uv run python -m jepa_playground.bench tests/toy_method/config.yaml
+uv run python -m jepa_playground.eval runs/toy
+uv run python -m jepa_playground.results runs/toy
+```
+
+These four commands need the `VARIANTS` line `"toy": "tests.toy_method.train"`, which the test adds for itself.
+
+## Add a component
+
+A component is a part a method picks by name in its config. The registries are in `jepa_playground/components.py`
+and `jepa_playground/targets.py`.
+
+| Config key | Registry | What to write |
+|---|---|---|
+| `model.encoder` | `ENCODERS` | a module whose `forward(x, keep_idx=None)` returns tokens `[B, N, D]`, with a `grid_size` |
+| `model.predictor` | `PREDICTORS` | a module whose `forward(context, context_idx, target_idx)` returns `[B, M, D]` |
+| `loss.prediction` | `PREDICTION_LOSSES` | a function of `(prediction, target)` that returns a scalar |
+| `loss.target` | `TARGETS` | a `Target` that says whether the target encoder is a copy and whether it gets a gradient |
+| `loss.regularizer` | `REGULARIZERS` | a function of `(embeddings [N, D], step)` that returns a scalar |
+
+1. Write the part beside the ones that exist, for example a new function in `jepa_playground/regularizers.py`.
+2. Add one line to its registry that maps a name to it.
+3. Pick it with an override:
+
+```bash
+uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml loss.target=stopgrad loss.regularizer=sigreg
+```
+
+A name that is not in its registry ends the run with one line that lists the names that are. Only I-JEPA takes its
+parts from the registries so far.
+
 ---
 
 ## Other Resources

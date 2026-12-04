@@ -1,0 +1,29 @@
+# The smallest config the shared tools accept: a linear autoencoder on random vectors.
+
+variant: toy # picks the train module in jepa_playground.variants
+
+runtime:
+  device: cpu
+  amp: none
+  compile: false
+
+run:
+  name: toy
+  dir: runs
+  seed: 0
+  resume: false
+
+data:
+  num_samples: 64
+  batch_size: 8
+  num_workers: 0
+  fake_data: true # the data is always generated; bench sets this key
+
+model:
+  input_dimension: 8
+  embedding_dimension: 4
+
+optimization:
+  epochs: 2
+  lr: 1.0e-2
+  weight_decay: 0.0
