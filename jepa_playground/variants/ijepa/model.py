@@ -82,6 +82,11 @@ class IJEPA(nn.Module):
 
         return F.smooth_l1_loss(prediction, target)
 
+    def encode(self, images: torch.Tensor) -> torch.Tensor:
+        """Returns the target encoder's tokens [B, N, D] of unmasked images, the features evaluation uses."""
+
+        return self.target_encoder(images)
+
     def update_target_encoder(self, momentum: float) -> None:
         """Moves the target encoder via EMA to the context encoder."""
 

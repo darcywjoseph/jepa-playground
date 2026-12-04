@@ -13,6 +13,7 @@ Note:
 """
 
 import argparse
+from collections.abc import Sequence
 from typing import Any
 
 import torch
@@ -20,21 +21,29 @@ from torchvision import transforms
 
 from jepa_playground import ema, run, runtime
 from jepa_playground.config import load_config
-from jepa_playground.data import images
+from jepa_playground.data import Labelled, images
 from jepa_playground.eval import diagnostics, online
 from jepa_playground.masking import block
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.ijepa.model import IJEPA
 
 
+def load_split(config: dict[str, Any], split: str, phase: str | None = None) -> Labelled:
+    """Returns split of data.dataset without augmentation, for evaluation; phase is unused."""
+
+    data_config = config["data"]
+    return images.load_images(data_config["dataset"], data_config["data_dir"], split, fake=data_config["fake_data"])
+
+
 def build(
-    config: dict[str, Any], device: torch.device
+    config: dict[str, Any], device: torch.device, phase: str | None = None
 ) -> tuple[IJEPA, torch.optim.Optimizer, torch.utils.data.DataLoader, int]:
     """Builds the model, its optimiser and the training loader of data.dataset with the block-mask collator.
 
     Args:
         config: config dict loaded from yaml file.
         device: where the model lives.
+        phase: unused; I-JEPA trains in one phase.
 
     Returns:
         (model, optimizer, loader, num_classes). The optimiser's param groups have no learning rate or weight
@@ -73,6 +82,18 @@ def build(
     )
 
     return model, optimizer, loader, train_set.num_classes
+
+
+def training_step(model: IJEPA, batch: Sequence[Any], step: int) -> dict[str, torch.Tensor]:
+    """Returns {"loss": the loss to backpropagate} for one batch already on the model's device.
+
+    Args:
+        batch: (images [B, 3, H, W], labels [B], context_idx [B, N_context], target_idxs list of [B, N_target]).
+        step: the optimiser step; unused.
+    """
+
+    images_batch, _, context_idx, target_idxs = batch
+    return {"loss": model(images_batch, context_idx, target_idxs)}
 
 
 def train(config: dict[str, Any]) -> IJEPA:
@@ -147,7 +168,7 @@ def train(config: dict[str, Any]) -> IJEPA:
             context_idx = context_idx.to(device)
             target_idxs = [target_idx.to(device) for target_idx in target_idxs]
             with runtime.autocast(device, settings):
-                loss = model(image_batch, context_idx, target_idxs)
+                loss = training_step(model, (image_batch, labels, context_idx, target_idxs), step)["loss"]
 
             # backprop
             optimizer.zero_grad()
@@ -189,14 +210,8 @@ def train(config: dict[str, Any]) -> IJEPA:
 
         knn_every = eval_config["knn_every"]
         if knn_every is not None and (epoch + 1) % knn_every == 0:
-            data_config = config["data"]
-            train_data, test_data = (
-                images.load_images(
-                    data_config["dataset"], data_config["data_dir"], split, fake=data_config["fake_data"]
-                ).dataset
-                for split in ("train", "test")
-            )
-            knn_acc = online.knn_check(model.target_encoder, train_data, test_data, data_config["batch_size"], device)
+            train_data, test_data = (load_split(config, split).dataset for split in ("train", "test"))
+            knn_acc = online.knn_check(model, train_data, test_data, config["data"]["batch_size"], device)
             print(f"epoch {epoch} knn_acc {knn_acc:.4f}")
             # logged as the last step trained and before the checkpoint, so a resume keeps it only if that was saved.
             run.log(path, {"step": step - 1, "epoch": epoch, "knn_acc": knn_acc})

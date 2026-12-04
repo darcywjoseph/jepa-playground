@@ -47,15 +47,21 @@ def load_clips(config: dict[str, Any], phase: str, split: str, augmentations: Se
     )
 
 
+def load_split(config: dict[str, Any], split: str, phase: str) -> Labelled:
+    """Returns split of data.dataset as the phase's centre clips without augmentation, for evaluation."""
+
+    return load_clips(config, phase, split)
+
+
 def build(
-    config: dict[str, Any], phase: str, device: torch.device
+    config: dict[str, Any], device: torch.device, phase: str
 ) -> tuple[VJEPA2, torch.optim.Optimizer, torch.utils.data.DataLoader, int]:
     """Builds a fresh model, its optimiser and the training loader of data.dataset for one phase.
 
     Args:
         config: config dict via yaml file
-        phase: key into config["phases"]; sets the clip length and the batch size.
         device: where the model lives.
+        phase: key into config["phases"]; sets the clip length and the batch size.
 
     Returns:
         (model, optimizer, loader, num_classes). The optimiser's param groups have no learning rate or weight decay
@@ -108,6 +114,19 @@ def build(
     return model, optimizer, loader, train_set.num_classes
 
 
+def training_step(model: VJEPA2, batch: Sequence[Any], step: int) -> dict[str, torch.Tensor]:
+    """Returns {"loss": the loss to backpropagate} for one batch already on the model's device.
+
+    Args:
+        batch: (videos [B, 3, T, H, W], labels [B], context_idxs list of [B, N_context], target_idxs list of
+            [B, N_target]).
+        step: the optimiser step; unused.
+    """
+
+    videos, _, context_idxs, target_idxs = batch
+    return {"loss": model(videos, context_idxs, target_idxs)}
+
+
 def train_phase(
     config: dict[str, Any],
     phase: str,
@@ -134,7 +153,7 @@ def train_phase(
     phase_config = config["phases"][phase]
 
     device = training_utils.pick_device(config["runtime"]["device"])
-    model, optimizer, loader, num_classes = build(config, phase, device)
+    model, optimizer, loader, num_classes = build(config, device, phase)
     if init is not None:
         model.load_state_dict(init)
 
@@ -201,7 +220,7 @@ def train_phase(
             context_idxs = [context_idx.to(device) for context_idx in context_idxs]
             target_idxs = [target_idx.to(device) for target_idx in target_idxs]
             with runtime.autocast(device, settings):
-                loss = model(videos, context_idxs, target_idxs)
+                loss = training_step(model, (videos, labels, context_idxs, target_idxs), step)["loss"]
 
             optimizer.zero_grad()
             loss.backward()
@@ -241,7 +260,7 @@ def train_phase(
         knn_every = eval_config["knn_every"]
         if knn_every is not None and (epoch + 1) % knn_every == 0:
             train_data, test_data = (load_clips(config, phase, split).dataset for split in SPLITS)
-            knn_acc = online.knn_check(model.target_encoder, train_data, test_data, phase_config["batch_size"], device)
+            knn_acc = online.knn_check(model, train_data, test_data, phase_config["batch_size"], device)
             print(f"[{phase}] epoch {epoch} knn_acc {knn_acc:.4f}")
             # logged as the last step trained and before the checkpoint, so a resume keeps it only if that was saved.
             run.log(path, {"phase": phase, "step": step - 1, "epoch": epoch, "knn_acc": knn_acc})

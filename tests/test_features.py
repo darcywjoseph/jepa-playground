@@ -99,7 +99,7 @@ def test_run_features_refuses_an_action_conditioned_run_in_one_line(tmp_path: pa
     path = run.start_run(shipped_config(AC_CONFIG, [f"run.dir={tmp_path}"]), CPU)
 
     with pytest.raises(
-        ValueError, match=r"^variant 'vjepa2_ac' has no feature extraction yet; supported: ijepa, vjepa, vjepa2\.$"
+        ValueError, match=r"^variant 'vjepa2_ac' has no feature extraction: its data has no labelled splits\.$"
     ):
         features.run_features(path)
 
@@ -133,7 +133,7 @@ def test_cli_exits_with_one_line_for_an_action_conditioned_run(
     err = capsys.readouterr().err
     assert err.startswith("usage: features")
     assert err.endswith(
-        "\nfeatures: error: variant 'vjepa2_ac' has no feature extraction yet; supported: ijepa, vjepa, vjepa2.\n"
+        "\nfeatures: error: variant 'vjepa2_ac' has no feature extraction: its data has no labelled splits.\n"
     )
 
 

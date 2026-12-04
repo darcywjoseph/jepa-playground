@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 import torch
 
-from jepa_playground import bench, ema, run, runtime
+from jepa_playground import bench, ema, run, runtime, variants
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.ijepa.model import IJEPA
 from jepa_playground.variants.vjepa import train as vjepa_train
@@ -35,26 +35,14 @@ def bf16_losses(device: torch.device, tmp_path: pathlib.Path) -> dict[str, torch
     """Each variant's training loss on one fake batch of a tiny model, computed under bf16 autocast on device."""
 
     losses = {}
-    for variant, build in (("ijepa", ijepa_train.build), ("vjepa", vjepa_train.build)):
-        model, _, loader, _ = build(tiny_config(variant, tmp_path), device)
-        (inputs, _, context, targets), _ = bench.fixed_batch(loader)
-        context = context.to(device) if variant == "ijepa" else [c.to(device) for c in context]
+    for variant, phase in (("ijepa", None), ("vjepa", None), ("vjepa2", "pretrain"), ("vjepa2_ac", None)):
+        config = tiny_config(variant, tmp_path)
+        module = variants.train_module(config)
+        model, _, loader, *_ = module.build(config, device, phase)
+        batch, _ = bench.fixed_batch(loader)
         with runtime.autocast(device, BF16):
-            losses[variant] = model(inputs.to(device), context, [t.to(device) for t in targets])
-
-    model, _, loader, _ = vjepa2_train.build(tiny_config("vjepa2", tmp_path), "pretrain", device)
-    (videos, _, context, targets), _ = bench.fixed_batch(loader)
-    with runtime.autocast(device, BF16):
-        losses["vjepa2"] = model(videos.to(device), [c.to(device) for c in context], [t.to(device) for t in targets])
-
-    config = tiny_config("vjepa2_ac", tmp_path)
-    auto_steps = config["loss"]["auto_steps"]
-    vit, predictor, _, loader = train_ac.build(config, device)
-    (frames, states, actions), _ = bench.fixed_batch(loader)
-    with runtime.autocast(device, BF16):
-        z = train_ac.encode_frames(vit, frames.to(device))
-        teacher, rollout = train_ac.ac_loss(predictor, z, actions.to(device), states.to(device), auto_steps)
-    losses["vjepa2_ac teacher"], losses["vjepa2_ac rollout"] = teacher, rollout
+            for name, loss in module.training_step(model, bench.to_device(batch, device), 0).items():
+                losses[f"{variant} {name}"] = loss
     return losses
 
 

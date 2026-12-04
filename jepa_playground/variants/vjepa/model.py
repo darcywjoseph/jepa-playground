@@ -84,6 +84,11 @@ class VJEPA(nn.Module):
 
         return torch.stack(losses).mean()
 
+    def encode(self, videos: torch.Tensor) -> torch.Tensor:
+        """Returns the target encoder's tokens [B, N, D] of unmasked videos, the features evaluation uses."""
+
+        return self.target_encoder(videos)
+
     def update_target_encoder(self, momentum: float) -> None:
         """Moves the target encoder via EMA to the context encoder."""
 

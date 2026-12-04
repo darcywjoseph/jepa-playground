@@ -260,7 +260,7 @@ def test_a_step_trains_the_model_and_moves_the_ema_target(
     variant: str, phase: str | None, tmp_path: pathlib.Path
 ) -> None:
     config = tiny_config(variant, tmp_path)
-    setup = bench.SETUPS[variant](config, phase, CPU, runtime.setup(CPU, config["runtime"]))
+    setup = bench.make_setup(config, phase, CPU, runtime.setup(CPU, config["runtime"]))
     (model,) = setup.modules
     start = clone_state(model)
 
@@ -271,8 +271,9 @@ def test_a_step_trains_the_model_and_moves_the_ema_target(
 
 def test_an_ac_step_trains_the_predictor_and_leaves_the_frozen_encoder(tmp_path: pathlib.Path) -> None:
     config = tiny_config("vjepa2_ac", tmp_path)
-    setup = bench.SETUPS["vjepa2_ac"](config, None, CPU, runtime.setup(CPU, config["runtime"]))
-    vit, predictor = setup.modules
+    setup = bench.make_setup(config, None, CPU, runtime.setup(CPU, config["runtime"]))
+    (model,) = setup.modules
+    vit, predictor = model.get_submodule("encoder"), model.get_submodule("predictor")
     vit_start, predictor_start = clone_state(vit), clone_state(predictor)
 
     bench.time_model_steps(setup.step, warmup=0, steps=2, device=CPU)
@@ -351,7 +352,7 @@ def run_cli(monkeypatch: pytest.MonkeyPatch, *argv: str) -> None:
 @pytest.mark.parametrize(
     ("argv", "message"),
     [
-        ([str(VARIANTS / IJEPA_CONFIG), "variant=mystery"], "bench does not know"),
+        ([str(VARIANTS / IJEPA_CONFIG), "variant=mystery"], "which is not known"),
         ([str(VARIANTS / VJEPA2_CONFIG)], "Pass --phase"),
         ([str(VARIANTS / IJEPA_CONFIG), "--phase", "pretrain"], "no phases"),
         ([str(VARIANTS / VJEPA2_CONFIG), "--phase", "warmup"], "is not in the config"),

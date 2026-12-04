@@ -7,10 +7,11 @@ as per official implementation, the encoder is frozen and the predictor is train
 """
 
 import argparse
-from collections.abc import Sized
+from collections.abc import Sequence, Sized
 from typing import Any, cast
 
 import torch
+from torch import nn
 from torch.nn import functional as F
 
 from jepa_playground import encoder, run, runtime
@@ -95,17 +96,33 @@ def ac_loss(
     return teacher_loss, rollout_loss
 
 
+class VJEPA2AC(nn.Module):
+    """V-JEPA 2-AC: a frozen V-JEPA 2 encoder and the action-conditioned predictor trained on its embeddings."""
+
+    def __init__(self, vit: encoder.VisionTransformer, predictor: ACPredictor, auto_steps: int) -> None:
+        super().__init__()
+        self.encoder = vit
+        self.predictor = predictor
+        self.auto_steps = auto_steps  # rollout length of the loss
+
+    def encode(self, frames: torch.Tensor) -> torch.Tensor:
+        """frames [B, T, 3, H, W] -> the frozen encoder's layer-normed tokens [B, T * N, D]."""
+
+        return encode_frames(self.encoder, frames).flatten(1, 2)
+
+
 def build(
-    config: dict[str, Any], device: torch.device
-) -> tuple[encoder.VisionTransformer, ACPredictor, torch.optim.Optimizer, torch.utils.data.DataLoader]:
-    """Builds the frozen encoder, the predictor, the predictor's optimiser and the toy-episode loader.
+    config: dict[str, Any], device: torch.device, phase: str | None = None
+) -> tuple[VJEPA2AC, torch.optim.Optimizer, torch.utils.data.DataLoader]:
+    """Builds the frozen encoder and predictor as one model, the predictor's optimiser and the toy-episode loader.
 
     Args:
         config: config dict loaded from a yaml file.
-        device: where the encoder and predictor live.
+        device: where the model lives.
+        phase: unused; V-JEPA 2-AC trains in one phase.
 
     Returns:
-        (vit, predictor, optimizer, loader). The optimiser's param groups have no learning rate or weight
+        (model, optimizer, loader). The optimiser's param groups have no learning rate or weight
         decay set yet; the training loop sets both every step. The loader yields
         (frames [B, T, 3, H, W], states [B, T, 2], actions [B, T - 1, 2]).
     """
@@ -126,7 +143,24 @@ def build(
 
     optimizer = torch.optim.AdamW(training_utils.sort_parameter_groups(predictor), **runtime.adamw_options(device))
 
-    return vit, predictor, optimizer, loader
+    return VJEPA2AC(vit, predictor, config["loss"]["auto_steps"]), optimizer, loader
+
+
+def training_step(model: VJEPA2AC, batch: Sequence[Any], step: int) -> dict[str, torch.Tensor]:
+    """Returns the loss to backpropagate and its two terms for one batch already on the model's device.
+
+    Args:
+        batch: (frames [B, T, 3, H, W], states [B, T, 2], actions [B, T - 1, 2]).
+        step: the optimiser step; unused.
+
+    Returns:
+        {"loss": teacher_loss + rollout_loss, "teacher_loss", "rollout_loss"}.
+    """
+
+    frames, states, actions = batch
+    z = encode_frames(model.encoder, frames)
+    teacher_loss, rollout_loss = ac_loss(model.predictor, z, actions, states, model.auto_steps)
+    return {"loss": teacher_loss + rollout_loss, "teacher_loss": teacher_loss, "rollout_loss": rollout_loss}
 
 
 def train(config: dict[str, Any]) -> ACPredictor:
@@ -137,7 +171,8 @@ def train(config: dict[str, Any]) -> ACPredictor:
     device = training_utils.pick_device(config["runtime"]["device"])
     settings = runtime.setup(device, config["runtime"])
     path = run.start_run(config, device, settings)
-    vit, predictor, optimizer, loader = build(config, device)
+    model, optimizer, loader = build(config, device)
+    vit, predictor = model.encoder, model.predictor
 
     total_steps = optimiser_config["epochs"] * len(loader)
     if optimiser_config["max_steps"] is not None:
@@ -176,9 +211,8 @@ def train(config: dict[str, Any]) -> ACPredictor:
 
             frames, states, actions = frames.to(device), states.to(device), actions.to(device)
             with runtime.autocast(device, settings):
-                z = encode_frames(vit, frames)
-                teacher_loss, rollout_loss = ac_loss(predictor, z, actions, states, config["loss"]["auto_steps"])
-            loss = teacher_loss + rollout_loss
+                losses = training_step(model, (frames, states, actions), step)
+            loss, teacher_loss, rollout_loss = losses["loss"], losses["teacher_loss"], losses["rollout_loss"]
 
             optimizer.zero_grad()
             loss.backward()
