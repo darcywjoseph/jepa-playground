@@ -11,10 +11,12 @@ Note:
 """
 
 import csv
+import functools
 import multiprocessing
 import pathlib
 import tarfile
 from collections.abc import Sequence
+from typing import Any
 
 import av
 import numpy as np
@@ -154,6 +156,13 @@ def held_out(labels: torch.Tensor, test_fraction: float | None) -> torch.Tensor:
     return test & (torch.bincount(labels)[labels] > 1)
 
 
+@functools.lru_cache(maxsize=2)
+def _read_cache(cache: pathlib.Path) -> dict[str, Any]:
+    """Reads a video cache once per process, so every split and every kNN check shares its videos in memory."""
+
+    return torch.load(cache)
+
+
 class VideoClips(Dataset):
     """num_frames long clips from the videos of one split of a video cache.
 
@@ -172,7 +181,7 @@ class VideoClips(Dataset):
         augmentations: Sequence[nn.Module] = (),
     ) -> None:
 
-        data = torch.load(cache)
+        data = _read_cache(cache)
         test = held_out(data["labels"], test_fraction).tolist()
         # skip videos too short for one clip, and those of the other split
         keep = [
