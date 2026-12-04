@@ -6,7 +6,7 @@ import pytest
 import torch
 from torch import nn
 
-from jepa_playground import losses
+from jepa_playground import losses, targets
 from jepa_playground.encoder import VisionTransformer
 from jepa_playground.masking.block import MultiBlockMaskCollator
 from jepa_playground.masking.tube import TubeMaskCollator
@@ -42,7 +42,12 @@ class OffsetPredictor(nn.Module):
         return PATTERN + self.offsets[target_idx][..., None]
 
 
-def tiny_ijepa(embedding_dimension: int = 4, patch_size: int = 4, prediction_loss: Loss = losses.smooth_l1) -> IJEPA:
+def tiny_ijepa(
+    embedding_dimension: int = 4,
+    patch_size: int = 4,
+    prediction_loss: Loss = losses.smooth_l1,
+    target: targets.Target = targets.EMA,
+) -> IJEPA:
     torch.manual_seed(0)
     vit = VisionTransformer(
         image_size=8, patch_size=patch_size, embedding_dimension=embedding_dimension, depth=1, num_heads=1
@@ -54,7 +59,7 @@ def tiny_ijepa(embedding_dimension: int = 4, patch_size: int = 4, prediction_los
         depth=1,
         num_heads=1,
     )
-    return IJEPA(vit, predictor, prediction_loss)
+    return IJEPA(vit, predictor, prediction_loss, target)
 
 
 def tiny_vjepa(use_rope: bool = False, embedding_dimension: int = 4, patch_size: int = 4) -> VJEPA:

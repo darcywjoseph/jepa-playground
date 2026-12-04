@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from typing import Any, TypeVar
 
-from jepa_playground import encoder, losses, predictor
+from jepa_playground import encoder, losses, predictor, targets
 
 Part = TypeVar("Part")
 
@@ -16,6 +16,7 @@ REGISTRIES: dict[str, Mapping[str, Any]] = {
     "model.encoder": ENCODERS,
     "model.predictor": PREDICTORS,
     "loss.prediction": PREDICTION_LOSSES,
+    "loss.target": targets.TARGETS,
 }
 
 

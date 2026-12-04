@@ -41,6 +41,7 @@ model:
 
 loss:
   prediction: smooth_l1 # smooth_l1 (official code) | mse (the paper) | l1
+  target: ema # ema | stopgrad (same encoder, no gradient) | none (same encoder, with gradient)
 
 optimization:
   epochs: 300
@@ -50,13 +51,13 @@ optimization:
   final_lr: 1.0e-6 
   weight_decay: 0.04
   final_weight_decay: 0.4
-  ema: [0.996, 1.0]
+  ema: [0.996, 1.0] # momentum at the first and last step; only used by loss.target=ema
   max_steps: null 
 
 logging:
   log_every: 50
 
-eval: # watch the target encoder while it trains
+eval: # watch the encoder while it trains
   online_probe: false
   probe_lr: 1.0e-3
   knn_every: null

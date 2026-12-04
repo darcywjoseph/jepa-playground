@@ -28,7 +28,7 @@ def test_lookup_returns_the_part_and_refuses_an_unknown_name_with_the_key_and_th
         components.lookup(components.PREDICTION_LOSSES, "huber", "loss.prediction")
 
 
-@pytest.mark.parametrize("key", ["model.encoder", "model.predictor", "loss.prediction"])
+@pytest.mark.parametrize("key", ["model.encoder", "model.predictor", "loss.prediction", "loss.target"])
 def test_ijepa_is_not_built_from_a_part_that_is_not_registered(key: str) -> None:
     config = shipped_config(IJEPA_CONFIG, [f"{key}=mystery"])
 

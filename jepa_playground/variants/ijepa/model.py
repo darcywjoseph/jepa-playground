@@ -1,4 +1,4 @@
-"""I-JEPA (Image-JEPA): context encoder, EMA target encoder + predictor."""
+"""I-JEPA (Image-JEPA): context encoder, target encoder + predictor."""
 
 import copy
 from collections.abc import Callable
@@ -7,7 +7,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from jepa_playground import ema, losses
+from jepa_playground import ema, losses, targets
 from jepa_playground.encoder import gather_tokens
 
 
@@ -19,22 +19,26 @@ class IJEPA(nn.Module):
         encoder: nn.Module,
         predictor: nn.Module,
         prediction_loss: Callable[[torch.Tensor, torch.Tensor], torch.Tensor] = losses.smooth_l1,
+        target: targets.Target = targets.EMA,
     ) -> None:
         """
         Args:
-            encoder: the context encoder; the target encoder starts as a copy of it.
+            encoder: the context encoder.
             predictor: predicts target tokens from context tokens.
             prediction_loss: scalar loss between predictions and targets; see jepa_playground.losses.
+            target: how targets are made; see jepa_playground.targets. The default is the paper's EMA copy.
         """
 
         super().__init__()
 
         self.prediction_loss = prediction_loss
+        self.target = target
         self.context_encoder = encoder
 
-        # target encoder starts as an exact copy of the context encoder.
-        self.target_encoder = copy.deepcopy(self.context_encoder)
-        self.target_encoder.requires_grad_(False)
+        if target.copies:
+            # target encoder starts as an exact copy of the context encoder.
+            self.target_encoder = copy.deepcopy(self.context_encoder)
+            self.target_encoder.requires_grad_(False)
 
         self.predictor = predictor
 
@@ -56,9 +60,9 @@ class IJEPA(nn.Module):
             follows the official code. The paper (equation 1) states a squared L2 distance, which is mse.
         """
 
-        with torch.no_grad():
+        with torch.set_grad_enabled(self.target.gradient and torch.is_grad_enabled()):
             # target embeddings – target encoder is given the whole image
-            target_embeddings = self.target_encoder(images)  # [B, N, D]
+            target_embeddings = self.evaluation_encoder(images)  # [B, N, D]
             # each patch's embeddings is rescaled to mean 0, spread 1 (no learned scale nor shift)
             target_embeddings = F.layer_norm(target_embeddings, (target_embeddings.size(-1),))
 
@@ -76,12 +80,19 @@ class IJEPA(nn.Module):
 
         return self.prediction_loss(prediction, target)
 
-    def encode(self, images: torch.Tensor) -> torch.Tensor:
-        """Returns the target encoder's tokens [B, N, D] of unmasked images, the features evaluation uses."""
+    @property
+    def evaluation_encoder(self) -> nn.Module:
+        """The encoder that makes targets and evaluation features: the EMA copy if there is one, else the encoder."""
 
-        return self.target_encoder(images)
+        return self.target_encoder if self.target.copies else self.context_encoder
+
+    def encode(self, images: torch.Tensor) -> torch.Tensor:
+        """Returns the evaluation encoder's tokens [B, N, D] of unmasked images, the features evaluation uses."""
+
+        return self.evaluation_encoder(images)
 
     def update_target_encoder(self, momentum: float) -> None:
-        """Moves the target encoder via EMA to the context encoder."""
+        """Moves the target encoder via EMA to the context encoder; does nothing without an EMA copy."""
 
-        ema.ema_update(self.target_encoder, self.context_encoder, momentum)
+        if self.target.copies:
+            ema.ema_update(self.target_encoder, self.context_encoder, momentum)

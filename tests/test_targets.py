@@ -1,0 +1,92 @@
+"""Tests for the ways to make the target: an EMA copy, the same encoder without gradient, and with it."""
+
+import json
+import pathlib
+
+import pytest
+import torch
+
+from jepa_playground import run, targets
+from jepa_playground.variants.ijepa import train as ijepa_train
+from tests.test_losses import OffsetPredictor, tiny_ijepa
+from tests.test_train_smoke import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, run_main, shipped_config
+
+SHARED = [targets.STOPGRAD, targets.NONE]
+BATCH = (torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])
+
+
+def target_branch_only(target: targets.Target) -> torch.Tensor:
+    """The loss of a model whose predictor ignores the context, so a gradient can only come through the target."""
+
+    model = tiny_ijepa(target=target)
+    model.add_module("predictor", OffsetPredictor(torch.tensor([0.5, 1.0, 1.5, 2.0])))
+    loss: torch.Tensor = model(torch.randn(2, 3, 8, 8), *BATCH)
+    return loss
+
+
+@pytest.mark.parametrize("target", [targets.EMA, targets.STOPGRAD])
+def test_no_gradient_passes_through_the_target_branch_of_ema_and_stopgrad(target: targets.Target) -> None:
+    assert not target_branch_only(target).requires_grad
+
+
+def test_a_gradient_reaches_the_encoder_through_the_target_branch_of_none() -> None:
+    model = tiny_ijepa(target=targets.NONE)
+    model.add_module("predictor", OffsetPredictor(torch.tensor([0.5, 1.0, 1.5, 2.0])))
+
+    model(torch.randn(2, 3, 8, 8), *BATCH).backward()
+
+    assert sum(param.grad.abs().sum() for param in model.context_encoder.parameters() if param.grad is not None) > 0
+
+
+@pytest.mark.parametrize("target", SHARED)
+def test_without_an_ema_copy_the_encoder_makes_the_targets_and_the_features(target: targets.Target) -> None:
+    model = tiny_ijepa(target=target)
+    images = torch.randn(2, 3, 8, 8)
+    weights = [param.clone() for param in model.parameters()]
+
+    assert not any(key.startswith("target_encoder.") for key in model.state_dict())
+    assert torch.equal(model.encode(images), model.context_encoder(images))
+    model.update_target_encoder(0.5)
+    assert all(torch.equal(param, weight) for param, weight in zip(model.parameters(), weights, strict=True))
+
+
+@pytest.mark.parametrize("target", targets.TARGETS.values())
+def test_the_watched_tokens_are_the_target_tokens_of_the_whole_image(target: targets.Target) -> None:
+    model = tiny_ijepa(target=target)
+    images = torch.randn(2, 3, 8, 8)
+    watched = ijepa_train.watch_target_tokens(model)
+
+    model(images, *BATCH)
+
+    assert torch.equal(watched["tokens"], model.encode(images))
+
+
+def test_every_target_trains_from_overrides_and_starts_from_the_same_loss(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    logged = {}
+    for name in targets.TARGETS:
+        overrides = as_overrides(
+            {
+                "runtime": {"device": "cpu"},
+                "data": {"data_dir": str(tmp_path / "no-data"), "batch_size": 4, "num_workers": 0, "fake_data": True},
+                "model": TINY_IMAGE_MODEL,
+                "loss": {"target": name},
+                "optimization": {"max_steps": 2},
+                "run": {"dir": str(tmp_path / "runs"), "name": name},
+                "logging": {"log_every": 1},
+                "eval": {"online_probe": True, "knn_every": 1},
+            }
+        )
+        run_main(monkeypatch, ijepa_train.main, IJEPA_CONFIG, overrides)
+        path = run.run_dir(shipped_config(IJEPA_CONFIG, overrides))
+        logged[name] = [json.loads(line) for line in (path / "metrics.jsonl").read_text().splitlines()]
+        has_copy = any(key.startswith("target_encoder.") for key in torch.load(path / "ckpt.pt")["model"])
+        assert has_copy == (name == "ema")
+
+    # an EMA copy starts equal to the encoder, so the first step differs in nothing but the gradient.
+    first = {name: records[0]["loss"] for name, records in logged.items()}
+    assert first["ema"] == first["stopgrad"] == first["none"]
+    second = {records[1]["loss"] for records in logged.values()}
+    assert len(second) == 3
+    assert all("knn_acc" in records[-1] for records in logged.values())

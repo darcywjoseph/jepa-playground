@@ -19,7 +19,7 @@ from typing import Any, cast
 import torch
 from torchvision import transforms
 
-from jepa_playground import components, ema, run, runtime
+from jepa_playground import components, ema, run, runtime, targets
 from jepa_playground.config import load_config
 from jepa_playground.data import Labelled, images
 from jepa_playground.eval import diagnostics, online
@@ -36,7 +36,7 @@ def load_split(config: dict[str, Any], split: str, phase: str | None = None) -> 
 
 
 def build_model(config: dict[str, Any]) -> IJEPA:
-    """Builds I-JEPA from the parts the config names in model.encoder, model.predictor and loss.prediction."""
+    """Builds I-JEPA from the parts the config names in model.encoder, model.predictor and the loss section."""
 
     model_config = config["model"]
     encoder = components.lookup(components.ENCODERS, model_config["encoder"], "model.encoder")(
@@ -53,8 +53,10 @@ def build_model(config: dict[str, Any]) -> IJEPA:
         depth=model_config["predictor_depth"],
         num_heads=model_config["num_heads"],
     )
-    prediction_loss = components.lookup(components.PREDICTION_LOSSES, config["loss"]["prediction"], "loss.prediction")
-    return IJEPA(encoder, predictor, prediction_loss)
+    loss_config = config["loss"]
+    prediction_loss = components.lookup(components.PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction")
+    target = components.lookup(targets.TARGETS, loss_config["target"], "loss.target")
+    return IJEPA(encoder, predictor, prediction_loss, target)
 
 
 def build(
@@ -98,7 +100,7 @@ def build(
         num_workers=data_config["num_workers"],
     )
 
-    # context_encoder and predictor trained via gradients. target encoder isnt.
+    # context_encoder and predictor trained via gradients. an EMA target encoder isnt.
     optimizer = torch.optim.AdamW(
         training_utils.sort_parameter_groups(model.context_encoder, model.predictor), **runtime.adamw_options(device)
     )
@@ -116,6 +118,20 @@ def training_step(model: IJEPA, batch: Sequence[Any], step: int) -> dict[str, to
 
     images_batch, _, context_idx, target_idxs = batch
     return {"loss": model(images_batch, context_idx, target_idxs)}
+
+
+def watch_target_tokens(model: IJEPA) -> dict[str, torch.Tensor]:
+    """Returns a dict whose "tokens" entry is refreshed with the target tokens [B, N, D] of each forward pass."""
+
+    watched: dict[str, torch.Tensor] = {}
+
+    def keep(module: Any, args: Any, kwargs: dict[str, Any], output: torch.Tensor) -> None:
+        # without an EMA copy this encoder also encodes the masked context. Skip that call.
+        if kwargs.get("keep_idx") is None:
+            watched.update(tokens=output)
+
+    model.evaluation_encoder.register_forward_hook(keep, with_kwargs=True)
+    return watched
 
 
 def train(config: dict[str, Any]) -> IJEPA:
@@ -136,11 +152,10 @@ def train(config: dict[str, Any]) -> IJEPA:
     model, optimizer, loader, num_classes = build(config, device)
 
     probe = None
-    target_output: dict[str, torch.Tensor] = {}
     if eval_config["online_probe"]:
         probe = online.OnlineProbe(config["model"]["embedding_dimension"], num_classes, eval_config["probe_lr"], device)
-        # the probe reads the target encoder's output from the training forward pass instead of encoding again.
-        model.target_encoder.register_forward_hook(lambda module, inputs, output: target_output.update(tokens=output))
+        # the probe reads the target tokens from the training forward pass instead of encoding again.
+        target_output = watch_target_tokens(model)
 
     total_steps = optimiser_config["epochs"] * len(loader)
 
@@ -157,7 +172,7 @@ def train(config: dict[str, Any]) -> IJEPA:
         optimizer.load_state_dict(state["optimizer"])
         if probe is not None:
             probe.load_state_dict(state["probe"])
-    runtime.compile_modules(settings, model.context_encoder, model.target_encoder, model.predictor)
+    runtime.compile_modules(settings, *model.children())
     first_epoch, step = (0, 0) if state is None else (state["epoch"] + 1, state["step"])
     if step >= total_steps or first_epoch >= optimiser_config["epochs"]:
         print("already finished, nothing to run")
@@ -205,7 +220,7 @@ def train(config: dict[str, Any]) -> IJEPA:
 
             if step % logs_config["log_every"] == 0:
                 # check for training collapse
-                emb = diagnostics.embedding_diagnostics(model.target_encoder, image_batch)
+                emb = diagnostics.embedding_diagnostics(model.evaluation_encoder, image_batch)
                 probed = {} if probe is None else {"probe_loss": probe_loss.item(), "probe_acc": probe_acc.item()}
 
                 loss_value = loss.item()
