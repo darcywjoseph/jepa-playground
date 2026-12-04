@@ -1,15 +1,9 @@
 """Utility functions related to training."""
 
 import math
-from collections.abc import Sequence
 
 import torch
 from torch import nn
-from torch.utils.data import Dataset
-from torchvision import datasets, transforms
-
-CIFAR_MEAN = (0.4914, 0.4822, 0.4465)
-CIFAR_STD = (0.2470, 0.2435, 0.2616)
 
 
 def pick_device(name: str = "auto") -> torch.device:
@@ -39,36 +33,6 @@ def pick_device(name: str = "auto") -> torch.device:
         raise RuntimeError(f"runtime.device is {name!r}, which is not available here. Set it to auto or cpu.")
 
     return torch.device(name)
-
-
-def load_cifar(data_dir: str, train: bool, augmentations: Sequence[nn.Module] = (), fake: bool = False) -> Dataset:
-    """Load CIFAR-10 dataset.
-
-    Args:
-        data_dir: path to dataset
-        train: Load 50k training images if True; Load 10k test images if False.
-        augmentations: Random transforms applied to each image before it is normalised.
-        fake: Use 512 random images instead. useful for test
-
-    Returns:
-        A dataset of (image [3, 32, 32], label) pairs.
-    """
-
-    transform = transforms.Compose([*augmentations, transforms.ToTensor(), transforms.Normalize(CIFAR_MEAN, CIFAR_STD)])
-
-    if fake:
-        return datasets.FakeData(512, (3, 32, 32), 10, transform=transform)
-
-    return datasets.CIFAR10(data_dir, train=train, download=True, transform=transform)
-
-
-def cifar_classes(dataset: Dataset) -> int:
-    """Returns the number of classes of a dataset made by `load_cifar`."""
-
-    if isinstance(dataset, datasets.FakeData):
-        return dataset.num_classes
-    assert isinstance(dataset, datasets.CIFAR10)
-    return len(dataset.classes)
 
 
 def sort_parameter_groups(*modules: nn.Module) -> list[dict]:

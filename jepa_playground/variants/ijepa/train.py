@@ -1,4 +1,4 @@
-"""Train I-JEPA on CIFAR-10.
+"""Train I-JEPA on the image dataset the config names, CIFAR-10 by default.
 
 Usage:
     python -m jepa_playground.variants.ijepa.train <config.yaml> optimization.lr=3e-4 data.fake_data=true
@@ -20,6 +20,7 @@ from torchvision import transforms
 
 from jepa_playground import ema, run
 from jepa_playground.config import load_config
+from jepa_playground.data import images
 from jepa_playground.eval import diagnostics, online
 from jepa_playground.masking import block
 from jepa_playground.utils import training_utils
@@ -28,16 +29,16 @@ from jepa_playground.variants.ijepa.model import IJEPA
 
 def build(
     config: dict[str, Any], device: torch.device
-) -> tuple[IJEPA, torch.optim.Optimizer, torch.utils.data.DataLoader]:
-    """Builds the model, its optimiser and the CIFAR-10 loader with the block-mask collator.
+) -> tuple[IJEPA, torch.optim.Optimizer, torch.utils.data.DataLoader, int]:
+    """Builds the model, its optimiser and the training loader of data.dataset with the block-mask collator.
 
     Args:
         config: config dict loaded from yaml file.
         device: where the model lives.
 
     Returns:
-        (model, optimizer, loader). The optimiser's param groups have no learning rate or weight decay
-        set yet; the training loop sets both every step. The loader yields
+        (model, optimizer, loader, num_classes). The optimiser's param groups have no learning rate or weight
+        decay set yet; the training loop sets both every step. The loader yields
         (images [B, 3, H, W], labels [B], context_idx [B, N_context], target_idxs list of [B, N_target]).
     """
 
@@ -54,10 +55,11 @@ def build(
         min_keep=mask_config["min_keep"],
     )
     crop = transforms.RandomResizedCrop(config["model"]["image_size"], scale=tuple(data_config["crop_scale"]))
+    train_set = images.load_images(
+        data_config["dataset"], data_config["data_dir"], "train", augmentations=[crop], fake=data_config["fake_data"]
+    )
     loader = torch.utils.data.DataLoader(
-        training_utils.load_cifar(
-            data_config["data_dir"], train=True, augmentations=[crop], fake=data_config["fake_data"]
-        ),
+        train_set.dataset,
         batch_size=data_config["batch_size"],
         shuffle=True,
         drop_last=True,
@@ -68,7 +70,7 @@ def build(
     # context_encoder and predictor trained via gradients. target encoder isnt.
     optimizer = torch.optim.AdamW(training_utils.sort_parameter_groups(model.context_encoder, model.predictor))
 
-    return model, optimizer, loader
+    return model, optimizer, loader, train_set.num_classes
 
 
 def train(config: dict[str, Any]) -> IJEPA:
@@ -85,13 +87,12 @@ def train(config: dict[str, Any]) -> IJEPA:
 
     device = training_utils.pick_device(config["runtime"]["device"])
     path = run.start_run(config, device)
-    model, optimizer, loader = build(config, device)
+    model, optimizer, loader, num_classes = build(config, device)
 
     probe = None
     target_output: dict[str, torch.Tensor] = {}
     if eval_config["online_probe"]:
-        classes = training_utils.cifar_classes(loader.dataset)
-        probe = online.OnlineProbe(config["model"]["embedding_dimension"], classes, eval_config["probe_lr"], device)
+        probe = online.OnlineProbe(config["model"]["embedding_dimension"], num_classes, eval_config["probe_lr"], device)
         # the probe reads the target encoder's output from the training forward pass instead of encoding again.
         model.target_encoder.register_forward_hook(lambda module, inputs, output: target_output.update(tokens=output))
 
@@ -118,7 +119,7 @@ def train(config: dict[str, Any]) -> IJEPA:
         if step >= total_steps:
             break
         run.seed_epoch(config["run"]["seed"], epoch)
-        for images, labels, context_idx, target_idxs in loader:
+        for image_batch, labels, context_idx, target_idxs in loader:
             if step >= total_steps:
                 break
 
@@ -138,10 +139,10 @@ def train(config: dict[str, Any]) -> IJEPA:
             training_utils.set_lr_and_weight_decay(optimizer, learning_rate, weight_decay)
 
             # forward pass
-            images = images.to(device)
+            image_batch = image_batch.to(device)
             context_idx = context_idx.to(device)
             target_idxs = [target_idx.to(device) for target_idx in target_idxs]
-            loss = model(images, context_idx, target_idxs)
+            loss = model(image_batch, context_idx, target_idxs)
 
             # backprop
             optimizer.zero_grad()
@@ -156,7 +157,7 @@ def train(config: dict[str, Any]) -> IJEPA:
 
             if step % logs_config["log_every"] == 0:
                 # check for training collapse
-                emb = diagnostics.embedding_diagnostics(model.target_encoder, images)
+                emb = diagnostics.embedding_diagnostics(model.target_encoder, image_batch)
                 probed = {} if probe is None else {"probe_loss": probe_loss.item(), "probe_acc": probe_acc.item()}
 
                 loss_value = loss.item()
@@ -183,11 +184,14 @@ def train(config: dict[str, Any]) -> IJEPA:
 
         knn_every = eval_config["knn_every"]
         if knn_every is not None and (epoch + 1) % knn_every == 0:
-            data = config["data"]
+            data_config = config["data"]
             train_data, test_data = (
-                training_utils.load_cifar(data["data_dir"], train, fake=data["fake_data"]) for train in (True, False)
+                images.load_images(
+                    data_config["dataset"], data_config["data_dir"], split, fake=data_config["fake_data"]
+                ).dataset
+                for split in ("train", "test")
             )
-            knn_acc = online.knn_check(model.target_encoder, train_data, test_data, data["batch_size"], device)
+            knn_acc = online.knn_check(model.target_encoder, train_data, test_data, data_config["batch_size"], device)
             print(f"epoch {epoch} knn_acc {knn_acc:.4f}")
             # logged as the last step trained and before the checkpoint, so a resume keeps it only if that was saved.
             run.log(path, {"step": step - 1, "epoch": epoch, "knn_acc": knn_acc})
@@ -220,6 +224,7 @@ def main() -> None:
 
     try:
         config = load_config(args.config, args.overrides)
+        images.check_dataset(config["data"]["dataset"])
         run.check_resume(config)
     except ValueError as error:
         parser.error(str(error))

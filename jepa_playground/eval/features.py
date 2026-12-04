@@ -13,11 +13,10 @@ from torch import nn
 from torch.utils.data import DataLoader, Dataset
 
 from jepa_playground.config import load_config
+from jepa_playground.data import images
 from jepa_playground.eval import diagnostics
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.ijepa.model import IJEPA
-
-SPLITS = ("train", "test")
 
 
 @torch.no_grad()
@@ -41,11 +40,11 @@ def extract_features(encoder: nn.Module, loader: DataLoader, device: torch.devic
 
 
 def ijepa_source(config: dict[str, Any], split: str) -> tuple[nn.Module, Dataset]:
-    """I-JEPA: the untrained model, and CIFAR-10 (or its fake data) without augmentation."""
+    """I-JEPA: the untrained model, and its image dataset (or its fake data) without augmentation."""
 
-    data = config["data"]
-    dataset = training_utils.load_cifar(data["data_dir"], train=split == "train", fake=data["fake_data"])
-    return IJEPA(**config["model"]), dataset
+    data_config = config["data"]
+    labelled = images.load_images(data_config["dataset"], data_config["data_dir"], split, fake=data_config["fake_data"])
+    return IJEPA(**config["model"]), labelled.dataset
 
 
 # variant -> (model to load the checkpoint into, dataset of split)
@@ -61,8 +60,8 @@ def cache_path(run_dir: pathlib.Path, split: str) -> pathlib.Path:
 def _check_source(config: dict[str, Any], split: str) -> None:
     """Raises ValueError unless split and the config's variant have feature extraction."""
 
-    if split not in SPLITS:
-        raise ValueError(f"split is {split!r}; use one of: {', '.join(SPLITS)}.")
+    if split not in images.SPLITS:
+        raise ValueError(f"split is {split!r}; use one of: {', '.join(images.SPLITS)}.")
     if config.get("variant") not in SOURCES:
         raise ValueError(
             f"variant {config.get('variant')!r} has no feature extraction yet; supported: {', '.join(SOURCES)}."
@@ -132,7 +131,7 @@ def main() -> None:
     parser.add_argument("run_dir", type=pathlib.Path, nargs="?", help="a run directory, e.g. runs/ijepa_cifar10")
     parser.add_argument("--checkpoint", type=pathlib.Path, help="a checkpoint outside a run directory; needs --config")
     parser.add_argument("--config", help="the YAML config --checkpoint was trained with")
-    parser.add_argument("--split", choices=SPLITS, default="train", help="the dataset split (default train)")
+    parser.add_argument("--split", choices=images.SPLITS, default="train", help="the dataset split (default train)")
     parser.add_argument(
         "--device", choices=("auto", "cuda", "mps", "cpu"), default="auto", help="where the encoder runs (default auto)"
     )

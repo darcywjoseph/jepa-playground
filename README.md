@@ -81,6 +81,12 @@ from `run.name` and can be used once; pick another with `run.name=...`. `run.see
 uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml run.name=ijepa_lr3e-4 optimization.lr=3e-4
 ```
 
+I-JEPA trains on CIFAR-10 by default; `data.dataset=cifar100` trains it on CIFAR-100, downloaded to `data/` on first use.
+
+```bash
+uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml data.dataset=cifar100 run.name=ijepa_cifar100
+```
+
 V-JEPA 2 also saves `ckpt-pretrain.pt`. To run only the cooldown, set `pretrain_checkpoint=runs/<name>/ckpt-pretrain.pt`.
 
 To continue an interrupted run from its last checkpoint, rerun the same command with `run.resume=true`. It ends with
@@ -98,7 +104,7 @@ uv run python -m jepa_playground.bench jepa_playground/variants/ijepa/configs/ci
 
 ### Features
 
-`jepa_playground.eval.features` runs a trained model's target encoder over CIFAR-10, without augmentation, and caches
+`jepa_playground.eval.features` runs a trained model's target encoder over its run's dataset, without augmentation, and caches
 the mean-pooled features and labels as `runs/<name>/features-<split>.pt`. It prints their spread and effective rank.
 Training logs the same two signs of collapse at each log step as `emb_std`, `emb_std_min` and `emb_rank`.
 

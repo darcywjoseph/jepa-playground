@@ -1,4 +1,4 @@
-# I-JEPA using CIFAR-10 dataset.
+# I-JEPA on CIFAR-10; data.dataset=cifar100 trains on CIFAR-100 instead.
 
 variant: ijepa # picks the builder in jepa_playground.bench
 
@@ -12,6 +12,7 @@ run:
   resume: false # true = continue the run in <dir>/<name> from its last checkpoint
 
 data:
+  dataset: cifar10 # cifar10 | cifar100
   data_dir: data
   batch_size: 256 
   crop_scale: [0.3, 1.0]
