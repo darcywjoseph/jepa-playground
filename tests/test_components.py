@@ -28,7 +28,9 @@ def test_lookup_returns_the_part_and_refuses_an_unknown_name_with_the_key_and_th
         components.lookup(components.PREDICTION_LOSSES, "huber", "loss.prediction")
 
 
-@pytest.mark.parametrize("key", ["model.encoder", "model.predictor", "loss.prediction"])
+@pytest.mark.parametrize(
+    "key", ["model.encoder", "model.predictor", "loss.prediction", "loss.target", "loss.regularizer"]
+)
 def test_ijepa_is_not_built_from_a_part_that_is_not_registered(key: str) -> None:
     config = shipped_config(IJEPA_CONFIG, [f"{key}=mystery"])
 
@@ -42,7 +44,7 @@ def test_ijepa_with_the_mse_loss_averages_squared_error() -> None:
     model.add_module("target_encoder", ConstantEncoder(num_tokens=4))
     model.add_module("predictor", OffsetPredictor(torch.tensor([0.5, 1.0, 1.5, 2.0])))
 
-    loss = model(torch.randn(2, 3, 8, 8), torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])
+    loss = model(torch.randn(2, 3, 8, 8), torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])["loss"]
 
     assert loss.item() == pytest.approx(1.875, rel=1e-4)
 
