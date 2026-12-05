@@ -1,14 +1,21 @@
 """The parts a method is built from, each chosen by name in the config."""
 
-from collections.abc import Mapping
+import functools
+from collections.abc import Callable, Mapping
 from typing import Any, TypeVar
 
 from jepa_playground import encoder, losses, predictor, regularizers, targets
 
 Part = TypeVar("Part")
 
-ENCODERS = {"vit": encoder.VisionTransformer}
-PREDICTORS = {"transformer": predictor.Predictor}
+ENCODERS: dict[str, Callable[..., encoder.VisionTransformer]] = {
+    "vit": encoder.VisionTransformer,
+    "vit_rope": functools.partial(encoder.VisionTransformer, use_rope=True),
+}
+PREDICTORS: dict[str, Callable[..., predictor.Predictor]] = {
+    "transformer": predictor.Predictor,
+    "transformer_rope": functools.partial(predictor.Predictor, use_rope=True),
+}
 PREDICTION_LOSSES = {"smooth_l1": losses.smooth_l1, "l1": losses.l1, "mse": losses.mse}
 REGULARIZERS = {"none": None, "sigreg": regularizers.sigreg, "vicreg": regularizers.vicreg}
 
@@ -38,8 +45,12 @@ def lookup(registry: Mapping[str, Part], name: str, key: str) -> Part:
 
 
 def check(config: dict[str, Any]) -> None:
-    """Raises ValueError unless every part the config names is in its registry."""
+    """Raises ValueError unless every part the config names is in its registry.
+
+    A key the config does not have is skipped: V-JEPA 2-AC has no predictor, target or regulariser to choose.
+    """
 
     for key, registry in REGISTRIES.items():
         section, name = key.split(".")
-        lookup(registry, config[section][name], key)
+        if name in config.get(section, {}):
+            lookup(registry, config[section][name], key)

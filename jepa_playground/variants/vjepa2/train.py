@@ -21,13 +21,14 @@ import torch
 from torch import nn
 from torchvision.transforms import v2
 
-from jepa_playground import run, runtime
+from jepa_playground import components, run, runtime
 from jepa_playground.config import load_config
 from jepa_playground.data import SPLITS, Labelled, video
 from jepa_playground.eval import diagnostics, online
 from jepa_playground.masking import tube
 from jepa_playground.utils import training_utils
-from jepa_playground.variants.vjepa2.model import VJEPA2
+from jepa_playground.variants.vjepa.model import VJEPA
+from jepa_playground.variants.vjepa.train import build_model
 
 
 def load_clips(config: dict[str, Any], phase: str, split: str, augmentations: Sequence[nn.Module] = ()) -> Labelled:
@@ -55,7 +56,7 @@ def load_split(config: dict[str, Any], split: str, phase: str) -> Labelled:
 
 def build(
     config: dict[str, Any], device: torch.device, phase: str
-) -> tuple[VJEPA2, torch.optim.Optimizer, torch.utils.data.DataLoader, int]:
+) -> tuple[VJEPA, torch.optim.Optimizer, torch.utils.data.DataLoader, int]:
     """Builds a fresh model, its optimiser and the training loader of data.dataset for one phase.
 
     Args:
@@ -75,11 +76,11 @@ def build(
     # phase must override certain config values
     model_config = {**config["model"], "num_frames": phase_config["num_frames"]}
 
-    model = VJEPA2(**model_config).to(device)
+    model = build_model({**config, "model": model_config}).to(device)
 
     collator = tube.TubeMaskCollator(
-        model.context_encoder.grid_size,
-        model.context_encoder.num_time_steps,
+        cast(int, model.context_encoder.grid_size),
+        cast(int, model.context_encoder.num_time_steps),
         num_blocks=tuple(mask_config["num_blocks"]),
         spatial_scales=tuple(mask_config["spatial_scales"]),
         aspect_ratio=tuple(mask_config["aspect_ratio"]),
@@ -114,17 +115,18 @@ def build(
     return model, optimizer, loader, train_set.num_classes
 
 
-def training_step(model: VJEPA2, batch: Sequence[Any], step: int) -> dict[str, torch.Tensor]:
-    """Returns {"loss": the loss to backpropagate} for one batch already on the model's device.
+def training_step(model: VJEPA, batch: Sequence[Any], step: int) -> dict[str, torch.Tensor]:
+    """Returns {"loss": the loss to backpropagate, and its parts if regularised} for a batch on the model's device.
 
     Args:
         batch: (videos [B, 3, T, H, W], labels [B], context_idxs list of [B, N_context], target_idxs list of
             [B, N_target]).
-        step: the optimiser step; unused.
+        step: the optimiser step, which seeds the regulariser.
     """
 
     videos, _, context_idxs, target_idxs = batch
-    return {"loss": model(videos, context_idxs, target_idxs)}
+    terms: dict[str, torch.Tensor] = model(videos, context_idxs, target_idxs, step)
+    return terms
 
 
 def train_phase(
@@ -134,7 +136,7 @@ def train_phase(
     path: pathlib.Path,
     settings: runtime.Settings,
     probe: online.OnlineProbe | None = None,
-) -> tuple[VJEPA2, online.OnlineProbe | None]:
+) -> tuple[VJEPA, online.OnlineProbe | None]:
     """Train V-JEPA 2 model for a given phase + save the checkpoint in the run directory.
 
     Args:
@@ -157,14 +159,13 @@ def train_phase(
     if init is not None:
         model.load_state_dict(init)
 
-    target_output: dict[str, torch.Tensor] = {}
     if eval_config["online_probe"]:
         if probe is None:
             probe = online.OnlineProbe(
                 config["model"]["embedding_dimension"], num_classes, eval_config["probe_lr"], device
             )
-        # the target encoder sees the whole clip in the training forward pass, so the probe reads its output there.
-        model.target_encoder.register_forward_hook(lambda module, inputs, output: target_output.update(tokens=output))
+        # read the target tokens from the training forward pass rather than encoding again.
+        target_output = online.watch_target_tokens(model.evaluation_encoder)
 
     total_steps = phase_config["epochs"] * len(loader)
     if phase_config["max_steps"] is not None:
@@ -184,7 +185,7 @@ def train_phase(
         optimizer.load_state_dict(state["optimizer"])
         if probe is not None:
             probe.load_state_dict(state["probe"])
-    runtime.compile_modules(settings, model.context_encoder, model.target_encoder, model.predictor)
+    runtime.compile_modules(settings, *model.children())
     first_epoch, step = (0, 0) if state is None else (state["epoch"] + 1, state["step"])
     if step >= total_steps or first_epoch >= phase_config["epochs"]:
         print(f"[{phase}] already finished, nothing to run")
@@ -220,7 +221,8 @@ def train_phase(
             context_idxs = [context_idx.to(device) for context_idx in context_idxs]
             target_idxs = [target_idx.to(device) for target_idx in target_idxs]
             with runtime.autocast(device, settings):
-                loss = training_step(model, (videos, labels, context_idxs, target_idxs), step)["loss"]
+                terms = training_step(model, (videos, labels, context_idxs, target_idxs), step)
+            loss = terms.pop("loss")
 
             optimizer.zero_grad()
             loss.backward()
@@ -233,8 +235,10 @@ def train_phase(
 
             if step % logs_config["log_every"] == 0:
                 # check for encoder collapse
-                emb = diagnostics.embedding_diagnostics(model.target_encoder, videos)
-                probed = {} if probe is None else {"probe_loss": probe_loss.item(), "probe_acc": probe_acc.item()}
+                emb = diagnostics.embedding_diagnostics(model.evaluation_encoder, videos)
+                probed = {name: value.item() for name, value in terms.items()}
+                if probe is not None:
+                    probed |= {"probe_loss": probe_loss.item(), "probe_acc": probe_acc.item()}
 
                 loss_value = loss.item()
                 print(
@@ -295,6 +299,7 @@ def main() -> None:
     try:
         config = load_config(args.config, args.overrides)
         video.check_dataset(config["data"]["dataset"])
+        components.check(config)
         if config["eval"]["knn_every"] is not None and not config["data"]["test_fraction"]:
             raise ValueError("eval.knn_every tests on held-out videos, but data.test_fraction is 0.")
     except ValueError as error:

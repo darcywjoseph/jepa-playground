@@ -25,7 +25,6 @@ from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa2 import plan, toy_env, train_ac
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
-from jepa_playground.variants.vjepa2.model import VJEPA2
 
 VARIANTS = pathlib.Path(jepa_playground.__file__).parent / "variants"
 STEPS = 5
@@ -235,7 +234,7 @@ def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loa
             }
         ),
     )
-    built = record_builds(monkeypatch, vjepa_train, "VJEPA")
+    built = record_builds(monkeypatch, vjepa_train, "build_model")
 
     model = vjepa_train.train(config)
 
@@ -245,7 +244,7 @@ def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loa
     assert checkpoint["epoch"] == 1
     assert checkpoint["config"] == config
     assert same_state(checkpoint["model"], model.state_dict())
-    VJEPA(**config["model"]).load_state_dict(checkpoint["model"], strict=True)
+    vjepa_train.build_model(config).load_state_dict(checkpoint["model"], strict=True)
     assert_trained_with_ema(model, start=built[0][1], end=checkpoint["model"])
     steps = logged_steps(capsys.readouterr().out, r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+) " + DIAGNOSTICS)
     assert len(steps) == STEPS
@@ -257,7 +256,7 @@ def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loa
 
 class VJEPA2Run(NamedTuple):
     config: dict[str, Any]
-    models: list[tuple[VJEPA2, State]]
+    models: list[tuple[VJEPA, State]]
     output: str
 
 
@@ -279,14 +278,14 @@ def vjepa2_run(tmp_path_factory: pytest.TempPathFactory) -> VJEPA2Run:
     )
     output = io.StringIO()
     with pytest.MonkeyPatch.context() as monkeypatch, contextlib.redirect_stdout(output):
-        built = record_builds(monkeypatch, vjepa2_train, "VJEPA2")
+        built = record_builds(monkeypatch, vjepa2_train, "build_model")
         run_main(monkeypatch, vjepa2_train.main, VJEPA2_CONFIG, overrides)
     return VJEPA2Run(shipped_config(VJEPA2_CONFIG, overrides), built, output.getvalue())
 
 
 def test_vjepa2_trains_both_phases_and_the_cooldown_starts_from_the_pretrained_weights(vjepa2_run: VJEPA2Run) -> None:
     config = vjepa2_run.config
-    assert [type(model) for model, _ in vjepa2_run.models] == [VJEPA2, VJEPA2]
+    assert [type(model) for model, _ in vjepa2_run.models] == [VJEPA, VJEPA]
 
     checkpoints = {}
     for phase, (model, _) in zip(PHASES, vjepa2_run.models, strict=True):
@@ -299,7 +298,8 @@ def test_vjepa2_trains_both_phases_and_the_cooldown_starts_from_the_pretrained_w
         assert checkpoint["config"] == config
         assert same_state(checkpoint["model"], model.state_dict())
         num_frames = config["phases"][phase]["num_frames"]
-        VJEPA2(**{**config["model"], "num_frames": num_frames}).load_state_dict(checkpoint["model"], strict=True)
+        phase_config = {**config, "model": {**config["model"], "num_frames": num_frames}}
+        vjepa_train.build_model(phase_config).load_state_dict(checkpoint["model"], strict=True)
         pattern = rf"^\[{phase}\] epoch \d+ step (\d+) loss (\S+) lr (\S+) " + DIAGNOSTICS
         assert len(logged_steps(vjepa2_run.output, pattern)) == STEPS
         checkpoints[phase] = checkpoint["model"]

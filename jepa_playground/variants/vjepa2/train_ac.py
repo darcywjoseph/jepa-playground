@@ -7,25 +7,24 @@ as per official implementation, the encoder is frozen and the predictor is train
 """
 
 import argparse
-from collections.abc import Sequence, Sized
+from collections.abc import Callable, Sequence, Sized
 from typing import Any, cast
 
 import torch
 from torch import nn
 from torch.nn import functional as F
 
-from jepa_playground import encoder, run, runtime
+from jepa_playground import components, encoder, losses, run, runtime
 from jepa_playground.config import load_config
-from jepa_playground.losses import l1
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.vjepa2 import toy_env
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
 
 
 def load_frozen_encoder(checkpoint: str | None, model_config: dict[str, Any]) -> encoder.VisionTransformer:
-    """Load in V-JEPA 2 encoder and freeze."""
+    """Builds the encoder model.encoder names, loads a V-JEPA 2 checkpoint's weights into it and freezes it."""
 
-    vit = encoder.VisionTransformer(
+    vit = components.lookup(components.ENCODERS, model_config["encoder"], "model.encoder")(
         image_size=model_config["image_size"],
         patch_size=model_config["patch_size"],
         embedding_dimension=model_config["embedding_dimension"],
@@ -33,11 +32,11 @@ def load_frozen_encoder(checkpoint: str | None, model_config: dict[str, Any]) ->
         num_heads=model_config["num_heads"],
         num_frames=model_config["tubelet_size"],
         tubelet_size=model_config["tubelet_size"],
-        use_rope=True,
     )
     if checkpoint is not None:
         state = torch.load(checkpoint, map_location="cpu")["model"]
-        prefix = "target_encoder."
+        # a run without an EMA copy has no target encoder. Its encoder made the targets.
+        prefix = "target_encoder." if any(k.startswith("target_encoder.") for k in state) else "context_encoder."
         vit.load_state_dict({k[len(prefix) :]: v for k, v in state.items() if k.startswith(prefix)})
     return vit.requires_grad_(False).eval()
 
@@ -59,6 +58,7 @@ def ac_loss(
     actions: torch.Tensor,
     states: torch.Tensor,
     auto_steps: int,
+    prediction_loss: Callable[[torch.Tensor, torch.Tensor], torch.Tensor] = losses.l1,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Teacher-forcing and rollout losses.
 
@@ -67,6 +67,7 @@ def ac_loss(
         actions: [B, T - 1, A]; action t moves frame t to t + 1.
         states: [B, T, A].
         auto_steps: rollout length.
+        prediction_loss: scalar loss between predicted and true embeddings; see jepa_playground.losses.
 
     Returns:
         (teacher_forcing_loss, rollout_loss).
@@ -79,14 +80,14 @@ def ac_loss(
     # teacher forcing: true frames 0..T-2 in, guesses for frames 1..T-1 out, all in one pass.
     steps = z.size(1) - 1
     teacher = predict(z[:, :-1], steps)
-    teacher_loss = l1(teacher, z[:, 1:])
+    teacher_loss = prediction_loss(teacher, z[:, 1:])
 
     # rollout: start from the true frame 0 and the teacher-forced guess for frame 1, then feed guesses back.
     rolled = torch.cat([z[:, :1], teacher[:, :1]], dim=1)  # [B, 2, N, D]
     for n in range(1, auto_steps):
         next_frame = predict(rolled, n + 1)[:, -1:]  # guess for frame n + 1
         rolled = torch.cat([rolled, next_frame], dim=1)
-    rollout_loss = l1(rolled[:, 1:], z[:, 1 : auto_steps + 1])
+    rollout_loss = prediction_loss(rolled[:, 1:], z[:, 1 : auto_steps + 1])
 
     return teacher_loss, rollout_loss
 
@@ -94,11 +95,18 @@ def ac_loss(
 class VJEPA2AC(nn.Module):
     """V-JEPA 2-AC: a frozen V-JEPA 2 encoder and the action-conditioned predictor trained on its embeddings."""
 
-    def __init__(self, vit: encoder.VisionTransformer, predictor: ACPredictor, auto_steps: int) -> None:
+    def __init__(
+        self,
+        vit: encoder.VisionTransformer,
+        predictor: ACPredictor,
+        auto_steps: int,
+        prediction_loss: Callable[[torch.Tensor, torch.Tensor], torch.Tensor] = losses.l1,
+    ) -> None:
         super().__init__()
         self.encoder = vit
         self.predictor = predictor
         self.auto_steps = auto_steps  # rollout length of the loss
+        self.prediction_loss = prediction_loss
 
     def encode(self, frames: torch.Tensor) -> torch.Tensor:
         """frames [B, T, 3, H, W] -> the frozen encoder's layer-normed tokens [B, T * N, D]."""
@@ -138,7 +146,9 @@ def build(
 
     optimizer = torch.optim.AdamW(training_utils.sort_parameter_groups(predictor), **runtime.adamw_options(device))
 
-    return VJEPA2AC(vit, predictor, config["loss"]["auto_steps"]), optimizer, loader
+    loss_config = config["loss"]
+    prediction_loss = components.lookup(components.PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction")
+    return VJEPA2AC(vit, predictor, loss_config["auto_steps"], prediction_loss), optimizer, loader
 
 
 def training_step(model: VJEPA2AC, batch: Sequence[Any], step: int) -> dict[str, torch.Tensor]:
@@ -154,7 +164,7 @@ def training_step(model: VJEPA2AC, batch: Sequence[Any], step: int) -> dict[str,
 
     frames, states, actions = batch
     z = encode_frames(model.encoder, frames)
-    teacher_loss, rollout_loss = ac_loss(model.predictor, z, actions, states, model.auto_steps)
+    teacher_loss, rollout_loss = ac_loss(model.predictor, z, actions, states, model.auto_steps, model.prediction_loss)
     return {"loss": teacher_loss + rollout_loss, "teacher_loss": teacher_loss, "rollout_loss": rollout_loss}
 
 
@@ -262,6 +272,7 @@ def main() -> None:
 
     try:
         config = load_config(args.config, args.overrides)
+        components.check(config)
         runtime.check(config["runtime"])
         run.check_resume(config)
     except ValueError as error:

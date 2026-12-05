@@ -12,7 +12,7 @@ import torch
 from torch import nn
 from torchvision.transforms import v2
 
-from jepa_playground import ema, run, runtime
+from jepa_playground import components, ema, run, runtime, targets
 from jepa_playground.config import load_config
 from jepa_playground.data import SPLITS, Labelled, video
 from jepa_playground.eval import diagnostics, online
@@ -44,6 +44,33 @@ def load_split(config: dict[str, Any], split: str, phase: str | None = None) -> 
     return load_clips(config, split)
 
 
+def build_model(config: dict[str, Any]) -> VJEPA:
+    """Builds V-JEPA from the parts the config names in model.encoder, model.predictor and the loss section."""
+
+    model_config, loss_config = config["model"], config["loss"]
+    encoder = components.lookup(components.ENCODERS, model_config["encoder"], "model.encoder")(
+        image_size=model_config["image_size"],
+        patch_size=model_config["patch_size"],
+        embedding_dimension=model_config["embedding_dimension"],
+        depth=model_config["depth"],
+        num_heads=model_config["num_heads"],
+        num_frames=model_config["num_frames"],
+        tubelet_size=model_config["tubelet_size"],
+    )
+    predictor = components.lookup(components.PREDICTORS, model_config["predictor"], "model.predictor")(
+        encoder.grid_size,
+        embedding_dimension=model_config["embedding_dimension"],
+        predictor_dimension=model_config["predictor_dimension"],
+        depth=model_config["predictor_depth"],
+        num_heads=model_config["num_heads"],
+        num_time_steps=encoder.num_time_steps,
+    )
+    prediction_loss = components.lookup(components.PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction")
+    target = components.lookup(targets.TARGETS, loss_config["target"], "loss.target")
+    regularizer = components.lookup(components.REGULARIZERS, loss_config["regularizer"], "loss.regularizer")
+    return VJEPA(encoder, predictor, prediction_loss, target, regularizer, loss_config["regularizer_weight"])
+
+
 def build(
     config: dict[str, Any], device: torch.device, phase: str | None = None
 ) -> tuple[VJEPA, torch.optim.Optimizer, torch.utils.data.DataLoader, int]:
@@ -62,11 +89,11 @@ def build(
 
     data_config, mask_config, model_config = config["data"], config["mask"], config["model"]
 
-    model = VJEPA(**model_config).to(device)
+    model = build_model(config).to(device)
 
     collator = tube.TubeMaskCollator(
-        model.context_encoder.grid_size,
-        model.context_encoder.num_time_steps,
+        cast(int, model.context_encoder.grid_size),
+        cast(int, model.context_encoder.num_time_steps),
         num_blocks=tuple(mask_config["num_blocks"]),
         spatial_scales=tuple(mask_config["spatial_scales"]),
         aspect_ratio=tuple(mask_config["aspect_ratio"]),
@@ -92,7 +119,7 @@ def build(
         num_workers=data_config["num_workers"],
     )
 
-    # context encoder and predictor are trained by gradients; the target encoder by EMA.
+    # context encoder and predictor are trained by gradients; an EMA target encoder isnt.
     optimizer = torch.optim.AdamW(
         training_utils.sort_parameter_groups(model.context_encoder, model.predictor), **runtime.adamw_options(device)
     )
@@ -101,16 +128,17 @@ def build(
 
 
 def training_step(model: VJEPA, batch: Sequence[Any], step: int) -> dict[str, torch.Tensor]:
-    """Returns {"loss": the loss to backpropagate} for one batch already on the model's device.
+    """Returns {"loss": the loss to backpropagate, and its parts if regularised} for a batch on the model's device.
 
     Args:
         batch: (videos [B, 3, T, H, W], labels [B], context_idxs list of [B, N_context], target_idxs list of
             [B, N_target]).
-        step: the optimiser step; unused.
+        step: the optimiser step, which seeds the regulariser.
     """
 
     videos, _, context_idxs, target_idxs = batch
-    return {"loss": model(videos, context_idxs, target_idxs)}
+    terms: dict[str, torch.Tensor] = model(videos, context_idxs, target_idxs, step)
+    return terms
 
 
 def train(config: dict[str, Any]) -> VJEPA:
@@ -131,11 +159,10 @@ def train(config: dict[str, Any]) -> VJEPA:
     model, optimizer, loader, num_classes = build(config, device)
 
     probe = None
-    target_output: dict[str, torch.Tensor] = {}
     if eval_config["online_probe"]:
         probe = online.OnlineProbe(config["model"]["embedding_dimension"], num_classes, eval_config["probe_lr"], device)
-        # the target encoder sees the whole clip in the training forward pass, so the probe reads its output there.
-        model.target_encoder.register_forward_hook(lambda module, inputs, output: target_output.update(tokens=output))
+        # read the target tokens from the training forward pass rather than encoding again.
+        target_output = online.watch_target_tokens(model.evaluation_encoder)
 
     total_steps = optimiser_config["epochs"] * len(loader)
     if optimiser_config["max_steps"] is not None:
@@ -156,7 +183,7 @@ def train(config: dict[str, Any]) -> VJEPA:
         optimizer.load_state_dict(state["optimizer"])
         if probe is not None:
             probe.load_state_dict(state["probe"])
-    runtime.compile_modules(settings, model.context_encoder, model.target_encoder, model.predictor)
+    runtime.compile_modules(settings, *model.children())
     first_epoch, step = (0, 0) if state is None else (state["epoch"] + 1, state["step"])
     if step >= total_steps or first_epoch >= optimiser_config["epochs"]:
         print("already finished, nothing to run")
@@ -191,7 +218,8 @@ def train(config: dict[str, Any]) -> VJEPA:
             context_idxs = [context_idx.to(device) for context_idx in context_idxs]
             target_idxs = [target_idx.to(device) for target_idx in target_idxs]
             with runtime.autocast(device, settings):
-                loss = training_step(model, (videos, labels, context_idxs, target_idxs), step)["loss"]
+                terms = training_step(model, (videos, labels, context_idxs, target_idxs), step)
+            loss = terms.pop("loss")
 
             # backprop
             optimizer.zero_grad()
@@ -206,8 +234,10 @@ def train(config: dict[str, Any]) -> VJEPA:
 
             if step % logs_config["log_every"] == 0:
                 # check for collapse.
-                emb = diagnostics.embedding_diagnostics(model.target_encoder, videos)
-                probed = {} if probe is None else {"probe_loss": probe_loss.item(), "probe_acc": probe_acc.item()}
+                emb = diagnostics.embedding_diagnostics(model.evaluation_encoder, videos)
+                probed = {name: value.item() for name, value in terms.items()}
+                if probe is not None:
+                    probed |= {"probe_loss": probe_loss.item(), "probe_acc": probe_acc.item()}
 
                 loss_value = loss.item()
                 print(
@@ -268,6 +298,7 @@ def main() -> None:
     try:
         config = load_config(args.config, args.overrides)
         video.check_dataset(config["data"]["dataset"])
+        components.check(config)
         if config["eval"]["knn_every"] is not None and not config["data"]["test_fraction"]:
             raise ValueError("eval.knn_every tests on held-out videos, but data.test_fraction is 0.")
         runtime.check(config["runtime"])

@@ -10,6 +10,24 @@ from torch.utils.data import DataLoader, Dataset
 from jepa_playground.eval import features, probes
 
 
+def watch_target_tokens(encoder: nn.Module) -> dict[str, torch.Tensor]:
+    """Returns a dict whose "tokens" entry is refreshed with the encoder's tokens [B, N, D] of each unmasked input.
+
+    Args:
+        encoder: the encoder that makes a model's targets in its training forward pass.
+    """
+
+    watched: dict[str, torch.Tensor] = {}
+
+    def keep(module: Any, args: Any, kwargs: dict[str, Any], output: torch.Tensor) -> None:
+        # without an EMA copy this encoder also encodes the masked context. Skip that call.
+        if kwargs.get("keep_idx") is None:
+            watched.update(tokens=output)
+
+    encoder.register_forward_hook(keep, with_kwargs=True)
+    return watched
+
+
 class OnlineProbe:
     """A linear classifier, starting from zero weights, trained on detached [B, D] features with its own optimiser."""
 

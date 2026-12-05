@@ -122,20 +122,6 @@ def training_step(model: IJEPA, batch: Sequence[Any], step: int) -> dict[str, to
     return terms
 
 
-def watch_target_tokens(model: IJEPA) -> dict[str, torch.Tensor]:
-    """Returns a dict whose "tokens" entry is refreshed with the target tokens [B, N, D] of each forward pass."""
-
-    watched: dict[str, torch.Tensor] = {}
-
-    def keep(module: Any, args: Any, kwargs: dict[str, Any], output: torch.Tensor) -> None:
-        # without an EMA copy this encoder also encodes the masked context. Skip that call.
-        if kwargs.get("keep_idx") is None:
-            watched.update(tokens=output)
-
-    model.evaluation_encoder.register_forward_hook(keep, with_kwargs=True)
-    return watched
-
-
 def train(config: dict[str, Any]) -> IJEPA:
     """train I-JEPA in a new run directory + save checkpoints at each epoch.
 
@@ -157,7 +143,7 @@ def train(config: dict[str, Any]) -> IJEPA:
     if eval_config["online_probe"]:
         probe = online.OnlineProbe(config["model"]["embedding_dimension"], num_classes, eval_config["probe_lr"], device)
         # the probe reads the target tokens from the training forward pass instead of encoding again.
-        target_output = watch_target_tokens(model)
+        target_output = online.watch_target_tokens(model.evaluation_encoder)
 
     total_steps = optimiser_config["epochs"] * len(loader)
 
