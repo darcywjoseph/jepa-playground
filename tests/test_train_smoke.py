@@ -58,6 +58,7 @@ AC_EPISODES, AC_BATCH, AC_EPOCHS = 6, 2, 2
 AC_CONFIG = "vjepa2/configs/toy_VJEPA2_AC.yaml"
 IJEPA_CONFIG = "ijepa/configs/cifar10_IJEPA.yaml"
 LEJEPA_CONFIG = "lejepa/configs/cifar10_LeJEPA.yaml"
+LEJEPA_IMAGENETTE_CONFIG = "lejepa/configs/imagenette_LeJEPA.yaml"
 VJEPA_CONFIG = "vjepa/configs/kinetics400_VJEPA.yaml"
 VJEPA2_CONFIG = "vjepa2/configs/kinetics400_VJEPA2.yaml"
 RUN_FILES = {"config.yaml", "meta.json", "metrics.jsonl", "ckpt.pt"}

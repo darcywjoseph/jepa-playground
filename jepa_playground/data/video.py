@@ -15,10 +15,7 @@ from torch import nn
 from torch.utils.data import Dataset
 from torchvision.transforms import v2
 
-from jepa_playground.data import SPLITS, Labelled
-
-IMAGENET_MEAN = (0.485, 0.456, 0.406)
-IMAGENET_STD = (0.229, 0.224, 0.225)
+from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD, SPLITS, Labelled
 
 
 def decode_video(path: str, frame_stride: int, size: int) -> torch.Tensor | None:

@@ -1,17 +1,84 @@
-"""Labelled image datasets by name, each normalised with its own training-set statistics."""
+"""Labelled image datasets by name, and the training augmentations a config lists."""
 
-from collections.abc import Sequence
+import pathlib
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any, NamedTuple
 
 from torch import nn
+from torch.utils.data import Dataset
 from torchvision import datasets, transforms
 
-from jepa_playground.data import SPLITS, Labelled
+from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD, SPLITS, Labelled
 
-# name -> (torchvision class, number of classes, image side, per-channel mean and std over every training pixel)
+Channels = tuple[float, float, float]
+
+
+class Source(NamedTuple):
+    """Where a dataset's images come from and what is known about them before any is read."""
+
+    load: Callable[[str, bool, Callable[..., Any]], Dataset]  # (data_dir, train, transform)
+    num_classes: int | None  # None = counted from the class folders
+    side: int | None  # None = the images vary in size
+    mean: Channels
+    std: Channels
+
+
+def load_imagenette(data_dir: str, train: bool, transform: Callable[..., Any]) -> Dataset:
+    """Returns the 160-pixel Imagenette, downloading it to data_dir if it is not there."""
+
+    # torchvision refuses to download over a copy that exists.
+    download = not (pathlib.Path(data_dir) / "imagenette2-160").is_dir()
+    split = "train" if train else "val"
+    return datasets.Imagenette(data_dir, split=split, size="160px", download=download, transform=transform)
+
+
+def load_folder(data_dir: str, train: bool, transform: Callable[..., Any]) -> Dataset:
+    """Returns the images under <data_dir>/train/<class>/, or for testing under test/ or else val/.
+
+    Raises:
+        ValueError: if data_dir has no such folder.
+    """
+
+    names = ("train",) if train else ("test", "val")
+    found = [pathlib.Path(data_dir) / name for name in names if (pathlib.Path(data_dir) / name).is_dir()]
+    if not found:
+        raise ValueError(
+            f"data.data_dir is {data_dir!r}, which has no {' or '.join(names)} folder. "
+            "data.dataset=folder reads <data_dir>/train/<class>/ and <data_dir>/test/<class>/ (or val/)."
+        )
+    return datasets.ImageFolder(str(found[0]), transform=transform)
+
+
+# CIFAR is normalised with its own training-set statistics, the others with ImageNet's.
 IMAGE_DATASETS = {
-    "cifar10": (datasets.CIFAR10, 10, 32, (0.4914, 0.4822, 0.4465), (0.2470, 0.2435, 0.2616)),
-    "cifar100": (datasets.CIFAR100, 100, 32, (0.5071, 0.4865, 0.4409), (0.2673, 0.2564, 0.2762)),
+    "cifar10": Source(
+        lambda data_dir, train, transform: datasets.CIFAR10(data_dir, train, transform, download=True),
+        10,
+        32,
+        (0.4914, 0.4822, 0.4465),
+        (0.2470, 0.2435, 0.2616),
+    ),
+    "cifar100": Source(
+        lambda data_dir, train, transform: datasets.CIFAR100(data_dir, train, transform, download=True),
+        100,
+        32,
+        (0.5071, 0.4865, 0.4409),
+        (0.2673, 0.2564, 0.2762),
+    ),
+    "imagenette": Source(load_imagenette, 10, None, IMAGENET_MEAN, IMAGENET_STD),
+    "folder": Source(load_folder, None, None, IMAGENET_MEAN, IMAGENET_STD),
 }
+
+AUGMENTATIONS: dict[str, Callable[..., nn.Module]] = {
+    "random_resized_crop": transforms.RandomResizedCrop,
+    "color_jitter": transforms.ColorJitter,
+    "random_grayscale": transforms.RandomGrayscale,
+    "gaussian_blur": transforms.GaussianBlur,
+    "random_solarize": transforms.RandomSolarize,
+    "random_horizontal_flip": transforms.RandomHorizontalFlip,
+}
+# these have no chance of their own in torchvision, so their p is applied around them.
+WITHOUT_P = ("color_jitter", "gaussian_blur")
 
 
 def check_dataset(name: str) -> None:
@@ -21,27 +88,70 @@ def check_dataset(name: str) -> None:
         raise ValueError(f"data.dataset is {name!r}; use one of: {', '.join(IMAGE_DATASETS)}.")
 
 
+def build_augmentations(spec: Mapping[str, Mapping[str, Any]], image_size: int) -> list[nn.Module]:
+    """Builds the random transforms a config lists under data.augmentations, in the order listed.
+
+    Args:
+        spec: a key of AUGMENTATIONS mapped to that torchvision transform's arguments, and p for its chance.
+        image_size: the side random_resized_crop crops to.
+
+    Raises:
+        ValueError: if a name is not in AUGMENTATIONS or the transform refuses its arguments.
+    """
+
+    built = []
+    for name, arguments in spec.items():
+        if name not in AUGMENTATIONS:
+            raise ValueError(f"data.augmentations has {name!r}; use only: {', '.join(AUGMENTATIONS)}.")
+        options = dict(arguments)
+        if name == "random_resized_crop":
+            options["size"] = image_size
+        p = options.pop("p", None) if name in WITHOUT_P else None
+        try:
+            transform = AUGMENTATIONS[name](**options)
+        except (TypeError, ValueError) as error:
+            raise ValueError(f"data.augmentations.{name} is {dict(arguments)!r}: {error}") from None
+        built.append(transform if p is None else transforms.RandomApply([transform], p=p))
+    return built
+
+
 def load_images(
-    name: str, data_dir: str, split: str, augmentations: Sequence[nn.Module] = (), fake: bool = False
+    name: str,
+    data_dir: str,
+    split: str,
+    image_size: int | None = None,
+    augmentations: Sequence[nn.Module] = (),
+    fake: bool = False,
 ) -> Labelled:
-    """Returns split of the image dataset name, downloading it to data_dir if it is not there.
+    """Returns split of the image dataset name; CIFAR and Imagenette download to data_dir if they are not there.
 
     Args:
         name: a key of IMAGE_DATASETS, e.g. "cifar10".
         split: "train" or "test".
-        augmentations: random transforms applied to each image before it is normalised.
-        fake: 512 random images of the dataset's size and class count instead, read from nowhere.
+        image_size: the side of the images returned; None keeps the dataset's own, if it has one.
+        augmentations: random transforms applied to each image before it is sized and normalised.
+        fake: 512 random images of that size and the dataset's class count instead, read from nowhere.
 
     Raises:
-        ValueError: if name or split is unknown.
+        ValueError: if name or split is unknown, or image_size is None for a dataset whose images vary in size.
     """
 
     check_dataset(name)
     if split not in SPLITS:
         raise ValueError(f"split is {split!r}; use one of: {', '.join(SPLITS)}.")
-    source, num_classes, side, mean, std = IMAGE_DATASETS[name]
-    transform = transforms.Compose([*augmentations, transforms.ToTensor(), transforms.Normalize(mean, std)])
+    source = IMAGE_DATASETS[name]
+    side = image_size or source.side
+    if side is None:
+        raise ValueError(f"The images of {name} vary in size, so image_size must be given.")
+
+    # resize then centre crop any image that is not already side wide; one a random crop made is left as it is.
+    fit = [] if side == source.side else [transforms.Resize(side), transforms.CenterCrop(side)]
+    normalize = transforms.Normalize(source.mean, source.std)
+    transform = transforms.Compose([*augmentations, *fit, transforms.ToTensor(), normalize])
 
     if fake:
+        # a folder's classes are unknown until it is read, so its fake stand-in has 10.
+        num_classes = source.num_classes or 10
         return Labelled(datasets.FakeData(512, (3, side, side), num_classes, transform=transform), num_classes)
-    return Labelled(source(data_dir, train=split == "train", download=True, transform=transform), num_classes)
+    dataset = source.load(data_dir, split == "train", transform)
+    return Labelled(dataset, source.num_classes or len(dataset.classes))  # type: ignore[attr-defined]

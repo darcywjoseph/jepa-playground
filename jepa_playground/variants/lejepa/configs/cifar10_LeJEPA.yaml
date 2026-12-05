@@ -14,11 +14,17 @@ run:
   resume: false # true = continue the run in <dir>/<name> from its last checkpoint
 
 data:
-  dataset: cifar10 # cifar10 | cifar100
+  dataset: cifar10 # cifar10 | cifar100 | imagenette | folder (<data_dir>/train/<class>/ and test/<class>/)
   data_dir: data
   batch_size: 256 # images; the model sees batch_size * num_views views a step
   num_views: 4
-  crop_scale: [0.08, 1.0]
+  augmentations: # applied in this order to each view; keys of AUGMENTATIONS in jepa_playground.data.images
+    random_resized_crop: {scale: [0.08, 1.0]}
+    color_jitter: {brightness: 0.8, contrast: 0.8, saturation: 0.8, hue: 0.2, p: 0.8}
+    random_grayscale: {p: 0.2}
+    gaussian_blur: {kernel_size: 7, sigma: [0.1, 2.0], p: 0.5}
+    random_solarize: {threshold: 128, p: 0.2}
+    random_horizontal_flip: {p: 0.5}
   num_workers: 4
   fake_data: false
 

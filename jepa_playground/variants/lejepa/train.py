@@ -10,7 +10,6 @@ from typing import Any
 
 import torch
 from torch.utils.data import DataLoader, Dataset, default_collate
-from torchvision import transforms
 
 from jepa_playground import components, run, runtime
 from jepa_playground.config import load_config
@@ -46,7 +45,13 @@ def load_split(config: dict[str, Any], split: str, phase: str | None = None) -> 
     """Returns split of data.dataset without augmentation, for evaluation; phase is unused."""
 
     data_config = config["data"]
-    return images.load_images(data_config["dataset"], data_config["data_dir"], split, fake=data_config["fake_data"])
+    return images.load_images(
+        data_config["dataset"],
+        data_config["data_dir"],
+        split,
+        config["model"]["image_size"],
+        fake=data_config["fake_data"],
+    )
 
 
 def build_model(config: dict[str, Any]) -> LeJEPA:
@@ -96,19 +101,13 @@ def build(
 
     model = build_model(config).to(device)
 
-    augmentations = [
-        transforms.RandomResizedCrop(config["model"]["image_size"], scale=tuple(data_config["crop_scale"])),
-        transforms.RandomApply([transforms.ColorJitter(0.8, 0.8, 0.8, 0.2)], p=0.8),
-        transforms.RandomGrayscale(p=0.2),
-        transforms.RandomApply([transforms.GaussianBlur(kernel_size=7, sigma=(0.1, 2.0))]),
-        transforms.RandomSolarize(threshold=128, p=0.2),
-        transforms.RandomHorizontalFlip(),
-    ]
+    image_size = config["model"]["image_size"]
     train_set = images.load_images(
         data_config["dataset"],
         data_config["data_dir"],
         "train",
-        augmentations=augmentations,
+        image_size,
+        images.build_augmentations(data_config["augmentations"], image_size),
         fake=data_config["fake_data"],
     )
     loader = DataLoader(
@@ -285,6 +284,7 @@ def main() -> None:
     try:
         config = load_config(args.config, args.overrides)
         images.check_dataset(config["data"]["dataset"])
+        images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"])
         components.check(config)
         runtime.check(config["runtime"])
         run.check_resume(config)
