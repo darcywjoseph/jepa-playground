@@ -5,7 +5,7 @@ variant: lejepa # picks the train module in jepa_playground.variants
 runtime:
   device: auto # auto | cuda | mps | cpu
   amp: none # none | bf16 (mixed precision on CUDA and MPS)
-  compile: false # torch.compile the encoder and projector
+  compile: false # torch.compile the encoder, head and projector
 
 run:
   name: lejepa_cifar10 # the run directory is <dir>/<name>
@@ -23,12 +23,14 @@ data:
   fake_data: false
 
 model:
-  encoder: vit # a key of ENCODERS in jepa_playground.components
+  encoder: vit_cls # a key of ENCODERS in jepa_playground.components
   image_size: 32
   patch_size: 4
   embedding_dimension: 192
   depth: 6
   num_heads: 3
+  drop_path: 0.1
+  head_dimension: 512 # width of the embedding that is probed
   projector_hidden: 2048
   projector_dimension: 16
 

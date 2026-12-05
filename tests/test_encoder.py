@@ -1,10 +1,12 @@
 """Tests for token gathering, patch embedding, the Vision Transformer encoder and the predictor."""
 
+from typing import cast
+
 import pytest
 import torch
 from torch import nn
 
-from jepa_playground.encoder import PatchEmbedding, PatchEmbedding3D, VisionTransformer, gather_tokens
+from jepa_playground.encoder import Block, PatchEmbedding, PatchEmbedding3D, VisionTransformer, gather_tokens
 from jepa_playground.predictor import Predictor
 
 # image 8, patch 2: a 4x4 grid of 16 patches.
@@ -218,3 +220,64 @@ def test_clip_with_the_wrong_number_of_frames_is_refused() -> None:
     )
     with pytest.raises(ValueError, match="16 patches but the model was built for 8"):
         model(torch.zeros(1, 3, 8, 8, 8))
+
+
+def class_token_model(**kwargs: object) -> VisionTransformer:
+    torch.manual_seed(0)
+    return VisionTransformer(image_size=8, patch_size=4, embedding_dimension=16, depth=2, num_heads=2, **kwargs)  # type: ignore[arg-type]
+
+
+def test_a_class_token_comes_first_and_is_kept_when_patches_are_masked() -> None:
+    model = class_token_model(class_token=True)
+    images = torch.randn(3, 3, 8, 8)
+
+    assert model(images).shape == (3, 1 + 4, 16)
+    assert model(images, keep_idx=torch.tensor([[0, 3]] * 3)).shape == (3, 1 + 2, 16)
+
+
+def test_the_class_token_is_learned_and_its_output_depends_on_the_image() -> None:
+    model = class_token_model(class_token=True)
+    images = torch.randn(2, 3, 8, 8)
+
+    output = model(images)[:, 0]
+    output.sum().backward()
+
+    assert not torch.allclose(output[0], output[1])
+    assert model.class_token is not None and model.class_token.grad is not None
+    assert model.class_token.grad.abs().sum() > 0
+
+
+def test_a_model_without_a_class_token_or_drop_path_has_the_weights_it_always_had() -> None:
+    plain, with_token = class_token_model(), class_token_model(class_token=True, drop_path=0.1)
+
+    assert plain.class_token is None
+    assert with_token.state_dict().keys() - plain.state_dict().keys() == {"class_token"}
+
+
+@pytest.mark.parametrize("use_rope", [False, True])
+def test_a_class_token_ignores_the_order_patches_are_listed_in_but_not_where_they_sit(use_rope: bool) -> None:
+    torch.manual_seed(0)
+    model = VisionTransformer(
+        image_size=8, patch_size=4, embedding_dimension=24, depth=2, num_heads=2, use_rope=use_rope, class_token=True
+    )
+    images = torch.randn(2, 3, 8, 8)
+    order = torch.tensor([[2, 0, 3, 1]] * 2)
+
+    whole, reordered = model(images), model(images, keep_idx=order)
+    moved = model(images.flip(-1))
+
+    assert torch.allclose(reordered[:, 0], whole[:, 0], atol=1e-6)
+    assert torch.allclose(reordered[:, 1:], whole[:, 1:][:, order[0]], atol=1e-6)
+    # a mirrored image holds other patches in other places.
+    assert not torch.allclose(moved[:, 0], whole[:, 0], atol=1e-4)
+
+
+def test_drop_path_rises_linearly_over_the_blocks_and_only_acts_in_training() -> None:
+    plain, dropping = class_token_model(), class_token_model(drop_path=0.5)
+    images = torch.randn(64, 3, 8, 8)
+
+    assert [cast(Block, block).drop_path.p for block in dropping.blocks] == [0.0, 0.5]
+    dropping.train()
+    assert not torch.equal(dropping(images), plain(images))
+    dropping.eval()
+    assert torch.equal(dropping(images), plain(images))

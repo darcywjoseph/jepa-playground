@@ -12,10 +12,12 @@ from jepa_playground.variants.lejepa.model import LeJEPA
 VIEWS = 4
 
 
-def tiny_lejepa(**kwargs: object) -> LeJEPA:
+def tiny_lejepa(class_token: bool = True, **kwargs: object) -> LeJEPA:
     torch.manual_seed(0)
-    encoder = VisionTransformer(image_size=8, patch_size=4, embedding_dimension=16, depth=1, num_heads=2)
-    return LeJEPA(encoder, 16, VIEWS, projector_hidden=32, projector_dimension=8, **kwargs)  # type: ignore[arg-type]
+    encoder = VisionTransformer(
+        image_size=8, patch_size=4, embedding_dimension=16, depth=1, num_heads=2, class_token=class_token
+    )
+    return LeJEPA(encoder, 16, VIEWS, head_dimension=24, projector_hidden=32, projector_dimension=8, **kwargs)  # type: ignore[arg-type]
 
 
 def views(num_images: int = 8) -> torch.Tensor:
@@ -50,7 +52,7 @@ def test_the_penalty_is_averaged_over_views_with_the_same_directions() -> None:
 
     terms = model(batch, step=5)
 
-    projections = model.projector(model.encoder(batch).mean(dim=1)).unflatten(0, (-1, VIEWS))
+    projections = model.projector(model.encode(batch).squeeze(1)).unflatten(0, (-1, VIEWS))
     per_view = [regularizers.sigreg(projections[:, view], 5) for view in range(VIEWS)]
     assert terms["regularizer_loss"].item() == pytest.approx(torch.stack(per_view).mean().item())
 
@@ -73,12 +75,16 @@ def test_without_a_regulariser_the_loss_is_the_prediction_loss_alone() -> None:
     assert terms["loss"].item() == pytest.approx(tiny_lejepa()(batch)["prediction_loss"].item())
 
 
-def test_encode_returns_the_encoder_tokens_of_plain_images() -> None:
-    model = tiny_lejepa()
+@pytest.mark.parametrize("class_token", [True, False])
+def test_encode_returns_the_head_of_the_class_token_or_without_one_of_the_mean_patch_token(class_token: bool) -> None:
+    model = tiny_lejepa(class_token)
     images = views(2)
 
-    assert model.encode(images).shape == (2 * VIEWS, 4, 16)
-    assert torch.equal(model.encode(images), model.encoder(images))
+    tokens = model.encoder(images)
+    pooled = tokens[:, 0] if class_token else tokens.mean(dim=1)
+    assert tokens.shape == (2 * VIEWS, 4 + class_token, 16)
+    assert model.encode(images).shape == (2 * VIEWS, 1, 24)
+    assert torch.equal(model.encode(images), model.head(pooled).unsqueeze(1))
 
 
 def test_a_batch_holds_the_views_of_an_image_next_to_each_other_with_its_label_repeated() -> None:

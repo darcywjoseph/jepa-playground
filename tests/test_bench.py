@@ -108,7 +108,7 @@ def trainable_count(config: dict[str, Any], phase: str | None) -> int:
 
     if config["variant"] == "lejepa":
         lejepa = lejepa_train.build_model(config)
-        return sum(p.numel() for module in (lejepa.encoder, lejepa.projector) for p in module.parameters())
+        return sum(p.numel() for p in lejepa.parameters())
 
     model: IJEPA | VJEPA
     if config["variant"] == "ijepa":

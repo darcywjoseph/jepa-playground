@@ -130,7 +130,9 @@ def test_vjepa2_ac_takes_its_encoder_and_prediction_loss_from_the_registries(tmp
         logged[name] = train_ac.training_step(model, next(iter(loader)), 0)["loss"].item()
     assert logged["l1"] != logged["mse"]
 
-    with pytest.raises(ValueError, match=r"^model\.encoder is 'mystery'; use one of: vit, vit_rope\.$"):
+    with pytest.raises(
+        ValueError, match=r"^model\.encoder is 'mystery'; use one of: vit, vit_rope, vit_cls, vit_rope_cls\.$"
+    ):
         train_ac.load_frozen_encoder(None, {**config["model"], "encoder": "mystery"})
 
 

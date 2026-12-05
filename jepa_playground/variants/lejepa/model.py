@@ -7,16 +7,18 @@ from torch import nn
 from torchvision.ops import MLP
 
 from jepa_playground import regularizers
+from jepa_playground.encoder import init_weights
 
 
 class LeJEPA(nn.Module):
-    """LeJEPA comprised of an encoder and the projector whose outputs the loss is taken on."""
+    """LeJEPA comprised of an encoder, the head that makes its embedding and the projector the loss is taken on."""
 
     def __init__(
         self,
         encoder: nn.Module,
         embedding_dimension: int,
         num_views: int,
+        head_dimension: int = 512,
         projector_hidden: int = 2048,
         projector_dimension: int = 16,
         regularizer: Callable[[torch.Tensor, int], torch.Tensor] | None = regularizers.sigreg,
@@ -24,9 +26,10 @@ class LeJEPA(nn.Module):
     ) -> None:
         """
         Args:
-            encoder: maps images [B, C, H, W] to tokens [B, N, D].
+            encoder: maps images [B, C, H, W] to tokens [B, N, D]. If it has a class token, that is pooled.
             embedding_dimension: D, the width of the encoder's tokens.
             num_views: V, how many augmented views of each image a batch holds.
+            head_dimension: E, the width of the embedding, a linear map of the pooled tokens.
             projector_hidden: width of the projector's two hidden layers.
             projector_dimension: P, the width of the projections.
             regularizer: scalar penalty on one view's projections; see jepa_playground.regularizers.
@@ -39,8 +42,10 @@ class LeJEPA(nn.Module):
         self.regularizer = regularizer
         self.regularizer_weight = regularizer_weight
         self.encoder = encoder
+        self.head = nn.Linear(embedding_dimension, head_dimension)
+        self.head.apply(init_weights)
         self.projector = MLP(
-            embedding_dimension, [projector_hidden, projector_hidden, projector_dimension], norm_layer=nn.BatchNorm1d
+            head_dimension, [projector_hidden, projector_hidden, projector_dimension], norm_layer=nn.BatchNorm1d
         )
 
     def forward(self, images: torch.Tensor, step: int = 0) -> dict[str, torch.Tensor]:
@@ -56,7 +61,7 @@ class LeJEPA(nn.Module):
             regulariser there is only "loss", the prediction loss.
         """
 
-        embeddings = self.encoder(images).mean(dim=1)  # [B * V, D]
+        embeddings = self.encode(images).squeeze(1)  # [B * V, E]
         projections = self.projector(embeddings).unflatten(0, (-1, self.num_views))  # [B, V, P]
 
         # the mean over views keeps its gradient: it is the target and nothing is frozen.
@@ -73,7 +78,11 @@ class LeJEPA(nn.Module):
         }
 
     def encode(self, images: torch.Tensor) -> torch.Tensor:
-        """Returns the encoder's tokens [B, N, D], the features evaluation uses; the projector is left out."""
+        """Returns the embedding as one token [B, 1, E], the features evaluation uses; the projector is left out."""
 
-        tokens: torch.Tensor = self.encoder(images)
-        return tokens
+        tokens = self.encoder(images)
+        # the class token if the encoder has one, else the mean of its patch tokens.
+        has_class_token = getattr(self.encoder, "class_token", None) is not None
+        pooled = tokens[:, 0] if has_class_token else tokens.mean(dim=1)
+        embedding: torch.Tensor = self.head(pooled).unsqueeze(1)
+        return embedding

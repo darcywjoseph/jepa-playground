@@ -2,9 +2,6 @@
 
 Usage:
     python -m jepa_playground.variants.lejepa.train <config.yaml> optimization.lr=1e-3 data.fake_data=true
-
-Note:
-    - The encoder's tokens are mean-pooled into the embedding. The reference uses the class token.
 """
 
 import argparse
@@ -62,12 +59,14 @@ def build_model(config: dict[str, Any]) -> LeJEPA:
         embedding_dimension=model_config["embedding_dimension"],
         depth=model_config["depth"],
         num_heads=model_config["num_heads"],
+        drop_path=model_config["drop_path"],
     )
     regularizer = components.lookup(components.REGULARIZERS, loss_config["regularizer"], "loss.regularizer")
     return LeJEPA(
         encoder,
         model_config["embedding_dimension"],
         config["data"]["num_views"],
+        model_config["head_dimension"],
         model_config["projector_hidden"],
         model_config["projector_dimension"],
         regularizer,
@@ -157,11 +156,11 @@ def train(config: dict[str, Any]) -> LeJEPA:
     path = run.start_run(config, device, settings)
     model, optimizer, loader, num_classes = build(config, device)
 
+    # the probe and the diagnostics read the embeddings of the training forward pass instead of encoding again.
+    head_output = online.watch_target_tokens(model.head)
     probe = None
     if eval_config["online_probe"]:
-        probe = online.OnlineProbe(config["model"]["embedding_dimension"], num_classes, eval_config["probe_lr"], device)
-        # the probe reads the tokens from the training forward pass instead of encoding again.
-        encoder_output = online.watch_target_tokens(model.encoder)
+        probe = online.OnlineProbe(config["model"]["head_dimension"], num_classes, eval_config["probe_lr"], device)
 
     total_steps = optimiser_config["epochs"] * len(loader)
 
@@ -214,11 +213,13 @@ def train(config: dict[str, Any]) -> LeJEPA:
             optimizer.step()
 
             if probe is not None:
-                probe_loss, probe_acc = probe.step(encoder_output["tokens"].mean(dim=1), labels.to(device))
+                probe_loss, probe_acc = probe.step(head_output["tokens"], labels.to(device))
 
             if step % logs_config["log_every"] == 0:
                 # check for training collapse
-                emb = diagnostics.embedding_diagnostics(model.encoder, views)
+                embeddings = head_output["tokens"].detach().float()
+                std, std_min = diagnostics.feature_std(embeddings)
+                emb = {"emb_std": std, "emb_std_min": std_min, "emb_rank": diagnostics.effective_rank(embeddings)}
                 probed = {name: value.item() for name, value in terms.items()}
                 if probe is not None:
                     probed |= {"probe_loss": probe_loss.item(), "probe_acc": probe_acc.item()}
