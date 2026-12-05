@@ -1,6 +1,6 @@
 """Tests for token gathering, patch embedding, the Vision Transformer encoder and the predictor."""
 
-from typing import cast
+from typing import Any, cast
 
 import pytest
 import torch
@@ -222,9 +222,11 @@ def test_clip_with_the_wrong_number_of_frames_is_refused() -> None:
         model(torch.zeros(1, 3, 8, 8, 8))
 
 
-def class_token_model(**kwargs: object) -> VisionTransformer:
+def class_token_model(embedding_dimension: int = 16, **kwargs: Any) -> VisionTransformer:
     torch.manual_seed(0)
-    return VisionTransformer(image_size=8, patch_size=4, embedding_dimension=16, depth=2, num_heads=2, **kwargs)  # type: ignore[arg-type]
+    return VisionTransformer(
+        image_size=8, patch_size=4, embedding_dimension=embedding_dimension, depth=2, num_heads=2, **kwargs
+    )  # type: ignore[arg-type]
 
 
 def test_a_class_token_comes_first_and_is_kept_when_patches_are_masked() -> None:
@@ -281,3 +283,16 @@ def test_drop_path_rises_linearly_over_the_blocks_and_only_acts_in_training() ->
     assert not torch.equal(dropping(images), plain(images))
     dropping.eval()
     assert torch.equal(dropping(images), plain(images))
+
+
+@pytest.mark.parametrize("use_rope", [False, True])
+def test_learned_positions_are_trained_and_tell_patches_apart(use_rope: bool) -> None:
+    model = class_token_model(learned_positions=True, use_rope=use_rope, embedding_dimension=24)
+    image = torch.randn(1, 3, 4, 4).repeat(1, 1, 2, 2)  # four identical patches
+
+    tokens = model(image)
+    tokens.sum().backward()
+
+    assert isinstance(model.position_embedding, nn.Parameter) and model.position_embedding.shape == (1, 4, 24)
+    assert model.position_embedding.grad is not None and model.position_embedding.grad.abs().sum() > 0
+    assert not torch.allclose(tokens[0, 0], tokens[0, 1], atol=1e-4)

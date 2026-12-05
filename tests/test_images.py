@@ -107,7 +107,7 @@ def test_a_cifar100_run_trains_a_100_class_probe_and_evaluates(
     ijepa_train.train(config)
 
     checkpoint = torch.load(run.run_dir(config) / "ckpt.pt")
-    assert checkpoint["probe"]["head"]["weight"].shape == (100, TINY_IMAGE_MODEL["embedding_dimension"])
+    assert checkpoint["probe"]["head"]["1.weight"].shape == (100, TINY_IMAGE_MODEL["embedding_dimension"])
     monkeypatch.setattr(sys, "argv", ["eval", str(run.run_dir(config)), "probe=knn", "--device", "cpu"])
     eval_cli.main()
     assert capsys.readouterr().out.splitlines()[-1].startswith("knn: accuracy ")

@@ -59,6 +59,8 @@ def build_model(config: dict[str, Any]) -> LeJEPA:
         embedding_dimension=model_config["embedding_dimension"],
         depth=model_config["depth"],
         num_heads=model_config["num_heads"],
+        class_token=model_config["class_token"],
+        learned_positions=model_config["learned_positions"],
         drop_path=model_config["drop_path"],
     )
     regularizer = components.lookup(components.REGULARIZERS, loss_config["regularizer"], "loss.regularizer")

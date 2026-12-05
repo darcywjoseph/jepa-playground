@@ -11,8 +11,6 @@ Part = TypeVar("Part")
 ENCODERS: dict[str, Callable[..., encoder.VisionTransformer]] = {
     "vit": encoder.VisionTransformer,
     "vit_rope": functools.partial(encoder.VisionTransformer, use_rope=True),
-    "vit_cls": functools.partial(encoder.VisionTransformer, class_token=True),
-    "vit_rope_cls": functools.partial(encoder.VisionTransformer, use_rope=True, class_token=True),
 }
 PREDICTORS: dict[str, Callable[..., predictor.Predictor]] = {
     "transformer": predictor.Predictor,

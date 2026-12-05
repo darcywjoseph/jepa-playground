@@ -305,7 +305,7 @@ def init_weights(module: nn.Module) -> None:
 class VisionTransformer(nn.Module):
     """Vision Transformer – turns an image of patches into vectors."""
 
-    position_embedding: torch.Tensor  # only registered when use_rope is False
+    position_embedding: torch.Tensor  # absent with RoPE unless positions are learned
     class_token: nn.Parameter | None
 
     def __init__(
@@ -320,11 +320,13 @@ class VisionTransformer(nn.Module):
         tubelet_size: int = 2,
         use_rope: bool = False,
         class_token: bool = False,
+        learned_positions: bool = False,
         drop_path: float = 0.0,
     ) -> None:
         """
         Args:
             class_token: put a learned token in front of the patch tokens, so the output is [B, 1 + K, D].
+            learned_positions: add a trained position table to the patches in place of the fixed sin-cos one.
             drop_path: stochastic depth rate of the last block; it rises linearly from 0 at the first.
         """
 
@@ -333,6 +335,7 @@ class VisionTransformer(nn.Module):
         self.num_time_steps = num_frames // tubelet_size if num_frames > 1 else 1
         self.num_patches = self.num_time_steps * self.grid_size**2
         self.use_rope = use_rope
+        self.adds_positions = learned_positions or not use_rope
 
         self.patch_embedding: nn.Module
         if num_frames > 1:
@@ -342,7 +345,7 @@ class VisionTransformer(nn.Module):
 
         # RoPE adds position inside attention instead, so no position buffer (which also lets checkpoints
         # load at a different image_size / num_frames).
-        if not use_rope:
+        if not use_rope and not learned_positions:
             position_embedding = get_pos_embed(embedding_dimension, self.grid_size, self.num_time_steps)
             self.register_buffer("position_embedding", position_embedding.unsqueeze(0))  # [1, N, D]
 
@@ -357,6 +360,9 @@ class VisionTransformer(nn.Module):
 
         self.apply(init_weights)
         self.class_token = nn.Parameter(torch.randn(1, 1, embedding_dimension) * 1e-6) if class_token else None
+        if learned_positions:
+            table = torch.empty(1, self.num_patches, embedding_dimension)
+            self.position_embedding = nn.Parameter(nn.init.trunc_normal_(table, std=0.02))
 
     def forward(self, x: torch.Tensor, keep_idx: torch.Tensor | None = None) -> torch.Tensor:
         """Forward pass through ViT. Encodes images.
@@ -382,7 +388,7 @@ class VisionTransformer(nn.Module):
                 "Check image_size and num_frames against the data."
             )
 
-        if not self.use_rope:
+        if self.adds_positions:
             x = x + self.position_embedding
 
         if keep_idx is None:

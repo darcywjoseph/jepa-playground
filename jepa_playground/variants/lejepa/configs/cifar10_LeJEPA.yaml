@@ -23,7 +23,9 @@ data:
   fake_data: false
 
 model:
-  encoder: vit_cls # a key of ENCODERS in jepa_playground.components
+  encoder: vit # a key of ENCODERS in jepa_playground.components
+  class_token: true # false = the embedding is the mean of the patch tokens
+  learned_positions: true # false = fixed sin-cos positions
   image_size: 32
   patch_size: 4
   embedding_dimension: 192

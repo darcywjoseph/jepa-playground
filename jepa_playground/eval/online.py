@@ -29,12 +29,14 @@ def watch_target_tokens(encoder: nn.Module) -> dict[str, torch.Tensor]:
 
 
 class OnlineProbe:
-    """A linear classifier, starting from zero weights, trained on detached [B, D] features with its own optimiser."""
+    """A LayerNorm and a zero-initialised linear classifier, trained on detached [B, D] features."""
 
     def __init__(self, dimension: int, num_classes: int, lr: float, device: torch.device) -> None:
-        self.head = nn.utils.skip_init(nn.Linear, dimension, num_classes, device=device)
-        nn.init.zeros_(self.head.weight)
-        nn.init.zeros_(self.head.bias)
+        linear = nn.utils.skip_init(nn.Linear, dimension, num_classes, device=device)
+        nn.init.zeros_(linear.weight)
+        nn.init.zeros_(linear.bias)
+        # the norm keeps the probe's learning rate right while the scale of the features drifts.
+        self.head = nn.Sequential(nn.LayerNorm(dimension, device=device), linear)
         self.optimizer = torch.optim.Adam(self.head.parameters(), lr=lr)
 
     def step(self, features: torch.Tensor, labels: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
