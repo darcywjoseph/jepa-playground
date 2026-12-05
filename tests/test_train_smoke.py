@@ -47,9 +47,11 @@ TINY_IMAGE_MODEL = {
     "predictor_dimension": 16,
     "predictor_depth": 1,
 }
+TINY_LEJEPA_MODEL = {"embedding_dimension": 16, "depth": 1, "num_heads": 2, "projector_hidden": 32}
 AC_EPISODES, AC_BATCH, AC_EPOCHS = 6, 2, 2
 AC_CONFIG = "vjepa2/configs/toy_VJEPA2_AC.yaml"
 IJEPA_CONFIG = "ijepa/configs/cifar10_IJEPA.yaml"
+LEJEPA_CONFIG = "lejepa/configs/cifar10_LeJEPA.yaml"
 VJEPA_CONFIG = "vjepa/configs/kinetics400_VJEPA.yaml"
 VJEPA2_CONFIG = "vjepa2/configs/kinetics400_VJEPA2.yaml"
 RUN_FILES = {"config.yaml", "meta.json", "metrics.jsonl", "ckpt.pt"}

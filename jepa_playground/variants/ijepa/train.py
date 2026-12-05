@@ -4,7 +4,6 @@ Usage:
     python -m jepa_playground.variants.ijepa.train <config.yaml> optimization.lr=3e-4 data.fake_data=true
 
 Note:
-    - Original I-JEPA trains on ImageNet-1K (1.28M images) not CIFAR-10 (50k Images)
     - warmup 5% of training run rather than fixed at 15 epochs.
     - no weight decay on biases or LayerNorm weights -
         this is done in the official code base but not referenced in the paper.

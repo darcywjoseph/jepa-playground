@@ -16,13 +16,16 @@ from jepa_playground import bench, run, runtime
 from jepa_playground.data import images, video
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.ijepa.model import IJEPA
+from jepa_playground.variants.lejepa import train as lejepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
 from tests.test_train_smoke import (
     AC_CONFIG,
     IJEPA_CONFIG,
+    LEJEPA_CONFIG,
     TINY_IMAGE_MODEL,
+    TINY_LEJEPA_MODEL,
     TINY_VIDEO_MODEL,
     VARIANTS,
     VJEPA2_CONFIG,
@@ -45,9 +48,17 @@ METRICS = {
     "data_samples_per_second",
 }
 # (variant, phase) for every builder; V-JEPA 2 once per phase.
-RUNS = [("ijepa", None), ("vjepa", None), ("vjepa2", "pretrain"), ("vjepa2", "cooldown"), ("vjepa2_ac", None)]
+RUNS = [
+    ("ijepa", None),
+    ("lejepa", None),
+    ("vjepa", None),
+    ("vjepa2", "pretrain"),
+    ("vjepa2", "cooldown"),
+    ("vjepa2_ac", None),
+]
 TINY: dict[str, tuple[str, dict[str, Any]]] = {
     "ijepa": (IJEPA_CONFIG, {"data": {"batch_size": 4, "num_workers": 0}, "model": TINY_IMAGE_MODEL}),
+    "lejepa": (LEJEPA_CONFIG, {"data": {"batch_size": 4, "num_workers": 0}, "model": TINY_LEJEPA_MODEL}),
     "vjepa": (
         VJEPA_CONFIG,
         {"data": {"batch_size": 4, "num_workers": 0}, "model": {"num_frames": 4, **TINY_VIDEO_MODEL}},
@@ -94,6 +105,10 @@ def trainable_count(config: dict[str, Any], phase: str | None) -> int:
             num_heads=model_config["num_heads"],
         )
         return sum(p.numel() for p in predictor.parameters())
+
+    if config["variant"] == "lejepa":
+        lejepa = lejepa_train.build_model(config)
+        return sum(p.numel() for module in (lejepa.encoder, lejepa.projector) for p in module.parameters())
 
     model: IJEPA | VJEPA
     if config["variant"] == "ijepa":
@@ -215,7 +230,9 @@ def test_bench_result_reports_every_metric_and_round_trips_through_json(
         assert isinstance(value, int | float) and not isinstance(value, bool), name
         assert math.isfinite(value) and value > 0, name
     assert result["metrics"]["parameters_trainable"] == trainable_count(config, phase)
-    assert result["metrics"]["parameters_trainable"] < result["metrics"]["parameters_total"]
+    # LeJEPA alone has no frozen copy of its encoder.
+    frozen = result["metrics"]["parameters_total"] - result["metrics"]["parameters_trainable"]
+    assert (frozen == 0) == (variant == "lejepa") and frozen >= 0
     assert result["config"] == config
     assert result["data"]["batches_timed"] == 1
     assert result["meta"]["variant"] == variant
@@ -233,7 +250,9 @@ def test_bench_result_reports_every_metric_and_round_trips_through_json(
     assert json.loads(out.read_text()) == result
 
 
-@pytest.mark.parametrize(("variant", "phase"), [("ijepa", None), ("vjepa", None), ("vjepa2", "pretrain")])
+@pytest.mark.parametrize(
+    ("variant", "phase"), [("ijepa", None), ("lejepa", None), ("vjepa", None), ("vjepa2", "pretrain")]
+)
 def test_the_model_half_never_builds_the_real_dataset(
     variant: str, phase: str | None, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -293,7 +312,12 @@ def without_variant(config: dict[str, Any]) -> dict[str, Any]:
     ("path", "edit", "phase", "match"),
     [
         (IJEPA_CONFIG, without_variant, None, "no variant key"),
-        (IJEPA_CONFIG, lambda config: {**config, "variant": "mystery"}, None, "ijepa, vjepa, vjepa2, vjepa2_ac"),
+        (
+            IJEPA_CONFIG,
+            lambda config: {**config, "variant": "mystery"},
+            None,
+            "ijepa, lejepa, vjepa, vjepa2",
+        ),
         (VJEPA2_CONFIG, lambda config: config, None, "--phase with one of: pretrain, cooldown"),
         (IJEPA_CONFIG, lambda config: config, "pretrain", "no phases"),
         (VJEPA2_CONFIG, lambda config: config, "warmup", "Phases: pretrain, cooldown"),

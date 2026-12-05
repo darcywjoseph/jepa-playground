@@ -1,0 +1,54 @@
+# LeJEPA on CIFAR-10; data.dataset=cifar100 trains on CIFAR-100 instead.
+
+variant: lejepa # picks the train module in jepa_playground.variants
+
+runtime:
+  device: auto # auto | cuda | mps | cpu
+  amp: none # none | bf16 (mixed precision on CUDA and MPS)
+  compile: false # torch.compile the encoder and projector
+
+run:
+  name: lejepa_cifar10 # the run directory is <dir>/<name>
+  dir: runs
+  seed: 0
+  resume: false # true = continue the run in <dir>/<name> from its last checkpoint
+
+data:
+  dataset: cifar10 # cifar10 | cifar100
+  data_dir: data
+  batch_size: 256 # images; the model sees batch_size * num_views views a step
+  num_views: 4
+  crop_scale: [0.08, 1.0]
+  num_workers: 4
+  fake_data: false
+
+model:
+  encoder: vit # a key of ENCODERS in jepa_playground.components
+  image_size: 32
+  patch_size: 4
+  embedding_dimension: 192
+  depth: 6
+  num_heads: 3
+  projector_hidden: 2048
+  projector_dimension: 16
+
+loss:
+  regularizer: sigreg # sigreg | vicreg | none (a penalty on the projections against collapse)
+  regularizer_weight: 0.02 # lambda: loss = lambda * penalty + (1 - lambda) * prediction loss
+
+optimization:
+  epochs: 300
+  warmup_fraction: 0.0033 # one epoch
+  start_lr: 2.0e-5
+  lr: 2.0e-3
+  final_lr: 1.0e-3
+  weight_decay: 0.05
+  max_steps: null
+
+logging:
+  log_every: 50
+
+eval: # watch the encoder while it trains
+  online_probe: false
+  probe_lr: 1.0e-3
+  knn_every: null

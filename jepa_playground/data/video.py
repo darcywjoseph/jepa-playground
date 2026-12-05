@@ -1,14 +1,4 @@
-"""Video-based utility functios
-
-Note:
-    - we use a subset of the dataset used in the official paper
-    - we use 64x64 frames with 8x8 patches rather than 224x224 frames with
-        16x16 patches as in the official implementation
-    - we use a smaller ViT network
-    - set warmup and schedule length as a fraction of the run not hardcoded in.
-    - no weight decay on biases and layernorm weights.
-
-"""
+"""Video-based utility functions."""
 
 import csv
 import functools

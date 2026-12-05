@@ -30,6 +30,9 @@ jepa-playground/
 │       ├── ijepa/
 │       │   ├── model.py
 │       │   └── train.py
+│       ├── lejepa/
+│       │   ├── model.py
+│       │   └── train.py
 │       ├── vjepa/
 │       │   ├── model.py
 │       │   └── train.py

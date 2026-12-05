@@ -11,6 +11,7 @@ import torch
 
 from jepa_playground import bench, ema, run, runtime, variants
 from jepa_playground.variants.ijepa import train as ijepa_train
+from jepa_playground.variants.lejepa import train as lejepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from jepa_playground.variants.vjepa2 import train_ac
@@ -34,7 +35,13 @@ def bf16_losses(device: torch.device, tmp_path: pathlib.Path) -> dict[str, torch
     """Each variant's training loss on one fake batch of a tiny model, computed under bf16 autocast on device."""
 
     losses = {}
-    for variant, phase in (("ijepa", None), ("vjepa", None), ("vjepa2", "pretrain"), ("vjepa2_ac", None)):
+    for variant, phase in (
+        ("ijepa", None),
+        ("lejepa", None),
+        ("vjepa", None),
+        ("vjepa2", "pretrain"),
+        ("vjepa2_ac", None),
+    ):
         config = tiny_config(variant, tmp_path)
         module = variants.train_module(config)
         model, _, loader, *_ = module.build(config, device, phase)
@@ -182,6 +189,7 @@ def test_cuda_can_compile_an_encoder() -> None:
     "script, config",
     [
         (ijepa_train, "ijepa/configs/cifar10_IJEPA.yaml"),
+        (lejepa_train, "lejepa/configs/cifar10_LeJEPA.yaml"),
         (vjepa_train, "vjepa/configs/kinetics400_VJEPA.yaml"),
         (vjepa2_train, "vjepa2/configs/kinetics400_VJEPA2.yaml"),
         (train_ac, "vjepa2/configs/toy_VJEPA2_AC.yaml"),

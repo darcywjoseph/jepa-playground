@@ -7,6 +7,7 @@ from typing import Any
 # map variant to train module. Gets imported on first use.
 VARIANTS = {
     "ijepa": "jepa_playground.variants.ijepa.train",
+    "lejepa": "jepa_playground.variants.lejepa.train",
     "vjepa": "jepa_playground.variants.vjepa.train",
     "vjepa2": "jepa_playground.variants.vjepa2.train",
     "vjepa2_ac": "jepa_playground.variants.vjepa2.train_ac",

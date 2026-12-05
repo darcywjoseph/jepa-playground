@@ -9,7 +9,6 @@ as per the paper section 2 we implement a two stage training.
 
 Differences per the paper:
 - cooldown changes clip length only not resolution
-- EMA = 0.998 as we use shorter clips so target must follow faster
 """
 
 import argparse
