@@ -34,7 +34,6 @@ jepa-playground/
 │       │   ├── model.py
 │       │   └── train.py
 │       └── vjepa2/
-│           ├── model.py
 │           └── train.py
 ├── tests/
 ├── experiments/

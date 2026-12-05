@@ -9,8 +9,16 @@ import torch
 
 from jepa_playground import components, losses, run
 from jepa_playground.variants.ijepa import train as ijepa_train
+from jepa_playground.variants.vjepa import train as vjepa_train
 from tests.test_losses import ConstantEncoder, OffsetPredictor, tiny_ijepa
-from tests.test_train_smoke import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, run_main, shipped_config
+from tests.test_train_smoke import (
+    IJEPA_CONFIG,
+    TINY_IMAGE_MODEL,
+    VJEPA_CONFIG,
+    as_overrides,
+    run_main,
+    shipped_config,
+)
 
 # differences of 0.5 and 2.0
 PREDICTION, TARGET = torch.tensor([[0.5, 2.0]]), torch.zeros(1, 2)
@@ -36,6 +44,23 @@ def test_ijepa_is_not_built_from_a_part_that_is_not_registered(key: str) -> None
 
     with pytest.raises(ValueError, match=f"^{re.escape(key)} is 'mystery'; use one of: "):
         ijepa_train.build_model(config)
+
+
+@pytest.mark.parametrize("key", ["model.encoder", "model.predictor", "loss.prediction", "loss.target"])
+def test_vjepa_is_not_built_from_a_part_that_is_not_registered(key: str) -> None:
+    config = shipped_config(VJEPA_CONFIG, [f"{key}=mystery"])
+
+    with pytest.raises(ValueError, match=f"^{re.escape(key)} is 'mystery'; use one of: "):
+        vjepa_train.build_model(config)
+
+
+def test_the_rope_parts_are_the_plain_ones_with_rotary_positions() -> None:
+    vit = components.ENCODERS["vit_rope"](image_size=8, patch_size=4, embedding_dimension=24, depth=1, num_heads=2)
+    plain = components.ENCODERS["vit"](image_size=8, patch_size=4, embedding_dimension=24, depth=1, num_heads=2)
+
+    assert type(vit) is type(plain)
+    assert vit.use_rope and not plain.use_rope
+    assert "position_embedding" in plain.state_dict() and "position_embedding" not in vit.state_dict()
 
 
 def test_ijepa_with_the_mse_loss_averages_squared_error() -> None:

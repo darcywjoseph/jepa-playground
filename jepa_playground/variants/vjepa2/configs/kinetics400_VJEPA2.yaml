@@ -33,6 +33,8 @@ mask:
   min_keep: 4
 
 model:
+  encoder: vit_rope # a key of ENCODERS in jepa_playground.components
+  predictor: transformer_rope # a key of PREDICTORS
   image_size: 64
   patch_size: 8
   num_frames: 16 # replaced per phase
@@ -42,6 +44,12 @@ model:
   num_heads: 3
   predictor_dimension: 96
   predictor_depth: 4
+
+loss:
+  prediction: l1 # l1 | smooth_l1 | mse
+  target: ema # ema | stopgrad (same encoder, no gradient) | none (same encoder, with gradient)
+  regularizer: none # none | sigreg | vicreg (a penalty on the context embeddings against collapse)
+  regularizer_weight: 0.05
 
 optimization:
   start_lr: 1.0e-4 # official: 1e-4

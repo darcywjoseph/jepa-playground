@@ -2,14 +2,26 @@
 
 import json
 import pathlib
+from typing import Any
 
 import pytest
 import torch
 
 from jepa_playground import regularizers, run, targets
 from jepa_playground.variants.ijepa import train as ijepa_train
+from jepa_playground.variants.vjepa import train as vjepa_train
+from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from tests.test_losses import tiny_ijepa
-from tests.test_train_smoke import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, run_main, shipped_config
+from tests.test_resume import vjepa2_probe_overrides, vjepa_probe_overrides
+from tests.test_train_smoke import (
+    IJEPA_CONFIG,
+    TINY_IMAGE_MODEL,
+    VJEPA2_CONFIG,
+    VJEPA_CONFIG,
+    as_overrides,
+    run_main,
+    shipped_config,
+)
 
 BATCH = (torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])
 
@@ -118,4 +130,26 @@ def test_overrides_train_ijepa_without_an_ema_copy_and_log_the_penalty_on_its_ow
     for line in (run.run_dir(config) / "metrics.jsonl").read_text().splitlines():
         record = json.loads(line)
         assert record["regularizer_loss"] > 0
+        assert record["loss"] == pytest.approx(record["prediction_loss"] + 0.25 * record["regularizer_loss"])
+
+
+@pytest.mark.parametrize(
+    ("train", "config_path", "overrides"),
+    [(vjepa_train, VJEPA_CONFIG, vjepa_probe_overrides), (vjepa2_train, VJEPA2_CONFIG, vjepa2_probe_overrides)],
+    ids=["vjepa", "vjepa2"],
+)
+def test_overrides_train_a_video_variant_without_an_ema_copy_and_with_sigreg(
+    train: Any, config_path: str, overrides: Any, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chosen = [*overrides(tmp_path), "loss.target=stopgrad", "loss.regularizer=sigreg", "loss.regularizer_weight=0.25"]
+
+    run_main(monkeypatch, train.main, config_path, chosen)
+
+    path = run.run_dir(shipped_config(config_path, chosen))
+    assert not any(key.startswith("target_encoder.") for key in torch.load(path / "ckpt.pt")["model"])
+    records = [json.loads(line) for line in (path / "metrics.jsonl").read_text().splitlines()]
+    steps = [record for record in records if "loss" in record]
+    assert steps and any("knn_acc" in record for record in records)
+    for record in steps:
+        assert record["regularizer_loss"] > 0 and "probe_loss" in record
         assert record["loss"] == pytest.approx(record["prediction_loss"] + 0.25 * record["regularizer_loss"])

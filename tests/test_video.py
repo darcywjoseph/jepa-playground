@@ -18,7 +18,6 @@ from jepa_playground.data import video
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.eval import features
 from jepa_playground.variants.vjepa import train as vjepa_train
-from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from tests.test_resume import vjepa2_overrides, vjepa_overrides
 from tests.test_train_smoke import TINY_VIDEO_MODEL, VJEPA2_CONFIG, VJEPA_CONFIG, run_main, shipped_config
@@ -154,7 +153,7 @@ def test_the_eval_command_refuses_a_run_that_held_no_videos_out_in_one_line(
 ) -> None:
     config = shipped_config(VJEPA_CONFIG, [*vjepa_overrides(tmp_path), "data.test_fraction=0"])
     path = run.start_run(config, CPU)
-    model = VJEPA(**config["model"])
+    model = vjepa_train.build_model(config)
     run.save_checkpoint(path, {"model": model.state_dict(), "epoch": 0, "step": 1, "config": config})
     monkeypatch.setattr(sys, "argv", ["eval", str(path), "--device", "cpu"])
 

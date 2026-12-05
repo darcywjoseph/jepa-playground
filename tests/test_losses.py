@@ -6,14 +6,13 @@ import pytest
 import torch
 from torch import nn
 
-from jepa_playground import losses, targets
+from jepa_playground import components, losses, targets
 from jepa_playground.encoder import VisionTransformer
 from jepa_playground.masking.block import MultiBlockMaskCollator
 from jepa_playground.masking.tube import TubeMaskCollator
 from jepa_playground.predictor import Predictor
 from jepa_playground.variants.ijepa.model import IJEPA
 from jepa_playground.variants.vjepa.model import VJEPA
-from jepa_playground.variants.vjepa2.model import VJEPA2
 
 Loss = Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
 # Mean 0 and spread 1, so layer norm leaves it unchanged (up to its eps of 1e-5).
@@ -62,20 +61,34 @@ def tiny_ijepa(
     return IJEPA(vit, predictor, prediction_loss, target)
 
 
-def tiny_vjepa(use_rope: bool = False, embedding_dimension: int = 4, patch_size: int = 4) -> VJEPA:
+def tiny_vjepa(
+    use_rope: bool = False,
+    embedding_dimension: int = 4,
+    patch_size: int = 4,
+    target: targets.Target = targets.EMA,
+) -> VJEPA:
+    """V-JEPA, or with use_rope V-JEPA 2: the same model built from the 3D-RoPE parts."""
+
     torch.manual_seed(0)
-    model_class = VJEPA2 if use_rope else VJEPA
-    return model_class(
+    num_heads = 2 if use_rope else 1
+    vit = components.ENCODERS["vit_rope" if use_rope else "vit"](
         image_size=8,
         patch_size=patch_size,
-        num_frames=4,
-        tubelet_size=2,
         embedding_dimension=embedding_dimension,
         depth=1,
-        num_heads=2 if use_rope else 1,
-        predictor_dimension=embedding_dimension,
-        predictor_depth=1,
+        num_heads=num_heads,
+        num_frames=4,
+        tubelet_size=2,
     )
+    predictor = components.PREDICTORS["transformer_rope" if use_rope else "transformer"](
+        vit.grid_size,
+        embedding_dimension=embedding_dimension,
+        predictor_dimension=embedding_dimension,
+        depth=1,
+        num_heads=num_heads,
+        num_time_steps=vit.num_time_steps,
+    )
+    return VJEPA(vit, predictor, target=target)
 
 
 def test_ijepa_loss_is_smooth_l1_averaged_over_every_element() -> None:
@@ -122,7 +135,7 @@ def test_vjepa_loss_averages_l1_over_every_element_then_over_mask_types() -> Non
     context_idxs = [torch.tensor([[4], [5]]), torch.tensor([[0], [1]])]
     target_idxs = [torch.tensor([[0, 1], [2, 3]]), torch.tensor([[4, 5, 6, 7], [4, 5, 6, 7]])]
 
-    loss = model(torch.randn(2, 3, 4, 8, 8), context_idxs, target_idxs)
+    loss = model(torch.randn(2, 3, 4, 8, 8), context_idxs, target_idxs)["loss"]
     assert loss.item() == pytest.approx(1.125, rel=1e-4)
 
 
@@ -131,7 +144,7 @@ def test_vjepa_loss_is_zero_when_the_prediction_is_the_normalised_target() -> No
     model = tiny_vjepa()
     model.add_module("target_encoder", ConstantEncoder(num_tokens=8))
     model.add_module("predictor", OffsetPredictor(torch.zeros(8)))
-    loss = model(torch.randn(2, 3, 4, 8, 8), [torch.tensor([[4], [5]])], [torch.tensor([[0, 1], [2, 3]])])
+    loss = model(torch.randn(2, 3, 4, 8, 8), [torch.tensor([[4], [5]])], [torch.tensor([[0, 1], [2, 3]])])["loss"]
     assert loss.item() == pytest.approx(0.0, abs=1e-4)
 
 
@@ -146,7 +159,7 @@ def loss_on_fixed_batch(model: IJEPA | VJEPA) -> torch.Tensor:
     if isinstance(model, IJEPA):
         return model(torch.randn(2, 3, 8, 8), torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])["loss"]
     videos = torch.randn(2, 3, 4, 8, 8)
-    return model(videos, [torch.tensor([[4, 7], [5, 6]])], [torch.tensor([[0, 1], [2, 3]])])
+    return model(videos, [torch.tensor([[4, 7], [5, 6]])], [torch.tensor([[0, 1], [2, 3]])])["loss"]
 
 
 MODELS = ["ijepa", "vjepa", "vjepa2"]
@@ -239,7 +252,7 @@ def test_vjepa_loss_with_real_masks_is_finite_and_drops_after_one_step(use_rope:
 
     losses = []
     for _ in range(2):
-        loss = model(videos, context_idxs, target_idxs)
+        loss = model(videos, context_idxs, target_idxs)["loss"]
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()

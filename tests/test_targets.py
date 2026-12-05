@@ -7,8 +7,9 @@ import pytest
 import torch
 
 from jepa_playground import run, targets
+from jepa_playground.eval import online
 from jepa_playground.variants.ijepa import train as ijepa_train
-from tests.test_losses import OffsetPredictor, tiny_ijepa
+from tests.test_losses import OffsetPredictor, tiny_ijepa, tiny_vjepa
 from tests.test_train_smoke import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, run_main, shipped_config
 
 SHARED = [targets.STOPGRAD, targets.NONE]
@@ -54,11 +55,28 @@ def test_without_an_ema_copy_the_encoder_makes_the_targets_and_the_features(targ
 def test_the_watched_tokens_are_the_target_tokens_of_the_whole_image(target: targets.Target) -> None:
     model = tiny_ijepa(target=target)
     images = torch.randn(2, 3, 8, 8)
-    watched = ijepa_train.watch_target_tokens(model)
+    watched = online.watch_target_tokens(model.evaluation_encoder)
 
     model(images, *BATCH)
 
     assert torch.equal(watched["tokens"], model.encode(images))
+
+
+@pytest.mark.parametrize("target", SHARED)
+@pytest.mark.parametrize("use_rope", [False, True], ids=["vjepa", "vjepa2"])
+def test_a_video_model_without_an_ema_copy_makes_targets_and_features_with_its_encoder(
+    target: targets.Target, use_rope: bool
+) -> None:
+    model = tiny_vjepa(use_rope=use_rope, embedding_dimension=24, target=target)
+    videos = torch.randn(2, 3, 4, 8, 8)
+    watched = online.watch_target_tokens(model.evaluation_encoder)
+
+    loss = model(videos, [torch.tensor([[4, 7], [5, 6]])], [torch.tensor([[0, 1], [2, 3]])])["loss"]
+
+    assert not any(key.startswith("target_encoder.") for key in model.state_dict())
+    assert torch.equal(watched["tokens"], model.context_encoder(videos))
+    assert torch.equal(model.encode(videos), model.context_encoder(videos))
+    assert loss.requires_grad
 
 
 def test_every_target_trains_from_overrides_and_starts_from_the_same_loss(

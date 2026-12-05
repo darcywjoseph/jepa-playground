@@ -16,9 +16,9 @@ from jepa_playground import bench, run, runtime
 from jepa_playground.data import images, video
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.ijepa.model import IJEPA
+from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
-from jepa_playground.variants.vjepa2.model import VJEPA2
 from tests.test_train_smoke import (
     AC_CONFIG,
     IJEPA_CONFIG,
@@ -99,10 +99,11 @@ def trainable_count(config: dict[str, Any], phase: str | None) -> int:
     if config["variant"] == "ijepa":
         model = ijepa_train.build_model(config)
     elif config["variant"] == "vjepa":
-        model = VJEPA(**model_config)
+        model = vjepa_train.build_model(config)
     else:
         assert phase is not None
-        model = VJEPA2(**{**model_config, "num_frames": config["phases"][phase]["num_frames"]})
+        num_frames = config["phases"][phase]["num_frames"]
+        model = vjepa_train.build_model({**config, "model": {**model_config, "num_frames": num_frames}})
     return sum(p.numel() for module in (model.context_encoder, model.predictor) for p in module.parameters())
 
 
