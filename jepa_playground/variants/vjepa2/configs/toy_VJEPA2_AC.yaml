@@ -21,6 +21,7 @@ data:
   batch_size: 32
 
 model: # encoder settings must match the V-JEPA 2 config
+  encoder: vit_rope # a key of ENCODERS in jepa_playground.components
   image_size: 64
   patch_size: 8
   tubelet_size: 2
@@ -31,6 +32,7 @@ model: # encoder settings must match the V-JEPA 2 config
   predictor_depth: 6
 
 loss:
+  prediction: l1 # l1 | smooth_l1 | mse
   auto_steps: 2 # official: 2
 
 optimization:

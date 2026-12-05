@@ -208,9 +208,6 @@ and `jepa_playground/targets.py`.
 uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml loss.target=stopgrad loss.regularizer=sigreg
 ```
 
-A name that is not in its registry ends the run with one line that lists the names that are. Only I-JEPA takes its
-parts from the registries so far.
-
 ---
 
 ## Other Resources

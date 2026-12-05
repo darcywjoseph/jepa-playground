@@ -10,8 +10,11 @@ import torch
 from jepa_playground import components, losses, run
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
+from jepa_playground.variants.vjepa2 import train_ac
+from tests.test_bench import tiny_config
 from tests.test_losses import ConstantEncoder, OffsetPredictor, tiny_ijepa
 from tests.test_train_smoke import (
+    AC_CONFIG,
     IJEPA_CONFIG,
     TINY_IMAGE_MODEL,
     VJEPA_CONFIG,
@@ -20,6 +23,7 @@ from tests.test_train_smoke import (
     shipped_config,
 )
 
+CPU = torch.device("cpu")
 # differences of 0.5 and 2.0
 PREDICTION, TARGET = torch.tensor([[0.5, 2.0]]), torch.zeros(1, 2)
 
@@ -113,3 +117,42 @@ def test_the_train_cli_refuses_an_unknown_part_before_starting_a_run(
         "\nmain: error: loss.prediction is 'huber'; use one of: smooth_l1, l1, mse.\n"
     )
     assert not any(tmp_path.iterdir())
+
+
+def test_vjepa2_ac_takes_its_encoder_and_prediction_loss_from_the_registries(tmp_path: pathlib.Path) -> None:
+    config = tiny_config("vjepa2_ac", tmp_path)
+    assert train_ac.build(config, CPU)[0].prediction_loss is losses.l1
+
+    logged = {}
+    for name in ("l1", "mse"):
+        torch.manual_seed(0)
+        model, _, loader = train_ac.build({**config, "loss": {**config["loss"], "prediction": name}}, CPU)
+        logged[name] = train_ac.training_step(model, next(iter(loader)), 0)["loss"].item()
+    assert logged["l1"] != logged["mse"]
+
+    with pytest.raises(ValueError, match=r"^model\.encoder is 'mystery'; use one of: vit, vit_rope\.$"):
+        train_ac.load_frozen_encoder(None, {**config["model"], "encoder": "mystery"})
+
+
+def test_the_ac_cli_refuses_an_unknown_prediction_loss_before_starting_a_run(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        run_main(monkeypatch, train_ac.main, AC_CONFIG, ["loss.prediction=huber", f"run.dir={tmp_path}"])
+
+    assert "loss.prediction is 'huber'; use one of: smooth_l1, l1, mse." in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_vjepa2_ac_loads_the_encoder_of_a_run_that_kept_no_ema_copy(tmp_path: pathlib.Path) -> None:
+    ac_model = tiny_config("vjepa2_ac", tmp_path)["model"]
+    config = tiny_config("vjepa2", tmp_path)
+    config = {**config, "loss": {**config["loss"], "target": "stopgrad"}}
+    trained = vjepa_train.build_model({**config, "model": {**config["model"], "num_frames": 4}})
+    torch.save({"model": trained.state_dict()}, tmp_path / "ckpt.pt")
+
+    vit = train_ac.load_frozen_encoder(str(tmp_path / "ckpt.pt"), ac_model)
+
+    expected = trained.context_encoder.state_dict()
+    assert all(torch.equal(value, expected[key]) for key, value in vit.state_dict().items())
+    assert not any(parameter.requires_grad for parameter in vit.parameters())

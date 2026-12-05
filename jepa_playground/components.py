@@ -45,8 +45,12 @@ def lookup(registry: Mapping[str, Part], name: str, key: str) -> Part:
 
 
 def check(config: dict[str, Any]) -> None:
-    """Raises ValueError unless every part the config names is in its registry."""
+    """Raises ValueError unless every part the config names is in its registry.
+
+    A key the config does not have is skipped: V-JEPA 2-AC has no predictor, target or regulariser to choose.
+    """
 
     for key, registry in REGISTRIES.items():
         section, name = key.split(".")
-        lookup(registry, config[section][name], key)
+        if name in config.get(section, {}):
+            lookup(registry, config[section][name], key)
