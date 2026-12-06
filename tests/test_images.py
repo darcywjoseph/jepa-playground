@@ -10,6 +10,7 @@ import pytest
 import torch
 from PIL import Image
 from torchvision import transforms
+from torchvision.transforms import v2
 
 import jepa_playground
 from jepa_playground import run
@@ -23,6 +24,8 @@ from tests.test_train_smoke import (
     LEJEPA_IMAGENETTE_CONFIG,
     TINY_IMAGE_MODEL,
     TINY_LEJEPA_MODEL,
+    VJEPA2_CONFIG,
+    VJEPA_CONFIG,
     as_overrides,
     run_main,
     shipped_config,
@@ -276,3 +279,27 @@ def test_real_imagenette_loads_at_the_asked_size(split: str, size: int) -> None:
 
     assert labelled.num_classes == 10 and len(cast(Sized, labelled.dataset)) == size
     assert labelled.dataset[0][0].shape == (3, 128, 128)
+
+
+def test_augmentations_from_the_v2_library_treat_a_clip_as_one_image() -> None:
+    spec: dict[str, dict[str, Any]] = {
+        "random_resized_crop": {"scale": [0.3, 1.0]},
+        "color_jitter": {"brightness": 0.4, "p": 1.0},
+    }
+
+    built = images.build_augmentations(spec, image_size=8, library=v2)
+    clip = v2.Compose(built)(torch.randint(0, 255, (1, 3, 16, 16), dtype=torch.uint8).repeat(5, 1, 1, 1))
+
+    assert isinstance(built[0], v2.RandomResizedCrop) and isinstance(built[1], v2.RandomApply)
+    # every frame held the same picture and got the same crop and jitter.
+    assert clip.shape == (5, 3, 8, 8) and all(torch.equal(frame, clip[0]) for frame in clip)
+
+
+@pytest.mark.parametrize("config_path", [VJEPA_CONFIG, VJEPA2_CONFIG])
+def test_the_video_configs_list_their_crop_and_flip(config_path: str) -> None:
+    config = shipped_config(config_path, ["data.augmentations.random_horizontal_flip.p=0.0"])
+
+    crop, flip = images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"], v2)
+
+    assert isinstance(crop, v2.RandomResizedCrop) and list(crop.ratio) == [0.75, 1.35]
+    assert isinstance(flip, v2.RandomHorizontalFlip) and flip.p == 0.0

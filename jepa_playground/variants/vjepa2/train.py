@@ -22,7 +22,7 @@ from torchvision.transforms import v2
 
 from jepa_playground import components, run, runtime
 from jepa_playground.config import load_config
-from jepa_playground.data import SPLITS, Labelled, video
+from jepa_playground.data import SPLITS, Labelled, images, video
 from jepa_playground.eval import diagnostics, online
 from jepa_playground.masking import tube
 from jepa_playground.utils import training_utils
@@ -86,14 +86,7 @@ def build(
         min_keep=mask_config["min_keep"],
     )
 
-    augmentations = [
-        v2.RandomResizedCrop(
-            model_config["image_size"],
-            scale=tuple(data_config["crop_scale"]),
-            ratio=tuple(data_config["crop_aspect_ratio"]),
-        ),
-        v2.RandomHorizontalFlip(),
-    ]
+    augmentations = images.build_augmentations(data_config["augmentations"], model_config["image_size"], v2)
 
     train_set = load_clips(config, phase, "train", augmentations)
 
@@ -298,6 +291,7 @@ def main() -> None:
     try:
         config = load_config(args.config, args.overrides)
         video.check_dataset(config["data"]["dataset"])
+        images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"], v2)
         components.check(config)
         if config["eval"]["knn_every"] is not None and not config["data"]["test_fraction"]:
             raise ValueError("eval.knn_every tests on held-out videos, but data.test_fraction is 0.")

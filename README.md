@@ -99,7 +99,8 @@ Images of any size are resized and centre-cropped to `model.image_size`.
 uv run python -m jepa_playground.variants.lejepa.train jepa_playground/variants/lejepa/configs/imagenette_LeJEPA.yaml data.dataset=folder data.data_dir=path/to/images run.name=lejepa_mine
 ```
 
-`data.augmentations` lists the random transforms of each training image, in order, with their settings. Each name is a
+`data.augmentations` lists the random transforms of each training image, or for the video variants each clip, in
+order, with their settings. Each name is a
 key of `AUGMENTATIONS` in `jepa_playground/data/images.py`. An override changes one setting:
 
 ```bash

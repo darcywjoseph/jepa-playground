@@ -2,6 +2,7 @@
 
 import pathlib
 from collections.abc import Callable, Mapping, Sequence
+from types import ModuleType
 from typing import Any, NamedTuple
 
 from torch import nn
@@ -88,12 +89,15 @@ def check_dataset(name: str) -> None:
         raise ValueError(f"data.dataset is {name!r}; use one of: {', '.join(IMAGE_DATASETS)}.")
 
 
-def build_augmentations(spec: Mapping[str, Mapping[str, Any]], image_size: int) -> list[nn.Module]:
+def build_augmentations(
+    spec: Mapping[str, Mapping[str, Any]], image_size: int, library: ModuleType = transforms
+) -> list[nn.Module]:
     """Builds the random transforms a config lists under data.augmentations, in the order listed.
 
     Args:
         spec: a key of AUGMENTATIONS mapped to that torchvision transform's arguments, and p for its chance.
         image_size: the side random_resized_crop crops to.
+        library: where the transforms come from; torchvision.transforms.v2 gives ones that take a whole clip.
 
     Raises:
         ValueError: if a name is not in AUGMENTATIONS or the transform refuses its arguments.
@@ -108,10 +112,10 @@ def build_augmentations(spec: Mapping[str, Mapping[str, Any]], image_size: int) 
             options["size"] = image_size
         p = options.pop("p", None) if name in WITHOUT_P else None
         try:
-            transform = AUGMENTATIONS[name](**options)
+            transform = getattr(library, AUGMENTATIONS[name].__name__)(**options)
         except (TypeError, ValueError) as error:
             raise ValueError(f"data.augmentations.{name} is {dict(arguments)!r}: {error}") from None
-        built.append(transform if p is None else transforms.RandomApply([transform], p=p))
+        built.append(transform if p is None else library.RandomApply([transform], p=p))
     return built
 
 
