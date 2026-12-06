@@ -196,25 +196,27 @@ def test_each_timed_step_includes_the_device_work_it_queued(
 
 
 class SlowStart(torch.utils.data.Dataset):
-    """12 samples; the first 4 (the first 2 batches of 2) take 50 ms each to load."""
+    """12 samples; the first 4 (the first 2 batches of 2) take 50 ms each to load, the rest 1 ms."""
 
     def __len__(self) -> int:
         return 12
 
-    def __getitem__(self, index: int) -> torch.Tensor:
-        if index < 4:
-            time.sleep(0.05)
-        return torch.tensor([float(index)])
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, int]:
+        time.sleep(0.05 if index < 4 else 0.001)
+        return torch.tensor([float(index)]), 0
 
 
-def test_time_data_skips_two_start_up_batches_then_times_what_is_left() -> None:
+def test_time_data_skips_two_start_up_batches_then_times_what_is_left(
+    monkeypatch: pytest.MonkeyPatch, clock: list[float]
+) -> None:
+    monkeypatch.setattr(time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
     loader = torch.utils.data.DataLoader(SlowStart(), batch_size=2)
 
     samples_per_second, timed = bench.time_data(loader, batches=20)
 
     assert timed == 4
-    # 8 instant samples; had a slow start-up batch been timed it would be under 40 samples/s
-    assert samples_per_second > 200
+    # 8 samples at 1 ms each; had a slow start-up batch been timed it would be under 80 samples/s
+    assert samples_per_second == pytest.approx(1000)
 
 
 def test_time_data_refuses_a_loader_too_short_to_time() -> None:
