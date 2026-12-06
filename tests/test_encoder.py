@@ -242,7 +242,8 @@ def test_the_class_token_is_learned_and_its_output_depends_on_the_image() -> Non
     images = torch.randn(2, 3, 8, 8)
 
     output = model(images)[:, 0]
-    output.sum().backward()
+    # Sum one feature only: the final LayerNorm makes the sum over all features a constant.
+    output[:, 0].sum().backward()
 
     assert not torch.allclose(output[0], output[1])
     assert model.class_token is not None and model.class_token.grad is not None
@@ -291,7 +292,7 @@ def test_learned_positions_are_trained_and_tell_patches_apart(use_rope: bool) ->
     image = torch.randn(1, 3, 4, 4).repeat(1, 1, 2, 2)  # four identical patches
 
     tokens = model(image)
-    tokens.sum().backward()
+    tokens[..., 0].sum().backward()
 
     assert isinstance(model.position_embedding, nn.Parameter) and model.position_embedding.shape == (1, 4, 24)
     assert model.position_embedding.grad is not None and model.position_embedding.grad.abs().sum() > 0

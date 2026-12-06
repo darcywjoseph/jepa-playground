@@ -5,7 +5,21 @@ build-backend = "hatchling.build"
 [project]
 name = "jepa-playground"
 version = "0.1.0"
+description = "A toolkit for training and evaluating joint-embedding predictive architectures (JEPA)."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Darcy Joseph" }]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 requires-python = ">=3.11"
 dependencies = [
     "torch>=2.12",
@@ -15,12 +29,17 @@ dependencies = [
     "av>=18.1.1,!=19.0.1",
 ]
 
+[project.urls]
+Repository = "https://github.com/darcywjoseph/jepa-playground"
+Issues = "https://github.com/darcywjoseph/jepa-playground/issues"
+
 [dependency-groups]
 dev = [
     "ruff>=0.6",
     "mypy>=1.10",
     "pytest>=8.0",
     "types-pyyaml>=6.0.12.20260906",
+    "pytest-cov>=7.1.0",
 ]
 
 [tool.ruff]
@@ -35,7 +54,10 @@ select = ["E", "F", "I", "UP", "B"]
 python_version = "3.12"
 files = ["jepa_playground"]
 ignore_missing_imports = true
-disallow_untyped_defs = true 
+disallow_untyped_defs = true
+[tool.coverage.run]
+source = ["jepa_playground"]
+
 [tool.uv]
 required-environments = [
     "sys_platform == 'darwin' and platform_machine == 'arm64'",

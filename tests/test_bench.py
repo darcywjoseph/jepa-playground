@@ -152,60 +152,71 @@ def test_the_slower_half_is_the_bottleneck(model: float, data: float, expected: 
     assert bench.bottleneck(model, data) == expected
 
 
-def test_warmup_steps_run_but_are_not_timed() -> None:
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """A fake clock, so the timing tests do not depend on how fast the machine is. Add seconds to clock[0]."""
+
+    now = [0.0]
+    monkeypatch.setattr(time, "perf_counter", lambda: now[0])
+    return now
+
+
+def test_warmup_steps_run_but_are_not_timed(clock: list[float]) -> None:
     calls: list[int] = []
 
     def step() -> None:
         calls.append(len(calls))
         if len(calls) <= 3:
-            time.sleep(0.05)
+            clock[0] += 0.05
 
     seconds, memory = bench.time_model_steps(step, warmup=3, steps=4, device=CPU)
 
     assert len(calls) == 7
-    assert len(seconds) == 4
-    assert max(seconds) < 0.025
+    assert seconds == [0.0] * 4
     assert memory is None
 
 
-def test_each_timed_step_includes_the_device_work_it_queued(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_each_timed_step_includes_the_device_work_it_queued(
+    monkeypatch: pytest.MonkeyPatch, clock: list[float]
+) -> None:
     """A fake asynchronous device: a step only queues 10 ms of work, which runs when the device is synchronised."""
 
     queued: list[float] = []
 
     def synchronize(device: torch.device) -> None:
         while queued:
-            time.sleep(queued.pop())
+            clock[0] += queued.pop()
 
     monkeypatch.setattr(runtime, "synchronize", synchronize)
 
     seconds, _ = bench.time_model_steps(lambda: queued.append(0.01), warmup=5, steps=3, device=CPU)
 
-    assert len(seconds) == 3
-    # at least the step's own work, and none of the 50 ms the warmup queued
-    assert all(0.01 <= s < 0.04 for s in seconds), seconds
+    # the step's own work, and none of the 50 ms the warmup queued
+    assert seconds == pytest.approx([0.01] * 3)
 
 
 class SlowStart(torch.utils.data.Dataset):
-    """12 samples; the first 4 (the first 2 batches of 2) take 50 ms each to load."""
+    """12 samples; the first 4 (the first 2 batches of 2) take 50 ms each to load, the rest 1 ms."""
 
     def __len__(self) -> int:
         return 12
 
-    def __getitem__(self, index: int) -> torch.Tensor:
-        if index < 4:
-            time.sleep(0.05)
-        return torch.tensor([float(index)])
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, int]:
+        time.sleep(0.05 if index < 4 else 0.001)
+        return torch.tensor([float(index)]), 0
 
 
-def test_time_data_skips_two_start_up_batches_then_times_what_is_left() -> None:
+def test_time_data_skips_two_start_up_batches_then_times_what_is_left(
+    monkeypatch: pytest.MonkeyPatch, clock: list[float]
+) -> None:
+    monkeypatch.setattr(time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
     loader = torch.utils.data.DataLoader(SlowStart(), batch_size=2)
 
     samples_per_second, timed = bench.time_data(loader, batches=20)
 
     assert timed == 4
-    # 8 instant samples; had a slow start-up batch been timed it would be under 40 samples/s
-    assert samples_per_second > 200
+    # 8 samples at 1 ms each; had a slow start-up batch been timed it would be under 80 samples/s
+    assert samples_per_second == pytest.approx(1000)
 
 
 def test_time_data_refuses_a_loader_too_short_to_time() -> None:

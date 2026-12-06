@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pre-commit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv lock --check
+      - run: uvx pre-commit run --all-files --show-diff-on-failure
+
+  tests:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.11", "3.12", "3.13"]
+        include:
+          - os: macos-latest
+            python: "3.12"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
+      # Install CPU torch; the locked Linux build carries several gigabytes of CUDA libraries.
+      - run: uv venv && uv pip install --torch-backend cpu --editable . --group dev
+      - run: .venv/bin/mypy jepa_playground tests
+      - run: .venv/bin/pytest -q --cov --cov-report=term
+      - name: Build the wheel and import it from a clean environment
+        run: |
+          uv build
+          uv venv "$RUNNER_TEMP/wheel"
+          uv pip install --python "$RUNNER_TEMP/wheel" --torch-backend cpu dist/*.whl
+          cd "$RUNNER_TEMP" && wheel/bin/python -c "import jepa_playground.variants.lejepa.train"

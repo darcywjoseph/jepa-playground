@@ -16,7 +16,7 @@ run:
 data:
   dataset: cifar10 # cifar10 | cifar100 | imagenette | folder (<data_dir>/train/<class>/ and test/<class>/)
   data_dir: data
-  batch_size: 256 
+  batch_size: 256
   augmentations: # applied in this order to each training image; keys of AUGMENTATIONS in jepa_playground.data.images
     random_resized_crop: {scale: [0.3, 1.0]}
   num_workers: 4
@@ -51,11 +51,11 @@ optimization:
   warmup_fraction: 0.05
   start_lr: 1.0e-4
   lr: 1.0e-3
-  final_lr: 1.0e-6 
+  final_lr: 1.0e-6
   weight_decay: 0.04
   final_weight_decay: 0.4
   ema: [0.996, 1.0] # momentum at the first and last step; only used by loss.target=ema
-  max_steps: null 
+  max_steps: null
 
 logging:
   log_every: 50
