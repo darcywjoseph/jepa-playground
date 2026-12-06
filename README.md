@@ -1,5 +1,27 @@
-# jepa-playground
-This repo serves as a playground for me to explore and implement a variety of jepa variants in an attempt to understand.
+<h1 align="center">jepa-playground</h1>
+
+<p align="center"><em>A toolkit for training and evaluating joint-embedding predictive architectures.</em></p>
+
+<p align="center">
+  <a href="https://github.com/darcywjoseph/jepa-playground/actions/workflows/ci.yml"><img alt="Tests" src="https://github.com/darcywjoseph/jepa-playground/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://pypi.org/project/jepa-playground/"><img alt="PyPI" src="https://img.shields.io/pypi/v/jepa-playground"></a>
+  <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-blue">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green"></a>
+  <a href="https://pytorch.org"><img alt="PyTorch" src="https://img.shields.io/badge/PyTorch-ee4c2c?logo=pytorch&logoColor=white"></a>
+  <a href="https://github.com/astral-sh/ruff"><img alt="Ruff" src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json"></a>
+</p>
+
+<p align="center">
+  <a href="#jepa-variants">Variants</a> ·
+  <a href="#setup">Setup</a> ·
+  <a href="#runs">Runs</a> ·
+  <a href="#probes">Probes</a> ·
+  <a href="#results">Results</a> ·
+  <a href="#add-a-method">Add a method</a> ·
+  <a href="#add-a-component">Add a component</a>
+</p>
+
+---
 
 All code handwritten by refering to the papers below and their associated code bases.
 
@@ -14,6 +36,9 @@ All code handwritten by refering to the papers below and their associated code b
 
 ### 3. V-JEPA 2
 **Paper:** [V-JEPA 2: Self-Supervised Video Models Enable Understanding, Prediction and Planning](https://arxiv.org/abs/2506.09985) (Meta, 2025)
+
+### 4. LeJEPA
+**Paper:** [LeJEPA: Provable and Scalable Self-Supervised Learning Without the Heuristics](https://arxiv.org/abs/2511.08544) (Balestriero & LeCun, 2025)
 
 ## Repo Layout
 
@@ -148,8 +173,8 @@ uv run python -m jepa_playground.eval.features --checkpoint old/ijepa.pt --confi
 ### Probes
 
 `jepa_playground.eval` scores a run's cached train and test features with a kNN probe and
-a linear probe. 
-It prints each test accuracy and writes `runs/<name>/result-knn.json` and `result-linear.json`. 
+a linear probe.
+It prints each test accuracy and writes `runs/<name>/result-knn.json` and `result-linear.json`.
 `probe=knn` can be used to select only one.
 
 ```bash
