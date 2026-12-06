@@ -19,8 +19,9 @@ data:
   test_fraction: 0.1 # of each class's videos, held out of training to test on; 0 = train on all
   batch_size: 32
   frame_stride: 4
-  crop_scale: [0.3, 1.0]
-  crop_aspect_ratio: [0.75, 1.35]
+  augmentations: # applied in this order to each training clip; keys of AUGMENTATIONS in jepa_playground.data.images
+    random_resized_crop: {scale: [0.3, 1.0], ratio: [0.75, 1.35]}
+    random_horizontal_flip: {p: 0.5}
   num_workers: 0
   fake_data: false
 
