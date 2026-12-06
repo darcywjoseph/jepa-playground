@@ -23,8 +23,6 @@
 
 ---
 
-All code handwritten by refering to the papers below and their associated code bases.
-
 ## JEPA Variants
 
 ### 1. I-JEPA — Image JEPA
