@@ -152,38 +152,47 @@ def test_the_slower_half_is_the_bottleneck(model: float, data: float, expected: 
     assert bench.bottleneck(model, data) == expected
 
 
-def test_warmup_steps_run_but_are_not_timed() -> None:
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """A fake clock, so the timing tests do not depend on how fast the machine is. Add seconds to clock[0]."""
+
+    now = [0.0]
+    monkeypatch.setattr(time, "perf_counter", lambda: now[0])
+    return now
+
+
+def test_warmup_steps_run_but_are_not_timed(clock: list[float]) -> None:
     calls: list[int] = []
 
     def step() -> None:
         calls.append(len(calls))
         if len(calls) <= 3:
-            time.sleep(0.05)
+            clock[0] += 0.05
 
     seconds, memory = bench.time_model_steps(step, warmup=3, steps=4, device=CPU)
 
     assert len(calls) == 7
-    assert len(seconds) == 4
-    assert max(seconds) < 0.025
+    assert seconds == [0.0] * 4
     assert memory is None
 
 
-def test_each_timed_step_includes_the_device_work_it_queued(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_each_timed_step_includes_the_device_work_it_queued(
+    monkeypatch: pytest.MonkeyPatch, clock: list[float]
+) -> None:
     """A fake asynchronous device: a step only queues 10 ms of work, which runs when the device is synchronised."""
 
     queued: list[float] = []
 
     def synchronize(device: torch.device) -> None:
         while queued:
-            time.sleep(queued.pop())
+            clock[0] += queued.pop()
 
     monkeypatch.setattr(runtime, "synchronize", synchronize)
 
     seconds, _ = bench.time_model_steps(lambda: queued.append(0.01), warmup=5, steps=3, device=CPU)
 
-    assert len(seconds) == 3
-    # at least the step's own work, and none of the 50 ms the warmup queued
-    assert all(0.01 <= s < 0.04 for s in seconds), seconds
+    # the step's own work, and none of the 50 ms the warmup queued
+    assert seconds == pytest.approx([0.01] * 3)
 
 
 class SlowStart(torch.utils.data.Dataset):
