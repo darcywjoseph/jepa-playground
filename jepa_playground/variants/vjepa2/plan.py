@@ -20,19 +20,18 @@ import argparse
 from typing import Any
 
 import torch
-from torch.nn import functional as F
 
-from jepa_playground import encoder, run
+from jepa_playground import run
 from jepa_playground.config import load_config
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.vjepa2 import toy_env
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
-from jepa_playground.variants.vjepa2.train_ac import encode_frames, load_frozen_encoder
+from jepa_playground.variants.vjepa2.train_ac import VJEPA2AC, load_frozen_encoder
 
 
 @torch.no_grad()
 def cem(
-    predictor: ACPredictor,
+    model: VJEPA2AC,
     z: torch.Tensor,
     state: torch.Tensor,
     goal: torch.Tensor,
@@ -47,6 +46,7 @@ def cem(
     Cross-Entropy Method (CEM) for planning.
 
         Args:
+        model: the world model that imagines each plan and scores it against the goal.
         z: embedding of the current frame [1, 1, N, D].
         state: current state [1, 1, 2].
         goal: embedding of the goal frame [1, 1, N, D].
@@ -72,14 +72,7 @@ def cem(
             -toy_env.MAX_STEP, toy_env.MAX_STEP
         )  # [S, H, 2]
 
-        # imagined rollout.
-        frames, states = z.expand(samples, -1, -1, -1), state.expand(samples, -1, -1)
-        for h in range(horizon):
-            prediction = predictor(frames, plans[:, : h + 1], states)[:, -1:]  # [S, 1, N, D]
-            frames = torch.cat([frames, F.layer_norm(prediction, (prediction.size(-1),))], dim=1)
-            states = torch.cat([states, toy_env.step(states[:, -1:], plans[:, h : h + 1])], dim=1)
-
-        energy = (frames[:, -1] - goal[:, 0]).abs().sum(dim=-1).mean(dim=-1)  # [S]
+        energy = model.cost(model.rollout(z, plans[None], state), goal[:, 0])[0]  # [S]
         best = plans[energy.topk(topk, largest=False).indices]  # [topk, H, 2]
         mean = momentum_mean * mean + (1 - momentum_mean) * best.mean(dim=0)
         std = momentum_std * std + (1 - momentum_std) * best.std(dim=0)
@@ -88,8 +81,7 @@ def cem(
 
 
 def run_episode(
-    vit: encoder.VisionTransformer,
-    predictor: ACPredictor,
+    model: VJEPA2AC,
     generator: torch.Generator,
     plan_config: dict[str, Any],
     device: torch.device,
@@ -97,8 +89,7 @@ def run_episode(
     """Run a single episode of planning.
 
     Args:
-        vit: frozen V-JEPA 2 encoder.
-        predictor: trained action-conditioned predictor.
+        model: the frozen V-JEPA 2 encoder and the trained action-conditioned predictor.
         generator: random number generator for reproducibility.
         plan_config: planning hyperparameters.
         device: device to run on.
@@ -110,13 +101,13 @@ def run_episode(
 
     background = toy_env.random_background(generator)
     state, goal_state = (toy_env.MARGIN + torch.rand(2, 2, generator=generator) * (1 - 2 * toy_env.MARGIN)).unbind(0)
-    goal = encode_frames(vit, toy_env.render(goal_state, background)[None, None].to(device))
+    goal = model.encode(toy_env.render(goal_state, background)[None, None].to(device))
     start = (state - goal_state).norm().item()
 
     for _ in range(plan_config["max_steps"]):
-        z = encode_frames(vit, toy_env.render(state, background)[None, None].to(device))
+        z = model.encode(toy_env.render(state, background)[None, None].to(device))
         plan = cem(
-            predictor,
+            model,
             z,
             state[None, None].to(device),
             goal,
@@ -165,9 +156,12 @@ def main() -> None:
     )
     predictor.load_state_dict(checkpoint["predictor"])
     predictor.to(device).eval()
+    model = VJEPA2AC(vit, predictor, toy_env.step, config["loss"]["auto_steps"])
 
+    # the planner draws its candidate actions from the global generator.
+    torch.manual_seed(plan_config["seed"])
     generator = torch.Generator().manual_seed(plan_config["seed"])
-    results = [run_episode(vit, predictor, generator, plan_config, device) for _ in range(plan_config["episodes"])]
+    results = [run_episode(model, generator, plan_config, device) for _ in range(plan_config["episodes"])]
     for i, (start, end) in enumerate(results):
         print(f"episode {i}: distance to goal {start:.3f} -> {end:.3f}")
 

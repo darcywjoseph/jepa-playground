@@ -27,7 +27,8 @@ def test_a_registered_variant_builds_steps_and_encodes(variant: str, tmp_path: p
     losses["loss"].backward()
     trained = [parameter for group in optimizer.param_groups for parameter in group["params"]]
     assert all(parameter.grad is not None for parameter in trained)
-    assert tokens.ndim == 3 and len(tokens) == batch_size
+    # a world model keeps the frames of a clip apart: [B, T, N, D].
+    assert tokens.ndim in (3, 4) and len(tokens) == batch_size
 
 
 def test_no_module_outside_the_variants_package_imports_from_a_variant() -> None:

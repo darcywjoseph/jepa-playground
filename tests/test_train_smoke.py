@@ -440,6 +440,18 @@ def test_plan_runs_episodes_from_the_ac_checkpoint_within_the_action_limit(
     assert re.search(r"^mean distance \S+ -> \S+; reached \(< 0\.1\): \d+%$", output, re.MULTILINE)
 
 
+def test_plan_prints_the_same_distances_when_it_is_run_again(
+    ac_run: ACRun, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    planning = {"planning": {"episodes": 2, "max_steps": 2, "samples": 8, "topk": 2, "iterations": 2}}
+    outputs = []
+    for _ in range(2):
+        run_main(monkeypatch, plan.main, AC_CONFIG, [*ac_run.overrides, *as_overrides(planning)])
+        outputs.append(capsys.readouterr().out)
+
+    assert outputs[0] == outputs[1]
+
+
 def test_vjepa2_ac_stops_at_max_steps(tmp_path: pathlib.Path) -> None:
     ac = train_ac_recorded([*ac_overrides(tmp_path, None), *as_overrides({"optimization": {"max_steps": 2}})])
 

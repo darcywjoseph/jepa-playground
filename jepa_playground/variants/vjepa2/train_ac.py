@@ -99,19 +99,60 @@ class VJEPA2AC(nn.Module):
         self,
         vit: encoder.VisionTransformer,
         predictor: ACPredictor,
+        state_step: Callable[[torch.Tensor, torch.Tensor], torch.Tensor],
         auto_steps: int,
         prediction_loss: Callable[[torch.Tensor, torch.Tensor], torch.Tensor] = losses.l1,
     ) -> None:
         super().__init__()
         self.encoder = vit
         self.predictor = predictor
+        self.state_step = state_step  # (states [..., A], actions [..., A]) -> the states the actions lead to
         self.auto_steps = auto_steps  # rollout length of the loss
         self.prediction_loss = prediction_loss
 
     def encode(self, frames: torch.Tensor) -> torch.Tensor:
-        """frames [B, T, 3, H, W] -> the frozen encoder's layer-normed tokens [B, T * N, D]."""
+        """frames [B, T, 3, H, W] -> the frozen encoder's layer-normed tokens [B, T, N, D]."""
 
-        return encode_frames(self.encoder, frames).flatten(1, 2)
+        return encode_frames(self.encoder, frames)
+
+    def rollout(self, latents: torch.Tensor, actions: torch.Tensor, state: torch.Tensor | None = None) -> torch.Tensor:
+        """Imagines the frames that follow each action sequence, feeding every prediction back in.
+
+        Only the last frame seen is used: the actions that led to it are not given, and the predictor needs them.
+
+        Args:
+            latents: tokens of the frames seen so far, [B, T0, N, D].
+            actions: candidate sequences, [B, S, H, A].
+            state: the state at each frame seen, [B, T0, A].
+
+        Returns:
+            The predicted tokens after each action, [B, S, H, N, D].
+        """
+
+        if state is None:
+            raise ValueError("V-JEPA 2-AC predicts from the state at the current frame; pass state [B, T0, A].")
+        samples, horizon = actions.shape[1:3]
+        plans = actions.flatten(0, 1)  # [B * S, H, A]
+        frames = latents[:, None, -1:].expand(-1, samples, -1, -1, -1).flatten(0, 1)  # [B * S, 1, N, D]
+        states = state[:, None, -1:].expand(-1, samples, -1, -1).flatten(0, 1)  # [B * S, 1, A]
+        for h in range(horizon):
+            prediction = self.predictor(frames, plans[:, : h + 1], states)[:, -1:]
+            frames = torch.cat([frames, F.layer_norm(prediction, (prediction.size(-1),))], dim=1)
+            states = torch.cat([states, self.state_step(states[:, -1:], plans[:, h : h + 1])], dim=1)
+        return frames[:, 1:].unflatten(0, (-1, samples))
+
+    def cost(self, predicted: torch.Tensor, goal: torch.Tensor) -> torch.Tensor:
+        """L1 distance between the last predicted frame and the goal frame.
+
+        Args:
+            predicted: [B, S, H, N, D], from rollout.
+            goal: tokens of each goal frame, [B, N, D].
+
+        Returns:
+            [B, S], summed over the width and averaged over the tokens.
+        """
+
+        return (predicted[:, :, -1] - goal[:, None]).abs().sum(dim=-1).mean(dim=-1)
 
 
 def build(
@@ -148,7 +189,8 @@ def build(
 
     loss_config = config["loss"]
     prediction_loss = components.lookup(components.PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction")
-    return VJEPA2AC(vit, predictor, loss_config["auto_steps"], prediction_loss), optimizer, loader
+    model = VJEPA2AC(vit, predictor, toy_env.step, loss_config["auto_steps"], prediction_loss)
+    return model, optimizer, loader
 
 
 def training_step(model: VJEPA2AC, batch: Sequence[Any], step: int) -> dict[str, torch.Tensor]:
