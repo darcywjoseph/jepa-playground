@@ -1,0 +1,64 @@
+# LeJEPA on CIFAR-10; data.dataset=cifar100 trains on CIFAR-100 instead.
+
+variant: lejepa # picks the train module in jepa_playground.variants
+
+runtime:
+  device: auto # auto | cuda | mps | cpu
+  amp: none # none | bf16 (mixed precision on CUDA and MPS)
+  compile: false # torch.compile the encoder, head and projector
+
+run:
+  name: lejepa_cifar10 # the run directory is <dir>/<name>
+  dir: runs
+  seed: 0
+  resume: false # true = continue the run in <dir>/<name> from its last checkpoint
+
+data:
+  dataset: cifar10 # cifar10 | cifar100 | imagenette | folder (<data_dir>/train/<class>/ and test/<class>/)
+  data_dir: data
+  batch_size: 256 # images; the model sees batch_size * num_views views a step
+  num_views: 4
+  augmentations: # applied in this order to each view; keys of AUGMENTATIONS in jepa_playground.data.images
+    random_resized_crop: {scale: [0.08, 1.0]}
+    color_jitter: {brightness: 0.8, contrast: 0.8, saturation: 0.8, hue: 0.2, p: 0.8}
+    random_grayscale: {p: 0.2}
+    gaussian_blur: {kernel_size: 7, sigma: [0.1, 2.0], p: 0.5}
+    random_solarize: {threshold: 128, p: 0.2}
+    random_horizontal_flip: {p: 0.5}
+  num_workers: 4
+  fake_data: false
+
+model:
+  encoder: vit # a key of ENCODERS in jepa_playground.components
+  class_token: true # false = the embedding is the mean of the patch tokens
+  learned_positions: true # false = fixed sin-cos positions
+  image_size: 32
+  patch_size: 4
+  embedding_dimension: 192
+  depth: 6
+  num_heads: 3
+  drop_path: 0.1
+  head_dimension: 512 # width of the embedding that is probed
+  projector_hidden: 2048
+  projector_dimension: 16
+
+loss:
+  regularizer: sigreg # sigreg | vicreg | none (a penalty on the projections against collapse)
+  regularizer_weight: 0.02 # lambda: loss = lambda * penalty + (1 - lambda) * prediction loss
+
+optimization:
+  epochs: 300
+  warmup_fraction: 0.0033 # one epoch
+  start_lr: 2.0e-5
+  lr: 2.0e-3
+  final_lr: 1.0e-3
+  weight_decay: 0.05
+  max_steps: null
+
+logging:
+  log_every: 50
+
+eval: # watch the encoder while it trains
+  online_probe: false
+  probe_lr: 1.0e-3
+  knn_every: null

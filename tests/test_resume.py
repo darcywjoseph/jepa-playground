@@ -18,6 +18,7 @@ import torch
 from jepa_playground import run
 from jepa_playground.config import load_config
 from jepa_playground.variants.ijepa import train as ijepa_train
+from jepa_playground.variants.lejepa import train as lejepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from jepa_playground.variants.vjepa2 import train_ac
@@ -25,7 +26,9 @@ from tests.test_run import META
 from tests.test_train_smoke import (
     AC_CONFIG,
     IJEPA_CONFIG,
+    LEJEPA_CONFIG,
     TINY_IMAGE_MODEL,
+    TINY_LEJEPA_MODEL,
     TINY_VIDEO_MODEL,
     VJEPA2_CONFIG,
     VJEPA_CONFIG,
@@ -61,6 +64,27 @@ def ijepa_probe_overrides(tmp_path: pathlib.Path) -> list[str]:
     """As ijepa_overrides, with the online probe on and a kNN check every 2 epochs."""
 
     return [*ijepa_overrides(tmp_path), "eval.online_probe=true", "eval.knn_every=2"]
+
+
+def lejepa_overrides(tmp_path: pathlib.Path) -> list[str]:
+    """As ijepa_overrides: 16 steps in epoch 0, each of 32 fake images in 4 views, then 2 in epoch 1."""
+
+    return as_overrides(
+        {
+            "runtime": {"device": "cpu"},
+            "data": {"data_dir": str(tmp_path / "no-data"), "batch_size": 32, "num_workers": 0, "fake_data": True},
+            "model": TINY_LEJEPA_MODEL,
+            "optimization": {"epochs": 2, "max_steps": 18},
+            "run": {"dir": str(tmp_path / "runs")},
+            "logging": {"log_every": 1},
+        }
+    )
+
+
+def lejepa_probe_overrides(tmp_path: pathlib.Path) -> list[str]:
+    """As lejepa_overrides, with the online probe on and a kNN check every 2 epochs."""
+
+    return [*lejepa_overrides(tmp_path), "eval.online_probe=true", "eval.knn_every=2"]
 
 
 def vjepa_overrides(tmp_path: pathlib.Path) -> list[str]:
@@ -115,6 +139,8 @@ def ac_resume_overrides(tmp_path: pathlib.Path) -> list[str]:
 SCRIPTS: dict[str, tuple[ModuleType, str, Callable[[pathlib.Path], list[str]]]] = {
     "ijepa": (ijepa_train, IJEPA_CONFIG, ijepa_overrides),
     "ijepa_probe": (ijepa_train, IJEPA_CONFIG, ijepa_probe_overrides),
+    "lejepa": (lejepa_train, LEJEPA_CONFIG, lejepa_overrides),
+    "lejepa_probe": (lejepa_train, LEJEPA_CONFIG, lejepa_probe_overrides),
     "vjepa": (vjepa_train, VJEPA_CONFIG, vjepa_overrides),
     "vjepa_probe": (vjepa_train, VJEPA_CONFIG, vjepa_probe_overrides),
     "vjepa2": (vjepa2_train, VJEPA2_CONFIG, vjepa2_overrides),
@@ -204,6 +230,7 @@ def straight_run(tmp_path_factory: pytest.TempPathFactory) -> Callable[[str], pa
     ("script", "crash_at"),
     [
         ("ijepa", (None, 17)),
+        ("lejepa_probe", (None, 17)),
         ("vjepa", (None, 6)),
         ("vjepa2", ("pretrain", 6)),
         ("vjepa2", ("cooldown", 1)),
@@ -215,6 +242,7 @@ def straight_run(tmp_path_factory: pytest.TempPathFactory) -> Callable[[str], pa
     ],
     ids=[
         "ijepa",
+        "lejepa_probe",
         "vjepa",
         "vjepa2-pretrain",
         "vjepa2-cooldown-before-save",
@@ -247,6 +275,7 @@ def test_a_run_crashed_mid_epoch_and_resumed_ends_exactly_as_an_uninterrupted_ru
     ("script", "knn_at"),
     [
         ("ijepa", [(None, 1, 17)]),
+        ("lejepa", [(None, 1, 17)]),
         ("vjepa", [(None, 1, 7)]),
         ("vjepa2", [("pretrain", 1, 7), ("cooldown", 1, 7)]),
     ],

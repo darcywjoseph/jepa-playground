@@ -30,6 +30,9 @@ jepa-playground/
 │       ├── ijepa/
 │       │   ├── model.py
 │       │   └── train.py
+│       ├── lejepa/
+│       │   ├── model.py
+│       │   └── train.py
 │       ├── vjepa/
 │       │   ├── model.py
 │       │   └── train.py
@@ -85,6 +88,25 @@ I-JEPA trains on CIFAR-10 by default; `data.dataset=cifar100` trains it on CIFAR
 ```bash
 uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml data.dataset=cifar100 run.name=ijepa_cifar100
 ```
+
+### Image data
+
+I-JEPA and LeJEPA read `data.dataset`: `cifar10`, `cifar100`, `imagenette` (all downloaded to `data.data_dir` on first
+use) or `folder`, your own images. A folder holds one sub-folder per class under `train/` and under `test/` or `val/`.
+Images of any size are resized and centre-cropped to `model.image_size`.
+
+```bash
+uv run python -m jepa_playground.variants.lejepa.train jepa_playground/variants/lejepa/configs/imagenette_LeJEPA.yaml data.dataset=folder data.data_dir=path/to/images run.name=lejepa_mine
+```
+
+`data.augmentations` lists the random transforms of each training image, in order, with their settings. Each name is a
+key of `AUGMENTATIONS` in `jepa_playground/data/images.py`. An override changes one setting:
+
+```bash
+uv run python -m jepa_playground.variants.lejepa.train jepa_playground/variants/lejepa/configs/cifar10_LeJEPA.yaml data.augmentations.gaussian_blur.p=0
+```
+
+`imagenette_LeJEPA.yaml` is the setup of the LeJEPA authors' minimal example: a ViT-S/8 on 128-pixel Imagenette.
 
 V-JEPA 2 also saves `ckpt-pretrain.pt`. To run only the cooldown, set `pretrain_checkpoint=runs/<name>/ckpt-pretrain.pt`.
 

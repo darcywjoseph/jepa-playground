@@ -1,17 +1,14 @@
-"""Toy 2D reacher-type world to stand in for robot data the true V-JEPA 2 trains on.
+"""Toy 2D reacher-type world: each frame comes with a state and the action between frames.
 
-official implementation trains on 62 hours of DROID robot-arm videos.
-Each frame comes with the arm's state and the action between frames.
-This toy implementation keeps that structure:
-    state = (x,y) of a red disc, in [0,1]
-    action = (dx, dy), the requested move, at most MAX_STEP per axis
-    frame = 64x64 RGB image of the disc on a background of random colours.
+state = (x,y) of a red disc, in [0,1]
+action = (dx, dy), the requested move, at most MAX_STEP per axis
+frame = 64x64 RGB image of the disc on a background of random colours.
 """
 
 import torch
 from torch.utils.data import Dataset
 
-from jepa_playground.data.video import IMAGENET_MEAN, IMAGENET_STD
+from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD
 
 SIZE = 64
 RADIUS = 8  # pixels: big enough to cover several patches, so moving it matters to the loss

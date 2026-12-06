@@ -71,7 +71,9 @@ def fixed_batch(loader: DataLoader) -> tuple[Any, int]:
 
     size = len(cast(Sized, loader.dataset))
     batch_size = cast(int, loader.batch_size)
-    return loader.collate_fn([loader.dataset[i % size] for i in range(batch_size)]), batch_size
+    batch = loader.collate_fn([loader.dataset[i % size] for i in range(batch_size)])
+
+    return batch, len(batch[0])
 
 
 def set_peak_hyperparameters(optimizer: torch.optim.Optimizer, optimization: dict[str, Any]) -> None:

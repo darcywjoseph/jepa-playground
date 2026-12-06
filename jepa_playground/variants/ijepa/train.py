@@ -4,7 +4,6 @@ Usage:
     python -m jepa_playground.variants.ijepa.train <config.yaml> optimization.lr=3e-4 data.fake_data=true
 
 Note:
-    - Original I-JEPA trains on ImageNet-1K (1.28M images) not CIFAR-10 (50k Images)
     - warmup 5% of training run rather than fixed at 15 epochs.
     - no weight decay on biases or LayerNorm weights -
         this is done in the official code base but not referenced in the paper.
@@ -17,7 +16,6 @@ from collections.abc import Sequence
 from typing import Any, cast
 
 import torch
-from torchvision import transforms
 
 from jepa_playground import components, ema, run, runtime, targets
 from jepa_playground.config import load_config
@@ -32,7 +30,13 @@ def load_split(config: dict[str, Any], split: str, phase: str | None = None) -> 
     """Returns split of data.dataset without augmentation, for evaluation; phase is unused."""
 
     data_config = config["data"]
-    return images.load_images(data_config["dataset"], data_config["data_dir"], split, fake=data_config["fake_data"])
+    return images.load_images(
+        data_config["dataset"],
+        data_config["data_dir"],
+        split,
+        config["model"]["image_size"],
+        fake=data_config["fake_data"],
+    )
 
 
 def build_model(config: dict[str, Any]) -> IJEPA:
@@ -88,9 +92,14 @@ def build(
         context_scale=tuple(mask_config["context_scale"]),
         min_keep=mask_config["min_keep"],
     )
-    crop = transforms.RandomResizedCrop(config["model"]["image_size"], scale=tuple(data_config["crop_scale"]))
+    image_size = config["model"]["image_size"]
     train_set = images.load_images(
-        data_config["dataset"], data_config["data_dir"], "train", augmentations=[crop], fake=data_config["fake_data"]
+        data_config["dataset"],
+        data_config["data_dir"],
+        "train",
+        image_size,
+        images.build_augmentations(data_config["augmentations"], image_size),
+        fake=data_config["fake_data"],
     )
     loader = torch.utils.data.DataLoader(
         train_set.dataset,
@@ -273,6 +282,7 @@ def main() -> None:
     try:
         config = load_config(args.config, args.overrides)
         images.check_dataset(config["data"]["dataset"])
+        images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"])
         components.check(config)
         runtime.check(config["runtime"])
         run.check_resume(config)

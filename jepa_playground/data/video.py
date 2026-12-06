@@ -1,14 +1,4 @@
-"""Video-based utility functios
-
-Note:
-    - we use a subset of the dataset used in the official paper
-    - we use 64x64 frames with 8x8 patches rather than 224x224 frames with
-        16x16 patches as in the official implementation
-    - we use a smaller ViT network
-    - set warmup and schedule length as a fraction of the run not hardcoded in.
-    - no weight decay on biases and layernorm weights.
-
-"""
+"""Video-based utility functions."""
 
 import csv
 import functools
@@ -25,10 +15,7 @@ from torch import nn
 from torch.utils.data import Dataset
 from torchvision.transforms import v2
 
-from jepa_playground.data import SPLITS, Labelled
-
-IMAGENET_MEAN = (0.485, 0.456, 0.406)
-IMAGENET_STD = (0.229, 0.224, 0.225)
+from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD, SPLITS, Labelled
 
 
 def decode_video(path: str, frame_stride: int, size: int) -> torch.Tensor | None:

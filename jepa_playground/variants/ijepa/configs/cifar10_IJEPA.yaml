@@ -14,10 +14,11 @@ run:
   resume: false # true = continue the run in <dir>/<name> from its last checkpoint
 
 data:
-  dataset: cifar10 # cifar10 | cifar100
+  dataset: cifar10 # cifar10 | cifar100 | imagenette | folder (<data_dir>/train/<class>/ and test/<class>/)
   data_dir: data
   batch_size: 256 
-  crop_scale: [0.3, 1.0]
+  augmentations: # applied in this order to each training image; keys of AUGMENTATIONS in jepa_playground.data.images
+    random_resized_crop: {scale: [0.3, 1.0]}
   num_workers: 4
   fake_data: false
 

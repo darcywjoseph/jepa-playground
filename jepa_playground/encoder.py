@@ -11,6 +11,7 @@ import math
 import torch
 from torch import nn
 from torch.nn import functional as F
+from torchvision.ops import StochasticDepth
 
 
 def get_1d_pos_embed(embedding_dimension: int, positions: torch.Tensor) -> torch.Tensor:
@@ -223,7 +224,8 @@ class Attention(nn.Module):
     ) -> torch.Tensor:
         """Returns atteneded tokens with same shape as input tokens – [B, N, D].
 
-        token_idx ([B, N]) is required when RoPE is on: it says where each token sits in the video.
+        token_idx is required when RoPE is on: it says where each token sits in the video. It may be shorter
+        than N, and then covers the last tokens.
         """
 
         batch, tokens, dimension = x.shape
@@ -233,8 +235,12 @@ class Attention(nn.Module):
         if self.rope_grid_size is not None:
             assert token_idx is not None, "RoPE needs token_idx"
             # only q and k are rotated: position should change who attends to whom, not the values passed along.
-            q = rotate_3d(q, token_idx, self.rope_grid_size)
-            k = rotate_3d(k, token_idx, self.rope_grid_size)
+            # leading tokens without a position, such as a class token, are not rotated.
+            prefix = tokens - token_idx.size(1)
+            q, k = (
+                torch.cat([part[:, :, :prefix], rotate_3d(part[:, :, prefix:], token_idx, self.rope_grid_size)], dim=2)
+                for part in (q, k)
+            )
 
         x = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask)  # softmax(q @ K^T / sqrt(d)) @ v
         x = x.transpose(1, 2).reshape(batch, tokens, dimension)  # [B, N, D]
@@ -251,6 +257,7 @@ class Block(nn.Module):
         num_heads: int,
         mlp_ratio: float = 4.0,
         rope_grid_size: int | None = None,
+        drop_path: float = 0.0,
     ) -> None:
         super().__init__()
 
@@ -261,6 +268,8 @@ class Block(nn.Module):
         self.mlp = nn.Sequential(
             nn.Linear(embedding_dimension, hidden), nn.GELU(), nn.Linear(hidden, embedding_dimension)
         )
+        # in training, drops each residual branch for a whole sample with probability drop_path.
+        self.drop_path = StochasticDepth(drop_path, mode="row")
 
     def forward(
         self,
@@ -273,8 +282,8 @@ class Block(nn.Module):
         attn_mask ([N, N], True = may attend) limits which tokens each token can see; None means all.
         """
 
-        x = x + self.attention(self.norm1(x), token_idx, attn_mask)
-        return x + self.mlp(self.norm2(x))
+        x = x + self.drop_path(self.attention(self.norm1(x), token_idx, attn_mask))
+        return x + self.drop_path(self.mlp(self.norm2(x)))
 
 
 def init_weights(module: nn.Module) -> None:
@@ -296,7 +305,8 @@ def init_weights(module: nn.Module) -> None:
 class VisionTransformer(nn.Module):
     """Vision Transformer – turns an image of patches into vectors."""
 
-    position_embedding: torch.Tensor  # only registered when use_rope is False
+    position_embedding: torch.Tensor  # absent with RoPE unless positions are learned
+    class_token: nn.Parameter | None
 
     def __init__(
         self,
@@ -309,13 +319,23 @@ class VisionTransformer(nn.Module):
         num_frames: int = 1,
         tubelet_size: int = 2,
         use_rope: bool = False,
+        class_token: bool = False,
+        learned_positions: bool = False,
+        drop_path: float = 0.0,
     ) -> None:
+        """
+        Args:
+            class_token: put a learned token in front of the patch tokens, so the output is [B, 1 + K, D].
+            learned_positions: add a trained position table to the patches in place of the fixed sin-cos one.
+            drop_path: stochastic depth rate of the last block; it rises linearly from 0 at the first.
+        """
 
         super().__init__()
         self.grid_size = image_size // patch_size
         self.num_time_steps = num_frames // tubelet_size if num_frames > 1 else 1
         self.num_patches = self.num_time_steps * self.grid_size**2
         self.use_rope = use_rope
+        self.adds_positions = learned_positions or not use_rope
 
         self.patch_embedding: nn.Module
         if num_frames > 1:
@@ -325,17 +345,24 @@ class VisionTransformer(nn.Module):
 
         # RoPE adds position inside attention instead, so no position buffer (which also lets checkpoints
         # load at a different image_size / num_frames).
-        if not use_rope:
+        if not use_rope and not learned_positions:
             position_embedding = get_pos_embed(embedding_dimension, self.grid_size, self.num_time_steps)
             self.register_buffer("position_embedding", position_embedding.unsqueeze(0))  # [1, N, D]
 
         rope_grid_size = self.grid_size if use_rope else None
         self.blocks = nn.ModuleList(
-            [Block(embedding_dimension, num_heads, rope_grid_size=rope_grid_size) for _ in range(depth)]
+            [
+                Block(embedding_dimension, num_heads, rope_grid_size=rope_grid_size, drop_path=rate)
+                for rate in torch.linspace(0, drop_path, depth).tolist()
+            ]
         )
         self.norm = nn.LayerNorm(embedding_dimension)
 
         self.apply(init_weights)
+        self.class_token = nn.Parameter(torch.randn(1, 1, embedding_dimension) * 1e-6) if class_token else None
+        if learned_positions:
+            table = torch.empty(1, self.num_patches, embedding_dimension)
+            self.position_embedding = nn.Parameter(nn.init.trunc_normal_(table, std=0.02))
 
     def forward(self, x: torch.Tensor, keep_idx: torch.Tensor | None = None) -> torch.Tensor:
         """Forward pass through ViT. Encodes images.
@@ -345,7 +372,8 @@ class VisionTransformer(nn.Module):
             keep_idx: Optional patch indices to keep. if None, all N patches encoded.
 
         Returns:
-            Patch embeddings of shape [B, K, D] (or [B, N, D] if keep_idx is None).
+            Patch embeddings of shape [B, K, D] (or [B, N, D] if keep_idx is None). With a class token it comes
+            first and is never masked, so the shape is [B, 1 + K, D].
 
         Raises:
             ValueError: if the input size does not match the image_size and num_frames the model was built with.
@@ -360,7 +388,7 @@ class VisionTransformer(nn.Module):
                 "Check image_size and num_frames against the data."
             )
 
-        if not self.use_rope:
+        if self.adds_positions:
             x = x + self.position_embedding
 
         if keep_idx is None:
@@ -368,6 +396,9 @@ class VisionTransformer(nn.Module):
             keep_idx = torch.arange(x.size(1), device=x.device).expand(x.size(0), -1)  # [B, N]
         else:
             x = gather_tokens(x, keep_idx)  # [B, K, D]
+
+        if self.class_token is not None:
+            x = torch.cat([self.class_token.expand(x.size(0), -1, -1), x], dim=1)
 
         for block in self.blocks:
             x = block(x, keep_idx)
