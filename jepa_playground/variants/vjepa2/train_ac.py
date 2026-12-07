@@ -16,8 +16,8 @@ from torch.nn import functional as F
 
 from jepa_playground import components, encoder, losses, run, runtime
 from jepa_playground.config import load_config
+from jepa_playground.envs import toy_env
 from jepa_playground.utils import training_utils
-from jepa_playground.variants.vjepa2 import toy_env
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
 
 

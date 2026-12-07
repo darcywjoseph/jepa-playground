@@ -33,8 +33,18 @@ dependencies = [
 Repository = "https://github.com/darcywjoseph/jepa-playground"
 Issues = "https://github.com/darcywjoseph/jepa-playground/issues"
 
+[project.optional-dependencies]
+envs = [
+    "gymnasium>=1.1",
+    "opencv-python-headless>=4.10",
+    "pygame>=2.6",
+    "pymunk>=7.0",
+    "shapely>=2.0",
+]
+
 [dependency-groups]
 dev = [
+    "jepa-playground[envs]",
     "ruff>=0.6",
     "mypy>=1.10",
     "pytest>=8.0",
@@ -44,7 +54,8 @@ dev = [
 
 [tool.ruff]
 line-length = 120
-extend-exclude = ["reference"]
+# copied from stable-worldmodel and kept as upstream has them.
+extend-exclude = ["reference", "jepa_playground/envs/pusht.py", "jepa_playground/envs/two_room.py", "jepa_playground/envs/spaces.py", "jepa_playground/envs/utils.py"]
 target-version = "py311"
 
 [tool.ruff.lint]
@@ -55,6 +66,11 @@ python_version = "3.12"
 files = ["jepa_playground"]
 ignore_missing_imports = true
 disallow_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = ["jepa_playground.envs.pusht", "jepa_playground.envs.two_room", "jepa_playground.envs.spaces", "jepa_playground.envs.utils"]
+ignore_errors = true
+
 [tool.coverage.run]
 source = ["jepa_playground"]
 

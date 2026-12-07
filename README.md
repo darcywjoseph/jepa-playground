@@ -207,6 +207,18 @@ uses `cem`:
 uv run python -m jepa_playground.variants.vjepa2.plan jepa_playground/variants/vjepa2/configs/toy_VJEPA2_AC.yaml planning.samples=200
 ```
 
+
+### Environments
+
+`jepa_playground.envs.make(name, num_envs, seed)` returns `num_envs` copies of `pusht` or `tworoom` behind Gymnasium's
+vector API. `step` reports success as `terminated`, and `render` gives one frame per environment. Both environments
+are copied from [stable-worldmodel](https://github.com/galilai-group/stable-worldmodel) 0.1.1 under its MIT licence
+(`jepa_playground/envs/LICENSE-stable-worldmodel`). They need the `envs` extra:
+
+```bash
+uv sync --extra envs
+```
+
 ### Results
 
 `jepa_playground.results` prints a table of the result files in the run directories you give it. Runs that differ
