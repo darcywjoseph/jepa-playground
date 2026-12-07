@@ -120,6 +120,9 @@ Each training run writes to `runs/<name>/`: `config.yaml` (the config as run), `
 command line, versions, device), `metrics.jsonl` (one line per log step) and `ckpt.pt`. The name comes
 from `run.name` and can be used once; pick another with `run.name=...`. `run.seed` seeds the run.
 
+`run.log_image` and `run.log_video` save a tensor as a PNG or an MP4 under `media/<kind>/` in the run directory and
+add a line to `media.jsonl`. The viewer shows the latest of each kind on the run's page.
+
 ```bash
 uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml run.name=ijepa_lr3e-4 optimization.lr=3e-4
 ```
@@ -284,7 +287,7 @@ uv run python -m jepa_playground.results runs/*
 ### Viewer
 
 `jepa_playground.view` serves a web page for a directory of runs: the list of runs with their curves, and a page for
-each run that follows `metrics.jsonl` while the run trains. It only reads, listens on this machine only, and needs
+each run that follows `metrics.jsonl` and `media.jsonl` while the run trains. It only reads, listens on this machine only, and needs
 nothing installed beyond the package. On a remote machine, forward the port over SSH and open the address it prints.
 
 ```bash

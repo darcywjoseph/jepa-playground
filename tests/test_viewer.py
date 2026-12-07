@@ -118,3 +118,30 @@ def test_the_stream_says_to_start_again_when_the_metrics_file_is_replaced(viewer
 
     assert "reset" in [name for name, _ in stream]
     assert get(viewer, "/api/runs/first")["series"]["loss"] == [[0], [9.0]]
+
+
+def test_the_latest_media_of_each_kind_is_listed_streamed_and_served_and_nothing_else_is(viewer: server.Viewer) -> None:
+    run = viewer.root / "first"
+    (run / "media" / "masks").mkdir(parents=True)
+    (run / "media" / "masks" / "00000001.png").write_bytes(b"0123456789")
+    record = {"step": 1, "kind": "masks", "path": "media/masks/00000001.png", "caption": "targets", "meta": {}}
+    (run / "media.jsonl").write_text(
+        json.dumps({**record, "step": 0}) + "\n" + json.dumps(record) + "\n" + '{"step": 2, "ki'
+    )
+    shown = {key: record[key] for key in ("kind", "step", "path", "caption")}
+
+    assert get(viewer, "/api/runs/first")["media"] == [shown]
+    assert ("media", [shown]) in [
+        next(stream) for stream in [events(viewer, "/api/runs/first/stream")] for _ in range(2)
+    ]
+
+    url = f"http://127.0.0.1:{viewer.server_port}/api/runs/first/file/"
+    with urllib.request.urlopen(url + "media/masks/00000001.png", timeout=5) as response:
+        assert (response.read(), response.headers["Content-Type"]) == (b"0123456789", "image/png")
+    part = urllib.request.Request(url + "media/masks/00000001.png", headers={"Range": "bytes=2-4"})
+    with urllib.request.urlopen(part, timeout=5) as response:
+        assert (response.status, response.read(), response.headers["Content-Range"]) == (206, b"234", "bytes 2-4/10")
+    for outside in ("config.yaml", "media/../config.yaml", "media/%2e%2e/%2e%2e/%2e%2e/secret.txt", "media/masks"):
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url + outside, timeout=5)
+        assert error.value.code == 404

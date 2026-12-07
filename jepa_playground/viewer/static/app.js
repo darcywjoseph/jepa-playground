@@ -155,6 +155,7 @@ function renderRun(el, r) {
     <div class="runhead"><div><h1>${esc(r.name)}</h1><p id="status"></p></div><div><div class="big num" id="step"></div><div class="of" id="of"></div></div></div>
     <div class="sheet" tabindex="0" aria-label="Charts for ${esc(r.name)}. Arrow keys move one step cursor through every chart." id="sheet"></div>
     <div class="sec"><span class="caps">Run</span><dl class="facts">${facts.filter(([, v]) => v != null && v !== '').map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></div>
+    <div class="sec" id="media" hidden><span class="caps">Latest media</span><div class="media"></div></div>
     <div class="sec"><span class="caps">Config</span><dl class="cfg">${flatten(cfg).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></div>`;
   const sheet = $('#sheet', el), L = link(sheet);
   const head = () => {
@@ -177,6 +178,14 @@ function renderRun(el, r) {
     }
   };
   draw();
+  let shown = '';
+  const media = list => {
+    const key = JSON.stringify(list); if (key === shown) return; shown = key;
+    const src = m => `/api/runs/${encodeURIComponent(r.name)}/file/${m.path.split('/').map(encodeURIComponent).join('/')}`;
+    $('#media', el).hidden = !list.length;
+    $('#media .media', el).innerHTML = list.map(m => `<figure>${m.path.endsWith('.mp4') ? `<video src="${src(m)}" controls loop muted playsinline></video>` : `<img src="${src(m)}" alt="${esc(m.caption || m.kind)}">`}<figcaption>${esc(m.caption || m.kind)}, step ${int(m.step)}</figcaption></figure>`).join('');
+  };
+  media(r.media);
 
   const es = new EventSource(`/api/runs/${encodeURIComponent(r.name)}/stream?offset=${r.offset}`);
   es.onmessage = e => {
@@ -189,6 +198,7 @@ function renderRun(el, r) {
     draw();
   };
   es.addEventListener('status', e => { Object.assign(r, JSON.parse(e.data), { age: 0 }); head(); });
+  es.addEventListener('media', e => media(JSON.parse(e.data)));
   es.addEventListener('reset', () => { es.close(); route(); });
   return () => es.close();
 }

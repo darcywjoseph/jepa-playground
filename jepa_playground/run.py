@@ -1,4 +1,4 @@
-"""One directory per training run: its config, metadata, metrics, checkpoints and result files."""
+"""One directory per training run: its config, metadata, metrics, media, checkpoints and result files."""
 
 import json
 import os
@@ -11,9 +11,11 @@ import zlib
 from datetime import UTC, datetime
 from typing import Any
 
+import av
 import numpy as np
 import torch
 import yaml
+from torchvision.io import write_png
 
 from jepa_playground import runtime
 
@@ -181,6 +183,77 @@ def log(path: pathlib.Path, record: dict[str, Any]) -> None:
 
     with open(path / "metrics.jsonl", "a") as file:
         file.write(json.dumps(record) + "\n")
+
+
+def _pixels(media: torch.Tensor) -> torch.Tensor:
+    """Returns media as uint8 on the CPU with 3 channels at dimension -3; floats are taken as 0 to 1."""
+
+    media = media.detach().cpu()
+    if media.dtype != torch.uint8:
+        media = (media.float().clamp(0, 1) * 255).round().to(torch.uint8)
+    if media.shape[-3] not in (1, 3):
+        raise ValueError(f"media needs 1 or 3 channels at dimension -3, but its shape is {tuple(media.shape)}.")
+    return media.expand(*media.shape[:-3], 3, -1, -1)
+
+
+def _log_media(path: pathlib.Path, kind: str, step: int, suffix: str, caption: str, meta: dict[str, Any] | None) -> Any:
+    """Returns the file to write, `media/<kind>/<step>.<suffix>`, and a function that adds it to `media.jsonl`."""
+
+    file = path / "media" / kind / f"{step:08d}.{suffix}"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    record = {"step": step, "kind": kind, "path": file.relative_to(path).as_posix(), "caption": caption}
+
+    def index() -> None:
+        # after the file, so a reader of the index never finds a file that is still being written.
+        with open(path / "media.jsonl", "a") as lines:
+            lines.write(json.dumps({**record, "meta": meta or {}}) + "\n")
+
+    return file, index
+
+
+def log_image(
+    path: pathlib.Path, kind: str, step: int, image: torch.Tensor, caption: str = "", meta: dict[str, Any] | None = None
+) -> None:
+    """Writes image as `media/<kind>/<step>.png` in the run directory path and adds a line to `media.jsonl`.
+
+    Args:
+        kind: what the image shows, e.g. "masks"; one name per series of images, usable as a directory name.
+        image: (C, H, W) with 1 or 3 channels, uint8 or a float from 0 to 1.
+        meta: anything JSON can hold that a reader of the image needs.
+    """
+
+    file, index = _log_media(path, kind, step, "png", caption, meta)
+    write_png(_pixels(image), str(file))
+    index()
+
+
+def log_video(
+    path: pathlib.Path,
+    kind: str,
+    step: int,
+    video: torch.Tensor,
+    caption: str = "",
+    meta: dict[str, Any] | None = None,
+    fps: int = 10,
+) -> None:
+    """Writes video as H.264 in `media/<kind>/<step>.mp4` in the run directory path and adds a line to `media.jsonl`.
+
+    Args:
+        video: (T, C, H, W), as the image of `log_image`. An odd height or width loses its last row or column,
+            because the encoding needs both even.
+    """
+
+    file, index = _log_media(path, kind, step, "mp4", caption, meta)
+    pixels = _pixels(video).permute(0, 2, 3, 1)
+    frames = pixels[:, : pixels.shape[1] // 2 * 2, : pixels.shape[2] // 2 * 2].contiguous().numpy()
+    # faststart puts the index at the front of the file, so a browser can play it before it has all of it.
+    with av.open(str(file), "w", options={"movflags": "faststart"}) as container:
+        stream = container.add_stream("h264", rate=fps)
+        stream.height, stream.width, stream.pix_fmt = frames.shape[1], frames.shape[2], "yuv420p"
+        for frame in frames:
+            container.mux(stream.encode(av.VideoFrame.from_ndarray(frame, format="rgb24")))
+        container.mux(stream.encode())
+    index()
 
 
 def write_result(result: dict[str, Any], path: pathlib.Path) -> None:

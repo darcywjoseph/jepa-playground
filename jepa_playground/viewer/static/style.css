@@ -126,6 +126,10 @@ td.mono { font-family: var(--mono); font-size: var(--fs-s); }
 .facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-4) var(--sp-5); margin: 0; }
 .facts dt { font-size: var(--fs-s); color: var(--ink-3); }
 .facts dd { margin: 0; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.media { display: flex; flex-wrap: wrap; gap: var(--sp-5) var(--sp-6); align-items: end; }
+.media figure { margin: 0; }
+.media img, .media video { display: block; height: 192px; max-width: 100%; image-rendering: pixelated; }
+.media figcaption { font-size: var(--fs-s); color: var(--ink-3); margin-top: var(--sp-2); }
 .cfg { columns: 3 260px; column-gap: var(--sp-6); margin: 0; font-family: var(--mono); font-size: var(--fs-s); }
 .cfg div { display: flex; justify-content: space-between; gap: var(--sp-3); break-inside: avoid; padding: 2px 0; border-bottom: 1px solid var(--grid); }
 .cfg dt { color: var(--ink-3); }

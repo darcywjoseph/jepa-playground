@@ -1,9 +1,10 @@
-"""The viewer's web server: the run list, one run's data and a live stream of its new metrics."""
+"""The viewer's web server: the run list, one run's data and media, and a live stream of what it logs."""
 
 import argparse
 import json
 import math
 import pathlib
+import re
 import threading
 import time
 import urllib.parse
@@ -24,6 +25,7 @@ PAGES = {
 WORLD_VARIANTS = {"lewm", "vjepa2_ac"}
 # the columns of the run list; a run's own page gets every key.
 LIST_KEYS = ("loss", "prediction_loss", "probe_acc", "knn_acc", "emb_std", "emb_rank")
+MEDIA_TYPES = {".png": "image/png", ".mp4": "video/mp4"}
 RUNNING_SECONDS = 300  # a run that wrote this recently counts as running
 
 
@@ -58,6 +60,19 @@ def read_from(file: pathlib.Path, offset: int) -> bytes:
         handle.seek(offset)
         data = handle.read()
     return data[: data.rfind(b"\n") + 1]
+
+
+def latest_media(path: pathlib.Path) -> list[dict[str, Any]]:
+    """Returns the last `media.jsonl` record of each kind in the run directory path, in order of kind."""
+
+    file, latest = path / "media.jsonl", {}
+    for line in read_from(file, 0).splitlines() if file.exists() else []:
+        try:
+            record = json.loads(line)
+            latest[record["kind"]] = {key: record[key] for key in ("kind", "step", "path", "caption")}
+        except (ValueError, KeyError, TypeError):
+            continue
+    return [latest[kind] for kind in sorted(latest)]
 
 
 class Metrics:
@@ -172,6 +187,7 @@ class Viewer(ThreadingHTTPServer):
         }
         if keys is None:
             summary |= {"config": config, "meta": meta, "offset": offset, "steps_per_second": None}
+            summary["media"] = latest_media(path)
             # shortcut: no time is logged per record, so this is the average since the start, pauses included,
             # and a resumed run has none.
             if step and "resumes" not in meta and isinstance(meta.get("time"), str):
@@ -207,10 +223,12 @@ class Handler(BaseHTTPRequestHandler):
                 {"root": str(self.server.root), "runs": [self.server.summary(n) for n in self.server.names()]}
             )
         # a run is only ever looked up by name among the root's own directories, so no path reaches the disk.
-        elif parts[:2] == ["api", "runs"] and len(parts) in (3, 4) and parts[2] in self.server.names():
+        elif parts[:2] == ["api", "runs"] and len(parts) >= 3 and parts[2] in self.server.names():
             if len(parts) == 3:
                 self.send_json(self.server.summary(parts[2], keys=None, points=1000))
-            elif parts[3] == "stream":
+            elif parts[3] == "file":
+                self.send_media(parts[2], url.path.split("/file/", 1)[1])
+            elif parts[3] == "stream" and len(parts) == 4:
                 query = urllib.parse.parse_qs(url.query)
                 start = self.headers.get("Last-Event-ID") or query.get("offset", ["0"])[0]
                 self.stream(parts[2], int(start) if start.isdigit() else 0)
@@ -219,13 +237,35 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send(404, b"not found", "text/plain")
 
-    def send(self, status: int, body: bytes, kind: str) -> None:
+    def send(self, status: int, body: bytes, kind: str, headers: dict[str, str] | None = None) -> None:
         self.send_response(status)
-        self.send_header("Content-Type", kind)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        for name, value in {
+            "Content-Type": kind,
+            "Content-Length": str(len(body)),
+            "Cache-Control": "no-store",
+        }.items():
+            self.send_header(name, value)
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
+
+    def send_media(self, name: str, quoted: str) -> None:
+        """Sends a file of the run's `media/` directory, or the part a Range header asks for, which video needs."""
+
+        media = (self.server.root / name / "media").resolve()
+        file = (self.server.root / name / urllib.parse.unquote(quoted)).resolve()
+        if not (file.is_relative_to(media) and file.is_file() and file.suffix in MEDIA_TYPES):
+            self.send(404, b"not found", "text/plain")
+            return
+        body, kind = file.read_bytes(), MEDIA_TYPES[file.suffix]
+        match = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
+        if match and int(match[1]) < len(body):
+            start, end = int(match[1]), min(int(match[2] or len(body)), len(body) - 1)
+            headers = {"Content-Range": f"bytes {start}-{end}/{len(body)}", "Accept-Ranges": "bytes"}
+            self.send(206, body[start : end + 1], kind, headers)
+        else:
+            self.send(200, body, kind, {"Accept-Ranges": "bytes"})
 
     def send_json(self, value: Any) -> None:
         self.send(200, json.dumps(value).encode(), "application/json")
@@ -234,7 +274,8 @@ class Handler(BaseHTTPRequestHandler):
         """Sends server-sent events until the reader leaves: the records after byte `offset`, then each new batch.
 
         Events: the default one carries a JSON list of records and has the next offset as its id; "status" carries
-        the run's status when it changes; "reset" says the file was replaced or cut, so the reader should start again.
+        the run's status and "media" its latest media of each kind, both whenever they change; "reset" says the file
+        was replaced or cut, so the reader should start again.
         """
 
         self.send_response(200)
@@ -244,6 +285,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.close_connection = True
         file, status = self.server.root / name / "metrics.jsonl", None
+        media: list[dict[str, Any]] = []
         try:
             while not self.server.closing.is_set():
                 size = file.stat().st_size if file.exists() else 0
@@ -259,6 +301,10 @@ class Handler(BaseHTTPRequestHandler):
                 if now != status:
                     status = now
                     self.wfile.write(f"event: status\ndata: {json.dumps(now)}\n\n".encode())
+                shown = latest_media(self.server.root / name)
+                if shown != media:
+                    media = shown
+                    self.wfile.write(f"event: media\ndata: {json.dumps(shown)}\n\n".encode())
                 self.wfile.write(b": waiting\n\n")  # a write is the only way to notice that the reader has left
                 self.wfile.flush()
                 self.server.closing.wait(self.server.poll)
