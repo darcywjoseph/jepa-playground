@@ -23,61 +23,11 @@ import torch
 
 from jepa_playground import run
 from jepa_playground.config import load_config
+from jepa_playground.planners import cem
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.vjepa2 import toy_env
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
 from jepa_playground.variants.vjepa2.train_ac import VJEPA2AC, load_frozen_encoder
-
-
-@torch.no_grad()
-def cem(
-    model: VJEPA2AC,
-    z: torch.Tensor,
-    state: torch.Tensor,
-    goal: torch.Tensor,
-    horizon: int,
-    samples: int,
-    topk: int,
-    iterations: int,
-    momentum_mean: float,
-    momentum_std: float,
-) -> torch.Tensor:
-    """
-    Cross-Entropy Method (CEM) for planning.
-
-        Args:
-        model: the world model that imagines each plan and scores it against the goal.
-        z: embedding of the current frame [1, 1, N, D].
-        state: current state [1, 1, 2].
-        goal: embedding of the goal frame [1, 1, N, D].
-        horizon: actions per sequence.
-        samples, topk, iterations: CEM sizes.
-        momentum_mean, momentum_std: how much of the old mean / std to keep each iteration.
-
-    Returns:
-        The planned action sequence [horizon, 2] (the final mean).
-
-    Raises:
-        ValueError: if topk is below 2, since the std of a single plan is undefined.
-    """
-
-    if topk < 2:
-        raise ValueError(f"planning.topk is {topk}. It must be at least 2 so the best plans have a spread.")
-
-    mean = torch.zeros(horizon, 2, device=z.device)
-    std = torch.full((horizon, 2), toy_env.MAX_STEP, device=z.device)
-
-    for _ in range(iterations):
-        plans = (mean + std * torch.randn(samples, horizon, 2, device=z.device)).clamp(
-            -toy_env.MAX_STEP, toy_env.MAX_STEP
-        )  # [S, H, 2]
-
-        energy = model.cost(model.rollout(z, plans[None], state), goal[:, 0])[0]  # [S]
-        best = plans[energy.topk(topk, largest=False).indices]  # [topk, H, 2]
-        mean = momentum_mean * mean + (1 - momentum_mean) * best.mean(dim=0)
-        std = momentum_std * std + (1 - momentum_std) * best.std(dim=0)
-
-    return mean
 
 
 def run_episode(
@@ -104,20 +54,25 @@ def run_episode(
     goal = model.encode(toy_env.render(goal_state, background)[None, None].to(device))
     start = (state - goal_state).norm().item()
 
+    limit = torch.full((2,), toy_env.MAX_STEP, device=device)
     for _ in range(plan_config["max_steps"]):
         z = model.encode(toy_env.render(state, background)[None, None].to(device))
-        plan = cem(
-            model,
-            z,
-            state[None, None].to(device),
-            goal,
+        current = state[None, None].to(device)
+
+        def energy(plans: torch.Tensor, z: torch.Tensor = z, current: torch.Tensor = current) -> torch.Tensor:
+            return model.cost(model.rollout(z, plans, current), goal[:, 0])
+
+        plan = cem.plan(
+            energy,
             plan_config["horizon"],
-            plan_config["samples"],
-            plan_config["topk"],
-            plan_config["iterations"],
-            plan_config["momentum_mean"],
-            plan_config["momentum_std"],
-        )
+            -limit,
+            limit,
+            samples=plan_config["samples"],
+            topk=plan_config["topk"],
+            iterations=plan_config["iterations"],
+            momentum_mean=plan_config["momentum_mean"],
+            momentum_std=plan_config["momentum_std"],
+        )[0]
         state = toy_env.step(state, plan[0].cpu())  # execute the first action only, then re-plan
 
     return start, (state - goal_state).norm().item()

@@ -8,7 +8,7 @@ import pathlib
 import re
 import sys
 from collections.abc import Callable
-from typing import Any, NamedTuple, cast
+from typing import Any, NamedTuple
 
 import pytest
 import torch
@@ -509,20 +509,3 @@ def test_a_taken_run_name_exits_with_one_line_naming_the_run_directory(
     assert usage.startswith("usage: main")
     assert error.startswith(f"main: error: {taken} already holds a run")
     assert "run.name=" in error and "run.resume=true" in error
-
-
-def test_cem_refuses_a_single_elite_plan() -> None:
-    nothing = torch.empty(0)
-    with pytest.raises(ValueError, match="planning.topk"):
-        plan.cem(
-            cast(ACPredictor, None),
-            nothing,
-            nothing,
-            nothing,
-            horizon=2,
-            samples=8,
-            topk=1,
-            iterations=1,
-            momentum_mean=0.0,
-            momentum_std=0.0,
-        )

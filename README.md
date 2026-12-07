@@ -195,6 +195,18 @@ Neither changes the training: with the same seed, the weights and loss curve mat
 uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml eval.online_probe=true eval.knn_every=10
 ```
 
+### Planners
+
+`jepa_playground.planners.PLANNERS` holds four planners by name: `cem`, `icem`, `mppi` and `grad` (AdamW on the
+actions). Each takes a cost function over candidate action sequences `[B, S, H, A]` and the action range, and returns
+one sequence per environment `[B, H, A]`. A world model (`jepa_playground/world_model.py`) gives the cost: its
+`rollout` imagines each sequence and its `cost` scores the result against a goal. The V-JEPA 2-AC planning script
+uses `cem`:
+
+```bash
+uv run python -m jepa_playground.variants.vjepa2.plan jepa_playground/variants/vjepa2/configs/toy_VJEPA2_AC.yaml planning.samples=200
+```
+
 ### Results
 
 `jepa_playground.results` prints a table of the result files in the run directories you give it. Runs that differ
