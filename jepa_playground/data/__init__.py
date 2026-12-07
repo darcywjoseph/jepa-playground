@@ -1,4 +1,4 @@
-"""Datasets the variants train and evaluate on, loaded by name."""
+"""Datasets."""
 
 from typing import NamedTuple
 

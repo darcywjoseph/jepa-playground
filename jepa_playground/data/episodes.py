@@ -9,7 +9,6 @@ from torch import Tensor
 from torch.utils.data import Dataset, Subset
 
 HDF5_SUFFIXES = (".h5", ".hdf5")
-# the two datasets of an HDF5 episode file that describe the episodes; every other one is a column.
 HDF5_INDEX = ("ep_len", "ep_offset")
 
 
