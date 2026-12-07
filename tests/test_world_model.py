@@ -5,7 +5,8 @@ import pathlib
 import torch
 from torch.nn import functional as F
 
-from jepa_playground.variants.vjepa2 import toy_env, train_ac
+from jepa_playground.envs import toy_env
+from jepa_playground.variants.vjepa2 import train_ac
 from jepa_playground.world_model import WorldModel
 from tests.test_bench import tiny_config
 

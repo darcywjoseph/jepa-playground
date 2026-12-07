@@ -18,11 +18,12 @@ from torch import nn
 import jepa_playground
 from jepa_playground import run
 from jepa_playground.config import load_config
+from jepa_playground.envs import toy_env
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.ijepa.model import IJEPA
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa.model import VJEPA
-from jepa_playground.variants.vjepa2 import plan, toy_env, train_ac
+from jepa_playground.variants.vjepa2 import plan, train_ac
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
 
