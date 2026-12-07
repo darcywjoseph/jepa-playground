@@ -287,8 +287,10 @@ uv run python -m jepa_playground.results runs/*
 ### Viewer
 
 `jepa_playground.view` serves a web page for a directory of runs: the list of runs with their curves, and a page for
-each run that follows `metrics.jsonl` and `media.jsonl` while the run trains. It only reads, listens on this machine only, and needs
-nothing installed beyond the package. On a remote machine, forward the port over SSH and open the address it prints.
+each run that follows `metrics.jsonl` and `media.jsonl` while the run trains. Compare overlays one metric for the runs
+you tick, lists the config keys they differ on, and shows the results table with its 95% intervals. Runs whose configs
+differ only in their `run` section count as seeds of one experiment and can be drawn as a mean with a band of one
+standard deviation. It only reads, listens on this machine only, and needs nothing installed beyond the package. On a remote machine, forward the port over SSH and open the address it prints.
 
 ```bash
 uv run python -m jepa_playground.view runs/

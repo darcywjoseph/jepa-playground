@@ -1,6 +1,7 @@
 """The viewer's web server: the run list, one run's data and media, and a live stream of what it logs."""
 
 import argparse
+import hashlib
 import json
 import math
 import pathlib
@@ -162,7 +163,10 @@ class Viewer(ThreadingHTTPServer):
             series = metrics.series(metrics.columns if keys is None else keys, points)
             step, epoch = max((steps[-1] for steps, _ in metrics.columns.values()), default=None), metrics.last("epoch")
             offset, modified = metrics.offset, metrics.modified
-        modified = max(modified, (path / "meta.json").stat().st_mtime if (path / "meta.json").exists() else 0)
+        # a run that has logged nothing yet is as old as the files it started with
+        modified = max(
+            modified, *(file.stat().st_mtime for file in path.glob("*") if file.name in ("meta.json", "config.yaml"))
+        )
 
         optimization = config.get("optimization") or {}
         epochs, max_steps = optimization.get("epochs"), optimization.get("max_steps")
@@ -177,6 +181,11 @@ class Viewer(ThreadingHTTPServer):
             "variant": config.get("variant"),
             "kind": "world" if config.get("variant") in WORLD_VARIANTS else "image",
             "seed": (config.get("run") or {}).get("seed"),
+            # runs with the same group differ only in their config's `run` section, so they are seeds of one experiment
+            "group": hashlib.sha1(
+                json.dumps({k: v for k, v in config.items() if k != "run"}, sort_keys=True, default=str).encode()
+            ).hexdigest()[:12],
+            "config": config,
             "status": "finished" if finished else "running" if age < RUNNING_SECONDS else "stale",
             "age": age,
             "step": None if step is None else int(step),
@@ -186,7 +195,7 @@ class Viewer(ThreadingHTTPServer):
             "series": series,
         }
         if keys is None:
-            summary |= {"config": config, "meta": meta, "offset": offset, "steps_per_second": None}
+            summary |= {"meta": meta, "offset": offset, "steps_per_second": None}
             summary["media"] = latest_media(path)
             # shortcut: no time is logged per record, so this is the average since the start, pauses included,
             # and a resumed run has none.
@@ -194,6 +203,23 @@ class Viewer(ThreadingHTTPServer):
                 seconds = modified - datetime.fromisoformat(meta["time"]).timestamp()
                 summary["steps_per_second"] = step / seconds if seconds > 0 else None
         return summary
+
+    def results(self) -> list[dict[str, Any]]:
+        """Returns the rows `jepa_playground.results` prints for every run, each with the "model" kind it belongs to."""
+
+        from jepa_playground import results  # here because it loads torch, which the rest of the viewer never needs
+
+        loaded = []
+        for file in sorted(file for name in self.names() for file in (self.root / name).glob("result-*.json")):
+            try:
+                loaded += results.load_results([file])
+            except (OSError, ValueError):  # half written, or not a result file
+                continue
+        rows = []
+        for model in ("image", "world"):
+            mine = [r for r in loaded if (r["config"].get("variant") in WORLD_VARIANTS) == (model == "world")]
+            rows += [{**row, "model": model} for row in results.aggregate(mine)]
+        return rows
 
 
 def _read(file: pathlib.Path, load: Any) -> Any:
@@ -222,6 +248,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(
                 {"root": str(self.server.root), "runs": [self.server.summary(n) for n in self.server.names()]}
             )
+        elif parts == ["api", "results"]:
+            self.send_json(self.server.results())
         # a run is only ever looked up by name among the root's own directories, so no path reaches the disk.
         elif parts[:2] == ["api", "runs"] and len(parts) >= 3 and parts[2] in self.server.names():
             if len(parts) == 3:

@@ -145,3 +145,20 @@ def test_the_latest_media_of_each_kind_is_listed_streamed_and_served_and_nothing
         with pytest.raises(urllib.error.HTTPError) as error:
             urllib.request.urlopen(url + outside, timeout=5)
         assert error.value.code == 404
+
+
+def test_runs_that_differ_only_by_seed_share_a_group_and_their_results_are_averaged(viewer: server.Viewer) -> None:
+    for name, seed, lr, accuracy in (("second", 4, 0.1, 0.5), ("third", 5, 0.1, 0.7), ("other", 4, 0.2, 0.9)):
+        config = {"variant": "lejepa", "run": {"name": name, "seed": seed}, "optimization": {"lr": lr}}
+        (viewer.root / name).mkdir()
+        (viewer.root / name / "config.yaml").write_text(json.dumps(config))
+        result = {"schema": "jepa.result/v1", "kind": "knn", "metrics": {"accuracy": accuracy}, "config": config}
+        (viewer.root / name / "result-knn.json").write_text(json.dumps(result | {"data": {}}))
+    (viewer.root / "other" / "result-linear.json").write_text('{"schema": "jepa.result/v1", "kind": "lin')
+
+    groups = {run["name"]: run["group"] for run in get(viewer, "/api/runs")["runs"]}
+    rows = {row["name"]: row for row in get(viewer, "/api/results")}
+
+    assert groups["second"] == groups["third"] != groups["other"]
+    assert (rows["second"]["n"], rows["second"]["mean"], rows["second"]["model"]) == (2, pytest.approx(0.6), "image")
+    assert (rows["other"]["n"], rows["other"]["half_width"]) == (1, None)

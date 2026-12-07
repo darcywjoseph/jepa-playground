@@ -45,10 +45,27 @@ function domain(ys, log) {
   return log ? [lo / 1.08, hi * 1.08] : [lo - pad, hi + pad];
 }
 
-// o: {x, y, title?, dom?, log?, xmax, h, axes?, f, link, label}
+// the index of the point of xs that a cursor at x reads, or -1 past the end of the line; no cursor reads the last
+const reach = (xs, x) => x == null ? xs.length - 1 : x > last(xs) + (xs.length > 1 ? xs[1] - xs[0] : 0) / 2 ? -1 : nearest(xs, x);
+// the mean of several runs' lines on the steps of the longest, with a band one standard deviation either side; the longest is the one that got furthest
+function meanBand(lines) {
+  const x = lines.reduce((a, l) => (last(l[0]) ?? -1) > (last(a) ?? -1) ? l[0] : a, []), y = [], lo = [], hi = [];
+  for (const step of x) {
+    const v = lines.map(l => l[1][l[0].length ? reach(l[0], step) : -1]).filter(n => n != null), mu = v.reduce((a, n) => a + n, 0) / v.length;
+    const sd = v.length > 1 ? Math.sqrt(v.reduce((a, n) => a + (n - mu) ** 2, 0) / (v.length - 1)) : 0;
+    y.push(mu); lo.push(mu - sd); hi.push(mu + sd);
+  }
+  return { x, y, lo, hi };
+}
+
+// o: {series: [{name, x, y, lo?, hi?, color?}], title?, dom?, log?, xmax, h, axes?, f, link, label}
 function chart(host, o) {
-  const has = o.x.length > 0, F = o.log ? Math.log10 : v => v, [d0, d1] = o.dom || (has ? domain(o.y, o.log) : [0, 1]);
+  const series = o.series.filter(s => s.x.length), has = series.length > 0, multi = o.series.length > 1;
+  const [d0, d1] = o.dom || (has ? domain(series.flatMap(s => [...s.y, ...s.lo || [], ...s.hi || []]).filter(v => !o.log || v > 0), o.log) : [0, 1]);
+  // on a log scale a band that reaches zero or below stops at the bottom of the chart
+  const F = o.log ? v => Math.log10(Math.max(v, d0)) : v => v;
   const X = v => v / o.xmax * 1000, Y = v => 96 - (F(v) - F(d0)) / (F(d1) - F(d0) || 1) * 92;
+  const path = (x, y) => x.map((v, i) => (i ? 'L' : 'M') + X(v).toFixed(1) + ',' + Y(y[i]).toFixed(2)).join('');
   const yt = o.axes && has ? (o.log ? logTicks(d0, d1) : ticks(d0, d1)) : [], xt = o.axes ? ticks(0, o.xmax, 4) : [];
   const xl = v => o.xmax >= 1e4 && v ? +(v / 1e3).toPrecision(3) + 'k' : String(v);
   host.classList.add('chart'); host.classList.toggle('axes', !!o.axes);
@@ -58,21 +75,30 @@ function chart(host, o) {
       <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
         ${yt.map(v => `<line class="gl" x1="0" x2="1000" y1="${Y(v)}" y2="${Y(v)}"/>`).join('')}
         ${o.axes ? `<line class="gl base" x1="0" x2="1000" y1="100" y2="100"/>` : ''}
-        <path class="ln" d="${o.x.map((v, i) => (i ? 'L' : 'M') + X(v).toFixed(1) + ',' + Y(o.y[i]).toFixed(2)).join('')}"/>
+        ${series.map(s => s.lo ? `<path class="band" style="fill:${s.color || 'var(--spark)'}" d="${path(s.x, s.hi)}L${path(s.x.toReversed(), s.lo.toReversed()).slice(1)}Z"/>` : '').join('')}
+        ${series.map(s => `<path class="ln"${s.color ? ` style="stroke:${s.color}"` : ''} d="${path(s.x, s.y)}"/>`).join('')}
       </svg>
-      <i class="xh" hidden></i><i class="dot" hidden></i>
+      <i class="xh" hidden></i>${series.map(s => `<i class="dot" hidden${s.color ? ` style="background:${s.color}"` : ''}></i>`).join('')}
+      ${multi ? '<div class="tip" hidden></div>' : ''}
     </div>
     ${o.axes ? `<div class="xt">${xt.map(v => `<span class="num" style="left:${X(v) / 10}%">${xl(v)}</span>`).join('')}</div>` : ''}`;
   host.querySelectorAll('.yt').forEach((e, i) => e.style.top = Y(yt[i]) + '%');
-  const val = $('.val', host), xh = $('.xh', host), dot = $('.dot', host), gap = o.x.length > 1 ? o.x[1] - o.x[0] : 0;
+  const val = $('.val', host), xh = $('.xh', host), dots = host.querySelectorAll('.dot'), tip = $('.tip', host);
   const set = at => {
-    const x = at == null ? null : at * o.xmax;
+    const x = at == null ? null : at * o.xmax, at_ = series.map(s => reach(s.x, x));
     xh.hidden = x == null; if (x != null) xh.style.left = at * 100 + '%';
-    if (!has) { val.textContent = 'none'; val.classList.add('miss'); return; }
-    const i = x == null ? o.x.length - 1 : nearest(o.x, x), reached = x == null || x <= last(o.x) + gap / 2;
-    dot.hidden = x == null || !reached;
-    if (!dot.hidden) { dot.style.left = X(o.x[i]) / 10 + '%'; dot.style.top = Y(o.y[i]) + '%'; }
-    val.classList.toggle('miss', !reached); val.textContent = reached ? o.f(o.y[i]) : 'not reached';
+    series.forEach((s, n) => {
+      const i = at_[n], dot = dots[n]; dot.hidden = x == null || i < 0;
+      if (!dot.hidden) { dot.style.left = X(s.x[i]) / 10 + '%'; dot.style.top = Y(s.y[i]) + '%'; }
+    });
+    if (multi) {
+      val.textContent = x == null ? '' : `step ${int(x)}`;
+      tip.hidden = x == null || !has;
+      if (tip.hidden) return;
+      tip.innerHTML = series.map((s, n) => `<div><i class="key" style="background:${s.color}"></i><b>${at_[n] < 0 ? 'not reached' : o.f(s.y[at_[n]])}</b><span>${esc(s.name)}</span></div>`).join('');
+      tip.style.left = at > .56 ? '' : `calc(${at * 100}% + 12px)`; tip.style.right = at > .56 ? `calc(${100 - at * 100}% + 12px)` : '';
+    } else if (!has) { val.textContent = 'none'; val.classList.add('miss'); }
+    else { val.classList.toggle('miss', at_[0] < 0); val.textContent = at_[0] < 0 ? 'not reached' : o.f(series[0].y[at_[0]]); }
   };
   o.link.charts.push(set); set(o.link.x);
 }
@@ -102,47 +128,122 @@ function link(box, onset) {
 
 const progress = r => r.status === 'finished' || !r.epoch || !r.epochs ? '' : `<div class="prog"><b aria-hidden="true"><i style="width:${r.epoch / r.epochs * 100}%"></i></b><span class="num">epoch ${int(r.epoch)} of ${int(r.epochs)}</span></div>`;
 
-function renderWall(el, { root, runs }) {
-  if (!runs.length) { el.innerHTML = `<div class="title"><h1>Runs</h1></div><p class="muted">No runs in ${esc(root)}</p>`; return; }
-  // runs of one method share an x-scale, so a shorter line is a run that has not got as far
-  const rows = [], xmax = variant => Math.max(1, ...runs.filter(r => r.variant === variant).map(r => r.step || 0));
+// what Compare shows; it lasts until the page is reloaded
+const S = { kind: 'image', metric: { image: 'probe_acc', world: 'loss' }, avg: true, off: new Set(), fold: false };
+const COLORS = 6;
+const prefix = names => { let p = names[0]; for (const n of names) while (!n.startsWith(p)) p = p.slice(0, -1); return p.replace(/[_.-]+$/, '') || names[0]; };
+const mean = v => v.length ? v.reduce((a, b) => a + b) / v.length : null;
+
+// the Runs screen, and with cmp the Compare screen: the same matrix with one column opened into an overlay
+function renderWall(el, data, cmp) {
+  const { root, runs, results } = data, live = r => r.step != null;
+  if (!runs.length) { el.innerHTML = `<div class="title"><h1>${cmp ? 'Compare' : 'Runs'}</h1></div><p class="muted">No runs in ${esc(root)}</p>`; return; }
+  const kinds = Object.keys(KINDS).filter(k => runs.some(r => r.kind === k));
+  if (cmp && !kinds.includes(S.kind)) S.kind = kinds[0];
+  // a colour belongs to a group of seeds for as long as the group exists, whatever is selected
+  const color = r => { const i = [...new Set(runs.filter(o => o.kind === r.kind && live(o)).map(o => o.group))].indexOf(r.group); return i >= 0 && i < COLORS ? `var(--s${i + 1})` : 'var(--ink-3)'; };
+  const folded = runs.some(r => live(r) && runs.some(o => o !== r && live(o) && o.group === r.group));
+  const rows = [];
+  // runs of one method share an x-scale, so a shorter line is a run that has not got as far; Compare has one for all
+  const shown = r => !cmp || (live(r) && !S.off.has(r.name) && r.kind === S.kind);
+  const xmax = variant => Math.max(1, ...runs.filter(r => shown(r) && (cmp || r.variant === variant)).map(r => r.step || 0));
   const section = kind => {
-    const K = KINDS[kind], mine = runs.filter(r => r.kind === kind);
-    if (!mine.length) return '';
-    let h = `<div class="hd" style="grid-row:1;grid-column:1"><span class="caps">${K.name}</span></div>`, row = 2;
-    K.cols.forEach((c, i) => h += `<div class="hd" style="grid-row:1;grid-column:${i + 2}"><span class="caps">${c.name}</span></div>`);
+    const K = KINDS[kind], C = cmp && K.cols.find(c => c.k === S.metric[kind]), mine = runs.filter(r => r.kind === kind && shown(r));
+    let h = `<div class="hd" style="grid-row:1;grid-column:1/3"><span class="caps">${cmp ? '' : K.name}</span></div>`, row = 2;
+    K.cols.forEach((c, i) => h += `<div class="hd" style="grid-row:1;grid-column:${i + 3}">${cmp && c !== C && !c.scalar ? `<a href="#compare/${c.k}"><span class="caps">${c.name}</span></a>` : `<span class="caps">${c === C ? c.full || c.name : c.name}</span>`}</div>`);
     for (const variant of [...new Set(mine.map(r => r.variant))]) {
-      h += `<div class="gh" style="grid-row:${row++};grid-column:1/-1"><span class="caps">${esc(variant)}</span></div>`;
-      for (const r of mine.filter(r => r.variant === variant)) {
-        const idx = rows.push(r) - 1;
-        h += `<div class="lab" style="grid-row:${row};grid-column:1"><a class="name" href="#run/${encodeURIComponent(r.name)}">${esc(r.name)}</a><div class="st">${statusText(r)}</div>${progress(r)}</div>`;
-        if (r.step == null) h += `<div class="emptyrow" style="grid-row:${row};grid-column:2/-1">No metrics yet</div>`;
-        else K.cols.forEach((c, i) => h += `<div class="cell" data-i="${idx}" data-kind="${kind}" data-c="${i}" style="grid-row:${row};grid-column:${i + 2}"></div>`);
+      h += `<div class="gh" style="grid-row:${row++};grid-column:${cmp ? '1/3' : '1/-1'}"><span class="caps">${esc(variant)}</span></div>`;
+      const items = [];
+      for (const group of [...new Set(mine.filter(r => r.variant === variant).map(r => r.group))]) {
+        const seeds = mine.filter(r => r.group === group), ready = seeds.filter(live);
+        if ((cmp ? S.avg : S.fold) && ready.length > 1) items.push({ runs: ready, mean: true }, ...seeds.filter(r => !live(r)).map(r => ({ runs: [r] })));
+        else items.push(...seeds.map(r => ({ runs: [r] })));
+      }
+      for (const it of items) {
+        const idx = rows.push(it) - 1, r = it.runs[0];
+        it.name = it.mean ? `${prefix(it.runs.map(r => r.name))}, mean of ${it.runs.length} seeds` : r.name;
+        h += `<div class="chk" style="grid-row:${row};grid-column:1">${cmp ? `<i class="key" style="background:${color(r)}"></i>` : ''}</div>
+          <div class="lab" style="grid-row:${row};grid-column:${cmp ? 2 : '1/3'}">${it.mean ? `<span class="name">${esc(prefix(it.runs.map(r => r.name)))}</span><div class="st">mean of ${it.runs.length} seeds, band is 1 sd</div>`
+            : `<a class="name" href="#run/${encodeURIComponent(r.name)}">${esc(r.name)}</a><div class="st">${statusText(r)}</div>${progress(r)}`}</div>`;
+        if (!live(r)) h += `<div class="emptyrow" style="grid-row:${row};grid-column:3/-1">No metrics yet</div>`;
+        else K.cols.forEach((c, i) => { if (c !== C) h += `<div class="cell" data-i="${idx}" data-kind="${kind}" data-c="${i}" style="grid-row:${row};grid-column:${i + 3}"></div>`; });
         row++;
       }
     }
-    return `<div class="wall" style="grid-template-columns:var(--label-w) repeat(${K.cols.length}, minmax(0,1fr))">${h}</div>`;
+    if (cmp) h += `<div class="ov" style="grid-row:2/${row + 1};grid-column:${K.cols.indexOf(C) + 3}"></div>
+      <div class="pick" style="grid-row:${row};grid-column:1/3">${folded ? `<label><input type="checkbox" id="avg" ${S.avg ? 'checked' : ''}>Average seeds</label>` : ''}
+        <span class="caps">Runs</span>${runs.filter(r => r.kind === kind && live(r)).map(r => `<label><input type="checkbox" data-sel="${esc(r.name)}" ${S.off.has(r.name) ? '' : 'checked'}>${esc(r.name)}</label>`).join('')}</div>`;
+    return `<div class="wall${cmp ? ' compact' : ''}" style="grid-template-columns:24px var(--label-w) ${K.cols.map(c => !cmp ? 'minmax(0,1fr)' : c === C ? 'minmax(0,4.6fr)' : 'minmax(0,.72fr)').join(' ')}">${h}</div>`;
   };
-  el.innerHTML = `<div class="title"><h1>Runs</h1><span class="grow"></span><span class="hstep"><span class="caps">Step</span><span class="val num" id="stepv">latest</span></span></div>
-    <div class="walls" tabindex="0" aria-label="Run matrix. Left and right arrow keys move one step cursor through every chart; Escape clears it.">${Object.keys(KINDS).map(section).join('')}</div>`;
+  el.innerHTML = `<div class="title"><h1>${cmp ? 'Compare' : 'Runs'}</h1>
+      ${cmp && kinds.length > 1 ? `<div class="seg" role="group" aria-label="Kind of model">${kinds.map(k => `<button data-kind="${k}" aria-pressed="${k === S.kind}">${KINDS[k].name}</button>`).join('')}</div>` : ''}
+      ${!cmp && folded ? `<button class="textbtn" id="fold" aria-pressed="${S.fold}">${S.fold ? 'Show seeds' : 'Average seeds'}</button>` : ''}
+      <span class="grow"></span><span class="hstep"><span class="caps">Step</span><span class="val num" id="stepv">latest</span></span></div>
+    <div class="walls" tabindex="0" aria-label="Run matrix. Left and right arrow keys move one step cursor through every chart; Escape clears it.">${(cmp ? [S.kind] : kinds).map(section).join('')}</div>
+    ${cmp ? `<div class="sec cols2"><div><span class="caps">Config differences</span><div id="diff"></div></div><div><span class="caps">Results</span><div id="res"></div></div></div>` : ''}`;
 
   const L = link($('.walls', el), x => $('#stepv', el).textContent = x == null ? 'latest' : int(x));
-  L.xmax = Math.max(...runs.map(r => xmax(r.variant)));
+  L.xmax = Math.max(...rows.map(it => xmax(it.runs[0].variant)), 1);
+  const line = (it, k) => it.mean ? meanBand(it.runs.map(r => xy(r, k))) : (([x, y]) => ({ x, y }))(xy(it.runs[0], k));
   // one y-scale per column within a kind, shared by every row so the eye can compare down it
   const scales = {}, scale = (kind, c) => scales[kind + c.k] ||= (() => {
     const ys = runs.filter(r => r.kind === kind).flatMap(r => xy(r, c.k)[1]), log = canLog(c, ys);
     return { log, dom: ys.length ? domain(ys, log) : [0, 1] };
   })();
   for (const cell of el.querySelectorAll('.cell')) {
-    const r = rows[cell.dataset.i], kind = cell.dataset.kind, c = KINDS[kind].cols[cell.dataset.c];
+    const it = rows[cell.dataset.i], kind = cell.dataset.kind, c = KINDS[kind].cols[cell.dataset.c];
     if (c.scalar) {
-      const v = c.scalar(r);
+      const v = mean(it.runs.map(c.scalar).filter(v => v != null));
       cell.innerHTML = `<div class="ch-head"><span class="val${v == null ? ' miss' : ''}">${v == null ? 'none' : c.f(v)}</span></div>`;
       continue;
     }
-    const [x, y] = xy(r, c.k);
-    chart(cell, { x, y, ...scale(kind, c), xmax: xmax(r.variant), h: 34, f: c.f, link: L, label: `${c.full || c.name} for ${r.name}, last value ${y.length ? c.f(last(y)) : 'none'}` });
+    const s = line(it, c.k);
+    chart(cell, { series: [s], ...scale(kind, c), xmax: xmax(it.runs[0].variant), h: 34, f: c.f, link: L, label: `${c.full || c.name} for ${it.name}, last value ${s.y.length ? c.f(last(s.y)) : 'none'}` });
   }
+  if (cmp) {
+    const C = KINDS[S.kind].cols.find(c => c.k === S.metric[S.kind]), series = rows.map(it => ({ name: it.name, color: color(it.runs[0]), ...line(it, C.k) }));
+    if (rows.length) chart($('.ov', el), { series, log: canLog(C, series.flatMap(s => s.y)), xmax: L.xmax, h: Math.max(300, rows.length * 80), axes: true, f: C.f, link: L, label: `${C.full || C.name}, ${series.map(s => `${s.name} ${s.y.length ? C.f(last(s.y)) : 'none'}`).join(', ')}` });
+    else $('.ov', el).innerHTML = '<p class="muted">No runs selected</p>';
+    renderDiff($('#diff', el), rows);
+    renderResults($('#res', el), results.filter(r => r.model === S.kind));
+  }
+  const again = () => keepFocus(() => renderWall(el, data, cmp));
+  el.onclick = e => {
+    if (e.target.id === 'fold') S.fold = !S.fold;
+    else if (e.target.closest('.seg') && e.target.dataset.kind) S.kind = e.target.dataset.kind;
+    else return;
+    again();
+  };
+  el.onchange = e => {
+    if (e.target.id === 'avg') S.avg = e.target.checked;
+    else if (e.target.dataset.sel) S.off[e.target.checked ? 'delete' : 'add'](e.target.dataset.sel);
+    again();
+  };
+}
+// redraws with fn and puts the keyboard focus back on the control that had it
+function keepFocus(fn) {
+  const a = document.activeElement, sel = a?.dataset.sel ? `[data-sel="${CSS.escape(a.dataset.sel)}"]` : a?.dataset.kind ? `.seg [data-kind="${a.dataset.kind}"]` : a?.id ? '#' + a.id : a?.classList.contains('walls') ? '.walls' : null;
+  fn(); if (sel) $(sel)?.focus();
+}
+
+// the config keys on which the compared groups of seeds differ, outside `run`
+function renderDiff(host, rows) {
+  const groups = [...new Map(rows.map(it => [it.runs[0].group, it])).values()], flat = groups.map(it => new Map(flatten(it.runs[0].config).filter(([k]) => !k.startsWith('run.')))), label = it => prefix(rows.filter(o => o.runs[0].group === it.runs[0].group).flatMap(o => o.runs.map(r => r.name)));
+  const keys = [...new Set(flat.flatMap(f => [...f.keys()]))].filter(k => new Set(flat.map(f => f.get(k))).size > 1).sort();
+  host.innerHTML = groups.length < 2 ? `<p class="muted">${groups.length ? 'The selected runs differ only by seed' : 'No runs selected'}</p>`
+    : `<table><thead><tr><th>Key</th>${groups.map(it => `<th>${esc(label(it))}</th>`).join('')}</tr></thead><tbody>${keys.map(k => `<tr><td class="mono">${esc(k)}</td>${flat.map(f => `<td class="mono">${esc(f.get(k) ?? 'not set')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+}
+
+// the headline rows of the results table, each with its 95% interval drawn on a scale shared by its metric
+function renderResults(host, all) {
+  const rows = all.filter(r => RESULTS[r.kind]?.[1] === r.metric).sort((a, b) => a.kind.localeCompare(b.kind) || b.mean - a.mean), W = 180;
+  if (!rows.length) { host.innerHTML = '<p class="muted">No result files yet</p>'; return; }
+  host.innerHTML = `<table><thead><tr><th>Run</th><th>Metric</th><th class="n">Seeds</th><th class="n">Mean</th><th class="n">95% interval</th><th></th></tr></thead><tbody>${rows.map(r => {
+    const [name, , f] = RESULTS[r.kind], ci = r.half_width ?? 0, same = rows.filter(o => o.kind === r.kind), lo = Math.min(...same.map(o => o.mean - (o.half_width ?? 0))), hi = Math.max(...same.map(o => o.mean + (o.half_width ?? 0)));
+    const pad = (hi - lo || Math.abs(hi) || 1) * .1, px = v => 6 + (v - lo + pad) / (hi - lo + 2 * pad) * (W - 12), range = r.n > 1 ? `${f(r.mean - ci)} to ${f(r.mean + ci)}` : 'one seed';
+    return `<tr><td>${esc(r.name)}</td><td>${name}</td><td class="n">${r.n}</td><td class="n">${f(r.mean)}</td><td class="n">${range}</td>
+      <td><svg width="${W}" height="14" role="img" aria-label="${f(r.mean)}, ${r.n > 1 ? '95% interval ' + range : 'one seed'}"><line class="ci-axis" x1="6" x2="${W - 6}" y1="7" y2="7"/><line class="ci" x1="${px(r.mean - ci)}" x2="${px(r.mean + ci)}" y1="7" y2="7"/><circle class="ci-dot" cx="${px(r.mean)}" cy="7" r="4"/></svg></td></tr>`;
+  }).join('')}</tbody></table>`;
 }
 
 function renderRun(el, r) {
@@ -174,7 +275,7 @@ function renderRun(el, r) {
     for (const c of list) {
       const host = $(`[data-k="${CSS.escape(c.k)}"]`, sheet) || sheet.appendChild(document.createElement('div')), [x, y] = r.series[c.k], f = c.f || fmt;
       host.dataset.k = c.k;
-      chart(host, { title: c.title, x, y, log: canLog(c, y), xmax: L.xmax, h: 150, axes: true, f, link: L, label: `${c.title}, ${x.length} points, last ${f(last(y))}` });
+      chart(host, { title: c.title, series: [{ x, y }], log: canLog(c, y), xmax: L.xmax, h: 150, axes: true, f, link: L, label: `${c.title}, ${x.length} points, last ${f(last(y))}` });
     }
   };
   draw();
@@ -207,6 +308,7 @@ let leave = null;
 async function route() {
   leave?.(); leave = null;
   const [page, arg] = (location.hash.slice(1) || 'runs').split('/'), el = $('#main'), here = location.hash;
+  for (const a of document.querySelectorAll('nav a')) a.toggleAttribute('aria-current', a.hash === (page === 'compare' ? '#compare' : '#runs'));
   const get = async url => { const res = await fetch(url); return res.ok ? res.text() : null; };
   if (page === 'run' && arg) {
     const name = decodeURIComponent(arg), text = await get(`/api/runs/${encodeURIComponent(name)}`);
@@ -216,18 +318,18 @@ async function route() {
     else el.innerHTML = `<a class="back" href="#runs">All runs</a><p class="muted">No run named ${esc(name)}</p>`;
     return;
   }
-  document.title = 'Runs, jepa-playground';
+  const cmp = page === 'compare', col = cmp && KINDS[S.kind].cols.find(c => c.k === arg && !c.scalar);
+  if (col) S.metric[S.kind] = arg;
+  document.title = `${cmp ? 'Compare' : 'Runs'}, jepa-playground`;
   let shown = null;
   const load = async () => {
-    const text = await get('/api/runs').catch(() => null);
-    if (location.hash !== here || !text) return;
+    const [text, results] = await Promise.all([get('/api/runs'), cmp ? get('/api/results') : '[]']).catch(() => []);
+    if (location.hash !== here || !text || !results) return;
     // ages tick on every load, so compare what is drawn apart from them
-    const data = JSON.parse(text), key = JSON.stringify(data.runs.map(r => ({ ...r, age: statusText(r) })));
+    const data = { ...JSON.parse(text), results: JSON.parse(results) }, key = JSON.stringify([data.results, data.runs.map(r => ({ ...r, age: statusText(r) }))]);
     if (key === shown) return;
     shown = key;
-    const focused = document.activeElement?.classList.contains('walls');
-    renderWall(el, data);
-    if (focused) $('.walls', el)?.focus();
+    keepFocus(() => renderWall(el, data, cmp));
   };
   const timer = setInterval(load, 5000);
   leave = () => clearInterval(timer);

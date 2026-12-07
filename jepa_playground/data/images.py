@@ -81,7 +81,6 @@ AUGMENTATIONS: dict[str, Callable[..., nn.Module]] = {
 WITHOUT_P = ("color_jitter", "gaussian_blur")
 
 
-
 def check_dataset(name: str) -> None:
     """Raise ValueError unless name is in IMAGE_DATASETS."""
 
