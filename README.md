@@ -89,7 +89,7 @@ uv run *
 
 ### Overrides
 
-Every train script and `plan.py` takes a YAML config followed by `section.key=value` overrides. A key
+Every train script takes a YAML config followed by `section.key=value` overrides. A key
 must already exist in the config and the value must keep its type, so a typo stops the run with an error.
 
 ```bash
@@ -211,24 +211,45 @@ uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/i
 `jepa_playground.planners.PLANNERS` holds four planners by name: `cem`, `icem`, `mppi` and `grad` (AdamW on the
 actions). Each takes a cost function over candidate action sequences `[B, S, H, A]` and the action range, and returns
 one sequence per environment `[B, H, A]`. A world model (`jepa_playground/world_model.py`) gives the cost: its
-`rollout` imagines each sequence and its `cost` scores the result against a goal. The V-JEPA 2-AC planning script
-uses `cem`:
-
-```bash
-uv run python -m jepa_playground.variants.vjepa2.plan jepa_playground/variants/vjepa2/configs/toy_VJEPA2_AC.yaml planning.samples=200
-```
-
+`rollout` imagines each sequence and its `cost` scores the result against a goal. The `plan` task of the
+[world-model evaluation](#world-model-evaluation) uses them.
 
 ### Environments
 
-`jepa_playground.envs.make(name, num_envs, seed)` returns `num_envs` copies of `pusht` or `tworoom` behind Gymnasium's
-vector API. `step` reports success as `terminated`, and `render` gives one frame per environment. Both environments
-are copied from [stable-worldmodel](https://github.com/galilai-group/stable-worldmodel) 0.1.1 under its MIT licence
+`jepa_playground.envs.make(name, num_envs, seed)` returns `num_envs` copies of `pusht`, `tworoom` or `toy` behind
+Gymnasium's vector API. `step` reports success as `terminated`, and `render` gives one frame per environment. `toy` is
+the disc world V-JEPA 2-AC trains on. The other two are copied from [stable-worldmodel](https://github.com/galilai-group/stable-worldmodel) 0.1.1 under its MIT licence
 (`jepa_playground/envs/LICENSE-stable-worldmodel`). They need the `envs` extra:
 
 ```bash
 uv sync --extra envs
 ```
+
+### World-model evaluation
+
+`jepa_playground.eval` has three tasks for a run that trained a world model. Each writes `result-<task>.json` into
+the run directory, and each uses episodes the model did not train on.
+
+- `plan` starts each environment from a state in the data and plans towards the frame `goal_offset_steps` later. All
+  environments are planned for in one batch. `success_rate` is the share of episodes in which the environment reports
+  success within `eval_budget` steps.
+- `rollout` imagines the latents that follow the recorded actions and reports the squared error against the true
+  latents at each horizon (`mse_h1`, ...), beside the error of predicting no change (`copy_mse_h1`, ...).
+- `state_probe` fits a ridge regression from a frame's latent to the state and reports `r2` on other episodes.
+
+The defaults are the settings of the [LeWM](https://github.com/lucas-maes/le-wm) evaluation: 50 episodes, a goal 25
+steps ahead, a budget of 50 steps, a horizon of 5 plan steps of 5 actions each (`action_block=5`), and CEM with 300
+samples. Any of them, and any setting of the planner, can be replaced as `key=value`. V-JEPA 2-AC on the toy world
+takes one action per step, so it needs `action_block=1`:
+
+```bash
+uv run python -m jepa_playground.eval runs/vjepa2_ac_toy plan env=toy action_block=1 episodes=10 samples=100 topk=10
+uv run python -m jepa_playground.eval runs/vjepa2_ac_toy rollout action_block=1
+uv run python -m jepa_playground.eval runs/vjepa2_ac_toy state_probe
+```
+
+A variant can be evaluated this way when its train module has `load_world_model(config, checkpoint, device)` and
+`held_out_episodes(config, num_steps, frameskip)`.
 
 ### Results
 

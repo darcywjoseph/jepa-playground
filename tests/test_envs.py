@@ -35,7 +35,7 @@ def test_an_unknown_name_is_refused() -> None:
         envs.make("pong", 1)
 
 
-@pytest.mark.parametrize("name", sorted(envs.ENVS))
+@pytest.mark.parametrize("name", ["pusht", "tworoom"])
 def test_environments_match_stable_worldmodel(name: str) -> None:
     pytest.importorskip("stable_worldmodel")
     import gymnasium

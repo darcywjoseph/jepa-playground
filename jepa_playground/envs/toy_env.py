@@ -27,14 +27,20 @@ def random_background(generator: torch.Generator) -> torch.Tensor:
     return canvas
 
 
-def render(states: torch.Tensor, background: torch.Tensor) -> torch.Tensor:
-    """Draw the disc at each state. states [..., 2] -> normalised frames [..., 3, SIZE, SIZE]."""
+def draw(states: torch.Tensor, background: torch.Tensor) -> torch.Tensor:
+    """Draw the disc at each state. states [..., 2] -> frames [..., 3, SIZE, SIZE] in [0, 1]."""
 
     pixel = (torch.arange(SIZE) + 0.5) / SIZE
     x, y = states[..., 0, None, None], states[..., 1, None, None]  # [..., 1, 1]
     inside = ((pixel[None, :] - x) ** 2 + (pixel[:, None] - y) ** 2) < MARGIN**2  # [..., SIZE, SIZE]
     red = torch.tensor([0.9, 0.1, 0.1])[:, None, None]
-    frames = torch.where(inside.unsqueeze(-3), red, background)
+    return torch.where(inside.unsqueeze(-3), red, background)
+
+
+def render(states: torch.Tensor, background: torch.Tensor) -> torch.Tensor:
+    """Draw the disc at each state. states [..., 2] -> normalised frames [..., 3, SIZE, SIZE]."""
+
+    frames = draw(states, background)
     mean, std = torch.tensor(IMAGENET_MEAN)[:, None, None], torch.tensor(IMAGENET_STD)[:, None, None]
     return (frames - mean) / std
 
@@ -56,16 +62,48 @@ class Trajectories(Dataset):
     def __len__(self) -> int:
         return self.num_episodes
 
-    def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Returns frames [T, 3, SIZE, SIZE], states [T, 2] and actions [T - 1, 2] (action t moves frame t -> t+1)."""
+    def episode_seed(self, index: int) -> int:
+        """Returns what seeds episode index; its background is the first thing drawn from it."""
 
-        generator = torch.Generator().manual_seed(self.seed * 1_000_003 + index)
+        return self.seed * 1_000_003 + index
+
+    def sample(self, index: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Returns the background [3, SIZE, SIZE], states [T, 2] and actions [T - 1, 2] of episode index."""
+
+        generator = torch.Generator().manual_seed(self.episode_seed(index))
         background = random_background(generator)
         actions = (torch.rand(self.num_frames - 1, 2, generator=generator) * 2 - 1) * MAX_STEP
 
         states = [MARGIN + torch.rand(2, generator=generator) * (1 - 2 * MARGIN)]
         for action in actions:
             states.append(step(states[-1], action))
-        states_tensor = torch.stack(states)
+        return background, torch.stack(states), actions
 
-        return render(states_tensor, background), states_tensor, actions
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Returns frames [T, 3, SIZE, SIZE], states [T, 2] and actions [T - 1, 2] (action t moves frame t -> t+1)."""
+
+        background, states, actions = self.sample(index)
+        return render(states, background), states, actions
+
+
+def episodes(num_episodes: int, num_frames: int, seed: int) -> list[dict[str, torch.Tensor]]:
+    """Returns random-action episodes as columns, one dict per episode, for jepa_playground.data.episodes.
+
+    Each has "pixels" (uint8 [T, SIZE, SIZE, 3]), "action" ([T, 2], NaN at the last step), "state" and "proprio"
+    (both the disc's position, [T, 2]) and "seed" ([T], what an environment is reset with to get the background).
+    """
+
+    trajectories = Trajectories(num_episodes, num_frames, seed)
+    result = []
+    for index in range(num_episodes):
+        background, states, actions = trajectories.sample(index)
+        result.append(
+            {
+                "pixels": (draw(states, background) * 255).round().byte().permute(0, 2, 3, 1),
+                "action": torch.cat([actions, torch.full((1, 2), torch.nan)]),
+                "state": states,
+                "proprio": states,
+                "seed": torch.full((num_frames,), trajectories.episode_seed(index)),
+            }
+        )
+    return result

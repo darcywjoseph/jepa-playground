@@ -1,0 +1,178 @@
+"""World-model evaluation: planning success in an environment, rollout error and a probe of the state."""
+
+from typing import Any
+
+import numpy as np
+import torch
+from torch import Tensor
+
+from jepa_playground import envs
+from jepa_playground.data.episodes import EpisodeDataset, split_episodes
+from jepa_playground.planners import PLANNERS
+from jepa_playground.world_model import WorldModel
+
+# the dataset column each environment's state setters take.
+STATE_COLUMNS = {"pusht": "state", "toy": "state", "tworoom": "proprio"}
+BATCH_SIZE = 64
+
+
+def _frames(pixels: Any) -> Tensor:
+    """uint8 frames [..., H, W, C] -> [..., C, H, W]."""
+
+    return torch.as_tensor(np.asarray(pixels)).movedim(-1, -3)
+
+
+def _windows(dataset: EpisodeDataset, count: int, seed: int) -> dict[str, Tensor]:
+    """Returns up to count windows drawn from dataset without repeats, stacked by column."""
+
+    order = torch.randperm(len(dataset), generator=torch.Generator().manual_seed(seed))[:count]
+    windows = [dataset[int(index)] for index in order]
+    return {key: torch.stack([window[key] for window in windows]) for key in windows[0]}
+
+
+@torch.no_grad()
+def _encode(model: WorldModel, pixels: Tensor, device: torch.device) -> Tensor:
+    """pixels uint8 [N, T, H, W, C] -> latents [N, T, ...], a batch at a time."""
+
+    return torch.cat([model.encode(_frames(batch).to(device)) for batch in pixels.split(BATCH_SIZE)])
+
+
+def plan_episodes(
+    model: WorldModel,
+    dataset: EpisodeDataset,
+    settings: dict[str, Any],
+    planner_settings: dict[str, Any],
+    device: torch.device,
+) -> dict[str, float]:
+    """Plans from dataset states to the frame goal_offset_steps later, as the LeWM evaluation does.
+
+    Every `receding_horizon * action_block` environment steps, all environments are planned for in one batch.
+    An episode succeeds if the environment reports success at any step within eval_budget.
+
+    Args:
+        dataset: windows of goal_offset_steps + 1 steps at frameskip 1; the first step is the start, the last the goal.
+        settings: env, planner, episodes, horizon, receding_horizon, action_block, goal_offset_steps, eval_budget, seed.
+        planner_settings: passed to the planner.
+
+    Returns:
+        {"success_rate"}, a fraction of the episodes.
+    """
+
+    episodes, block, receding = settings["episodes"], settings["action_block"], settings["receding_horizon"]
+    if len(dataset) <= episodes:
+        raise ValueError(f"the data has {len(dataset)} starting points, too few for {episodes} episodes.")
+    # the starting points are drawn as the LeWM evaluation draws them.
+    starts = np.sort(np.random.default_rng(settings["seed"]).choice(len(dataset) - 1, size=episodes, replace=False))
+    windows = [dataset[int(index)] for index in starts]
+
+    env = envs.make(settings["env"], episodes, settings["seed"])
+    if "seed" in windows[0]:
+        env.reset(seed=[int(window["seed"][0]) for window in windows])
+    column = STATE_COLUMNS[settings["env"]]
+    for single, window in zip(env.envs, windows, strict=True):
+        single.unwrapped._set_state(window[column][0].numpy())  # type: ignore[attr-defined]
+        single.unwrapped._set_goal_state(window[column][-1].numpy())  # type: ignore[attr-defined]
+
+    pixels = torch.stack([window["pixels"] for window in windows])  # [B, T, H, W, C]
+    goal = _encode(model, pixels[:, -1:], device)[:, 0]
+    frames = pixels[:, :1]
+    proprio = [window["proprio"][0].numpy() for window in windows] if "proprio" in windows[0] else None
+
+    action_space = env.single_action_space
+    low = torch.as_tensor(action_space.low, device=device).repeat(block)  # type: ignore[attr-defined]
+    high = torch.as_tensor(action_space.high, device=device).repeat(block)  # type: ignore[attr-defined]
+    torch.manual_seed(settings["seed"])  # the planners draw from the global generator.
+    success = np.zeros(episodes, dtype=bool)
+    plans = None
+    for step in range(settings["eval_budget"]):
+        at = step % (receding * block)
+        if at == 0:
+            latents = _encode(model, frames, device)
+            state = None if proprio is None else torch.as_tensor(np.stack(proprio), device=device)[:, None]
+
+            def cost(candidates: Tensor, latents: Tensor = latents, state: Tensor | None = state) -> Tensor:
+                return model.cost(model.rollout(latents, candidates, state), goal)
+
+            plans = PLANNERS[settings["planner"]](
+                cost,
+                settings["horizon"],
+                low,
+                high,
+                # what the last plan had left over starts this one.
+                None if plans is None or receding >= settings["horizon"] else plans[:, receding:],
+                num_envs=episodes,
+                **planner_settings,
+            )
+            actions = plans[:, :receding].reshape(episodes, receding * block, -1).cpu().numpy()
+        for index, single in enumerate(env.envs):
+            # a finished environment is left alone: Gymnasium refuses to step it before a reset.
+            if not success[index]:
+                observation, _, success[index], _, info = single.step(actions[index, at])
+                if proprio is not None:
+                    # PushT reports it in the observation, TwoRoom and the toy world in the info.
+                    source = observation if isinstance(observation, dict) else info
+                    proprio[index] = np.asarray(source["proprio"], dtype=np.float32)
+        frames = torch.as_tensor(np.stack(env.render()))[:, None]
+    env.close()
+    return {"success_rate": float(success.mean())}
+
+
+@torch.no_grad()
+def rollout_error(
+    model: WorldModel, dataset: EpisodeDataset, settings: dict[str, Any], device: torch.device
+) -> dict[str, float]:
+    """Rolls the model out along held-out actions from one true frame and compares with the true latents.
+
+    Args:
+        dataset: windows of horizon + 1 steps at the model's frameskip.
+        settings: windows (how many to use) and seed.
+
+    Returns:
+        {"mse_h<h>", "copy_mse_h<h>"} for each horizon h from 1: the error of the prediction after h actions, and of
+        predicting no change from the first frame.
+    """
+
+    data = _windows(dataset, settings["windows"], settings["seed"])
+    latents = _encode(model, data["pixels"], device)  # [N, H + 1, ...]
+    predicted = []
+    for index in torch.arange(len(latents)).split(BATCH_SIZE):
+        state = data["proprio"][index, :1].to(device) if "proprio" in data else None
+        actions = data["action"][index, None, :-1].to(device)  # [n, 1, H, A]
+        predicted.append(model.rollout(latents[index, :1], actions, state)[:, 0])
+    true = latents[:, 1:]
+    dimensions = [0, *range(2, true.ndim)]
+    error = (torch.cat(predicted) - true).square().mean(dim=dimensions)  # [H]
+    copy = (latents[:, :1] - true).square().mean(dim=dimensions)
+    metrics = {f"mse_h{h + 1}": float(value) for h, value in enumerate(error)}
+    return {**metrics, **{f"copy_mse_h{h + 1}": float(value) for h, value in enumerate(copy)}}
+
+
+def state_probe(
+    model: WorldModel, dataset: EpisodeDataset, settings: dict[str, Any], device: torch.device
+) -> dict[str, float]:
+    """Fits a ridge regression from each frame's latent, averaged over its tokens, to the state.
+
+    The probe is fitted on some of the held-out episodes and scored on the others.
+
+    Args:
+        dataset: windows with a "state" column; the first step of each is used.
+        settings: windows (how many to use), test_fraction (of episodes), ridge (the penalty) and seed.
+
+    Returns:
+        {"r2"}: the variance of the state the probe explains on the test episodes, averaged over its dimensions.
+    """
+
+    features, states = [], []
+    for part in split_episodes(dataset, settings["test_fraction"], settings["seed"]):
+        data = _windows(part, settings["windows"], settings["seed"])  # type: ignore[arg-type]
+        latents = _encode(model, data["pixels"], device)[:, 0]
+        features.append(latents.reshape(*latents.shape[:1], -1, latents.shape[-1]).mean(dim=1).cpu().double())
+        states.append(data["state"][:, 0].double())
+
+    mean, std = features[0].mean(dim=0), features[0].std(dim=0).clamp(min=1e-8)
+    train, test = (torch.cat([(x - mean) / std, torch.ones(len(x), 1)], dim=1) for x in features)
+    penalty = settings["ridge"] * torch.eye(train.size(1), dtype=torch.float64)
+    weights = torch.linalg.solve(train.T @ train + penalty, train.T @ states[0])
+    residual = (test @ weights - states[1]).square().sum(dim=0)
+    total = (states[1] - states[1].mean(dim=0)).square().sum(dim=0)
+    return {"r2": float((1 - residual / total).mean())}

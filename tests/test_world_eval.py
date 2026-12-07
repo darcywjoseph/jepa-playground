@@ -1,0 +1,117 @@
+"""World-model evaluation, on a model that knows the toy world exactly and through the command on a tiny run."""
+
+import pathlib
+import sys
+
+import pytest
+import torch
+
+from jepa_playground import results, run
+from jepa_playground.data.episodes import Episodes
+from jepa_playground.envs import toy_env
+from jepa_playground.eval import __main__ as eval_cli
+from jepa_playground.eval import world
+from jepa_playground.variants.vjepa2 import train_ac
+from tests.test_bench import tiny_config
+
+CPU = torch.device("cpu")
+PLAN = {"env": "toy", "planner": "cem", "episodes": 8, "horizon": 5, "receding_horizon": 5, "action_block": 1}
+PLAN = {**PLAN, "goal_offset_steps": 25, "eval_budget": 50, "seed": 42}
+
+
+class ExactToyModel:
+    """A world model whose latent is the disc's position and whose rollout is the toy world's own step."""
+
+    def __init__(self, moves: bool = True) -> None:
+        self.moves = moves  # False imagines that no action moves the disc
+
+    def encode(self, frames: torch.Tensor) -> torch.Tensor:
+        red = ((frames[..., 0, :, :] > 200) & (frames[..., 1, :, :] < 60)).float()  # [B, T, H, W]
+        pixel = (torch.arange(toy_env.SIZE) + 0.5) / toy_env.SIZE
+        area = red.sum(dim=(-1, -2))
+        return torch.stack([(red.sum(dim=-2) * pixel).sum(-1) / area, (red.sum(dim=-1) * pixel).sum(-1) / area], -1)
+
+    def rollout(self, latents: torch.Tensor, actions: torch.Tensor, state: torch.Tensor | None = None) -> torch.Tensor:
+        position, steps = latents[:, None, -1], []
+        for action in actions.unbind(2):
+            position = toy_env.step(position, action) if self.moves else position.expand(-1, actions.size(1), -1)
+            steps.append(position)
+        return torch.stack(steps, dim=2)
+
+    def cost(self, predicted: torch.Tensor, goal: torch.Tensor) -> torch.Tensor:
+        return (predicted[:, :, -1] - goal[:, None]).norm(dim=-1)
+
+
+def episodes(num_steps: int) -> Episodes:
+    return Episodes.from_episodes(toy_env.episodes(20, 32, seed=1), num_steps)
+
+
+def test_planning_with_an_exact_model_reaches_goals_that_a_model_blind_to_actions_does_not() -> None:
+    settings = {"samples": 64, "topk": 8, "iterations": 5}
+    exact = world.plan_episodes(ExactToyModel(), episodes(26), PLAN, settings, CPU)
+    blind = world.plan_episodes(ExactToyModel(moves=False), episodes(26), PLAN, settings, CPU)
+    assert exact["success_rate"] == 1.0
+    # a disc moved at random for 50 steps still passes within reach of about half the goals.
+    assert blind["success_rate"] <= 0.75
+
+
+def test_planning_refuses_data_with_too_few_starting_points() -> None:
+    with pytest.raises(ValueError, match="too few"):
+        world.plan_episodes(ExactToyModel(), episodes(32), {**PLAN, "episodes": 50}, {}, CPU)
+
+
+def test_rollout_error_is_near_zero_for_an_exact_model_and_grows_with_horizon_when_copying() -> None:
+    metrics = world.rollout_error(ExactToyModel(), episodes(4), {"windows": 50, "seed": 0}, CPU)
+    copies = [metrics[f"copy_mse_h{h}"] for h in (1, 2, 3)]
+    # the latent is a centroid of whole pixels, so it is not the position to the last digit.
+    assert all(metrics[f"mse_h{h}"] < 1e-4 for h in (1, 2, 3))
+    assert copies == sorted(copies) and copies[0] > 10 * metrics["mse_h1"]
+
+
+def test_the_state_probe_reads_the_position_from_a_latent_that_holds_it() -> None:
+    settings = {"windows": 200, "test_fraction": 0.2, "ridge": 1.0, "seed": 0}
+    assert world.state_probe(ExactToyModel(), episodes(2), settings, CPU)["r2"] > 0.99
+
+
+def tiny_run(tmp_path: pathlib.Path) -> pathlib.Path:
+    config = tiny_config("vjepa2_ac", tmp_path)
+    path = run.start_run(config, CPU)
+    model = train_ac.build(config, CPU)[0]
+    state = {"predictor": model.predictor.state_dict(), "encoder": model.encoder.state_dict()}
+    run.save_checkpoint(path, {**state, "epoch": 0, "step": 1, "config": config})
+    return path
+
+
+def test_the_eval_command_writes_results_the_table_can_read(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tiny_run(tmp_path)
+    plan = "plan env=toy action_block=1 episodes=2 horizon=1 receding_horizon=1 goal_offset_steps=2 eval_budget=2"
+    for task in (f"{plan} samples=4 topk=2 iterations=1", "rollout action_block=1 horizon=2 windows=4", "state_probe"):
+        monkeypatch.setattr(sys, "argv", ["eval", str(path), *task.split(), "--device", "cpu"])
+        eval_cli.main()
+
+    rows = results.aggregate(results.load_results([path]))
+    assert {row["kind"] for row in rows} == {"plan", "rollout", "state_probe"}
+    plan_data = next(r["data"] for r in results.load_results([path]) if r["kind"] == "plan")
+    assert plan_data["samples"] == 4 and plan_data["goal_offset_steps"] == 2
+
+
+@pytest.mark.parametrize(
+    ("task", "message"),
+    [
+        ("plan", "env is None; give env= one of: pusht, toy, tworoom."),
+        ("plan env=toy planner=sgd", "planner is 'sgd'; choose from cem, icem, mppi, grad."),
+        (
+            "rollout samples=4",
+            "Unknown config key samples. Keys at the top level: action_block, horizon, seed, windows.",
+        ),
+    ],
+)
+def test_the_eval_command_refuses_a_bad_setting_in_one_line(
+    task: str, message: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["eval", str(tmp_path), *task.split(), "--device", "cpu"])
+    with pytest.raises(SystemExit):
+        eval_cli.main()
+    assert capsys.readouterr().err.splitlines()[-1] == f"eval: error: {message}"

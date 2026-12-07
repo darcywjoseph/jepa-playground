@@ -18,13 +18,12 @@ from torch import nn
 import jepa_playground
 from jepa_playground import run
 from jepa_playground.config import load_config
-from jepa_playground.envs import toy_env
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.ijepa.model import IJEPA
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa.model import VJEPA
-from jepa_playground.variants.vjepa2 import plan, train_ac
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
+from jepa_playground.variants.vjepa2 import train_ac
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
 
 VARIANTS = pathlib.Path(jepa_playground.__file__).parent / "variants"
@@ -418,39 +417,6 @@ def test_vjepa2_ac_loads_the_target_encoder_from_a_vjepa2_checkpoint(
     assert_ac_run_trained_only_the_predictor(ac)
     vjepa2_weights = torch.load(encoder_checkpoint, map_location="cpu")["model"]
     assert same_state(ac.encoder_at_load, sub_state(vjepa2_weights, "target_encoder."))
-
-
-def test_plan_runs_episodes_from_the_ac_checkpoint_within_the_action_limit(
-    ac_run: ACRun, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    planning = {"planning": {"episodes": 2, "max_steps": 2, "samples": 8, "topk": 2, "iterations": 2}}
-    overrides = [*ac_run.overrides, *as_overrides(planning)]
-    plan_config = shipped_config(AC_CONFIG, overrides)["planning"]
-
-    run_main(monkeypatch, plan.main, AC_CONFIG, overrides)
-
-    output = capsys.readouterr().out
-    episodes = re.findall(r"^episode (\d+): distance to goal (\S+) -> (\S+)$", output, re.MULTILINE)
-    assert [int(index) for index, _, _ in episodes] == list(range(plan_config["episodes"]))
-    # The disc moves at most MAX_STEP per axis per executed action; distances are printed to 3 decimals.
-    reach = plan_config["max_steps"] * toy_env.MAX_STEP * math.sqrt(2) + 1e-3
-    for _, start, end in episodes:
-        assert 0 <= float(start) <= math.sqrt(2)
-        assert 0 <= float(end) <= math.sqrt(2)
-        assert abs(float(end) - float(start)) <= reach
-    assert re.search(r"^mean distance \S+ -> \S+; reached \(< 0\.1\): \d+%$", output, re.MULTILINE)
-
-
-def test_plan_prints_the_same_distances_when_it_is_run_again(
-    ac_run: ACRun, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    planning = {"planning": {"episodes": 2, "max_steps": 2, "samples": 8, "topk": 2, "iterations": 2}}
-    outputs = []
-    for _ in range(2):
-        run_main(monkeypatch, plan.main, AC_CONFIG, [*ac_run.overrides, *as_overrides(planning)])
-        outputs.append(capsys.readouterr().out)
-
-    assert outputs[0] == outputs[1]
 
 
 def test_vjepa2_ac_stops_at_max_steps(tmp_path: pathlib.Path) -> None:
