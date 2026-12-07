@@ -1,3 +1,5 @@
+from typing import cast
+
 import numpy as np
 import pytest
 
@@ -47,5 +49,5 @@ def test_environments_match_stable_worldmodel(name: str) -> None:
         _, _, ours_success, _, ours_info = ours.step(action)
         _, _, theirs_success, _, theirs_info = theirs.step(action)
         assert ours_success == theirs_success
-    assert np.array_equal(ours.render(), theirs.render())
+    assert np.array_equal(cast(np.ndarray, ours.render()), cast(np.ndarray, theirs.render()))
     assert np.array_equal(ours_info["goal_state"], theirs_info["goal_state"])
