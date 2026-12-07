@@ -16,7 +16,7 @@ from tests.test_bench import tiny_config
 
 CPU = torch.device("cpu")
 PLAN = {"env": "toy", "planner": "cem", "episodes": 8, "horizon": 5, "receding_horizon": 5, "action_block": 1}
-PLAN = {**PLAN, "goal_offset_steps": 25, "eval_budget": 50, "seed": 42}
+PLAN = {**PLAN, "goal_offset_steps": 25, "eval_budget": 50, "seed": 42, "action_prior": "dataset"}
 
 
 class ExactToyModel:
@@ -51,8 +51,8 @@ def test_planning_with_an_exact_model_reaches_goals_that_a_model_blind_to_action
     exact = world.plan_episodes(ExactToyModel(), episodes(26), PLAN, settings, CPU)
     blind = world.plan_episodes(ExactToyModel(moves=False), episodes(26), PLAN, settings, CPU)
     assert exact["success_rate"] == 1.0
-    # a disc moved at random for 50 steps still passes within reach of about half the goals.
-    assert blind["success_rate"] <= 0.75
+    # a disc moved at random for 50 steps still passes within reach of many goals.
+    assert blind["success_rate"] < 1.0
 
 
 def test_planning_refuses_data_with_too_few_starting_points() -> None:

@@ -12,11 +12,10 @@ import pytest
 import torch
 import yaml
 
-from jepa_playground import bench, run, runtime
+from jepa_playground import bench, run, runtime, variants
 from jepa_playground.data import images, video
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.ijepa.model import IJEPA
-from jepa_playground.variants.lejepa import train as lejepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
@@ -24,8 +23,10 @@ from tests.test_train_smoke import (
     AC_CONFIG,
     IJEPA_CONFIG,
     LEJEPA_CONFIG,
+    LEWM_CONFIG,
     TINY_IMAGE_MODEL,
     TINY_LEJEPA_MODEL,
+    TINY_LEWM_MODEL,
     TINY_VIDEO_MODEL,
     VARIANTS,
     VJEPA2_CONFIG,
@@ -51,6 +52,7 @@ METRICS = {
 RUNS = [
     ("ijepa", None),
     ("lejepa", None),
+    ("lewm", None),
     ("vjepa", None),
     ("vjepa2", "pretrain"),
     ("vjepa2", "cooldown"),
@@ -59,6 +61,7 @@ RUNS = [
 TINY: dict[str, tuple[str, dict[str, Any]]] = {
     "ijepa": (IJEPA_CONFIG, {"data": {"batch_size": 4, "num_workers": 0}, "model": TINY_IMAGE_MODEL}),
     "lejepa": (LEJEPA_CONFIG, {"data": {"batch_size": 4, "num_workers": 0}, "model": TINY_LEJEPA_MODEL}),
+    "lewm": (LEWM_CONFIG, {"data": {"batch_size": 4, "num_workers": 0}, "model": TINY_LEWM_MODEL}),
     "vjepa": (
         VJEPA_CONFIG,
         {"data": {"batch_size": 4, "num_workers": 0}, "model": {"num_frames": 4, **TINY_VIDEO_MODEL}},
@@ -86,7 +89,9 @@ def tiny_config(variant: str, data_dir: pathlib.Path, fake_data: bool = True) ->
     """The shipped config of a variant with a tiny model on CPU; its data, if it reads any, from data_dir."""
 
     path, values = TINY[variant]
-    if variant != "vjepa2_ac":
+    if variant == "lewm":
+        values = {**values, "data": {**values["data"], "fake_data": fake_data}}
+    elif variant != "vjepa2_ac":
         values = {**values, "data": {**values["data"], "data_dir": str(data_dir), "fake_data": fake_data}}
     run = {"dir": str(data_dir.parent / "runs")}
     return shipped_config(path, as_overrides({**values, "runtime": {"device": "cpu"}, "run": run}))
@@ -106,9 +111,9 @@ def trainable_count(config: dict[str, Any], phase: str | None) -> int:
         )
         return sum(p.numel() for p in predictor.parameters())
 
-    if config["variant"] == "lejepa":
-        lejepa = lejepa_train.build_model(config)
-        return sum(p.numel() for p in lejepa.parameters())
+    if config["variant"] in ("lejepa", "lewm"):
+        whole = variants.train_module(config).build_model(config)
+        return sum(p.numel() for p in whole.parameters())
 
     model: IJEPA | VJEPA
     if config["variant"] == "ijepa":
@@ -241,9 +246,9 @@ def test_bench_result_reports_every_metric_and_round_trips_through_json(
         assert isinstance(value, int | float) and not isinstance(value, bool), name
         assert math.isfinite(value) and value > 0, name
     assert result["metrics"]["parameters_trainable"] == trainable_count(config, phase)
-    # LeJEPA alone has no frozen copy of its encoder.
+    # LeJEPA and LeWM alone have no frozen copy of their encoder.
     frozen = result["metrics"]["parameters_total"] - result["metrics"]["parameters_trainable"]
-    assert (frozen == 0) == (variant == "lejepa") and frozen >= 0
+    assert (frozen == 0) == (variant in ("lejepa", "lewm")) and frozen >= 0
     assert result["config"] == config
     assert result["data"]["batches_timed"] == 1
     assert result["meta"]["variant"] == variant
@@ -327,7 +332,7 @@ def without_variant(config: dict[str, Any]) -> dict[str, Any]:
             IJEPA_CONFIG,
             lambda config: {**config, "variant": "mystery"},
             None,
-            "ijepa, lejepa, vjepa, vjepa2",
+            "ijepa, lejepa, lewm, vjepa, vjepa2",
         ),
         (VJEPA2_CONFIG, lambda config: config, None, "--phase with one of: pretrain, cooldown"),
         (IJEPA_CONFIG, lambda config: config, "pretrain", "no phases"),

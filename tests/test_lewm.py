@@ -1,0 +1,124 @@
+"""LeWM: what its loss and rollout compute, and a tiny run trained and evaluated through the commands."""
+
+import pathlib
+import sys
+
+import pytest
+import torch
+
+from jepa_playground import results
+from jepa_playground.eval import __main__ as eval_cli
+from jepa_playground.variants.lewm import train as lewm_train
+from jepa_playground.variants.lewm.model import ActionPredictor
+from jepa_playground.world_model import WorldModel
+from tests.test_bench import tiny_config
+from tests.test_train_smoke import LEWM_CONFIG, TINY_LEWM_MODEL, as_overrides, run_main, run_records
+
+CPU = torch.device("cpu")
+
+
+def build(tmp_path: pathlib.Path) -> tuple[lewm_train.LeWM, torch.Tensor, torch.Tensor]:
+    """A tiny model in evaluation mode with one batch of training windows."""
+
+    torch.manual_seed(0)
+    model, _, loader = lewm_train.build(tiny_config("lewm", tmp_path), CPU)
+    frames, actions = next(iter(loader))
+    return model.eval(), frames, actions
+
+
+def test_the_loss_is_the_error_of_each_next_latent_plus_the_weighted_penalty(tmp_path: pathlib.Path) -> None:
+    model, frames, actions = build(tmp_path)
+    terms = model(frames, actions, step=3)
+
+    latents = model.encode(frames)
+    predicted = model.predict(latents[:, :3], model.embed_actions(actions[:, :3]))
+    torch.testing.assert_close(terms["prediction_loss"], (predicted - latents[:, 1:]).square().mean())
+    expected = terms["prediction_loss"] + model.regularizer_weight * terms["regularizer_loss"]
+    torch.testing.assert_close(terms["loss"], expected)
+    assert latents.shape == (len(frames), 4, 16)
+
+
+def test_the_data_statistics_are_stored_and_a_missing_action_counts_as_the_mean_one(tmp_path: pathlib.Path) -> None:
+    model, _, actions = build(tmp_path)
+    assert model.action_std.shape == (10,) and not torch.equal(model.action_std, torch.ones(10))
+
+    mean_action = model.action_mean.expand(1, 1, -1)
+    torch.testing.assert_close(model.embed_actions(torch.full((1, 1, 10), torch.nan)), model.embed_actions(mean_action))
+    assert "action_mean" in model.state_dict()
+
+
+def test_lewm_is_a_world_model_whose_rollout_feeds_each_prediction_back_in(tmp_path: pathlib.Path) -> None:
+    model, frames, _ = build(tmp_path)
+    assert isinstance(model, WorldModel)
+    latents = model.encode(frames[:2, :1])
+    actions = torch.randn(2, 3, 5, 10)
+
+    predicted = model.rollout(latents, actions)
+    assert predicted.shape == (2, 3, 5, 16)
+
+    # by hand for one candidate: the predictor sees at most the last three latents and their actions.
+    embedded = model.embed_actions(actions[1, 2][None])
+    imagined = latents[1:, :1]
+    for h in range(5):
+        first = max(0, h - 2)
+        step = model.predict(imagined[:, first:], embedded[:, first : h + 1])[:, -1:]
+        imagined = torch.cat([imagined, step], dim=1)
+    torch.testing.assert_close(predicted[1, 2], imagined[0, 1:], atol=1e-5, rtol=0)
+
+    goal = model.encode(frames[:2, -1:])[:, 0]
+    torch.testing.assert_close(
+        model.cost(predicted, goal)[1, 2], (imagined[0, -1] - goal[1]).square().sum(), rtol=1e-4, atol=0
+    )
+
+
+def test_the_predictor_does_not_let_a_step_see_later_steps_and_starts_blind_to_actions() -> None:
+    torch.manual_seed(0)
+    predictor = ActionPredictor(16, history_size=3, depth=2, num_heads=2, head_dimension=8, mlp_dimension=32).eval()
+    latents, actions = torch.randn(2, 3, 16), torch.randn(2, 3, 16)
+
+    out = predictor(latents, actions)
+    changed = latents.clone()
+    changed[:, 2] += 1
+    torch.testing.assert_close(predictor(changed, actions)[:, :2], out[:, :2])
+    # the layers that read the action start at zero.
+    torch.testing.assert_close(predictor(latents, torch.randn(2, 3, 16)), out)
+
+
+@pytest.fixture(scope="module")
+def lewm_run(tmp_path_factory: pytest.TempPathFactory) -> pathlib.Path:
+    """A tiny run trained for two epochs on fake episodes through the train command."""
+
+    tmp_path = tmp_path_factory.mktemp("lewm")
+    values = {
+        "data": {"batch_size": 4, "num_workers": 0, "fake_data": True, "test_fraction": 0.5},
+        "model": TINY_LEWM_MODEL,
+        "runtime": {"device": "cpu"},
+        "run": {"dir": str(tmp_path / "runs")},
+        "optimization": {"epochs": 2},
+        "logging": {"log_every": 1},
+    }
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        run_main(monkeypatch, lewm_train.main, LEWM_CONFIG, as_overrides(values))
+    return tmp_path / "runs" / "lewm_pusht"
+
+
+def test_training_logs_finite_losses_and_saves_a_checkpoint(lewm_run: pathlib.Path) -> None:
+    records = run_records({"run": {"dir": str(lewm_run.parent), "name": lewm_run.name}})
+    assert len(records) > 2
+    assert all(torch.isfinite(torch.tensor(record["loss"])) for record in records)
+    assert {"prediction_loss", "regularizer_loss", "emb_rank"} <= set(records[0])
+    # the schedule moves once an epoch, as in the official code.
+    assert {record["lr"] for record in records if record["epoch"] == 0} == {0.0}
+    assert len({record["lr"] for record in records if record["epoch"] == 1}) == 1
+    assert torch.load(lewm_run / "ckpt.pt")["epoch"] == 1
+
+
+def test_the_eval_command_scores_rollouts_and_the_state_probe_of_a_lewm_run(
+    lewm_run: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for task in ("rollout windows=4", "state_probe"):
+        monkeypatch.setattr(sys, "argv", ["eval", str(lewm_run), *task.split(), "--device", "cpu"])
+        eval_cli.main()
+
+    kinds = {row["kind"]: row for row in results.aggregate(results.load_results([lewm_run]))}
+    assert set(kinds) == {"rollout", "state_probe"}

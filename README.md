@@ -38,6 +38,21 @@
 ### 4. LeJEPA
 **Paper:** [LeJEPA: Provable and Scalable Self-Supervised Learning Without the Heuristics](https://arxiv.org/abs/2511.08544) (Balestriero & LeCun, 2025)
 
+### 5. LeWM
+**Paper:** [LeWorldModel: Stable End-to-End Joint-Embedding Predictive Architecture from Pixels](https://arxiv.org/abs/2603.19312) (Maes et al., 2026)
+
+An encoder and an action-conditioned predictor trained together from pixels, with SIGReg against collapse. It trains
+on an HDF5 episode file; the authors publish theirs at `quentinll/lewm-pusht` on Hugging Face (a `.h5.zst` file to
+decompress with `zstd -d`):
+
+```bash
+uv run python -m jepa_playground.variants.lewm.train jepa_playground/variants/lewm/configs/pusht_LeWM.yaml data.path=data/pusht_expert_train.h5
+uv run python -m jepa_playground.eval runs/lewm_pusht plan env=pusht
+```
+
+The top of `jepa_playground/variants/lewm/train.py` lists where it differs from the authors' code. `from_official`
+in `model.py` renames the weights of a checkpoint the authors published to this model's names.
+
 ## Repo Layout
 
 ```
@@ -54,6 +69,9 @@ jepa-playground/
 │       │   ├── model.py
 │       │   └── train.py
 │       ├── lejepa/
+│       │   ├── model.py
+│       │   └── train.py
+│       ├── lewm/
 │       │   ├── model.py
 │       │   └── train.py
 │       ├── vjepa/
@@ -239,7 +257,9 @@ the run directory, and each uses episodes the model did not train on.
 
 The defaults are the settings of the [LeWM](https://github.com/lucas-maes/le-wm) evaluation: 50 episodes, a goal 25
 steps ahead, a budget of 50 steps, a horizon of 5 plan steps of 5 actions each (`action_block=5`), and CEM with 300
-samples. Any of them, and any setting of the planner, can be replaced as `key=value`. V-JEPA 2-AC on the toy world
+samples that start at the mean and spread of the data's actions (`action_prior=dataset`; `action_prior=range` starts
+in the middle of the environment's action range and stays inside it). Any of them, and any setting of the planner,
+can be replaced as `key=value`. V-JEPA 2-AC on the toy world
 takes one action per step, so it needs `action_block=1`:
 
 ```bash

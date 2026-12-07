@@ -45,6 +45,7 @@ SETTINGS: dict[str, dict[str, Any]] = {
         "goal_offset_steps": 25,
         "eval_budget": 50,
         "seed": 42,
+        "action_prior": "dataset",  # dataset | range: where the search for actions starts
     },
     "rollout": {"horizon": 5, "action_block": 5, "windows": 500, "seed": 0},
     "state_probe": {"windows": 2000, "test_fraction": 0.2, "ridge": 1.0, "seed": 0},
@@ -88,6 +89,8 @@ def world_task(run_dir: pathlib.Path, task: str, overrides: list[str], device: t
         apply_override(merged, override)
     settings = {key: merged[key] for key in settings}
     planner_settings = {key: merged[key] for key in planner_settings}
+    if task == "plan" and settings["action_prior"] not in ("dataset", "range"):
+        raise ValueError(f"action_prior is {settings['action_prior']!r}; use dataset or range.")
     if task == "plan" and settings["env"] not in world.STATE_COLUMNS:
         raise ValueError(f"env is {settings['env']!r}; give env= one of: {', '.join(world.STATE_COLUMNS)}.")
 

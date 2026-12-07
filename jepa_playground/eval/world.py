@@ -51,7 +51,10 @@ def plan_episodes(
 
     Args:
         dataset: windows of goal_offset_steps + 1 steps at frameskip 1; the first step is the start, the last the goal.
-        settings: env, planner, episodes, horizon, receding_horizon, action_block, goal_offset_steps, eval_budget, seed.
+        settings: env, planner, episodes, horizon, receding_horizon, action_block, goal_offset_steps, eval_budget,
+            seed and action_prior. With action_prior "dataset" the search starts at the mean and spread of the
+            data's actions and is not clamped, as in the LeWM evaluation; with "range" it starts in the middle of
+            the environment's action range with half its width and stays inside it.
         planner_settings: passed to the planner.
 
     Returns:
@@ -81,6 +84,12 @@ def plan_episodes(
     action_space = env.single_action_space
     low = torch.as_tensor(action_space.low, device=device).repeat(block)  # type: ignore[attr-defined]
     high = torch.as_tensor(action_space.high, device=device).repeat(block)  # type: ignore[attr-defined]
+    first_plan = None
+    if settings["action_prior"] == "dataset":
+        first_plan = dataset.action_mean.to(device).repeat(block).expand(episodes, settings["horizon"], -1)
+        low, high = torch.full_like(low, -torch.inf), torch.full_like(high, torch.inf)
+        if planner_settings.get("std", 0) is None:
+            planner_settings = {**planner_settings, "std": dataset.action_std.to(device).repeat(block)}
     torch.manual_seed(settings["seed"])  # the planners draw from the global generator.
     success = np.zeros(episodes, dtype=bool)
     plans = None
@@ -99,7 +108,7 @@ def plan_episodes(
                 low,
                 high,
                 # what the last plan had left over starts this one.
-                None if plans is None or receding >= settings["horizon"] else plans[:, receding:],
+                first_plan if plans is None or receding >= settings["horizon"] else plans[:, receding:],
                 num_envs=episodes,
                 **planner_settings,
             )
@@ -164,7 +173,7 @@ def state_probe(
 
     features, states = [], []
     for part in split_episodes(dataset, settings["test_fraction"], settings["seed"]):
-        data = _windows(part, settings["windows"], settings["seed"])  # type: ignore[arg-type]
+        data = _windows(part, settings["windows"], settings["seed"])
         latents = _encode(model, data["pixels"], device)[:, 0]
         features.append(latents.reshape(*latents.shape[:1], -1, latents.shape[-1]).mean(dim=1).cpu().double())
         states.append(data["state"][:, 0].double())

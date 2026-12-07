@@ -58,6 +58,18 @@ AC_EPISODES, AC_BATCH, AC_EPOCHS = 6, 2, 2
 AC_CONFIG = "vjepa2/configs/toy_VJEPA2_AC.yaml"
 IJEPA_CONFIG = "ijepa/configs/cifar10_IJEPA.yaml"
 LEJEPA_CONFIG = "lejepa/configs/cifar10_LeJEPA.yaml"
+LEWM_CONFIG = "lewm/configs/pusht_LeWM.yaml"
+TINY_LEWM_MODEL = {
+    "image_size": 28,
+    "embedding_dimension": 16,
+    "depth": 1,
+    "num_heads": 2,
+    "projector_hidden": 32,
+    "predictor_depth": 1,
+    "predictor_heads": 2,
+    "predictor_head_dimension": 8,
+    "predictor_mlp_dimension": 32,
+}
 LEJEPA_IMAGENETTE_CONFIG = "lejepa/configs/imagenette_LeJEPA.yaml"
 VJEPA_CONFIG = "vjepa/configs/kinetics400_VJEPA.yaml"
 VJEPA2_CONFIG = "vjepa2/configs/kinetics400_VJEPA2.yaml"

@@ -172,7 +172,18 @@ def load_episodes(
     return HDF5Episodes(path, num_steps, frameskip, keys)
 
 
-def split_episodes(dataset: EpisodeDataset, test_fraction: float, seed: int = 0) -> tuple[Subset, Subset]:
+class EpisodeSubset(Subset):
+    """Some of the windows of an episode dataset, with the action statistics of the whole of it."""
+
+    def __init__(self, dataset: EpisodeDataset, keep: Tensor) -> None:
+        """keep [N] marks the windows of dataset to keep."""
+
+        super().__init__(dataset, keep.nonzero().flatten().tolist())  # type: ignore[arg-type]
+        self.episode_ids = dataset.episode_ids[keep]
+        self.action_mean, self.action_std = dataset.action_mean, dataset.action_std
+
+
+def split_episodes(dataset: EpisodeDataset, test_fraction: float, seed: int = 0) -> tuple[EpisodeSubset, EpisodeSubset]:
     """Splits the windows into train and test by episode, so no episode has windows on both sides.
 
     Args:
@@ -187,5 +198,4 @@ def split_episodes(dataset: EpisodeDataset, test_fraction: float, seed: int = 0)
     episodes = dataset.episode_ids.unique()
     order = episodes[torch.randperm(len(episodes), generator=torch.Generator().manual_seed(seed))]
     test = torch.isin(dataset.episode_ids, order[: round(len(episodes) * test_fraction)])
-    train_set: Subset = Subset(dataset, (~test).nonzero().flatten().tolist())  # type: ignore[arg-type]
-    return train_set, Subset(dataset, test.nonzero().flatten().tolist())  # type: ignore[arg-type]
+    return EpisodeSubset(dataset, ~test), EpisodeSubset(dataset, test)
