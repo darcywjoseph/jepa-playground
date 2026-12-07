@@ -132,6 +132,17 @@ uv run python -m jepa_playground.variants.lejepa.train jepa_playground/variants/
 
 `imagenette_LeJEPA.yaml` is the setup of the LeJEPA authors' minimal example: a ViT-S/8 on 128-pixel Imagenette.
 
+### Episode data
+
+`jepa_playground.data.load_episodes` opens an HDF5 episode file in the layout the LeWM datasets are published in. It
+gives windows of `num_steps` steps, `frameskip` rows apart, that never cross an episode boundary: `pixels` as stored
+and `action` with the `frameskip` actions of each step side by side. `split_episodes` in
+`jepa_playground/data/episodes.py` holds out whole episodes. HDF5 files need the `data` extra:
+
+```bash
+uv sync --extra data
+```
+
 V-JEPA 2 also saves `ckpt-pretrain.pt`. To run only the cooldown, set `pretrain_checkpoint=runs/<name>/ckpt-pretrain.pt`.
 
 V-JEPA and V-JEPA 2 hold `data.test_fraction` (10%) of each class's Kinetics videos out of training to test on, the
