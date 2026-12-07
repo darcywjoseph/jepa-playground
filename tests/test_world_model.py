@@ -1,0 +1,76 @@
+"""The world-model interface on V-JEPA 2-AC: what a rollout predicts, what it costs and what it is independent of."""
+
+import pathlib
+
+import torch
+from torch.nn import functional as F
+
+from jepa_playground.variants.vjepa2 import toy_env, train_ac
+from jepa_playground.world_model import WorldModel
+from tests.test_bench import tiny_config
+
+CPU = torch.device("cpu")
+ENVIRONMENTS, SAMPLES, HORIZON = 2, 3, 2
+
+
+def build(tmp_path: pathlib.Path) -> tuple[train_ac.VJEPA2AC, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """A tiny model with the latents and states of two environments' current frames and candidate actions for each."""
+
+    torch.manual_seed(0)
+    model = train_ac.build(tiny_config("vjepa2_ac", tmp_path), CPU)[0]
+    states = toy_env.MARGIN + torch.rand(ENVIRONMENTS, 1, 2) * (1 - 2 * toy_env.MARGIN)
+    latents = model.encode(toy_env.render(states, toy_env.random_background(torch.Generator().manual_seed(0))))
+    actions = (torch.rand(ENVIRONMENTS, SAMPLES, HORIZON, 2) * 2 - 1) * toy_env.MAX_STEP
+    return model, latents, states, actions
+
+
+def test_vjepa2_ac_is_a_world_model_whose_rollout_feeds_each_prediction_back_in(tmp_path: pathlib.Path) -> None:
+    model, latents, states, actions = build(tmp_path)
+    assert isinstance(model, WorldModel)
+    assert latents.shape[:2] == (ENVIRONMENTS, 1) and latents.ndim == 4
+
+    predicted = model.rollout(latents, actions, states)
+    assert predicted.shape == (ENVIRONMENTS, SAMPLES, HORIZON, *latents.shape[2:])
+
+    first_action = actions[1, 2, :1][None]  # [1, 1, 2]
+    first = model.predictor(latents[1:], first_action, states[1:])
+    first = F.layer_norm(first, (first.size(-1),))
+    torch.testing.assert_close(predicted[1, 2, 0], first[0, 0], atol=1e-5, rtol=0)
+
+    moved = torch.cat([states[1:], toy_env.step(states[1:], first_action)], dim=1)
+    second = model.predictor(torch.cat([latents[1:], first], dim=1), actions[1, 2][None], moved)[:, -1]
+    second = F.layer_norm(second, (second.size(-1),))
+    torch.testing.assert_close(predicted[1, 2, 1], second[0], atol=1e-5, rtol=0)
+
+
+def test_a_rollout_of_one_environment_does_not_depend_on_the_others_or_on_earlier_frames(
+    tmp_path: pathlib.Path,
+) -> None:
+    model, latents, states, actions = build(tmp_path)
+    predicted = model.rollout(latents, actions, states)
+
+    alone = model.rollout(latents[:1], actions[:1], states[:1])
+    torch.testing.assert_close(predicted[:1], alone, atol=1e-5, rtol=0)
+
+    history = torch.cat([torch.randn_like(latents), latents], dim=1)
+    earlier_states = torch.cat([torch.rand_like(states), states], dim=1)
+    torch.testing.assert_close(model.rollout(history, actions, earlier_states), predicted, atol=1e-5, rtol=0)
+
+
+def test_cost_is_the_l1_distance_of_the_last_predicted_frame_to_the_goal() -> None:
+    model = train_ac.VJEPA2AC.__new__(train_ac.VJEPA2AC)
+    predicted = torch.zeros(1, 2, 3, 4, 5)  # [B, S, H, N, D]
+    predicted[0, 1, -1] = 2.0
+    predicted[0, 0, 0] = 9.0  # an earlier step, which the cost ignores
+    goal = torch.zeros(1, 4, 5)
+
+    assert train_ac.VJEPA2AC.cost(model, predicted, goal).tolist() == [[0.0, 10.0]]
+
+
+def test_the_cost_of_a_rollout_has_a_gradient_for_every_action(tmp_path: pathlib.Path) -> None:
+    model, latents, states, actions = build(tmp_path)
+    actions.requires_grad_()
+
+    model.cost(model.rollout(latents, actions, states), torch.zeros_like(latents[:, 0])).sum().backward()
+
+    assert actions.grad is not None and (actions.grad.abs().sum(dim=-1) > 0).all()
