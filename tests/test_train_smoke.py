@@ -515,7 +515,7 @@ def test_cem_refuses_a_single_elite_plan() -> None:
     nothing = torch.empty(0)
     with pytest.raises(ValueError, match="planning.topk"):
         plan.cem(
-            cast(ACPredictor, None),
+            cast(train_ac.VJEPA2AC, None),
             nothing,
             nothing,
             nothing,
