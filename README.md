@@ -281,6 +281,16 @@ half-width of each metric.
 uv run python -m jepa_playground.results runs/*
 ```
 
+### Viewer
+
+`jepa_playground.view` serves a web page for a directory of runs: the list of runs with their curves, and a page for
+each run that follows `metrics.jsonl` while the run trains. It only reads, listens on this machine only, and needs
+nothing installed beyond the package. On a remote machine, forward the port over SSH and open the address it prints.
+
+```bash
+uv run python -m jepa_playground.view runs/
+```
+
 ## Add a method
 
 A method is one folder with a train module and a config. `tests/toy_method/` is a complete one in about 90 lines, and

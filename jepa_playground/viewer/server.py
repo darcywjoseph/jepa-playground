@@ -1,0 +1,289 @@
+"""The viewer's web server: the run list, one run's data and a live stream of its new metrics."""
+
+import argparse
+import json
+import math
+import pathlib
+import threading
+import time
+import urllib.parse
+import webbrowser
+from array import array
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+
+import yaml
+
+STATIC = pathlib.Path(__file__).parent / "static"
+PAGES = {
+    "/": ("index.html", "text/html"),
+    "/style.css": ("style.css", "text/css"),
+    "/app.js": ("app.js", "text/javascript"),
+}
+WORLD_VARIANTS = {"lewm", "vjepa2_ac"}
+# the columns of the run list; a run's own page gets every key.
+LIST_KEYS = ("loss", "prediction_loss", "probe_acc", "knn_acc", "emb_std", "emb_rank")
+RUNNING_SECONDS = 300  # a run that wrote this recently counts as running
+
+
+def parse(data: bytes) -> list[dict[str, float]]:
+    """Returns the finite numbers of each metrics line in data that has a "step"; a line that is not JSON is skipped.
+
+    A record with a "phase" gets its keys as "<phase>/<key>", because steps restart in each phase.
+    """
+
+    records = []
+    for line in data.splitlines():
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(record, dict) or not isinstance(record.get("step"), int):
+            continue
+        prefix = f"{record['phase']}/" if record.get("phase") else ""
+        numbers = {
+            prefix + key: value
+            for key, value in record.items()
+            if key != "step" and isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+        }
+        records.append({"step": record["step"], **numbers})
+    return records
+
+
+def read_from(file: pathlib.Path, offset: int) -> bytes:
+    """Returns the whole lines of file after offset; a last line still being written waits for its newline."""
+
+    with open(file, "rb") as handle:
+        handle.seek(offset)
+        data = handle.read()
+    return data[: data.rfind(b"\n") + 1]
+
+
+class Metrics:
+    """The columns of one `metrics.jsonl`, kept in memory and extended as the file grows."""
+
+    def __init__(self, file: pathlib.Path) -> None:
+        self.file = file
+        self.modified = 0.0
+        self.restart(None)
+
+    def restart(self, identity: tuple[int, int] | None) -> None:
+        self.identity = identity
+        self.offset = 0
+        self.columns: dict[str, tuple[array[float], array[float]]] = {}  # key -> (steps, values)
+
+    def refresh(self) -> None:
+        try:
+            stat = self.file.stat()
+        except FileNotFoundError:
+            self.restart(None)
+            return
+        # a new run replaces the file and a resume rewrites it shorter; both start the columns again.
+        # shortcut: a resume that has already grown past the old length is missed, restart the viewer then.
+        if (stat.st_dev, stat.st_ino) != self.identity or stat.st_size < self.offset:
+            self.restart((stat.st_dev, stat.st_ino))
+        self.modified = stat.st_mtime
+        if stat.st_size == self.offset:
+            return
+        data = read_from(self.file, self.offset)
+        self.offset += len(data)
+        for record in parse(data):
+            for key, value in record.items():
+                if key != "step":
+                    steps, values = self.columns.setdefault(key, (array("d"), array("d")))
+                    steps.append(record["step"])
+                    values.append(value)
+
+    def series(self, keys: Any, points: int) -> dict[str, list[list[float]]]:
+        """Returns {key: [steps, values]} for the keys that have data, as every n-th point so none has over `points`."""
+
+        out: dict[str, list[list[float]]] = {}
+        for key in keys:
+            if key in self.columns:
+                steps, values = self.columns[key]
+                stride = -(-len(steps) // points)
+                keep = range(len(steps) - 1, -1, -stride)[::-1]  # counted from the end, so the latest point stays
+                out[key] = [[float(steps[i]) for i in keep], [values[i] for i in keep]]
+        return out
+
+    def last(self, key: str) -> float | None:
+        return self.columns[key][1][-1] if key in self.columns else None
+
+
+class Viewer(ThreadingHTTPServer):
+    """Serves the runs in `root`: each direct child directory that holds a `config.yaml`."""
+
+    poll = 1.0  # seconds between looks at a streamed file
+
+    def __init__(self, address: tuple[str, int], root: pathlib.Path) -> None:
+        super().__init__(address, Handler)
+        self.root = root
+        self.metrics: dict[str, Metrics] = {}
+        self.lock = threading.Lock()
+        self.closing = threading.Event()
+
+    def shutdown(self) -> None:
+        self.closing.set()
+        super().shutdown()
+
+    def names(self) -> list[str]:
+        return sorted(path.parent.name for path in self.root.glob("*/config.yaml"))
+
+    def summary(self, name: str, keys: Any = LIST_KEYS, points: int = 120) -> dict[str, Any]:
+        """Returns what the run list shows of a run; with keys=None, every series, for the run's own page."""
+
+        path = self.root / name
+        config = _read(path / "config.yaml", yaml.safe_load) or {}
+        meta = _read(path / "meta.json", json.loads) or {}
+        results = {}
+        for file in sorted(path.glob("result-*.json")):
+            result = _read(file, json.loads) or {}
+            results[result.get("kind", file.stem.removeprefix("result-"))] = result.get("metrics", {})
+
+        with self.lock:
+            metrics = self.metrics.setdefault(name, Metrics(path / "metrics.jsonl"))
+            metrics.refresh()
+            series = metrics.series(metrics.columns if keys is None else keys, points)
+            step, epoch = max((steps[-1] for steps, _ in metrics.columns.values()), default=None), metrics.last("epoch")
+            offset, modified = metrics.offset, metrics.modified
+        modified = max(modified, (path / "meta.json").stat().st_mtime if (path / "meta.json").exists() else 0)
+
+        optimization = config.get("optimization") or {}
+        epochs, max_steps = optimization.get("epochs"), optimization.get("max_steps")
+        # shortcut: a run with phases only counts as finished once it has a result file.
+        finished = bool(results) or (
+            step is not None
+            and bool((epochs and epoch is not None and epoch + 1 >= epochs) or (max_steps and step + 1 >= max_steps))
+        )
+        age = time.time() - modified
+        summary = {
+            "name": name,
+            "variant": config.get("variant"),
+            "kind": "world" if config.get("variant") in WORLD_VARIANTS else "image",
+            "seed": (config.get("run") or {}).get("seed"),
+            "status": "finished" if finished else "running" if age < RUNNING_SECONDS else "stale",
+            "age": age,
+            "step": None if step is None else int(step),
+            "epoch": None if epoch is None else int(epoch) + 1,
+            "epochs": epochs,
+            "results": results,
+            "series": series,
+        }
+        if keys is None:
+            summary |= {"config": config, "meta": meta, "offset": offset, "steps_per_second": None}
+            # shortcut: no time is logged per record, so this is the average since the start, pauses included,
+            # and a resumed run has none.
+            if step and "resumes" not in meta and isinstance(meta.get("time"), str):
+                seconds = modified - datetime.fromisoformat(meta["time"]).timestamp()
+                summary["steps_per_second"] = step / seconds if seconds > 0 else None
+        return summary
+
+
+def _read(file: pathlib.Path, load: Any) -> Any:
+    """Returns the loaded file, or None if it is missing or half written."""
+
+    try:
+        return load(file.read_text())
+    except (OSError, ValueError, yaml.YAMLError):
+        return None
+
+
+class Handler(BaseHTTPRequestHandler):
+    server: Viewer
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format: str, *args: Any) -> None:
+        pass
+
+    def do_GET(self) -> None:
+        url = urllib.parse.urlsplit(self.path)
+        parts = [urllib.parse.unquote(part) for part in url.path.split("/")[1:]]
+        if url.path in PAGES:
+            name, kind = PAGES[url.path]
+            self.send(200, (STATIC / name).read_bytes(), f"{kind}; charset=utf-8")
+        elif parts == ["api", "runs"]:
+            self.send_json(
+                {"root": str(self.server.root), "runs": [self.server.summary(n) for n in self.server.names()]}
+            )
+        # a run is only ever looked up by name among the root's own directories, so no path reaches the disk.
+        elif parts[:2] == ["api", "runs"] and len(parts) in (3, 4) and parts[2] in self.server.names():
+            if len(parts) == 3:
+                self.send_json(self.server.summary(parts[2], keys=None, points=1000))
+            elif parts[3] == "stream":
+                query = urllib.parse.parse_qs(url.query)
+                start = self.headers.get("Last-Event-ID") or query.get("offset", ["0"])[0]
+                self.stream(parts[2], int(start) if start.isdigit() else 0)
+            else:
+                self.send(404, b"not found", "text/plain")
+        else:
+            self.send(404, b"not found", "text/plain")
+
+    def send(self, status: int, body: bytes, kind: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_json(self, value: Any) -> None:
+        self.send(200, json.dumps(value).encode(), "application/json")
+
+    def stream(self, name: str, offset: int) -> None:
+        """Sends server-sent events until the reader leaves: the records after byte `offset`, then each new batch.
+
+        Events: the default one carries a JSON list of records and has the next offset as its id; "status" carries
+        the run's status when it changes; "reset" says the file was replaced or cut, so the reader should start again.
+        """
+
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        file, status = self.server.root / name / "metrics.jsonl", None
+        try:
+            while not self.server.closing.is_set():
+                size = file.stat().st_size if file.exists() else 0
+                if size < offset:
+                    self.wfile.write(b"event: reset\ndata: {}\n\n")
+                    return
+                data = read_from(file, offset) if size > offset else b""
+                if data:
+                    offset += len(data)
+                    self.wfile.write(f"id: {offset}\ndata: {json.dumps(parse(data))}\n\n".encode())
+                summary = self.server.summary(name, keys=())
+                now = {key: summary[key] for key in ("status", "epoch", "epochs")}
+                if now != status:
+                    status = now
+                    self.wfile.write(f"event: status\ndata: {json.dumps(now)}\n\n".encode())
+                self.wfile.write(b": waiting\n\n")  # a write is the only way to notice that the reader has left
+                self.wfile.flush()
+                self.server.closing.wait(self.server.poll)
+        except OSError:
+            pass
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="A local web viewer for a directory of runs.")
+    parser.add_argument("runs", type=pathlib.Path, help="the directory holding the run directories, e.g. runs/")
+    parser.add_argument(
+        "--host", default="127.0.0.1", help="address to listen on (default 127.0.0.1, this machine only)"
+    )
+    parser.add_argument("--port", type=int, default=8642, help="port to listen on (default 8642)")
+    parser.add_argument("--no-browser", action="store_true", help="do not open the page in a browser")
+    args = parser.parse_args()
+    if not args.runs.is_dir():
+        parser.error(f"{args.runs} is not a directory.")
+
+    server = Viewer((args.host, args.port), args.runs.resolve())
+    url = f"http://{args.host}:{server.server_port}/"
+    print(f"viewing {args.runs} at {url} (Ctrl+C to stop)")
+    if not args.no_browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
