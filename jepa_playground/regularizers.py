@@ -3,27 +3,27 @@
 import torch
 from torch.nn import functional as F
 
-SIGREG_PROJECTIONS = 256
 # official VICReg coefficients for its variance and covariance terms.
 VICREG_VARIANCE_WEIGHT, VICREG_COVARIANCE_WEIGHT = 25.0, 1.0
 
 
-def sigreg(embeddings: torch.Tensor, step: int) -> torch.Tensor:
+def sigreg(embeddings: torch.Tensor, step: int, projections: int = 256) -> torch.Tensor:
     """SIGReg (LeJEPA): how far the embeddings are from a standard normal along random directions.
 
-    Projects onto 256 random unit directions and averages the Epps-Pulley statistic of each projection:
+    Projects onto random unit directions and averages the Epps-Pulley statistic of each projection:
     N times the integral of |empirical characteristic function - exp(-t^2 / 2)|^2 * exp(-t^2 / 2), by the trapezoid
     rule at 17 points on [0, 3], doubled for the negative half.
 
     Args:
         step: seeds the directions, so they change every step and a rerun draws the same ones.
+        projections: how many directions; LeJEPA uses 256 and LeWM 1024.
     """
 
     with torch.autocast(embeddings.device.type, enabled=False):
         x = embeddings.float()
         # drawn on the CPU so every device gets the same directions.
         generator = torch.Generator().manual_seed(step)
-        directions = torch.randn(x.size(1), SIGREG_PROJECTIONS, generator=generator).to(x.device)
+        directions = torch.randn(x.size(1), projections, generator=generator).to(x.device)
         directions = directions / directions.norm(dim=0)
 
         t = torch.linspace(0, 3, 17, device=x.device)

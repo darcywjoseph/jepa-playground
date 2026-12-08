@@ -258,12 +258,13 @@ class Block(nn.Module):
         mlp_ratio: float = 4.0,
         rope_grid_size: int | None = None,
         drop_path: float = 0.0,
+        norm_eps: float = 1e-5,
     ) -> None:
         super().__init__()
 
-        self.norm1 = nn.LayerNorm(embedding_dimension)
+        self.norm1 = nn.LayerNorm(embedding_dimension, eps=norm_eps)
         self.attention = Attention(embedding_dimension, num_heads, rope_grid_size)
-        self.norm2 = nn.LayerNorm(embedding_dimension)
+        self.norm2 = nn.LayerNorm(embedding_dimension, eps=norm_eps)
         hidden = int(embedding_dimension * mlp_ratio)
         self.mlp = nn.Sequential(
             nn.Linear(embedding_dimension, hidden), nn.GELU(), nn.Linear(hidden, embedding_dimension)
@@ -322,12 +323,14 @@ class VisionTransformer(nn.Module):
         class_token: bool = False,
         learned_positions: bool = False,
         drop_path: float = 0.0,
+        norm_eps: float = 1e-5,
     ) -> None:
         """
         Args:
             class_token: put a learned token in front of the patch tokens, so the output is [B, 1 + K, D].
             learned_positions: add a trained position table to the patches in place of the fixed sin-cos one.
             drop_path: stochastic depth rate of the last block; it rises linearly from 0 at the first.
+            norm_eps: the epsilon of every layer norm. Hugging Face's ViT, which LeWM uses, has 1e-12.
         """
 
         super().__init__()
@@ -352,11 +355,11 @@ class VisionTransformer(nn.Module):
         rope_grid_size = self.grid_size if use_rope else None
         self.blocks = nn.ModuleList(
             [
-                Block(embedding_dimension, num_heads, rope_grid_size=rope_grid_size, drop_path=rate)
+                Block(embedding_dimension, num_heads, rope_grid_size=rope_grid_size, drop_path=rate, norm_eps=norm_eps)
                 for rate in torch.linspace(0, drop_path, depth).tolist()
             ]
         )
-        self.norm = nn.LayerNorm(embedding_dimension)
+        self.norm = nn.LayerNorm(embedding_dimension, eps=norm_eps)
 
         self.apply(init_weights)
         self.class_token = nn.Parameter(torch.randn(1, 1, embedding_dimension) * 1e-6) if class_token else None
