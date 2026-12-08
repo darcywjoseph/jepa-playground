@@ -6,7 +6,7 @@ Usage:
 
 import argparse
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, cast
 
 import torch
 from torch.utils.data import DataLoader, Dataset, default_collate
@@ -14,7 +14,7 @@ from torch.utils.data import DataLoader, Dataset, default_collate
 from jepa_playground import components, run, runtime
 from jepa_playground.config import load_config
 from jepa_playground.data import Labelled, images
-from jepa_playground.eval import diagnostics, online
+from jepa_playground.eval import diagnostics, online, visualize
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.lejepa.model import LeJEPA
 
@@ -159,6 +159,9 @@ def train(config: dict[str, Any]) -> LeJEPA:
 
     # the probe and the diagnostics read the embeddings of the training forward pass instead of encoding again.
     head_output = online.watch_target_tokens(model.head)
+    media_every = logs_config.get("media_every")
+    if media_every:
+        encoder_output = online.watch_target_tokens(model.encoder)
     probe = None
     if eval_config["online_probe"]:
         probe = online.OnlineProbe(config["model"]["head_dimension"], num_classes, eval_config["probe_lr"], device)
@@ -244,6 +247,13 @@ def train(config: dict[str, Any]) -> LeJEPA:
                         **probed,
                     },
                 )
+
+            if media_every and step % media_every == 0:
+                pictures = images.unnormalize(views[: visualize.SHOWN], config["data"]["dataset"])
+                # a class token, if there is one, comes first and belongs to no patch.
+                patch_tokens = encoder_output["tokens"][: visualize.SHOWN, -cast(int, model.encoder.num_patches) :]
+                visualize.log_patch_features(path, step, pictures, patch_tokens)
+                visualize.log_spectrum(path, step, head_output["tokens"])
 
             step += 1
 

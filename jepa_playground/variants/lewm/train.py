@@ -20,8 +20,9 @@ from torch.utils.data import DataLoader, default_collate
 
 from jepa_playground import components, regularizers, run, runtime
 from jepa_playground.config import load_config
+from jepa_playground.data import to_pixels
 from jepa_playground.data.episodes import Episodes, EpisodeSubset, load_episodes, split_episodes
-from jepa_playground.eval import diagnostics
+from jepa_playground.eval import diagnostics, online, visualize
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.lewm.model import LeWM
 
@@ -189,6 +190,9 @@ def train(config: dict[str, Any]) -> LeWM:
     # the diagnostics read the latents of the training forward pass instead of encoding again.
     latents: dict[str, torch.Tensor] = {}
     model.projector.register_forward_hook(lambda _module, _inputs, output: latents.update(tokens=output))
+    media_every = logs_config.get("media_every")
+    if media_every:
+        encoder_output = online.watch_target_tokens(model.encoder)
     first_epoch, step = (0, 0) if state is None else (state["epoch"] + 1, state["step"])
     if step >= total_steps or first_epoch >= optimiser_config["epochs"]:
         print("already finished, nothing to run")
@@ -237,6 +241,12 @@ def train(config: dict[str, Any]) -> LeWM:
                     + "".join(f" {name} {value:.4f}" for name, value in parts.items())
                 )
                 run.log(path, {"step": step, "epoch": epoch, "loss": loss_value, "lr": learning_rate, **emb, **parts})
+
+            if media_every and step % media_every == 0:
+                # the frames of the first windows, each with its patch tokens; the class token comes first.
+                pictures = to_pixels(frames.flatten(0, 1)[: visualize.SHOWN])
+                visualize.log_patch_features(path, step, pictures, encoder_output["tokens"][:, 1:])
+                visualize.log_spectrum(path, step, latents["tokens"])
 
             step += 1
 

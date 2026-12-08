@@ -1,5 +1,6 @@
 """The image loader on each dataset and split, the augmentations a config lists, and runs on other datasets."""
 
+import json
 import pathlib
 import re
 import sys
@@ -255,7 +256,7 @@ def test_lejepa_trains_and_evaluates_on_a_folder_of_images_with_the_imagenette_c
                 "optimization": {"epochs": 1},
                 "eval": {"online_probe": True, "knn_every": 1},
                 "run": {"dir": str(tmp_path / "runs")},
-                "logging": {"log_every": 1},
+                "logging": {"log_every": 1, "media_every": 2},
             }
         ),
     )
@@ -268,6 +269,16 @@ def test_lejepa_trains_and_evaluates_on_a_folder_of_images_with_the_imagenette_c
     monkeypatch.setattr(sys, "argv", ["eval", str(run.run_dir(config)), "probe=knn", "--device", "cpu"])
     eval_cli.main()
     assert (run.run_dir(config) / "result-knn.json").is_file()
+    media = [json.loads(line) for line in (run.run_dir(config) / "media.jsonl").read_text().splitlines()]
+    assert [(record["step"], record["kind"]) for record in media] == [
+        (0, "patch_features"),
+        (0, "spectrum"),
+        (2, "patch_features"),
+        (2, "spectrum"),
+        (3, "projection"),
+        (3, "test_spectrum"),
+    ]
+    assert all((run.run_dir(config) / record["path"]).is_file() for record in media)
 
 
 @pytest.mark.parametrize(("split", "size"), [("train", 9469), ("test", 3925)])

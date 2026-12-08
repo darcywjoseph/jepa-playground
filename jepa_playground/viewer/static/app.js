@@ -87,7 +87,9 @@ function chart(host, o) {
   const val = $('.val', host), xh = $('.xh', host), dots = host.querySelectorAll('.dot'), tip = $('.tip', host);
   const set = at => {
     const x = at == null ? null : at * o.xmax, at_ = series.map(s => reach(s.x, x));
-    xh.hidden = x == null; if (x != null) xh.style.left = at * 100 + '%';
+    // the line stands on the point it reads, the nearest of any series, so it never sits beside its dot.
+    const read = series.flatMap((s, n) => at_[n] < 0 ? [] : [s.x[at_[n]]]).sort((a, b) => Math.abs(a - x) - Math.abs(b - x))[0];
+    xh.hidden = x == null; if (x != null) xh.style.left = (read == null ? at * 100 : X(read) / 10) + '%';
     series.forEach((s, n) => {
       const i = at_[n], dot = dots[n]; dot.hidden = x == null || i < 0;
       if (!dot.hidden) { dot.style.left = X(s.x[i]) / 10 + '%'; dot.style.top = Y(s.y[i]) + '%'; }
@@ -399,7 +401,7 @@ function renderRun(el, r) {
     const key = JSON.stringify(list); if (key === shown) return; shown = key;
     const src = m => fileUrl(r.name, m.path);
     $('#media', el).hidden = !list.length;
-    $('#media .media', el).innerHTML = list.map(m => `<figure>${m.path.endsWith('.mp4') ? `<video src="${src(m)}" controls loop muted playsinline></video>` : `<img src="${src(m)}" alt="${esc(m.caption || m.kind)}">`}<figcaption>${esc(m.caption || m.kind)}, step ${int(m.step)}</figcaption></figure>`).join('');
+    $('#media .media', el).innerHTML = list.map(m => `<figure><figcaption><span class="caps">${esc(m.kind.replaceAll('_', ' '))}</span><span class="num">${int(m.step)}</span></figcaption>${m.path.endsWith('.mp4') ? `<video src="${src(m)}" controls loop muted playsinline></video>` : `<img src="${src(m)}" alt="${esc(m.caption || m.kind)}">`}</figure>`).join('');
   };
   media(r.media);
 

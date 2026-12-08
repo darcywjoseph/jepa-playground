@@ -5,11 +5,12 @@ from collections.abc import Callable, Mapping, Sequence
 from types import ModuleType
 from typing import Any, NamedTuple
 
+import torch
 from torch import nn
 from torch.utils.data import Dataset
 from torchvision import datasets, transforms
 
-from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD, SPLITS, Labelled
+from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD, SPLITS, Labelled, to_pixels
 
 Channels = tuple[float, float, float]
 
@@ -79,6 +80,13 @@ AUGMENTATIONS: dict[str, Callable[..., nn.Module]] = {
     "random_horizontal_flip": transforms.RandomHorizontalFlip,
 }
 WITHOUT_P = ("color_jitter", "gaussian_blur")
+
+
+def unnormalize(batch: torch.Tensor, name: str) -> torch.Tensor:
+    """Returns images [B, 3, H, W] of dataset name as `load_images` makes them, back in the range 0 to 1."""
+
+    source = IMAGE_DATASETS[name]
+    return to_pixels(batch, source.mean, source.std)
 
 
 def check_dataset(name: str) -> None:

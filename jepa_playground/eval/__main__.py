@@ -20,7 +20,7 @@ import torch
 
 from jepa_playground import run, variants
 from jepa_playground.config import apply_override, load_config
-from jepa_playground.eval import features, probes, world
+from jepa_playground.eval import features, probes, visualize, world
 from jepa_playground.planners import PLANNERS
 from jepa_playground.utils import training_utils
 
@@ -179,6 +179,9 @@ def main() -> None:
         "checkpoint_epoch": checkpoint["epoch"],
         "checkpoint_step": checkpoint["step"],
     }
+    step = checkpoint["step"]
+    run.log_image(args.run_dir, "projection", step, visualize.projection(*test))
+    visualize.log_spectrum(args.run_dir, step, test[0], "test_spectrum")
     for name in names:
         metrics = probe(name, train, test, num_classes, device)
         result = {

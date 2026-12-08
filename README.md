@@ -123,6 +123,19 @@ from `run.name` and can be used once; pick another with `run.name=...`. `run.see
 `run.log_image` and `run.log_video` save a tensor as a PNG or an MP4 under `media/<kind>/` in the run directory and
 add a line to `media.jsonl`. The viewer shows the latest of each kind on the run's page.
 
+`logging.media_every` makes a training run log images every that many steps. It is off by default.
+
+| Variant | Images |
+| --- | --- |
+| I-JEPA, V-JEPA, V-JEPA 2 | masks over the inputs, prediction error of each target patch, patch tokens as colour, spectrum |
+| LeJEPA, LeWM | patch tokens as colour, spectrum |
+| V-JEPA 2-AC | prediction error of each patch of the next frames |
+
+Patch tokens are coloured by their first three principal components. The spectrum is the singular values and the
+per-dimension standard deviation of the batch's embeddings. A clip is drawn as one frame per tubelet, and V-JEPA shows
+the last of its mask types. The probe evaluation logs the test embeddings on their first two principal components,
+coloured by class. The functions that draw them are in `jepa_playground.eval.visualize`.
+
 ```bash
 uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml run.name=ijepa_lr3e-4 optimization.lr=3e-4
 ```
