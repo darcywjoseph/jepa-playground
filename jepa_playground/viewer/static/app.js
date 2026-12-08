@@ -415,7 +415,8 @@ function renderRun(el, r) {
     for (const s of Object.values(r.series)) if (s[0].length > 4000) { const n = s[0].length - 1, keep = (_, i) => i % 2 === n % 2; s[0] = s[0].filter(keep); s[1] = s[1].filter(keep); }
     draw();
   };
-  es.addEventListener('status', e => { Object.assign(r, JSON.parse(e.data), { age: 0 }); head(); });
+  // no age is sent, so the page's own stands until the status changes
+  es.addEventListener('status', e => { const s = JSON.parse(e.data); if (s.status !== r.status) r.age = 0; Object.assign(r, s); head(); });
   es.addEventListener('media', e => media(JSON.parse(e.data)));
   es.addEventListener('reset', () => { es.close(); route(); });
   return () => es.close();
