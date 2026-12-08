@@ -106,7 +106,7 @@ def world_task(run_dir: pathlib.Path, task: str, overrides: list[str], device: t
 
     if task == "plan":
         dataset = module.held_out_episodes(config, settings["goal_offset_steps"] + 1)
-        metrics = world.plan_episodes(model, dataset, settings, planner_settings, device)
+        metrics = world.plan_episodes(model, dataset, settings, planner_settings, device, run_dir)
     elif task == "rollout":
         dataset = module.held_out_episodes(config, settings["horizon"] + 1, settings["action_block"])
         metrics = world.rollout_error(model, dataset, settings, device)

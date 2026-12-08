@@ -27,6 +27,7 @@ WORLD_VARIANTS = {"lewm", "vjepa2_ac"}
 # the columns of the run list; a run's own page gets every key.
 LIST_KEYS = ("loss", "prediction_loss", "probe_acc", "knn_acc", "emb_std", "emb_rank")
 MEDIA_TYPES = {".png": "image/png", ".mp4": "video/mp4"}
+ROLLOUT_KINDS = ("plan_goal", "plan")  # what the planning evaluation logs; these have a screen of their own
 RUNNING_SECONDS = 300  # a run that wrote this recently counts as running
 
 
@@ -63,17 +64,41 @@ def read_from(file: pathlib.Path, offset: int) -> bytes:
     return data[: data.rfind(b"\n") + 1]
 
 
-def latest_media(path: pathlib.Path) -> list[dict[str, Any]]:
-    """Returns the last `media.jsonl` record of each kind in the run directory path, in order of kind."""
+def media_records(path: pathlib.Path) -> list[dict[str, Any]]:
+    """Returns the whole records of `media.jsonl` in the run directory path that have a kind, a step and a path."""
 
-    file, latest = path / "media.jsonl", {}
+    file, records = path / "media.jsonl", []
     for line in read_from(file, 0).splitlines() if file.exists() else []:
         try:
             record = json.loads(line)
-            latest[record["kind"]] = {key: record[key] for key in ("kind", "step", "path", "caption")}
+            records.append({"meta": {}, **record, **{key: record[key] for key in ("kind", "step", "path")}})
         except (ValueError, KeyError, TypeError):
             continue
-    return [latest[kind] for kind in sorted(latest)]
+    return records
+
+
+def latest_media(path: pathlib.Path) -> list[dict[str, Any]]:
+    """Returns the last media record of each kind in the run directory path, in order of kind."""
+
+    latest = {record["kind"]: record for record in media_records(path) if record["kind"] not in ROLLOUT_KINDS}
+    return [{key: latest[kind].get(key, "") for key in ("kind", "step", "path", "caption")} for kind in sorted(latest)]
+
+
+def rollouts(path: pathlib.Path) -> dict[str, Any] | None:
+    """Returns the last planning evaluation logged in the run directory path, or None if there is none.
+
+    {"goal": the path of the image of every episode's goal frame, "settings": the evaluation's settings, with the
+    "columns" of episodes across each image, "steps": for each step logged so far its image "path" and, per episode,
+    "success" and "distance", with "cost" on the steps where plans were made}.
+    """
+
+    found = None
+    for record in media_records(path):
+        if record["kind"] == "plan_goal":  # a later evaluation replaces an earlier one
+            found = {"goal": record["path"], "settings": record["meta"], "steps": []}
+        elif record["kind"] == "plan" and found:
+            found["steps"].append({"path": record["path"], **record["meta"]})
+    return found
 
 
 class Metrics:
@@ -192,6 +217,7 @@ class Viewer(ThreadingHTTPServer):
             "epoch": None if epoch is None else int(epoch) + 1,
             "epochs": epochs,
             "results": results,
+            "rollouts": (path / "media" / "plan_goal").is_dir(),
             "series": series,
         }
         if keys is None:
@@ -256,6 +282,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(self.server.summary(parts[2], keys=None, points=1000))
             elif parts[3] == "file":
                 self.send_media(parts[2], url.path.split("/file/", 1)[1])
+            elif parts[3:] == ["rollouts"]:
+                self.send_json(rollouts(self.server.root / parts[2]))
             elif parts[3] == "stream" and len(parts) == 4:
                 query = urllib.parse.parse_qs(url.query)
                 start = self.headers.get("Last-Event-ID") or query.get("offset", ["0"])[0]

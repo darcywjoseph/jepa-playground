@@ -7,6 +7,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;',
 const nearest = (xs, x) => { let lo = 0, hi = xs.length - 1; while (hi - lo > 1) { const mid = lo + hi >> 1; xs[mid] < x ? lo = mid : hi = mid; } return x - xs[lo] <= xs[hi] - x ? lo : hi; };
 const ago = s => s < 5 ? 'a moment' : s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 129600 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} d`;
 const statusText = r => ({ finished: `finished ${ago(r.age)} ago`, running: 'running', stale: `stale for ${ago(r.age)}` })[r.status];
+const fileUrl = (name, path) => `/api/runs/${encodeURIComponent(name)}/file/${path.split('/').map(encodeURIComponent).join('/')}`;
 const xy = (run, k) => run.series[k] || [[], []];
 const flatten = (o, prefix = '') => Object.entries(o).flatMap(([k, v]) => v && typeof v === 'object' && !Array.isArray(v) ? flatten(v, prefix + k + '.') : [[prefix + k, JSON.stringify(v)]]);
 
@@ -100,13 +101,14 @@ function chart(host, o) {
     } else if (!has) { val.textContent = 'none'; val.classList.add('miss'); }
     else { val.classList.toggle('miss', at_[0] < 0); val.textContent = at_[0] < 0 ? 'not reached' : o.f(series[0].y[at_[0]]); }
   };
-  o.link.charts.push(set); set(o.link.x);
+  o.link.charts.push(set); set(o.link.x ?? o.link.rest);
 }
 
 // one cursor shared by every chart inside box: hover, arrow keys, Home, End, Escape.
 // It is a fraction of the chart width; the step it reads out is on the scale of the chart last pointed at.
-function link(box, onset) {
-  const L = { charts: [], x: null, xmax: 1, step() { return this.x == null ? null : Math.round(this.x * this.xmax); }, set(x) { this.x = x; this.charts.forEach(c => c(x)); onset && onset(this.step()); } };
+// `rest` is where the cursor sits when nothing points at a chart, and `word` what it counts.
+function link(box, onset, word = 'step') {
+  const L = { charts: [], x: null, rest: null, xmax: 1, step() { return this.x == null ? null : Math.round(this.x * this.xmax); }, set(x) { this.x = x; this.charts.forEach(c => c(x ?? this.rest)); onset && onset(this.step()); } };
   box.addEventListener('pointermove', e => {
     const p = e.target.closest('.plot'); if (!p) return;
     const b = p.getBoundingClientRect(), x = Math.min(1, Math.max(0, Math.round((e.clientX - b.left) / b.width * 400) / 400));
@@ -121,7 +123,7 @@ function link(box, onset) {
     else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); L.set(e.key === 'Home' ? 0 : 1); }
     else if (d) { e.preventDefault(); L.set(Math.min(1, Math.max(0, (L.x ?? 1) + d / 400 * (e.shiftKey ? 20 : 1)))); }
     else return;
-    $('#live').textContent = L.x == null ? 'Cursor cleared' : `step ${int(L.step())}`;
+    $('#live').textContent = L.x == null ? 'Cursor cleared' : `${word} ${int(L.step())}`;
   });
   return L;
 }
@@ -222,7 +224,7 @@ function renderWall(el, data, cmp) {
 }
 // redraws with fn and puts the keyboard focus back on the control that had it
 function keepFocus(fn) {
-  const a = document.activeElement, sel = a?.dataset.sel ? `[data-sel="${CSS.escape(a.dataset.sel)}"]` : a?.dataset.kind ? `.seg [data-kind="${a.dataset.kind}"]` : a?.id ? '#' + a.id : a?.classList.contains('walls') ? '.walls' : null;
+  const a = document.activeElement, sel = a?.dataset.sel ? `[data-sel="${CSS.escape(a.dataset.sel)}"]` : a?.dataset.kind ? `.seg [data-kind="${a.dataset.kind}"]` : a?.dataset.ep ? `[data-ep="${a.dataset.ep}"]` : a?.id ? '#' + a.id : a?.classList.contains('walls') ? '.walls' : null;
   fn(); if (sel) $(sel)?.focus();
 }
 
@@ -246,6 +248,119 @@ function renderResults(host, all) {
   }).join('')}</tbody></table>`;
 }
 
+// the two clocks of Rollouts: every episode together, and the one that is open
+const R = { timer: null, etimer: null };
+
+// d: what the server holds of a run's planning evaluation. Returns a function that takes a longer d while it runs.
+function renderRollouts(el, names, name, d) {
+  const S = d.settings, n = S.episodes, cols = S.columns, budget = S.eval_budget, pad = v => String(v).padStart(2, '0');
+  const images = new Map(), load = path => images.get(path) || images.set(path, new Promise(done => { const im = new Image(); im.onload = () => done(im); im.src = fileUrl(name, path); })).get(path);
+  // every episode's frame at one step is a tile of one image
+  const tile = (cv, im, i) => {
+    const w = im.naturalWidth / cols, h = im.naturalHeight / Math.ceil(n / cols), c = cv.getContext('2d');
+    c.imageSmoothingEnabled = w * 2 >= cv.width;
+    c.drawImage(im, i % cols * w, Math.floor(i / cols) * h, w, h, 0, 0, cv.width, cv.height);
+  };
+  let eps, done, t = d.steps.length - 1, et = 0, ep = null, shown = -1, planned = -1;
+  const derive = () => {
+    done = d.steps.length > budget;
+    eps = Array.from({ length: n }, (_, i) => { const at = d.steps.findIndex(s => s.success[i]); return { i, ok: at >= 0, len: at < 0 ? d.steps.length - 1 : at }; });
+  };
+  derive();
+  el.innerHTML = `<div class="title"><h1>Rollouts</h1><div class="seg" role="group" aria-label="Model">${names.map(m => `<a href="#rollouts/${encodeURIComponent(m)}"${m === name ? ' aria-current="true"' : ''}>${esc(m)}</a>`).join('')}</div>
+      <span class="grow"></span><p class="num note">${esc(S.planner)}, horizon ${S.horizon}, budget ${budget}</p><a class="act" href="#run/${encodeURIComponent(name)}">Training</a></div>
+    <div class="tally"><div><span class="big num" id="rate"></span><span id="ratel"></span></div><div><span class="big num" id="mean"></span><span>mean steps to reach it</span></div></div>
+    <div class="transport"><button class="play" id="play">Play all</button><input type="range" id="t" min="0" aria-label="Step, for every episode"><span class="num" id="tv"></span></div>
+    <section class="focus" hidden>
+      <h2><span id="eh"></span><span id="es"></span><span class="grow"></span><button class="textbtn" id="close">Close</button></h2>
+      <figure><canvas id="big" width="576" height="576"></canvas></figure>
+      <div><figure><canvas id="goal" width="288" height="288"></canvas><figcaption>Goal</figcaption></figure></div>
+      <div class="etransport"><button class="play" id="eplay">Play</button><input type="range" id="et" min="0" aria-label="Step in this episode"><span class="num" id="etv"></span></div>
+      <div class="fcharts"><div id="dist" tabindex="0" aria-label="Latent distance to goal. Arrow keys move a step cursor."></div><div id="cost" tabindex="0" aria-label="Planner cost. Arrow keys move an iteration cursor."></div></div>
+    </section>
+    <div id="grids"></div>`;
+  const scrub = $('#t', el), escrub = $('#et', el), focus = $('.focus', el), dl = link($('#dist', el)), cl = link($('#cost', el), null, 'iteration');
+  let tiles = [];
+  const status = e => e.ok ? `success at step ${e.len}` : done ? `failed, budget of ${budget} steps used` : 'running';
+  // while the evaluation runs the episodes stay in one grid, so that none moves when it succeeds
+  const grids = () => {
+    const group = (title, list) => `<div class="eph"><span class="caps">${title}</span><span class="muted num">${list.length}</span></div><div class="eps">${list.map(e => `<button class="ep" data-ep="${e.i}"><canvas width="208" height="208"></canvas><span class="cap"></span></button>`).join('')}</div>`;
+    $('#grids', el).innerHTML = done ? group('Failed', eps.filter(e => !e.ok)) + group('Success', eps.filter(e => e.ok)) : group('Episodes', eps);
+    tiles = [...el.querySelectorAll('.ep')];
+  };
+  const head = () => {
+    const wins = eps.filter(e => e.ok);
+    $('#rate', el).textContent = Math.round(wins.length / n * 100) + '%';
+    $('#ratel', el).textContent = `of ${n} episodes reached the goal${done ? '' : ' so far'}`;
+    $('#mean', el).textContent = wins.length ? (wins.reduce((a, e) => a + e.len, 0) / wins.length).toFixed(1) : 'none';
+    scrub.max = d.steps.length - 1;
+    for (const b of tiles) {
+      const e = eps[b.dataset.ep];
+      b.setAttribute('aria-label', `Episode ${e.i}, ${status(e)}`);
+      $('.cap', b).innerHTML = `<b>${pad(e.i)}</b>${e.ok ? `${e.len} step${e.len === 1 ? '' : 's'}` : ''}`;
+    }
+  };
+  const drawTiles = async () => {
+    const at = t; scrub.value = at; $('#tv', el).textContent = `step ${pad(at)} of ${budget}`;
+    const im = await load(d.steps[at].path);
+    if (at === t) for (const b of tiles) tile($('canvas', b), im, +b.dataset.ep);
+  };
+  const drawEp = async () => {
+    focus.hidden = ep == null;
+    for (const b of tiles) b.setAttribute('aria-pressed', b.dataset.ep == ep);
+    if (ep == null) return;
+    const e = eps[ep], dist = d.steps.map(s => s.distance[ep]), k = et = Math.min(et, e.len), key = `${ep} ${d.steps.length}`;
+    if (shown !== key) {
+      shown = key; planned = -1; escrub.max = e.len;
+      $('#eh', el).textContent = `Episode ${pad(e.i)}`; $('#es', el).textContent = status(e);
+      load(d.goal).then(im => ep === e.i && tile($('#goal', el), im, e.i));
+      dl.charts = []; dl.xmax = budget;
+      chart($('#dist', el), { title: 'Latent distance to goal', series: [{ x: dist.map((_, i) => i), y: dist }], xmax: budget, h: 120, axes: true, f: fmt, link: dl, label: `Latent distance to goal over ${dist.length - 1} steps, ending at ${fmt(last(dist))}` });
+    }
+    escrub.value = k; $('#etv', el).textContent = `step ${pad(k)} of ${e.len}`;
+    dl.rest = k / budget; dl.set(dl.x);
+    const plan = d.steps.findLastIndex((s, i) => i <= k && s.cost);
+    if (plan !== planned) {
+      planned = plan; cl.charts = [];
+      const y = plan < 0 ? [] : d.steps[plan].cost[ep];
+      cl.xmax = Math.max(1, y.length);
+      chart($('#cost', el), { title: `Planner cost, plan made at step ${Math.max(0, plan)}`, series: [{ x: y.map((_, i) => i + 1), y }], xmax: cl.xmax, h: 90, axes: true, f: fmt, link: cl, label: `Planner cost over ${y.length} iterations for the plan made at step ${Math.max(0, plan)}` });
+    }
+    const im = await load(d.steps[k].path);
+    if (ep === e.i && k === et) tile($('#big', el), im, e.i);
+  };
+  const clock = (btn, label, key, max, get, set) => {
+    const stop = () => { clearInterval(R[key]); R[key] = null; btn.textContent = label; };
+    btn.onclick = () => {
+      if (R[key]) return stop();
+      if (get() >= max()) set(0);
+      btn.textContent = 'Pause';
+      R[key] = setInterval(() => { set(get() + 1); if (get() >= max()) stop(); }, 140);
+    };
+    return stop;
+  };
+  const stopAll = clock($('#play', el), 'Play all', 'timer', () => d.steps.length - 1, () => t, v => { t = v; drawTiles(); });
+  const stopEp = clock($('#eplay', el), 'Play', 'etimer', () => eps[ep].len, () => et, v => { et = v; drawEp(); });
+  scrub.oninput = () => { stopAll(); t = +scrub.value; drawTiles(); };
+  escrub.oninput = () => { stopEp(); et = +escrub.value; drawEp(); };
+  el.onclick = e => {
+    const b = e.target.closest('.ep');
+    if (e.target.id === 'close') { stopEp(); const open = tiles.find(b => b.dataset.ep == ep); ep = null; drawEp(); open?.focus(); }
+    else if (b) { stopEp(); ep = +b.dataset.ep; et = 0; drawEp(); focus.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); }
+  };
+  el.onchange = null;
+  grids(); head(); drawTiles();
+  return next => {
+    // a wall left on the latest step follows the evaluation
+    const follow = t === d.steps.length - 1 && !R.timer, was = done;
+    d = next; derive();
+    if (done !== was) keepFocus(grids);
+    head();
+    if (follow) t = d.steps.length - 1;
+    drawTiles(); drawEp();
+  };
+}
+
 function renderRun(el, r) {
   const cfg = r.config, meta = r.meta, reg = cfg.loss?.regularizer;
   const facts = [['Method', [r.variant, reg].filter(Boolean).join(', ')], ['Dataset', cfg.data?.dataset ?? cfg.data?.path?.split('/').pop()], ['Seed', r.seed], ['Device', meta.device_name ?? meta.device],
@@ -253,7 +368,7 @@ function renderRun(el, r) {
     ['Steps per second', r.steps_per_second && fmt(r.steps_per_second)],
     ...Object.entries(RESULTS).filter(([kind, [, m]]) => typeof r.results[kind]?.[m] === 'number').map(([kind, [label, m, f]]) => [label, f(r.results[kind][m])])];
   el.innerHTML = `<a class="back" href="#runs">All runs</a>
-    <div class="runhead"><div><h1>${esc(r.name)}</h1><p id="status"></p></div><div><div class="big num" id="step"></div><div class="of" id="of"></div></div></div>
+    <div class="runhead"><div><h1>${esc(r.name)}</h1><p id="status"></p>${r.rollouts ? `<a class="act" href="#rollouts/${encodeURIComponent(r.name)}">Rollouts</a>` : ''}</div><div><div class="big num" id="step"></div><div class="of" id="of"></div></div></div>
     <div class="sheet" tabindex="0" aria-label="Charts for ${esc(r.name)}. Arrow keys move one step cursor through every chart." id="sheet"></div>
     <div class="sec"><span class="caps">Run</span><dl class="facts">${facts.filter(([, v]) => v != null && v !== '').map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></div>
     <div class="sec" id="media" hidden><span class="caps">Latest media</span><div class="media"></div></div>
@@ -282,7 +397,7 @@ function renderRun(el, r) {
   let shown = '';
   const media = list => {
     const key = JSON.stringify(list); if (key === shown) return; shown = key;
-    const src = m => `/api/runs/${encodeURIComponent(r.name)}/file/${m.path.split('/').map(encodeURIComponent).join('/')}`;
+    const src = m => fileUrl(r.name, m.path);
     $('#media', el).hidden = !list.length;
     $('#media .media', el).innerHTML = list.map(m => `<figure>${m.path.endsWith('.mp4') ? `<video src="${src(m)}" controls loop muted playsinline></video>` : `<img src="${src(m)}" alt="${esc(m.caption || m.kind)}">`}<figcaption>${esc(m.caption || m.kind)}, step ${int(m.step)}</figcaption></figure>`).join('');
   };
@@ -308,7 +423,7 @@ let leave = null;
 async function route() {
   leave?.(); leave = null;
   const [page, arg] = (location.hash.slice(1) || 'runs').split('/'), el = $('#main'), here = location.hash;
-  for (const a of document.querySelectorAll('nav a')) a.toggleAttribute('aria-current', a.hash === (page === 'compare' ? '#compare' : '#runs'));
+  for (const a of document.querySelectorAll('nav a')) a.toggleAttribute('aria-current', a.hash === (['compare', 'rollouts'].includes(page) ? '#' + page : '#runs'));
   const get = async url => { const res = await fetch(url); return res.ok ? res.text() : null; };
   if (page === 'run' && arg) {
     const name = decodeURIComponent(arg), text = await get(`/api/runs/${encodeURIComponent(name)}`);
@@ -316,6 +431,28 @@ async function route() {
     document.title = `${name}, jepa-playground`;
     if (text) leave = renderRun(el, JSON.parse(text));
     else el.innerHTML = `<a class="back" href="#runs">All runs</a><p class="muted">No run named ${esc(name)}</p>`;
+    return;
+  }
+  if (page === 'rollouts') {
+    const list = JSON.parse(await get('/api/runs') || '{"runs":[]}'), names = list.runs.filter(r => r.rollouts).map(r => r.name), name = arg ? decodeURIComponent(arg) : names[0];
+    const fetchRollouts = async () => JSON.parse(await get(`/api/runs/${encodeURIComponent(name)}/rollouts`).catch(() => null) || 'null');
+    let d = name && await fetchRollouts();
+    if (location.hash !== here) return;
+    document.title = 'Rollouts, jepa-playground';
+    if (!d?.steps.length) { el.innerHTML = `<div class="title"><h1>Rollouts</h1></div><p class="muted">${name ? `No planning evaluation in ${esc(name)}` : `No planning evaluations in ${esc(list.root ?? 'the runs directory')}`}</p>`;
+      // one may start at any time
+      const retry = setTimeout(route, 2000); leave = () => clearTimeout(retry);
+      return;
+    }
+    const update = renderRollouts(el, names, name, d);
+    const timer = setInterval(async () => {
+      const next = await fetchRollouts();
+      if (location.hash !== here || !next) return;
+      // a shorter list is a new evaluation, which starts the screen again
+      if (next.steps.length < d.steps.length || next.goal !== d.goal) route();
+      else if (next.steps.length > d.steps.length) update(d = next);
+    }, 2000);
+    leave = () => { clearInterval(timer); clearInterval(R.timer); clearInterval(R.etimer); R.timer = R.etimer = null; };
     return;
   }
   const cmp = page === 'compare', col = cmp && KINDS[S.kind].cols.find(c => c.k === arg && !c.scalar);

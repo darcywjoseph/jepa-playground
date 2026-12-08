@@ -1,12 +1,14 @@
 """World-model evaluation: planning success in an environment, rollout error and a probe of the state."""
 
+import pathlib
 from typing import Any
 
 import numpy as np
 import torch
 from torch import Tensor
+from torchvision.utils import make_grid
 
-from jepa_playground import envs
+from jepa_playground import envs, run
 from jepa_playground.data.episodes import EpisodeDataset, split_episodes
 from jepa_playground.planners import PLANNERS
 from jepa_playground.world_model import WorldModel
@@ -14,6 +16,7 @@ from jepa_playground.world_model import WorldModel
 # the dataset column each environment's state setters take.
 STATE_COLUMNS = {"pusht": "state", "toy": "state", "tworoom": "proprio"}
 BATCH_SIZE = 64
+SHEET_COLUMNS = 10  # episodes across each image that `plan_episodes` logs
 
 
 def _frames(pixels: Any) -> Tensor:
@@ -37,12 +40,21 @@ def _encode(model: WorldModel, pixels: Tensor, device: torch.device) -> Tensor:
     return torch.cat([model.encode(_frames(batch).to(device)) for batch in pixels.split(BATCH_SIZE)])
 
 
+def _rounded(values: Tensor) -> Any:
+    """Returns values as nested lists of floats with four significant digits, which keeps a logged line short."""
+
+    if values.ndim > 1:
+        return [_rounded(row) for row in values]
+    return [float(f"{value:.4g}") for value in values.tolist()]
+
+
 def plan_episodes(
     model: WorldModel,
     dataset: EpisodeDataset,
     settings: dict[str, Any],
     planner_settings: dict[str, Any],
     device: torch.device,
+    run_dir: pathlib.Path | None = None,
 ) -> dict[str, float]:
     """Plans from dataset states to the frame goal_offset_steps later, as the LeWM evaluation does.
 
@@ -56,6 +68,11 @@ def plan_episodes(
             data's actions and is not clamped, as in the LeWM evaluation; with "range" it starts in the middle of
             the environment's action range with half its width and stays inside it.
         planner_settings: passed to the planner.
+        run_dir: a run directory to log the episodes to as media, for the viewer. The goal frames go first, as one
+            image of kind "plan_goal" with every episode in a grid SHEET_COLUMNS wide; its meta holds the settings.
+            Then one image of kind "plan" per step, whose meta holds for each episode: "success" so far,
+            "distance", the cost of its current frame against the goal, and, on a step where plans were made,
+            "cost", the lowest cost among the candidates of each call the planner made.
 
     Returns:
         {"success_rate"}, a fraction of the episodes.
@@ -93,14 +110,37 @@ def plan_episodes(
     torch.manual_seed(settings["seed"])  # the planners draw from the global generator.
     success = np.zeros(episodes, dtype=bool)
     plans = None
+
+    def sheet(frames: Tensor) -> Tensor:
+        return make_grid(_frames(frames), nrow=SHEET_COLUMNS, padding=0)
+
+    searched: list[Tensor] = []  # the lowest cost of each call the planner makes while it plans one step
+
+    def log(step: int, latents: Tensor) -> None:
+        if run_dir is None:
+            return
+        with torch.no_grad():
+            distance = model.cost(latents[:, None], goal)[:, 0]
+        meta = {"success": success.tolist(), "distance": _rounded(distance)}
+        if searched:
+            meta["cost"] = _rounded(torch.stack(searched, dim=1))
+        run.log_image(run_dir, "plan", step, sheet(frames[:, 0]), meta=meta)
+
+    if run_dir is not None:
+        meta = {**settings, "columns": SHEET_COLUMNS, "replan_every": receding * block}
+        run.log_image(run_dir, "plan_goal", 0, sheet(pixels[:, -1]), meta=meta)
     for step in range(settings["eval_budget"]):
         at = step % (receding * block)
-        if at == 0:
+        searched.clear()
+        if at == 0 or run_dir is not None:
             latents = _encode(model, frames, device)
+        if at == 0:
             state = None if proprio is None else torch.as_tensor(np.stack(proprio), device=device)[:, None]
 
             def cost(candidates: Tensor, latents: Tensor = latents, state: Tensor | None = state) -> Tensor:
-                return model.cost(model.rollout(latents, candidates, state), goal)
+                costs = model.cost(model.rollout(latents, candidates, state), goal)
+                searched.append(costs.detach().min(dim=1).values)
+                return costs
 
             plans = PLANNERS[settings["planner"]](
                 cost,
@@ -113,6 +153,7 @@ def plan_episodes(
                 **planner_settings,
             )
             actions = plans[:, :receding].reshape(episodes, receding * block, -1).cpu().numpy()
+        log(step, latents)
         for index, single in enumerate(env.envs):
             # a finished environment is left alone: Gymnasium refuses to step it before a reset.
             if not success[index]:
@@ -123,6 +164,9 @@ def plan_episodes(
                     proprio[index] = np.asarray(source["proprio"], dtype=np.float32)
         frames = torch.as_tensor(np.stack(env.render()))[:, None]
     env.close()
+    if run_dir is not None:
+        searched.clear()
+        log(settings["eval_budget"], _encode(model, frames, device))
     return {"success_rate": float(success.mean())}
 
 

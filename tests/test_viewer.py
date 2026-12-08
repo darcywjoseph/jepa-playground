@@ -162,3 +162,21 @@ def test_runs_that_differ_only_by_seed_share_a_group_and_their_results_are_avera
     assert groups["second"] == groups["third"] != groups["other"]
     assert (rows["second"]["n"], rows["second"]["mean"], rows["second"]["model"]) == (2, pytest.approx(0.6), "image")
     assert (rows["other"]["n"], rows["other"]["half_width"]) == (1, None)
+
+
+def test_the_last_planning_evaluation_is_served_apart_from_the_other_media(viewer: server.Viewer) -> None:
+    def line(kind: str, step: int, meta: dict[str, Any]) -> str:
+        path = f"media/{kind}/{step:08d}.png"
+        return json.dumps({"step": step, "kind": kind, "path": path, "caption": "", "meta": meta}) + "\n"
+
+    old = line("plan_goal", 0, {"episodes": 1}) + line("plan", 0, {"success": [True], "distance": [0.5]})
+    new = line("plan_goal", 0, {"episodes": 2}) + line("plan", 0, {"success": [False, True], "distance": [1, 2]})
+    (viewer.root / "first" / "media" / "plan_goal").mkdir(parents=True)
+    (viewer.root / "first" / "media.jsonl").write_text(old + new + '{"step": 1, "kind": "pl')
+
+    assert get(viewer, "/api/runs/first/rollouts") == {
+        "goal": "media/plan_goal/00000000.png",
+        "settings": {"episodes": 2},
+        "steps": [{"path": "media/plan/00000000.png", "success": [False, True], "distance": [1, 2]}],
+    }
+    assert (get(viewer, "/api/runs")["runs"][0]["rollouts"], get(viewer, "/api/runs/first")["media"]) == (True, [])

@@ -253,7 +253,8 @@ the run directory, and each uses episodes the model did not train on.
 
 - `plan` starts each environment from a state in the data and plans towards the frame `goal_offset_steps` later. All
   environments are planned for in one batch. `success_rate` is the share of episodes in which the environment reports
-  success within `eval_budget` steps.
+  success within `eval_budget` steps. Each step is also logged to the run directory as one image of every episode's
+  frame, with its distance to the goal and the planner's costs, which the viewer's Rollouts screen plays back.
 - `rollout` imagines the latents that follow the recorded actions and reports the squared error against the true
   latents at each horizon (`mse_h1`, ...), beside the error of predicting no change (`copy_mse_h1`, ...).
 - `state_probe` fits a ridge regression from a frame's latent to the state and reports `r2` on other episodes.
@@ -287,7 +288,9 @@ uv run python -m jepa_playground.results runs/*
 ### Viewer
 
 `jepa_playground.view` serves a web page for a directory of runs: the list of runs with their curves, and a page for
-each run that follows `metrics.jsonl` and `media.jsonl` while the run trains. Compare overlays one metric for the runs
+each run that follows `metrics.jsonl` and `media.jsonl` while the run trains. Rollouts plays back a run's last `plan`
+evaluation, every episode at once or one with its distance to the goal and the planner's cost, also while the
+evaluation is still running. Compare overlays one metric for the runs
 you tick, lists the config keys they differ on, and shows the results table with its 95% intervals. Runs whose configs
 differ only in their `run` section count as seeds of one experiment and can be drawn as a mean with a band of one
 standard deviation. It only reads, listens on this machine only, and needs nothing installed beyond the package. On a remote machine, forward the port over SSH and open the address it prints.
