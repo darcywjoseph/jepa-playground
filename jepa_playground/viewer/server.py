@@ -189,9 +189,9 @@ class Viewer(ThreadingHTTPServer):
             step, epoch = max((steps[-1] for steps, _ in metrics.columns.values()), default=None), metrics.last("epoch")
             offset, modified = metrics.offset, metrics.modified
         # a run that has logged nothing yet is as old as the files it started with
-        modified = max(
-            modified, *(file.stat().st_mtime for file in path.glob("*") if file.name in ("meta.json", "config.yaml"))
-        )
+        # a list, so a run deleted while its page is open still has one value to take the largest of.
+        started = (file.stat().st_mtime for file in path.glob("*") if file.name in ("meta.json", "config.yaml"))
+        modified = max([modified, *started])
 
         optimization = config.get("optimization") or {}
         epochs, max_steps = optimization.get("epochs"), optimization.get("max_steps")
@@ -280,7 +280,7 @@ class Handler(BaseHTTPRequestHandler):
         elif parts[:2] == ["api", "runs"] and len(parts) >= 3 and parts[2] in self.server.names():
             if len(parts) == 3:
                 self.send_json(self.server.summary(parts[2], keys=None, points=1000))
-            elif parts[3] == "file":
+            elif parts[3] == "file" and len(parts) > 4:
                 self.send_media(parts[2], url.path.split("/file/", 1)[1])
             elif parts[3:] == ["rollouts"]:
                 self.send_json(rollouts(self.server.root / parts[2]))

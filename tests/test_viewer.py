@@ -53,13 +53,21 @@ def events(viewer: server.Viewer, path: str) -> Iterator[tuple[str, Any]]:
 
 
 @pytest.mark.parametrize(
-    "path", ["/api/runs/..", "/api/runs/%2e%2e", "/api/runs/..%2fsecret.txt", "/../secret.txt", "/secret.txt"]
+    "path",
+    ["/api/runs/..", "/api/runs/%2e%2e", "/api/runs/..%2fsecret.txt", "/../secret.txt", "/secret.txt"]
+    + ["/api/runs/first/file"],
 )
 def test_a_path_outside_the_runs_directory_is_refused(viewer: server.Viewer, path: str) -> None:
     with pytest.raises(urllib.error.HTTPError) as error:
         get(viewer, path)
 
     assert error.value.code == 404
+
+
+def test_a_run_deleted_while_it_is_watched_is_still_summarised(viewer: server.Viewer) -> None:
+    (viewer.root / "first" / "config.yaml").unlink()
+
+    assert viewer.summary("first")["step"] is None
 
 
 def test_a_run_with_no_metrics_is_listed_with_nothing_to_draw(viewer: server.Viewer) -> None:
