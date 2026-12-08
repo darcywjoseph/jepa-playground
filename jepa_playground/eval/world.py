@@ -217,7 +217,7 @@ def state_probe(
 
     features, states = [], []
     for part in split_episodes(dataset, settings["test_fraction"], settings["seed"]):
-        data = _windows(part, settings["windows"], settings["seed"])
+        data = _windows(part, settings["windows"], settings["seed"])  # type: ignore[arg-type]
         latents = _encode(model, data["pixels"], device)[:, 0]
         features.append(latents.reshape(*latents.shape[:1], -1, latents.shape[-1]).mean(dim=1).cpu().double())
         states.append(data["state"][:, 0].double())
