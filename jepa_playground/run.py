@@ -218,6 +218,7 @@ def log_image(
 
     Args:
         kind: what the image shows, e.g. "masks"; one name per series of images, usable as a directory name.
+            A run with phases puts the phase first, as "<phase>/<kind>", because steps restart in each.
         image: (C, H, W) with 1 or 3 channels, uint8 or a float from 0 to 1.
         meta: anything JSON can hold that a reader of the image needs.
     """

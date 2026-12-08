@@ -144,6 +144,7 @@ def log_media(
     tokens: torch.Tensor,
     prediction: torch.Tensor,
     tubelet_size: int,
+    prefix: str = "",
 ) -> None:
     """Logs images of a training step for the viewer, drawn on the first frame of each tubelet of the first two clips.
 
@@ -152,11 +153,12 @@ def log_media(
         context_idx, target_idx: one mask type's visible and predicted token indices, [B, K] and [B, M].
         tokens: the target encoder's tokens of the batch, [B, N, D].
         prediction: the predictor's output for that mask type, [B, M, D].
+        prefix: goes before each kind of image; V-JEPA 2 gives its phase, whose steps start again.
     """
 
     frames = videos[:2, :, ::tubelet_size].transpose(1, 2)  # [2, T / tubelet, 3, H, W]
     pictures = to_pixels(frames.flatten(0, 1))
-    visualize.log_masked(path, step, pictures, context_idx, [target_idx], tokens, prediction, frames.size(1))
+    visualize.log_masked(path, step, pictures, context_idx, [target_idx], tokens, prediction, frames.size(1), prefix)
 
 
 def train(config: dict[str, Any]) -> VJEPA:

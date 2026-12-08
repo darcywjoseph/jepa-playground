@@ -61,6 +61,20 @@ def test_projection_puts_two_distant_classes_on_opposite_sides_in_two_colours() 
     assert first[:, :half].any() != first[:, half:].any()
 
 
+def test_projection_draws_both_components_on_one_scale_so_a_flat_cloud_stays_flat() -> None:
+    features = torch.zeros(50, 3)
+    features[:, 0] = torch.linspace(-10, 10, 50)
+    features[:, 1] = torch.linspace(-1, 1, 50).flip(0) * (torch.arange(50) % 2 * 2 - 1)
+
+    image = visualize.projection(features, torch.zeros(50, dtype=torch.long))
+
+    drawn = (image != visualize.GROUND).any(dim=0)
+    rows, columns = drawn.any(dim=1).nonzero(), drawn.any(dim=0).nonzero()
+    assert columns.max() - columns.min() > 0.9 * visualize.TILE
+    assert rows.max() - rows.min() < 0.2 * visualize.TILE
+    assert abs(int(rows.min() + rows.max()) - visualize.TILE) < 8  # in the middle
+
+
 def test_spectrum_shows_one_bar_for_rank_one_features_and_a_gap_for_a_dead_dimension() -> None:
     rank_one = torch.outer(torch.arange(1.0, 9.0), torch.tensor([1.0, 2.0, 3.0, 0.0]))
 

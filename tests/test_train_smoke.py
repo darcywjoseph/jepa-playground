@@ -341,7 +341,7 @@ def vjepa2_run(tmp_path_factory: pytest.TempPathFactory) -> VJEPA2Run:
             "model": TINY_VIDEO_MODEL,
             "phases": {"pretrain": {"num_frames": 4, **phase}, "cooldown": {"num_frames": 8, **phase}},
             "run": {"dir": str(tmp_path / "runs")},
-            "logging": {"log_every": 1},
+            "logging": {"log_every": 1, "media_every": 4},
         }
     )
     output = io.StringIO()
@@ -349,6 +349,17 @@ def vjepa2_run(tmp_path_factory: pytest.TempPathFactory) -> VJEPA2Run:
         built = record_builds(monkeypatch, vjepa2_train, "build_model")
         run_main(monkeypatch, vjepa2_train.main, VJEPA2_CONFIG, overrides)
     return VJEPA2Run(shipped_config(VJEPA2_CONFIG, overrides), built, output.getvalue())
+
+
+def test_vjepa2_keeps_the_media_of_each_phase_apart_because_their_steps_start_again(vjepa2_run: VJEPA2Run) -> None:
+    path = run.run_dir(vjepa2_run.config)
+    media = [json.loads(line) for line in (path / "media.jsonl").read_text().splitlines()]
+
+    assert [(record["step"], record["kind"]) for record in media] == [
+        (step, f"{phase}/{kind}") for phase in PHASES for step in (0, 4) for kind in MASKED_MEDIA
+    ]
+    assert len({record["path"] for record in media}) == len(media)
+    assert all((path / record["path"]).is_file() for record in media)
 
 
 def test_vjepa2_trains_both_phases_and_the_cooldown_starts_from_the_pretrained_weights(vjepa2_run: VJEPA2Run) -> None:
@@ -372,7 +383,7 @@ def test_vjepa2_trains_both_phases_and_the_cooldown_starts_from_the_pretrained_w
         assert len(logged_steps(vjepa2_run.output, pattern)) == STEPS
         checkpoints[phase] = checkpoint["model"]
 
-    records = run_records(config, RUN_FILES | {"ckpt-pretrain.pt"})
+    records = run_records(config, RUN_FILES | {"ckpt-pretrain.pt", "media", "media.jsonl"})
     assert [(record["phase"], record["step"]) for record in records] == [
         (phase, step) for phase in PHASES for step in range(STEPS)
     ]

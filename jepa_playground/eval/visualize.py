@@ -101,14 +101,18 @@ def patch_features(images: torch.Tensor, tokens: torch.Tensor) -> torch.Tensor:
 
 
 def projection(features: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
-    """Returns a [3, TILE, TILE] scatter of features [N, D] on their first two principal components.
+    """Returns a [3, TILE, TILE] scatter of features [N, D] on their first two principal components, on one scale.
 
     Args:
         labels: [N] class indices; each class gets its own hue.
     """
 
     # shortcut: a linear projection, so classes that are apart only along curved directions overlap; t-SNE if needed.
-    points = (_unit(_principal(features, 2)) * (TILE - 2)).long()
+    points = _principal(features, 2)
+    points = points - points.min(dim=0).values
+    # the wider component spans the tile and the other keeps its share of it, in the middle.
+    points = points / points.max().clamp_min(1e-8)
+    points = ((points + (1 - points.max(dim=0).values) / 2) * (TILE - 2)).long()
     classes, which = labels.cpu().unique(return_inverse=True)
     hue = torch.arange(len(classes)) / len(classes)
     # HSV to RGB at saturation 0.75 and value 0.95.
@@ -134,7 +138,8 @@ def spectrum(features: torch.Tensor) -> torch.Tensor:
 
     Left: the singular values, largest first, on a log scale that ends four decades under the largest. Right: each
     dimension's standard deviation, largest first, from 0 to the largest. Dimensions that die leave the right
-    edge of each chart empty.
+    edge of each chart empty. With N under D there are only N singular values, which fill the left chart's width,
+    so it shows a rank under N and the right chart shows the rest.
     """
 
     features = features.detach().cpu().double()
@@ -145,11 +150,13 @@ def spectrum(features: torch.Tensor) -> torch.Tensor:
     return torch.cat([_bars(values.float()), rule, _bars((std / std.max().clamp_min(1e-12)).float())], dim=1)[None]
 
 
-def log_patch_features(path: pathlib.Path, step: int, pictures: torch.Tensor, tokens: torch.Tensor) -> None:
+def log_patch_features(
+    path: pathlib.Path, step: int, pictures: torch.Tensor, tokens: torch.Tensor, kind: str = "patch_features"
+) -> None:
     """Logs `patch_features` of the first SHOWN pictures [B, 3, H, W] and their patch tokens [B, N, D] to run path."""
 
     image = patch_features(pictures[:SHOWN], tokens[:SHOWN])
-    run.log_image(path, "patch_features", step, image)
+    run.log_image(path, kind, step, image)
 
 
 def log_spectrum(path: pathlib.Path, step: int, features: torch.Tensor, kind: str = "spectrum") -> None:
@@ -167,6 +174,7 @@ def log_masked(
     tokens: torch.Tensor,
     prediction: torch.Tensor,
     frames: int = 1,
+    prefix: str = "",
 ) -> None:
     """Logs a masked model's training step to run path: masks, prediction error, patch features and the spectrum.
 
@@ -178,6 +186,7 @@ def log_masked(
         tokens: the target encoder's tokens of the batch, [B, N, D], a clip's in order of time.
         prediction: the predictor's output for the batch, every target block stacked, [blocks * B, M, D].
         frames: time steps in an input's tokens; 1 for an image.
+        prefix: goes before each kind, e.g. "pretrain/" where steps restart in each phase.
     """
 
     shown, num_tokens = len(pictures) // frames, tokens.size(1)
@@ -195,7 +204,7 @@ def log_masked(
     nrow = frames if frames > 1 else SHOWN // 2
     context = by_picture(patch_mask(context_idx, num_tokens))
     target = by_picture(patch_mask(torch.cat(target_idxs, dim=1), num_tokens))
-    run.log_image(path, "masks", step, mask_overlay(pictures, context, target, nrow))
-    run.log_image(path, "prediction_error", step, error_overlay(pictures, by_picture(error), nrow))
-    log_patch_features(path, step, pictures, by_picture(tokens[:shown]))
-    log_spectrum(path, step, tokens.mean(dim=1))
+    run.log_image(path, prefix + "masks", step, mask_overlay(pictures, context, target, nrow))
+    run.log_image(path, prefix + "prediction_error", step, error_overlay(pictures, by_picture(error), nrow))
+    log_patch_features(path, step, pictures, by_picture(tokens[:shown]), prefix + "patch_features")
+    log_spectrum(path, step, tokens.mean(dim=1), prefix + "spectrum")
