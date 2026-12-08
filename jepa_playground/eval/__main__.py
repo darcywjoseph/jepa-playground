@@ -1,17 +1,27 @@
-"""Runs kNN and linear probes on a run's frozen features and writes result-<probe>.json into the run directory.
+"""Evaluates a run and writes result-<kind>.json into its run directory.
 
-Usage: python -m jepa_playground.eval <run_dir> [probe=knn,linear] [--device auto|cuda|mps|cpu]
+Usage:
+    python -m jepa_playground.eval <run_dir> [probe=knn,linear] [--device auto|cuda|mps|cpu]
+    python -m jepa_playground.eval <run_dir> plan env=pusht [planner=cem episodes=50 samples=300 ...]
+    python -m jepa_playground.eval <run_dir> rollout [horizon=5 ...]
+    python -m jepa_playground.eval <run_dir> state_probe [ridge=1.0 ...]
+
+The first runs kNN and linear probes on frozen features. The others need a world model: plan measures how often
+planning reaches a goal taken from held-out episodes, rollout the error of imagined latents by horizon, and state_probe
+how well a linear map reads the state from a latent. Any setting of the task or of its planner can be replaced.
 """
 
 import argparse
+import inspect
 import pathlib
 from typing import Any
 
 import torch
 
-from jepa_playground import run
-from jepa_playground.config import load_config
-from jepa_playground.eval import features, probes
+from jepa_playground import run, variants
+from jepa_playground.config import apply_override, load_config
+from jepa_playground.eval import features, probes, world
+from jepa_playground.planners import PLANNERS
 from jepa_playground.utils import training_utils
 
 SETTINGS: dict[str, dict[str, Any]] = {
@@ -24,7 +34,23 @@ SETTINGS: dict[str, dict[str, Any]] = {
         "val_fraction": 0.1,
         "seed": 0,
     },
+    # the LeWM evaluation's settings (its config/eval/pusht.yaml and tworoom.yaml).
+    "plan": {
+        "env": None,
+        "planner": "cem",
+        "episodes": 50,
+        "horizon": 5,
+        "receding_horizon": 5,
+        "action_block": 5,
+        "goal_offset_steps": 25,
+        "eval_budget": 50,
+        "seed": 42,
+    },
+    "rollout": {"horizon": 5, "action_block": 5, "windows": 500, "seed": 0},
+    "state_probe": {"windows": 2000, "test_fraction": 0.2, "ridge": 1.0, "seed": 0},
 }
+PROBES = ("knn", "linear")
+WORLD_TASKS = ("plan", "rollout", "state_probe")
 
 
 def probe(
@@ -41,24 +67,96 @@ def probe(
     return probes.linear_probe(*train, *test, num_classes, **SETTINGS[name], device=device)
 
 
+def world_task(run_dir: pathlib.Path, task: str, overrides: list[str], device: torch.device) -> dict[str, Any]:
+    """Runs one of WORLD_TASKS on the run's world model and returns its result.
+
+    Raises:
+        FileNotFoundError: if run_dir has no config.yaml or no ckpt.pt.
+        ValueError: if an override is refused, the variant is not a world model or the data is too small.
+    """
+
+    settings = dict(SETTINGS[task])
+    planner_settings: dict[str, Any] = {}
+    if task == "plan":
+        name = next((text.removeprefix("planner=") for text in overrides if text.startswith("planner=")), "cem")
+        if name not in PLANNERS:
+            raise ValueError(f"planner is {name!r}; choose from {', '.join(PLANNERS)}.")
+        parameters = inspect.signature(PLANNERS[name]).parameters.values()
+        planner_settings = {p.name: p.default for p in parameters if p.kind is p.KEYWORD_ONLY and p.name != "num_envs"}
+    merged = {**settings, **planner_settings}
+    for override in overrides:
+        apply_override(merged, override)
+    settings = {key: merged[key] for key in settings}
+    planner_settings = {key: merged[key] for key in planner_settings}
+    if task == "plan" and settings["env"] not in world.STATE_COLUMNS:
+        raise ValueError(f"env is {settings['env']!r}; give env= one of: {', '.join(world.STATE_COLUMNS)}.")
+
+    for file in ("config.yaml", "ckpt.pt"):
+        if not (run_dir / file).is_file():
+            raise FileNotFoundError(f"{run_dir / file} does not exist; give a run directory that has been trained.")
+    config = load_config(str(run_dir / "config.yaml"))
+    module = variants.train_module(config)
+    if not hasattr(module, "load_world_model"):
+        raise ValueError(f"variant {config['variant']} is not a world model, so it has no {task} evaluation.")
+    checkpoint = torch.load(run_dir / "ckpt.pt", map_location="cpu")
+    model = module.load_world_model(config, checkpoint, device)
+
+    if task == "plan":
+        dataset = module.held_out_episodes(config, settings["goal_offset_steps"] + 1)
+        metrics = world.plan_episodes(model, dataset, settings, planner_settings, device)
+    elif task == "rollout":
+        dataset = module.held_out_episodes(config, settings["horizon"] + 1, settings["action_block"])
+        metrics = world.rollout_error(model, dataset, settings, device)
+    else:
+        metrics = world.state_probe(model, module.held_out_episodes(config, 1), settings, device)
+    return {
+        "schema": run.SCHEMA,
+        "kind": task,
+        "metrics": metrics,
+        "config": config,
+        "data": {**merged, "checkpoint_epoch": checkpoint["epoch"], "checkpoint_step": checkpoint["step"]},
+        "meta": run.run_metadata(device),
+    }
+
+
 def main() -> None:
-    """Probes the run's cached features and writes and prints one result per probe."""
+    """Runs the probes or the world-model task asked for, and writes and prints each result."""
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("run_dir", type=pathlib.Path, help="a run directory, e.g. runs/ijepa_cifar10")
-    parser.add_argument("probes", nargs="?", default="probe=knn,linear", help="the probes to run (default all)")
+    parser.add_argument(
+        "task",
+        nargs="*",
+        default=["probe=knn,linear"],
+        help="probe=knn,linear (default), or plan, rollout or state_probe followed by settings as key=value",
+    )
     parser.add_argument(
         "--device", choices=("auto", "cuda", "mps", "cpu"), default="auto", help="where the probes run (default auto)"
     )
     args = parser.parse_args()
-    names = args.probes.removeprefix("probe=").split(",")
-    if not args.probes.startswith("probe=") or any(name not in SETTINGS for name in names):
-        parser.error(f"probes are {args.probes!r}; use probe= with one or more of: {', '.join(SETTINGS)}.")
 
     try:
         device = training_utils.pick_device(args.device)
     except RuntimeError as error:
         parser.error(str(error))
+
+    if args.task[0] in WORLD_TASKS:
+        try:
+            result = world_task(args.run_dir, args.task[0], args.task[1:], device)
+        except (FileNotFoundError, ValueError) as error:
+            parser.error(str(error))
+        path = args.run_dir / f"result-{args.task[0]}.json"
+        run.write_result(result, path)
+        summary = ", ".join(f"{key} {value:.4g}" for key, value in result["metrics"].items())
+        print(f"{args.task[0]}: {summary}, wrote {path}")
+        return
+
+    names = args.task[0].removeprefix("probe=").split(",")
+    if len(args.task) > 1 or not args.task[0].startswith("probe=") or any(name not in PROBES for name in names):
+        parser.error(
+            f"task is {' '.join(args.task)!r}; use probe= with one or more of {', '.join(PROBES)}, "
+            f"or one of: {', '.join(WORLD_TASKS)}."
+        )
 
     try:
         # test first: a run that held no videos out refuses before the longer train extraction.

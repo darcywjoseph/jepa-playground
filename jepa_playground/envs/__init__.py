@@ -6,7 +6,11 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from gymnasium.vector import SyncVectorEnv
 
-ENVS = {"pusht": ("jepa_playground.envs.pusht", "PushT"), "tworoom": ("jepa_playground.envs.two_room", "TwoRoomEnv")}
+ENVS = {
+    "pusht": ("jepa_playground.envs.pusht", "PushT"),
+    "toy": ("jepa_playground.envs.toy", "ToyEnv"),
+    "tworoom": ("jepa_playground.envs.two_room", "TwoRoomEnv"),
+}
 
 
 def make(name: str, num_envs: int, seed: int | None = None) -> "SyncVectorEnv":

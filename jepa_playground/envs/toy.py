@@ -1,0 +1,55 @@
+"""The toy disc world as a Gymnasium environment."""
+
+from typing import Any
+
+import gymnasium
+import numpy as np
+import torch
+from gymnasium import spaces
+
+from jepa_playground.envs import toy_env
+
+SUCCESS_RADIUS = 0.1  # how close the disc must get to the goal
+
+
+class ToyEnv(gymnasium.Env):
+    """A red disc to move to a goal position. The observation is its position, also in the info as "proprio"."""
+
+    metadata = {"render_modes": ["rgb_array"]}
+    render_mode = "rgb_array"
+
+    def __init__(self) -> None:
+        self.observation_space = spaces.Box(0.0, 1.0, (2,), np.float32)
+        self.action_space = spaces.Box(-toy_env.MAX_STEP, toy_env.MAX_STEP, (2,), np.float32)
+
+    def reset(
+        self, *, seed: int | None = None, options: dict[str, Any] | None = None
+    ) -> tuple[np.ndarray, dict[str, Any]]:
+        """Draws a background, then a start and a goal, all from seed."""
+
+        super().reset(seed=seed)
+        generator = torch.Generator()
+        if seed is None:
+            generator.seed()
+        else:
+            generator.manual_seed(seed)
+        self.background = toy_env.random_background(generator)
+        positions = toy_env.MARGIN + torch.rand(2, 2, generator=generator) * (1 - 2 * toy_env.MARGIN)
+        self.state, self.goal_state = positions.unbind(0)
+        return self.state.numpy(), {"proprio": self.state.numpy()}
+
+    def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
+        self.state = toy_env.step(self.state, torch.as_tensor(action, dtype=torch.float32))
+        success = bool((self.state - self.goal_state).norm() < SUCCESS_RADIUS)
+        return self.state.numpy(), 0.0, success, False, {"proprio": self.state.numpy()}
+
+    def render(self) -> np.ndarray:
+        """Returns the frame, uint8 [SIZE, SIZE, 3]."""
+
+        return (toy_env.draw(self.state, self.background) * 255).round().byte().permute(1, 2, 0).numpy()
+
+    def _set_state(self, state: Any) -> None:
+        self.state = torch.as_tensor(state, dtype=torch.float32)
+
+    def _set_goal_state(self, goal_state: Any) -> None:
+        self.goal_state = torch.as_tensor(goal_state, dtype=torch.float32)

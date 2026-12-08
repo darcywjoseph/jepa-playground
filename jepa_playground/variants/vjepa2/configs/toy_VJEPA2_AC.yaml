@@ -19,6 +19,8 @@ data:
   num_episodes: 4000
   num_frames: 8 # official: 8 frames at 4 fps
   batch_size: 32
+  held_out_episodes: 200 # episodes training never draws, for jepa_playground.eval
+  held_out_frames: 32 # their length; a planning goal is at most this many steps from a start
 
 model: # encoder settings must match the V-JEPA 2 config
   encoder: vit_rope # a key of ENCODERS in jepa_playground.components
@@ -46,15 +48,3 @@ optimization:
 
 logging:
   log_every: 50
-
-planning:
-  episodes: 20
-  max_steps: 10 # MPC steps per episode; the disc moves at most 0.1 per axis per step
-  horizon: 1 # official default: 1
-  samples: 100 # official: 100
-  topk: 10 # official: 10
-  iterations: 10 # official: 100 (ours is a much smaller search space)
-  momentum_mean: 0.25 # official: 0.25
-  momentum_std: 0.95 # official: 0.95
-  success_radius: 0.1
-  seed: 123

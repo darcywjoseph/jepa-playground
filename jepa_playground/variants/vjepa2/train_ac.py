@@ -16,6 +16,8 @@ from torch.nn import functional as F
 
 from jepa_playground import components, encoder, losses, run, runtime
 from jepa_playground.config import load_config
+from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD
+from jepa_playground.data.episodes import Episodes
 from jepa_playground.envs import toy_env
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
@@ -111,8 +113,14 @@ class VJEPA2AC(nn.Module):
         self.prediction_loss = prediction_loss
 
     def encode(self, frames: torch.Tensor) -> torch.Tensor:
-        """frames [B, T, 3, H, W] -> the frozen encoder's layer-normed tokens [B, T, N, D]."""
+        """frames [B, T, 3, H, W], uint8 or already normalised -> the frozen encoder's tokens [B, T, N, D]."""
 
+        if frames.dtype == torch.uint8:
+            mean, std = (
+                frames.new_tensor(values, dtype=torch.float32)[:, None, None]
+                for values in (IMAGENET_MEAN, IMAGENET_STD)
+            )
+            frames = (frames / 255 - mean) / std
         return encode_frames(self.encoder, frames)
 
     def rollout(self, latents: torch.Tensor, actions: torch.Tensor, state: torch.Tensor | None = None) -> torch.Tensor:
@@ -191,6 +199,24 @@ def build(
     prediction_loss = components.lookup(components.PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction")
     model = VJEPA2AC(vit, predictor, toy_env.step, loss_config["auto_steps"], prediction_loss)
     return model, optimizer, loader
+
+
+def load_world_model(config: dict[str, Any], checkpoint: dict[str, Any], device: torch.device) -> VJEPA2AC:
+    """Returns the frozen model a checkpoint of this variant holds, ready to plan with."""
+
+    # the checkpoint carries the encoder, so the V-JEPA 2 run it came from is not read again.
+    model = build({**config, "encoder_checkpoint": None}, device)[0]
+    model.encoder.load_state_dict(checkpoint["encoder"])
+    model.predictor.load_state_dict(checkpoint["predictor"])
+    return model.requires_grad_(False).eval()
+
+
+def held_out_episodes(config: dict[str, Any], num_steps: int, frameskip: int = 1) -> Episodes:
+    """Returns windows over toy episodes that training never drew."""
+
+    data_config = config["data"]
+    episodes = toy_env.episodes(data_config["held_out_episodes"], data_config["held_out_frames"], seed=1)
+    return Episodes.from_episodes(episodes, num_steps, frameskip)
 
 
 def training_step(model: VJEPA2AC, batch: Sequence[Any], step: int) -> dict[str, torch.Tensor]:

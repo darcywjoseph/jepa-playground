@@ -46,12 +46,12 @@ def load_config(path: str, overrides: Sequence[str] = ()) -> dict[str, Any]:
         raise ValueError(f"{path} must hold a mapping of config keys at its top level, but it holds {found}.")
 
     for override in overrides:
-        _apply(config, override)
+        apply_override(config, override)
 
     return config
 
 
-def _apply(config: dict[str, Any], override: str) -> None:
+def apply_override(config: dict[str, Any], override: str) -> None:
     """Sets the value named by one `dotted.key=value` override in config, in place."""
 
     key, equals, text = override.partition("=")
