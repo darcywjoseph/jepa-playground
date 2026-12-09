@@ -200,8 +200,13 @@ class LeWM(nn.Module):
             "regularizer_loss": the penalty, averaged over time steps}. Without a regulariser there is only "loss".
         """
 
-        latents = self.encode(frames)
         history = self.history_size
+        if frames.size(1) != history + 1:
+            raise ValueError(
+                f"the windows have {frames.size(1)} steps, but a history of {history} is trained on {history + 1}: "
+                "the history and the step that follows it."
+            )
+        latents = self.encode(frames)
         predicted = self.predict(latents[:, :history], self.embed_actions(actions[:, :history]))
         prediction_loss = (predicted - latents[:, 1:]).square().mean()
         if self.regularizer is None:

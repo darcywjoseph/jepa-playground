@@ -26,6 +26,17 @@ def build(tmp_path: pathlib.Path) -> tuple[lewm_train.LeWM, torch.Tensor, torch.
     return model.eval(), frames, actions
 
 
+@pytest.mark.parametrize("steps", [3, 6])
+def test_the_loss_refuses_windows_that_are_not_one_step_longer_than_the_history(
+    steps: int, tmp_path: pathlib.Path
+) -> None:
+    model, frames, actions = build(tmp_path)
+    frames, actions = (torch.cat([data, data], dim=1)[:, :steps] for data in (frames, actions))
+
+    with pytest.raises(ValueError, match=f"{steps} steps"):
+        model(frames, actions)
+
+
 def test_the_loss_is_the_error_of_each_next_latent_plus_the_weighted_penalty(tmp_path: pathlib.Path) -> None:
     model, frames, actions = build(tmp_path)
     terms = model(frames, actions, step=3)
