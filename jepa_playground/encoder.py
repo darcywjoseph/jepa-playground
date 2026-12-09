@@ -409,7 +409,7 @@ class VisionTransformer(nn.Module):
         """Forward pass through ViT. Encodes images.
 
         Args:
-            x: Images of shape [B, C, H, W].
+            x: Images of shape [B, C, H, W], or clips [B, C, T, H, W] for a model built with num_frames > 1.
             keep_idx: Optional patch indices to keep. if None, all N patches encoded.
 
         Returns:

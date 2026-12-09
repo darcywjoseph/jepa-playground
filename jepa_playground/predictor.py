@@ -10,7 +10,8 @@ class Predictor(nn.Module):
     """A transformer that predicts embeddings at masked positions.
 
     Input is the encoders output for for the context patches.
-    For every target position, a token representing a masked patch plus its positional embedding is provided.
+    For every target position, a token representing a masked patch plus its position is provided: a sin-cos
+    embedding added to it, or with RoPE a rotation inside attention.
     i.e. Ask "what is at position p?
 
     Can be used for I-JEPA (num_time_steps == 1) and V-JEPA (num_time_steps > 1).
@@ -32,6 +33,8 @@ class Predictor(nn.Module):
     ) -> None:
         """
         Args:
+            num_time_steps: tubelets along time, which sizes the sin-cos position table. RoPE reads positions from
+                the token indices and ignores it.
             num_mask_tokens: learned mask tokens, one per mask type; forward's mask_index picks one. I-JEPA has one,
                 V-JEPA one per mask type.
             zero_init_mask_tokens: start the mask tokens at zero, as V-JEPA does, rather than at std 0.02 as I-JEPA.
