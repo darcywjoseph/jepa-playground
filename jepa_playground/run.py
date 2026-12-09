@@ -19,11 +19,10 @@ import yaml
 from torchvision.io import write_png
 
 from jepa_playground import runtime
+from jepa_playground.config import RESUME_MAY_CHANGE
 
 PACKAGE_DIR = pathlib.Path(__file__).parent
 SCHEMA = "jepa.result/v1"
-# a different data.num_workers would change the random streams, so it is not here.
-RESUME_MAY_CHANGE = {"run.resume", "run.dir", "data.data_dir", "logging.log_every"}
 
 
 def run_dir(config: dict[str, Any]) -> pathlib.Path:

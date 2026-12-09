@@ -312,7 +312,7 @@ each run that follows `metrics.jsonl` and `media.jsonl` while the run trains. Ro
 evaluation, every episode at once or one with its distance to the goal and the planner's cost, also while the
 evaluation is still running. Compare overlays one metric for the runs
 you tick, lists the config keys they differ on, and shows the results table with its 95% intervals. Runs whose configs
-differ only in their `run` section count as seeds of one experiment and can be drawn as a mean with a band of one
+differ only in their `run` section or in `data.data_dir` and `logging.log_every` count as seeds of one experiment and can be drawn as a mean with a band of one
 standard deviation. It only reads, listens on this machine only, and needs nothing installed beyond the package. On a remote machine, forward the port over SSH and open the address it prints.
 
 ```bash

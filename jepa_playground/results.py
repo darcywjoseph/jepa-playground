@@ -12,6 +12,7 @@ import statistics
 from typing import Any
 
 from jepa_playground import run
+from jepa_playground.config import experiment_settings
 
 # two-sided 95% Student t critical values for 1 to 30 degrees of freedom; 1.96 beyond.
 T_95 = (
@@ -41,16 +42,10 @@ def load_results(paths: list[pathlib.Path]) -> list[dict[str, Any]]:
 def _group_key(result: dict[str, Any]) -> str:
     """Returns what seeds of one experiment share: kind, data, config and, for a bench result, the hardware.
 
-    The config leaves out `run` and the other settings in run.RESUME_MAY_CHANGE, which cannot change a result.
+    The config leaves out `run` and the other settings in RESUME_MAY_CHANGE, which cannot change a result.
     """
 
-    config = {
-        section: {name: setting for name, setting in value.items() if f"{section}.{name}" not in run.RESUME_MAY_CHANGE}
-        if isinstance(value, dict)
-        else value
-        for section, value in result["config"].items()
-        if section != "run"
-    }
+    config = experiment_settings(result["config"])
     # a bench result measures the machine it ran on; a probe of the same checkpoint scores the same anywhere.
     hardware = [result["meta"]["device"], result["meta"]["device_name"]] if result["kind"] == "bench" else None
     return json.dumps([result["kind"], config, result["data"], hardware], sort_keys=True)

@@ -9,6 +9,22 @@ from typing import Any
 
 import yaml
 
+# the settings a resumed run may change, as none can change a result.
+# a different data.num_workers would change the random streams, so it is not here.
+RESUME_MAY_CHANGE = {"run.resume", "run.dir", "data.data_dir", "logging.log_every"}
+
+
+def experiment_settings(config: dict[str, Any]) -> dict[str, Any]:
+    """Returns config without `run` and the other settings in RESUME_MAY_CHANGE: what the seeds of one run share."""
+
+    return {
+        section: {name: setting for name, setting in value.items() if f"{section}.{name}" not in RESUME_MAY_CHANGE}
+        if isinstance(value, dict)
+        else value
+        for section, value in config.items()
+        if section != "run"
+    }
+
 
 def load_config(path: str, overrides: Sequence[str] = ()) -> dict[str, Any]:
     """Reads a YAML config into nested dicts, then applies each override in order.

@@ -17,6 +17,8 @@ from typing import Any
 
 import yaml
 
+from jepa_playground.config import experiment_settings
+
 STATIC = pathlib.Path(__file__).parent / "static"
 PAGES = {
     "/": ("index.html", "text/html"),
@@ -206,9 +208,10 @@ class Viewer(ThreadingHTTPServer):
             "variant": config.get("variant"),
             "kind": "world" if config.get("variant") in WORLD_VARIANTS else "image",
             "seed": (config.get("run") or {}).get("seed"),
-            # runs with the same group differ only in their config's `run` section, so they are seeds of one experiment
+            # runs with the same group differ only in settings that cannot change a result, so they are seeds of one
+            # experiment, as `jepa_playground.results` groups them.
             "group": hashlib.sha1(
-                json.dumps({k: v for k, v in config.items() if k != "run"}, sort_keys=True, default=str).encode()
+                json.dumps(experiment_settings(config), sort_keys=True, default=str).encode()
             ).hexdigest()[:12],
             "config": config,
             "status": "finished" if finished else "running" if age < RUNNING_SECONDS else "stale",

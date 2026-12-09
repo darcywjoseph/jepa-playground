@@ -172,6 +172,17 @@ def test_runs_that_differ_only_by_seed_share_a_group_and_their_results_are_avera
     assert (rows["other"]["n"], rows["other"]["half_width"]) == (1, None)
 
 
+def test_runs_that_differ_only_in_settings_that_cannot_change_a_result_share_a_group(viewer: server.Viewer) -> None:
+    for name, data_dir, log_every in (("here", "data", 10), ("there", "/mnt/data", 50)):
+        config = {"variant": "lejepa", "run": {"name": name}, "data": {"data_dir": data_dir, "batch_size": 8}}
+        (viewer.root / name).mkdir()
+        (viewer.root / name / "config.yaml").write_text(json.dumps(config | {"logging": {"log_every": log_every}}))
+
+    groups = {run["name"]: run["group"] for run in get(viewer, "/api/runs")["runs"]}
+
+    assert groups["here"] == groups["there"]
+
+
 def test_the_last_planning_evaluation_is_served_apart_from_the_other_media(viewer: server.Viewer) -> None:
     def line(kind: str, step: int, meta: dict[str, Any]) -> str:
         path = f"media/{kind}/{step:08d}.png"
