@@ -247,10 +247,16 @@ def _pixels(media: torch.Tensor) -> torch.Tensor:
     return media.expand(*media.shape[:-3], 3, -1, -1)
 
 
+def media_file(path: pathlib.Path, kind: str, step: int, suffix: str = "png") -> pathlib.Path:
+    """Returns where the run directory path keeps its media of kind at step."""
+
+    return path / "media" / kind / f"{step:08d}.{suffix}"
+
+
 def _log_media(path: pathlib.Path, kind: str, step: int, suffix: str, caption: str, meta: dict[str, Any] | None) -> Any:
     """Returns the file to write, `media/<kind>/<step>.<suffix>`, and a function that adds it to `media.jsonl`."""
 
-    file = path / "media" / kind / f"{step:08d}.{suffix}"
+    file = media_file(path, kind, step, suffix)
     file.parent.mkdir(parents=True, exist_ok=True)
     record = {"step": step, "kind": kind, "path": file.relative_to(path).as_posix(), "caption": caption}
 

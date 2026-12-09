@@ -72,6 +72,27 @@ def probe(
     return probes.linear_probe(*train, *test, num_classes, **SETTINGS[name], device=device)
 
 
+def log_neighbours(
+    run_dir: pathlib.Path,
+    config: dict[str, Any],
+    step: int,
+    train: tuple[torch.Tensor, torch.Tensor],
+    test: tuple[torch.Tensor, torch.Tensor],
+) -> None:
+    """Reads the run's data and logs the neighbours image of its features, or warns if the data cannot be read."""
+
+    load_split, phase = variants.method(config).load_split, variants.final_phase(config)
+    assert load_split is not None
+    try:
+        train_data, test_data = (load_split(config, split, phase).dataset for split in ("train", "test"))
+    except (OSError, RuntimeError, ValueError) as error:
+        logger.warning(f"no neighbours image, the run's data could not be read: {error}")
+        return
+    source = images.IMAGE_DATASETS.get(config["data"].get("dataset"))
+    stats = (source.mean, source.std) if source else ()
+    visualize.log_neighbours(run_dir, step, train, test, train_data, test_data, stats)
+
+
 def world_task(run_dir: pathlib.Path, task: str, overrides: list[str], device: torch.device) -> dict[str, Any]:
     """Runs one of WORLD_TASKS on the run's world model and returns its result.
 
@@ -177,14 +198,7 @@ def main() -> None:
 
     config = load_config(str(args.run_dir / "config.yaml"), check_shipped=False)
     checkpoint = torch.load(args.run_dir / "ckpt.pt", map_location="cpu", mmap=True)
-    load_split, phase = variants.method(config).load_split, variants.final_phase(config)
-    try:
-        assert load_split is not None
-        labelled = [load_split(config, split, phase) for split in ("train", "test")]
-    except (OSError, RuntimeError, ValueError) as error:
-        logger.warning(f"no neighbours image, the run's data could not be read: {error}")
-        labelled = []
-    num_classes = labelled[0].num_classes if labelled else int(torch.cat([train[1], test[1]]).max()) + 1
+    num_classes = features.run_num_classes(args.run_dir)
     data = {
         "train_size": len(train[0]),
         "test_size": len(test[0]),
@@ -199,10 +213,10 @@ def main() -> None:
         run.log_image(args.run_dir, "tsne", step, visualize.tsne(*test))
     except ImportError:
         logger.warning("no t-SNE image without scikit-learn; install the tsne extra for one")
-    source = images.IMAGE_DATASETS.get(config["data"].get("dataset"))
-    stats = (source.mean, source.std) if source else ()
-    if labelled:
-        visualize.log_neighbours(args.run_dir, step, train, test, labelled[0].dataset, labelled[1].dataset, stats)
+    drawn = run.media_file(args.run_dir, "neighbours", step)
+    # the data is read only to draw this image. Skip it when the checkpoint's image is already drawn.
+    if not drawn.is_file() or drawn.stat().st_mtime_ns < (args.run_dir / "ckpt.pt").stat().st_mtime_ns:
+        log_neighbours(args.run_dir, config, step, train, test)
     visualize.log_spectrum(args.run_dir, step, test[0], "test_spectrum")
     for name in names:
         metrics = probe(name, train, test, num_classes, device)

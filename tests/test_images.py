@@ -305,11 +305,14 @@ def test_lejepa_trains_and_evaluates_on_a_folder_of_images_with_the_imagenette_c
     (run.run_dir(config) / "result-knn.json").unlink()
     caplog.clear()
     eval_cli.main()
+    assert (run.run_dir(config) / "result-knn.json").is_file()
+    assert not [record for record in caplog.records if record.levelno == logging.WARNING]
+    run.media_file(run.run_dir(config), "neighbours", 3).unlink()
+    eval_cli.main()
     assert any(
         record.levelno == logging.WARNING and record.getMessage().startswith("no neighbours image, the run's data")
         for record in caplog.records
     )
-    assert (run.run_dir(config) / "result-knn.json").is_file()
 
 
 @pytest.mark.parametrize(("split", "size"), [("train", 9469), ("test", 3925)])

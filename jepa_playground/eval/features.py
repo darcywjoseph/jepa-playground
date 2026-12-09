@@ -55,8 +55,8 @@ def _check_source(config: dict[str, Any], split: str) -> None:
 
 def checkpoint_features(
     config: dict[str, Any], checkpoint: dict[str, Any], split: str = "train", device: torch.device | None = None
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Returns (features [N, D], labels [N]) of the target encoder in a loaded checkpoint, on split.
+) -> tuple[torch.Tensor, torch.Tensor, int]:
+    """Returns (features [N, D], labels [N], class count of the data) of a loaded checkpoint's target encoder on split.
 
     Args:
         config: the config the checkpoint was trained with.
@@ -72,9 +72,9 @@ def checkpoint_features(
     device = device or training_utils.pick_device("auto")
     model, _, train_loader, *_ = method.build(config, device, phase)
     model.load_state_dict(checkpoint["model"])
-    dataset = method.load_split(config, split, phase).dataset
+    dataset, num_classes = method.load_split(config, split, phase)
     loader = DataLoader(dataset, batch_size=train_loader.batch_size, num_workers=config["data"]["num_workers"])
-    return extract_features(model, loader, device)
+    return *extract_features(model, loader, device), num_classes
 
 
 def run_features(
@@ -110,12 +110,18 @@ def run_features(
     cache = cache_path(run_dir, split)
     if cache.is_file():
         cached = torch.load(cache)
-        if cached["checkpoint"] == stamp:
+        if cached["checkpoint"] == stamp and "num_classes" in cached:
             return cached["features"], cached["labels"]
 
-    features, labels = checkpoint_features(config, checkpoint, split, device)
-    torch.save({"features": features, "labels": labels, "checkpoint": stamp}, cache)
+    features, labels, num_classes = checkpoint_features(config, checkpoint, split, device)
+    torch.save({"features": features, "labels": labels, "num_classes": num_classes, "checkpoint": stamp}, cache)
     return features, labels
+
+
+def run_num_classes(run_dir: pathlib.Path) -> int:
+    """Returns the class count of the data `run_features` last read the run's train features from."""
+
+    return torch.load(cache_path(run_dir, "train"))["num_classes"]
 
 
 def main() -> None:
@@ -143,7 +149,7 @@ def main() -> None:
         if args.checkpoint is not None:
             # nothing is cached: a file outside a run directory has no epoch and step to tell when it changed.
             checkpoint = torch.load(args.checkpoint, map_location="cpu", mmap=True)
-            features, _ = checkpoint_features(
+            features, *_ = checkpoint_features(
                 load_config(args.config, check_shipped=False), checkpoint, args.split, device
             )
             source = str(args.checkpoint)
