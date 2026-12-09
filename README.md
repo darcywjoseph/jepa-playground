@@ -88,9 +88,14 @@ jepa-playground/
 ## Setup
 
 ```bash
+git clone https://github.com/darcywjoseph/jepa-playground
+cd jepa-playground
 uv sync
-uv run *
 ```
+
+`uv sync` installs the package at the versions pinned in `uv.lock`, with the packages of the `envs`, `data` and
+`tsne` extras and the test and lint tools. The commands below run in that environment through `uv run`. Without uv,
+`pip install -e ".[envs,data,tsne]"` from the checkout installs the package and every extra.
 
 ### Overrides
 
@@ -166,11 +171,7 @@ uv run python -m jepa_playground.variants.lejepa.train jepa_playground/variants/
 `jepa_playground.data.load_episodes` opens an HDF5 episode file in the layout the LeWM datasets are published in. It
 gives windows of `num_steps` steps, `frameskip` rows apart, that never cross an episode boundary: `pixels` as stored
 and `action` with the `frameskip` actions of each step side by side. `split_episodes` in
-`jepa_playground/data/episodes.py` holds out whole episodes. HDF5 files need the `data` extra:
-
-```bash
-uv sync --extra data
-```
+`jepa_playground/data/episodes.py` holds out whole episodes. HDF5 files need the `data` extra, which `uv sync` installs.
 
 V-JEPA 2 also saves `ckpt-pretrain.pt`. To run only the cooldown, set `pretrain_checkpoint=runs/<name>/ckpt-pretrain.pt`.
 
@@ -250,11 +251,7 @@ one sequence per environment `[B, H, A]`. A world model (`jepa_playground/world_
 `jepa_playground.envs.make(name, num_envs, seed)` returns `num_envs` copies of `pusht`, `tworoom` or `toy` behind
 Gymnasium's vector API. `step` reports success as `terminated`, and `render` gives one frame per environment. `toy` is
 the disc world V-JEPA 2-AC trains on. The other two are copied from [stable-worldmodel](https://github.com/galilai-group/stable-worldmodel) 0.1.1 under its MIT licence
-(`jepa_playground/envs/LICENSE-stable-worldmodel`). They need the `envs` extra:
-
-```bash
-uv sync --extra envs
-```
+(`jepa_playground/envs/LICENSE-stable-worldmodel`). They need the `envs` extra, which `uv sync` installs.
 
 ### World-model evaluation
 
