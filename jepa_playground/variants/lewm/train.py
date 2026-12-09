@@ -177,7 +177,7 @@ def train(config: dict[str, Any]) -> LeWM:
     model, optimizer, loader = build(config, device)
 
     total_steps = fit.total_steps(config, loader)
-    warmup_steps = max(1, int(total_steps * optimiser_config["warmup_fraction"]))
+    warmup_steps = training_utils.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
 
     logger.info(f"device {device}, {len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps")
 

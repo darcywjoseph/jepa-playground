@@ -50,3 +50,15 @@ def test_set_lr_and_weight_decay_leaves_the_no_decay_group_at_zero() -> None:
     decay, no_decay = optimizer.param_groups
     assert (decay["lr"], decay["weight_decay"]) == (0.5, 0.1)
     assert (no_decay["lr"], no_decay["weight_decay"]) == (0.5, 0.0)
+
+
+@pytest.mark.parametrize(
+    ("total", "fraction", "expected"), [(100, 0.05, 5), (6, 0.05, 0), (10, 0.0, 0), (250, 0.01, 2), (150, 0.01, 2)]
+)
+def test_warmup_steps_are_the_nearest_whole_share_of_the_run(total: int, fraction: float, expected: int) -> None:
+    assert training_utils.warmup_steps(total, fraction) == expected
+
+
+def test_a_warmup_share_outside_the_run_is_refused() -> None:
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        training_utils.warmup_steps(100, 1.5)

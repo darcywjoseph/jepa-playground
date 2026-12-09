@@ -297,7 +297,7 @@ def train(config: dict[str, Any]) -> ACPredictor:
     vit, predictor = model.encoder, model.predictor
 
     total_steps = fit.total_steps(config, loader)
-    warmup_steps = round(total_steps * optimiser_config["warmup_fraction"])
+    warmup_steps = training_utils.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
 
     logger.info(f"device {device}, {len(cast(Sized, loader.dataset))} episodes, {total_steps} steps")
 

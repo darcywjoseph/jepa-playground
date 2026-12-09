@@ -167,7 +167,7 @@ def train_phase(
         model.predictor.register_forward_hook(lambda module, args, output: predicted.update(tokens=output))
 
     total_steps = fit.total_steps(config, loader, phase)
-    warmup_steps = round(total_steps * phase_config["warmup_fraction"])
+    warmup_steps = training_utils.warmup_steps(total_steps, phase_config["warmup_fraction"])
 
     logger.info(
         f"[{phase}] device {device}, {len(cast(Sized, loader.dataset))} videos, {phase_config['num_frames']} frames, "

@@ -75,6 +75,20 @@ def sort_parameter_groups(*modules: nn.Module) -> list[dict]:
     ]
 
 
+def warmup_steps(total_steps: int, warmup_fraction: float) -> int:
+    """Returns the steps a schedule spends on warmup: the nearest whole number to that share of the run.
+
+    A share that rounds to no step means no warmup, so the first step runs at the peak value.
+
+    Raises:
+        ValueError: if warmup_fraction is not between 0 and 1.
+    """
+
+    if not 0 <= warmup_fraction <= 1:
+        raise ValueError(f"warmup_fraction is {warmup_fraction}, but it is a share of the run: set it between 0 and 1.")
+    return round(total_steps * warmup_fraction)
+
+
 def warmup_cosine_schedule(
     step: int,
     total_steps: int,

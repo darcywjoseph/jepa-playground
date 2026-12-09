@@ -132,7 +132,7 @@ def test_the_shipped_schedule_holds_the_learning_rate_through_each_epoch_as_the_
 ) -> None:
     records = run_records({"run": {"dir": str(lewm_run.parent), "name": lewm_run.name}})
 
-    assert {record["lr"] for record in records if record["epoch"] == 0} == {0.0}
+    assert len({record["lr"] for record in records if record["epoch"] == 0}) == 1
     assert len({record["lr"] for record in records if record["epoch"] == 1}) == 1
 
 

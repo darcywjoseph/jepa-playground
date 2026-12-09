@@ -193,7 +193,7 @@ def train(config: dict[str, Any]) -> VJEPA:
 
     total_steps = fit.total_steps(config, loader)
 
-    warmup_steps = max(1, round(total_steps * optimiser_config["warmup_fraction"]))
+    warmup_steps = training_utils.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
     # schedules run as if training were schedule_scale times longer then stop.
     schedule_steps = round(total_steps * optimiser_config["schedule_scale"])
 
