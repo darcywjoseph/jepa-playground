@@ -4,6 +4,7 @@ Usage:
     python -m jepa_playground.variants.vjepa.train <config.yaml> optimization.lr=3e-4 data.fake_data=true
 """
 
+import contextlib
 import functools
 import logging
 import pathlib
@@ -180,77 +181,84 @@ def train(config: dict[str, Any]) -> VJEPA:
     device, settings, path = fit.start(config)
     model, optimizer, loader, num_classes = build(config, device)
 
-    target_output, watching = online.watch_target_tokens(model.evaluation_encoder)
-    probe = None
-    if eval_config["online_probe"]:
-        probe = online.OnlineProbe(config["model"]["embedding_dimension"], num_classes, eval_config["probe_lr"], device)
-    media_every = logs_config.get("media_every")
-    predicted: dict[str, torch.Tensor] = {}
-    if media_every:
-        model.predictor.register_forward_hook(lambda module, args, output: predicted.update(last_mask_type=output))
-
-    total_steps = fit.total_steps(config, loader)
-
-    warmup_steps = training_utils.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
-    # schedules run as if training were schedule_scale times longer then stop.
-    schedule_steps = round(total_steps * optimiser_config["schedule_scale"])
-
-    logger.info(
-        f"device {device}, {len(cast(Sized, loader.dataset))} videos, {len(loader)} steps per epoch, "
-        f"{total_steps} steps, {warmup_steps} warmup steps"
-    )
-
-    parts: dict[str, fit.Stateful] = {"model": model, "optimizer": optimizer}
-    if probe is not None:
-        parts["probe"] = probe
-    knn = functools.partial(fit.knn, config, model, load_split, config["data"]["batch_size"], device, path)
-    runtime.compile_modules(settings, *model.children())
-    for epoch, step, batch in fit.steps(config, path, loader, parts, device, end_epoch=knn):
-        learning_rate = training_utils.warmup_cosine_schedule(
-            step,
-            schedule_steps,
-            warmup_steps,
-            optimiser_config["start_lr"],
-            optimiser_config["lr"],
-            optimiser_config["final_lr"],
-        )
-        weight_decay = training_utils.warmup_cosine_schedule(
-            step,
-            schedule_steps,
-            warmup_steps=0,
-            start=optimiser_config["weight_decay"],
-            peak=optimiser_config["weight_decay"],
-            end=optimiser_config["final_weight_decay"],
-        )
-
-        training_utils.set_lr_and_weight_decay(optimizer, learning_rate, weight_decay)
-
-        videos, labels, context_idxs, target_idxs = batch
-        loss, terms = fit.optimize(model, optimizer, training_step, batch, step, device, settings)
-        tokens = target_output["tokens"]
-
-        model.update_target_encoder(ema.momentum_at(step, schedule_steps, *optimiser_config["ema"]))
-
-        if probe is not None:
-            terms["probe_loss"], terms["probe_acc"] = probe.step(tokens.mean(dim=1), labels)
-
-        if step % logs_config["log_every"] == 0:
-            emb = diagnostics.embedding_diagnostics(model.evaluation_encoder, videos)
-            fit.log_step(path, epoch, step, loss, learning_rate, emb, terms, weight_decay)
-
-        if media_every and step % media_every == 0:
-            log_media(
-                path,
-                step,
-                videos,
-                context_idxs[-1],
-                target_idxs[-1],
-                tokens,
-                predicted["last_mask_type"],
-                config["model"]["tubelet_size"],
+    with contextlib.ExitStack() as hooks:
+        target_output, watching = online.watch_target_tokens(model.evaluation_encoder)
+        hooks.enter_context(watching)
+        probe = None
+        if eval_config["online_probe"]:
+            probe = online.OnlineProbe(
+                config["model"]["embedding_dimension"], num_classes, eval_config["probe_lr"], device
+            )
+        media_every = logs_config.get("media_every")
+        predicted: dict[str, torch.Tensor] = {}
+        if media_every:
+            hooks.enter_context(
+                model.predictor.register_forward_hook(
+                    lambda module, args, output: predicted.update(last_mask_type=output)
+                )
             )
 
-    watching.remove()
+        total_steps = fit.total_steps(config, loader)
+
+        warmup_steps = training_utils.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
+        # schedules run as if training were schedule_scale times longer then stop.
+        schedule_steps = round(total_steps * optimiser_config["schedule_scale"])
+
+        logger.info(
+            f"device {device}, {len(cast(Sized, loader.dataset))} videos, {len(loader)} steps per epoch, "
+            f"{total_steps} steps, {warmup_steps} warmup steps"
+        )
+
+        parts: dict[str, fit.Stateful] = {"model": model, "optimizer": optimizer}
+        if probe is not None:
+            parts["probe"] = probe
+        knn = functools.partial(fit.knn, config, model, load_split, config["data"]["batch_size"], device, path)
+        runtime.compile_modules(settings, *model.children())
+        for epoch, step, batch in fit.steps(config, path, loader, parts, device, end_epoch=knn):
+            learning_rate = training_utils.warmup_cosine_schedule(
+                step,
+                schedule_steps,
+                warmup_steps,
+                optimiser_config["start_lr"],
+                optimiser_config["lr"],
+                optimiser_config["final_lr"],
+            )
+            weight_decay = training_utils.warmup_cosine_schedule(
+                step,
+                schedule_steps,
+                warmup_steps=0,
+                start=optimiser_config["weight_decay"],
+                peak=optimiser_config["weight_decay"],
+                end=optimiser_config["final_weight_decay"],
+            )
+
+            training_utils.set_lr_and_weight_decay(optimizer, learning_rate, weight_decay)
+
+            videos, labels, context_idxs, target_idxs = batch
+            loss, terms = fit.optimize(model, optimizer, training_step, batch, step, device, settings)
+            tokens = target_output["tokens"]
+
+            model.update_target_encoder(ema.momentum_at(step, schedule_steps, *optimiser_config["ema"]))
+
+            if probe is not None:
+                terms["probe_loss"], terms["probe_acc"] = probe.step(tokens.mean(dim=1), labels)
+
+            if step % logs_config["log_every"] == 0:
+                emb = diagnostics.embedding_diagnostics(model.evaluation_encoder, videos)
+                fit.log_step(path, epoch, step, loss, learning_rate, emb, terms, weight_decay)
+
+            if media_every and step % media_every == 0:
+                log_media(
+                    path,
+                    step,
+                    videos,
+                    context_idxs[-1],
+                    target_idxs[-1],
+                    tokens,
+                    predicted["last_mask_type"],
+                    config["model"]["tubelet_size"],
+                )
+
     return model
 
 

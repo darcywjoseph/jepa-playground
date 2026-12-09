@@ -4,6 +4,7 @@ Usage:
     python -m jepa_playground.variants.lejepa.train <config.yaml> optimization.lr=1e-3 data.fake_data=true
 """
 
+import contextlib
 import functools
 import logging
 from collections.abc import Sequence
@@ -158,55 +159,56 @@ def train(config: dict[str, Any]) -> LeJEPA:
     device, settings, path = fit.start(config)
     model, optimizer, loader, num_classes = build(config, device)
 
-    # the probe and the diagnostics read the embeddings of the training forward pass instead of encoding again.
-    head_output, watching = online.watch_target_tokens(model.head)
-    media_every = logs_config.get("media_every")
-    if media_every:
-        held_out = visualize.held_out(load_split(config, "test").dataset).to(device)
-        held_out_pictures = images.unnormalize(held_out, config["data"]["dataset"])
-    probe = None
-    if eval_config["online_probe"]:
-        probe = online.OnlineProbe(config["model"]["head_dimension"], num_classes, eval_config["probe_lr"], device)
+    with contextlib.ExitStack() as hooks:
+        # the probe and the diagnostics read the embeddings of the training forward pass instead of encoding again.
+        head_output, watching = online.watch_target_tokens(model.head)
+        hooks.enter_context(watching)
+        media_every = logs_config.get("media_every")
+        if media_every:
+            held_out = visualize.held_out(load_split(config, "test").dataset).to(device)
+            held_out_pictures = images.unnormalize(held_out, config["data"]["dataset"])
+        probe = None
+        if eval_config["online_probe"]:
+            probe = online.OnlineProbe(config["model"]["head_dimension"], num_classes, eval_config["probe_lr"], device)
 
-    total_steps = fit.total_steps(config, loader)
+        total_steps = fit.total_steps(config, loader)
 
-    warmup_steps = training_utils.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
+        warmup_steps = training_utils.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
 
-    logger.info(f"device {device}, {len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps")
+        logger.info(f"device {device}, {len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps")
 
-    parts: dict[str, fit.Stateful] = {"model": model, "optimizer": optimizer}
-    if probe is not None:
-        parts["probe"] = probe
-    knn = functools.partial(fit.knn, config, model, load_split, config["data"]["batch_size"], device, path)
-    runtime.compile_modules(settings, *model.children())
-    for epoch, step, (views, labels) in fit.steps(config, path, loader, parts, device, end_epoch=knn):
-        learning_rate = training_utils.warmup_cosine_schedule(
-            step,
-            total_steps,
-            warmup_steps,
-            optimiser_config["start_lr"],
-            optimiser_config["lr"],
-            optimiser_config["final_lr"],
-        )
-        weight_decay = optimiser_config["weight_decay"]
-        training_utils.set_lr_and_weight_decay(optimizer, learning_rate, weight_decay)
-
-        loss, terms = fit.optimize(model, optimizer, training_step, (views, labels), step, device, settings)
-
+        parts: dict[str, fit.Stateful] = {"model": model, "optimizer": optimizer}
         if probe is not None:
-            terms["probe_loss"], terms["probe_acc"] = probe.step(head_output["tokens"], labels)
+            parts["probe"] = probe
+        knn = functools.partial(fit.knn, config, model, load_split, config["data"]["batch_size"], device, path)
+        runtime.compile_modules(settings, *model.children())
+        for epoch, step, (views, labels) in fit.steps(config, path, loader, parts, device, end_epoch=knn):
+            learning_rate = training_utils.warmup_cosine_schedule(
+                step,
+                total_steps,
+                warmup_steps,
+                optimiser_config["start_lr"],
+                optimiser_config["lr"],
+                optimiser_config["final_lr"],
+            )
+            weight_decay = optimiser_config["weight_decay"]
+            training_utils.set_lr_and_weight_decay(optimizer, learning_rate, weight_decay)
 
-        if step % logs_config["log_every"] == 0:
-            embeddings = head_output["tokens"].detach().float()
-            std, std_min = diagnostics.feature_std(embeddings)
-            emb = {"emb_std": std, "emb_std_min": std_min, "emb_rank": diagnostics.effective_rank(embeddings)}
-            fit.log_step(path, epoch, step, loss, learning_rate, emb, terms, weight_decay)
+            loss, terms = fit.optimize(model, optimizer, training_step, (views, labels), step, device, settings)
 
-        if media_every and step % media_every == 0:
-            visualize.log_held_out_features(path, step, model.encoder, held_out, held_out_pictures)
-            visualize.log_spectrum(path, step, head_output["tokens"])
+            if probe is not None:
+                terms["probe_loss"], terms["probe_acc"] = probe.step(head_output["tokens"], labels)
 
-    watching.remove()
+            if step % logs_config["log_every"] == 0:
+                embeddings = head_output["tokens"].detach().float()
+                std, std_min = diagnostics.feature_std(embeddings)
+                emb = {"emb_std": std, "emb_std_min": std_min, "emb_rank": diagnostics.effective_rank(embeddings)}
+                fit.log_step(path, epoch, step, loss, learning_rate, emb, terms, weight_decay)
+
+            if media_every and step % media_every == 0:
+                visualize.log_held_out_features(path, step, model.encoder, held_out, held_out_pictures)
+                visualize.log_spectrum(path, step, head_output["tokens"])
+
     return model
 
 

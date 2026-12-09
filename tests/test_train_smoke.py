@@ -15,7 +15,7 @@ import pytest
 import torch
 from torch import nn
 
-from jepa_playground import run
+from jepa_playground import fit, run
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.ijepa.model import IJEPA
 from jepa_playground.variants.lewm import train as lewm_train
@@ -24,7 +24,7 @@ from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from jepa_playground.variants.vjepa2 import train_ac
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
-from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, VARIANTS, as_overrides, read_jsonl, shipped_config
+from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, VARIANTS, Crash, as_overrides, read_jsonl, shipped_config
 
 STEPS = 5
 PHASES = ("pretrain", "cooldown")
@@ -273,12 +273,40 @@ def test_a_run_with_media_every_logs_its_images_at_those_steps(variant: str, tmp
     if "data_dir" in config["data"]:
         config["data"]["data_dir"] = str(tmp_path / "no-data")
 
-    module.train(config)
+    model = module.train(config)
 
     path = run.run_dir(config)
     media = read_jsonl(path / "media.jsonl")
     assert [(record["step"], record["kind"]) for record in media] == [(step, kind) for step in (0, 2) for kind in kinds]
     assert all((path / record["path"]).is_file() for record in media)
+    assert not any(part._forward_hooks for part in model.modules())
+
+
+@pytest.mark.parametrize("variant", MEDIA_RUNS)
+def test_a_run_that_raises_leaves_no_hook_on_its_model(
+    variant: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module, config_path, values, _ = MEDIA_RUNS[variant]
+    values = {
+        **values,
+        "runtime": {"device": "cpu"},
+        "run": {"dir": str(tmp_path / "runs")},
+        "logging": {"media_every": 1},
+    }
+    config = shipped_config(config_path, as_overrides(values))
+    if "data_dir" in config["data"]:
+        config["data"]["data_dir"] = str(tmp_path / "no-data")
+    models = []
+
+    def crash(model: nn.Module, *args: Any) -> None:
+        models.append(model)
+        raise Crash
+
+    monkeypatch.setattr(fit, "optimize", crash)
+    with pytest.raises(Crash):
+        module.train(config)
+
+    assert not any(part._forward_hooks for part in models[0].modules())
 
 
 def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loads(

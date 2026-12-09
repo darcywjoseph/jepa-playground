@@ -11,6 +11,7 @@ Differences per the paper:
 - cooldown changes clip length only not resolution
 """
 
+import contextlib
 import functools
 import logging
 import pathlib
@@ -156,74 +157,84 @@ def train_phase(
     if init is not None:
         model.load_state_dict(init)
 
-    target_output, watching = online.watch_target_tokens(model.evaluation_encoder)
-    if eval_config["online_probe"] and probe is None:
-        probe = online.OnlineProbe(config["model"]["embedding_dimension"], num_classes, eval_config["probe_lr"], device)
-    media_every = logs_config.get("media_every")
-    predicted: dict[str, torch.Tensor] = {}
-    if media_every:
-        model.predictor.register_forward_hook(lambda module, args, output: predicted.update(last_mask_type=output))
-
-    total_steps = fit.total_steps(config, loader, phase)
-    warmup_steps = training_utils.warmup_steps(total_steps, phase_config["warmup_fraction"])
-
-    logger.info(
-        f"[{phase}] device {device}, {len(cast(Sized, loader.dataset))} videos, {phase_config['num_frames']} frames, "
-        f"{len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps"
-    )
-
-    parts: dict[str, fit.Stateful] = {"model": model, "optimizer": optimizer}
-    if probe is not None:
-        parts["probe"] = probe
-    knn = functools.partial(fit.knn, config, model, load_split, phase_config["batch_size"], device, path, phase=phase)
-    runtime.compile_modules(settings, *model.children())
-    for epoch, step, batch in fit.steps(config, path, loader, parts, device, phase, knn):
-        if phase == "pretrain":
-            learning_rate = training_utils.warmup_cosine_schedule(
-                step,
-                total_steps,
-                warmup_steps,
-                optimiser_config["start_lr"],
-                optimiser_config["lr"],
-                optimiser_config["lr"],
+    with contextlib.ExitStack() as hooks:
+        target_output, watching = online.watch_target_tokens(model.evaluation_encoder)
+        hooks.enter_context(watching)
+        if eval_config["online_probe"] and probe is None:
+            probe = online.OnlineProbe(
+                config["model"]["embedding_dimension"], num_classes, eval_config["probe_lr"], device
             )
-        else:
-            learning_rate = training_utils.linear_schedule(
-                step,
-                total_steps,
-                optimiser_config["lr"],
-                optimiser_config["final_lr"],
+        media_every = logs_config.get("media_every")
+        predicted: dict[str, torch.Tensor] = {}
+        if media_every:
+            hooks.enter_context(
+                model.predictor.register_forward_hook(
+                    lambda module, args, output: predicted.update(last_mask_type=output)
+                )
             )
 
-        training_utils.set_lr_and_weight_decay(optimizer, learning_rate, optimiser_config["weight_decay"])
+        total_steps = fit.total_steps(config, loader, phase)
+        warmup_steps = training_utils.warmup_steps(total_steps, phase_config["warmup_fraction"])
 
-        videos, labels, context_idxs, target_idxs = batch
-        loss, terms = fit.optimize(model, optimizer, training_step, batch, step, device, settings)
-        tokens = target_output["tokens"]
+        logger.info(
+            f"[{phase}] device {device}, {len(cast(Sized, loader.dataset))} videos, "
+            f"{phase_config['num_frames']} frames, {len(loader)} steps per epoch, {total_steps} steps, "
+            f"{warmup_steps} warmup steps"
+        )
 
-        model.update_target_encoder(optimiser_config["ema"])
-
+        parts: dict[str, fit.Stateful] = {"model": model, "optimizer": optimizer}
         if probe is not None:
-            terms["probe_loss"], terms["probe_acc"] = probe.step(tokens.mean(dim=1), labels)
+            parts["probe"] = probe
+        knn = functools.partial(
+            fit.knn, config, model, load_split, phase_config["batch_size"], device, path, phase=phase
+        )
+        runtime.compile_modules(settings, *model.children())
+        for epoch, step, batch in fit.steps(config, path, loader, parts, device, phase, knn):
+            if phase == "pretrain":
+                learning_rate = training_utils.warmup_cosine_schedule(
+                    step,
+                    total_steps,
+                    warmup_steps,
+                    optimiser_config["start_lr"],
+                    optimiser_config["lr"],
+                    optimiser_config["lr"],
+                )
+            else:
+                learning_rate = training_utils.linear_schedule(
+                    step,
+                    total_steps,
+                    optimiser_config["lr"],
+                    optimiser_config["final_lr"],
+                )
 
-        if step % logs_config["log_every"] == 0:
-            emb = diagnostics.embedding_diagnostics(model.evaluation_encoder, videos)
-            fit.log_step(path, epoch, step, loss, learning_rate, emb, terms, phase=phase)
+            training_utils.set_lr_and_weight_decay(optimizer, learning_rate, optimiser_config["weight_decay"])
 
-        if media_every and step % media_every == 0:
-            log_media(
-                path,
-                step,
-                videos,
-                context_idxs[-1],
-                target_idxs[-1],
-                tokens,
-                predicted["last_mask_type"],
-                config["model"]["tubelet_size"],
-                f"{phase}/",
-            )
+            videos, labels, context_idxs, target_idxs = batch
+            loss, terms = fit.optimize(model, optimizer, training_step, batch, step, device, settings)
+            tokens = target_output["tokens"]
 
-    watching.remove()
+            model.update_target_encoder(optimiser_config["ema"])
+
+            if probe is not None:
+                terms["probe_loss"], terms["probe_acc"] = probe.step(tokens.mean(dim=1), labels)
+
+            if step % logs_config["log_every"] == 0:
+                emb = diagnostics.embedding_diagnostics(model.evaluation_encoder, videos)
+                fit.log_step(path, epoch, step, loss, learning_rate, emb, terms, phase=phase)
+
+            if media_every and step % media_every == 0:
+                log_media(
+                    path,
+                    step,
+                    videos,
+                    context_idxs[-1],
+                    target_idxs[-1],
+                    tokens,
+                    predicted["last_mask_type"],
+                    config["model"]["tubelet_size"],
+                    f"{phase}/",
+                )
+
     return model, probe
 
 

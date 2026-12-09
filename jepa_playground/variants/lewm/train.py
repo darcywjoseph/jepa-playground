@@ -13,6 +13,7 @@ The learning rate moves once an epoch along a schedule measured in steps, as in 
 below optimization.lr. optimization.schedule_interval=step follows the schedule step by step instead.
 """
 
+import contextlib
 import functools
 import logging
 import pathlib
@@ -182,50 +183,51 @@ def train(config: dict[str, Any]) -> LeWM:
     logger.info(f"device {device}, {len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps")
 
     runtime.compile_modules(settings, *model.children())
-    # the diagnostics read the latents of the training forward pass instead of encoding again.
-    latents: dict[str, torch.Tensor] = {}
-    hooks = [model.projector.register_forward_hook(lambda _module, _inputs, output: latents.update(tokens=output))]
-    media_every = logs_config.get("media_every")
-    if media_every:
-        encoder_output, watching = online.watch_target_tokens(model.encoder)
-        hooks.append(watching)
-    for epoch, step, batch in fit.steps(config, path, loader, {"model": model, "optimizer": optimizer}, device):
-        learning_rate = training_utils.warmup_cosine_schedule(
-            epoch if optimiser_config["schedule_interval"] == "epoch" else step,
-            total_steps,
-            warmup_steps,
-            optimiser_config["start_lr"],
-            optimiser_config["lr"],
-            optimiser_config["final_lr"],
+    with contextlib.ExitStack() as hooks:
+        # the diagnostics read the latents of the training forward pass instead of encoding again.
+        latents: dict[str, torch.Tensor] = {}
+        hooks.enter_context(
+            model.projector.register_forward_hook(lambda _module, _inputs, output: latents.update(tokens=output))
         )
-        weight_decay = optimiser_config["weight_decay"]
-        training_utils.set_lr_and_weight_decay(optimizer, learning_rate, weight_decay)
-
-        loss, terms = fit.optimize(
-            model, optimizer, training_step, batch, step, device, settings, optimiser_config["grad_clip"]
-        )
-
-        if step % logs_config["log_every"] == 0:
-            embeddings = latents["tokens"].detach().float()
-            std, std_min = diagnostics.feature_std(embeddings)
-            emb = {"emb_std": std, "emb_std_min": std_min, "emb_rank": diagnostics.effective_rank(embeddings)}
-            parts = {name: value.item() for name, value in terms.items()}
-
-            loss_value = loss.item()
-            logger.info(
-                f"epoch {epoch} step {step} loss {loss_value:.4f} lr {learning_rate:.2e} "
-                f"emb_std {emb['emb_std']:.4f} emb_std_min {emb['emb_std_min']:.4f} emb_rank {emb['emb_rank']:.1f}"
-                + "".join(f" {name} {value:.4f}" for name, value in parts.items())
+        media_every = logs_config.get("media_every")
+        if media_every:
+            encoder_output, watching = online.watch_target_tokens(model.encoder)
+            hooks.enter_context(watching)
+        for epoch, step, batch in fit.steps(config, path, loader, {"model": model, "optimizer": optimizer}, device):
+            learning_rate = training_utils.warmup_cosine_schedule(
+                epoch if optimiser_config["schedule_interval"] == "epoch" else step,
+                total_steps,
+                warmup_steps,
+                optimiser_config["start_lr"],
+                optimiser_config["lr"],
+                optimiser_config["final_lr"],
             )
-            run.log(path, {"step": step, "epoch": epoch, "loss": loss_value, "lr": learning_rate, **emb, **parts})
+            weight_decay = optimiser_config["weight_decay"]
+            training_utils.set_lr_and_weight_decay(optimizer, learning_rate, weight_decay)
 
-        if media_every and step % media_every == 0:
-            pictures = to_pixels(batch[0].flatten(0, 1)[: visualize.SHOWN])
-            visualize.log_patch_features(path, step, pictures, encoder_output["tokens"][:, 1:])
-            visualize.log_spectrum(path, step, latents["tokens"])
+            loss, terms = fit.optimize(
+                model, optimizer, training_step, batch, step, device, settings, optimiser_config["grad_clip"]
+            )
 
-    for hook in hooks:
-        hook.remove()
+            if step % logs_config["log_every"] == 0:
+                embeddings = latents["tokens"].detach().float()
+                std, std_min = diagnostics.feature_std(embeddings)
+                emb = {"emb_std": std, "emb_std_min": std_min, "emb_rank": diagnostics.effective_rank(embeddings)}
+                parts = {name: value.item() for name, value in terms.items()}
+
+                loss_value = loss.item()
+                logger.info(
+                    f"epoch {epoch} step {step} loss {loss_value:.4f} lr {learning_rate:.2e} "
+                    f"emb_std {emb['emb_std']:.4f} emb_std_min {emb['emb_std_min']:.4f} emb_rank {emb['emb_rank']:.1f}"
+                    + "".join(f" {name} {value:.4f}" for name, value in parts.items())
+                )
+                run.log(path, {"step": step, "epoch": epoch, "loss": loss_value, "lr": learning_rate, **emb, **parts})
+
+            if media_every and step % media_every == 0:
+                pictures = to_pixels(batch[0].flatten(0, 1)[: visualize.SHOWN])
+                visualize.log_patch_features(path, step, pictures, encoder_output["tokens"][:, 1:])
+                visualize.log_spectrum(path, step, latents["tokens"])
+
     return model
 
 
