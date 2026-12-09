@@ -90,6 +90,28 @@ def test_a_split_puts_each_episode_on_one_side_and_is_fixed_by_its_seed() -> Non
     assert test[0]["pixels"].shape == (2, 4, 4, 3)
 
 
+def test_a_split_holds_out_the_same_episodes_whatever_the_window_length() -> None:
+    made = make_episodes()
+    held_out = []
+    for num_steps, frameskip in [(1, 1), (2, 2), (5, 1), (3, 3)]:
+        dataset = episodes.Episodes.from_episodes(made, num_steps, frameskip)
+        train, test = episodes.split_episodes(dataset, test_fraction=0.5, seed=3)
+        assert sorted([*train.episodes.tolist(), *test.episodes.tolist()]) == list(range(len(LENGTHS)))
+        assert set(test.episode_ids.tolist()) <= set(test.episodes.tolist())
+        held_out.append(test.episodes.tolist())
+
+    assert all(episode_set == held_out[0] for episode_set in held_out)
+
+
+def test_a_split_of_a_split_stays_inside_its_episodes() -> None:
+    dataset = episodes.Episodes.from_episodes(make_episodes(), num_steps=2)
+    _, test = episodes.split_episodes(dataset, test_fraction=0.5)
+    first, second = episodes.split_episodes(test, test_fraction=0.5)
+
+    assert sorted([*first.episodes.tolist(), *second.episodes.tolist()]) == sorted(test.episodes.tolist())
+    assert len(first) + len(second) == len(test)
+
+
 def test_an_hdf5_file_gives_the_windows_of_the_same_episodes_in_memory(tmp_path: pathlib.Path) -> None:
     in_memory = episodes.Episodes.from_episodes(make_episodes(), num_steps=2, frameskip=2)
     on_disk = episodes.load_episodes(write_hdf5(tmp_path / "episodes.h5"), num_steps=2, frameskip=2)
