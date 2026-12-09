@@ -1,6 +1,5 @@
 """Tests for the regularisers against collapse, SIGReg and VICReg, and for I-JEPA trained with one."""
 
-import json
 import pathlib
 from typing import Any
 
@@ -11,17 +10,10 @@ from jepa_playground import regularizers, run, targets
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
+from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, read_jsonl, shipped_config
 from tests.test_losses import tiny_ijepa
 from tests.test_resume import vjepa2_probe_overrides, vjepa_probe_overrides
-from tests.test_train_smoke import (
-    IJEPA_CONFIG,
-    TINY_IMAGE_MODEL,
-    VJEPA2_CONFIG,
-    VJEPA_CONFIG,
-    as_overrides,
-    run_main,
-    shipped_config,
-)
+from tests.test_train_smoke import VJEPA2_CONFIG, VJEPA_CONFIG, run_main
 
 BATCH = (torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])
 
@@ -81,6 +73,11 @@ def test_the_vicreg_terms_are_zero_for_whitened_features_and_positive_for_collap
     assert regularizers.covariance_term(one_signal).item() == pytest.approx(31, rel=1e-4)
 
 
+def test_vicreg_refuses_a_batch_of_one_whose_spread_it_cannot_measure() -> None:
+    with pytest.raises(ValueError, match="at least two"):
+        regularizers.vicreg(torch.randn(1, 8), 0)
+
+
 @pytest.mark.parametrize("name", ["sigreg", "vicreg"])
 def test_a_regulariser_is_float32_under_bf16_and_its_gradient_reaches_the_embeddings(name: str) -> None:
     embeddings = (0.1 * samples("normal")).requires_grad_()
@@ -127,8 +124,7 @@ def test_overrides_train_ijepa_without_an_ema_copy_and_log_the_penalty_on_its_ow
 
     config = shipped_config(IJEPA_CONFIG, overrides)
     assert ijepa_train.build_model(config).target is targets.STOPGRAD
-    for line in (run.run_dir(config) / "metrics.jsonl").read_text().splitlines():
-        record = json.loads(line)
+    for record in read_jsonl(run.run_dir(config) / "metrics.jsonl"):
         assert record["regularizer_loss"] > 0
         assert record["loss"] == pytest.approx(record["prediction_loss"] + 0.25 * record["regularizer_loss"])
 
@@ -147,7 +143,7 @@ def test_overrides_train_a_video_variant_without_an_ema_copy_and_with_sigreg(
 
     path = run.run_dir(shipped_config(config_path, chosen))
     assert not any(key.startswith("target_encoder.") for key in torch.load(path / "ckpt.pt")["model"])
-    records = [json.loads(line) for line in (path / "metrics.jsonl").read_text().splitlines()]
+    records = read_jsonl(path / "metrics.jsonl")
     steps = [record for record in records if "loss" in record]
     assert steps and any("knn_acc" in record for record in records)
     for record in steps:

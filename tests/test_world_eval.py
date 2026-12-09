@@ -1,6 +1,5 @@
 """World-model evaluation, on a model that knows the toy world exactly and through the command on a tiny run."""
 
-import json
 import pathlib
 import sys
 
@@ -13,16 +12,20 @@ from jepa_playground.data.episodes import Episodes
 from jepa_playground.envs import toy_env
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.eval import world
+from jepa_playground.planners import common
 from jepa_playground.variants.vjepa2 import train_ac
+from tests.conftest import read_jsonl
 from tests.test_bench import tiny_config
 
 CPU = torch.device("cpu")
-PLAN = {"env": "toy", "planner": "cem", "episodes": 8, "horizon": 5, "receding_horizon": 5, "action_block": 1}
+PLAN = {"env": "toy", "planner": "cem", "episodes": 8, "horizon": 5, "receding_horizon": 5}
 PLAN = {**PLAN, "goal_offset_steps": 25, "eval_budget": 50, "seed": 42, "action_prior": "dataset"}
 
 
 class ExactToyModel:
     """A world model whose latent is the disc's position and whose rollout is the toy world's own step."""
+
+    action_block = 1
 
     def __init__(self, moves: bool = True) -> None:
         self.moves = moves  # False imagines that no action moves the disc
@@ -49,9 +52,9 @@ def episodes(num_steps: int) -> Episodes:
 
 
 def test_planning_with_an_exact_model_reaches_goals_that_a_model_blind_to_actions_does_not() -> None:
-    settings = {"samples": 64, "topk": 8, "iterations": 5}
-    exact = world.plan_episodes(ExactToyModel(), episodes(26), PLAN, settings, CPU)
-    blind = world.plan_episodes(ExactToyModel(moves=False), episodes(26), PLAN, settings, CPU)
+    plan, settings = {**PLAN, "episodes": 16}, {"samples": 64, "topk": 8, "iterations": 5}
+    exact = world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU)
+    blind = world.plan_episodes(ExactToyModel(moves=False), episodes(26), plan, settings, CPU)
     assert exact["success_rate"] == 1.0
     # a disc moved at random for 50 steps still passes within reach of many goals.
     assert blind["success_rate"] < 1.0
@@ -63,24 +66,54 @@ def test_planning_logs_each_step_of_every_episode_for_the_viewer_without_changin
     plan = {**PLAN, "episodes": 12, "horizon": 3, "receding_horizon": 3, "eval_budget": 7}
     settings = {"samples": 16, "topk": 4, "iterations": 5}
     logged = world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU, tmp_path)
-    lines = [json.loads(line) for line in (tmp_path / "media.jsonl").read_text().splitlines()]
+    lines = read_jsonl(tmp_path / "media.jsonl")
     goal, steps = lines[0], lines[1:]
 
     assert logged == world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU)
     assert (goal["kind"], goal["meta"]["episodes"], goal["meta"]["columns"]) == ("plan_goal", 12, world.SHEET_COLUMNS)
     assert [(line["kind"], line["step"]) for line in steps] == [("plan", step) for step in range(8)]
-    # two rows of toy frames, the second with two episodes
     assert read_image(str(tmp_path / steps[0]["path"])).shape == (3, 2 * toy_env.SIZE, 10 * toy_env.SIZE)
-    # plans are made every three steps, with one cost per iteration for each episode
     assert [step for step, line in enumerate(steps) if "cost" in line["meta"]] == [0, 3, 6]
     assert torch.tensor(steps[3]["meta"]["cost"]).shape == (12, 5)
     assert sum(steps[-1]["meta"]["success"]) == round(logged["success_rate"] * 12)
     assert all(len(line["meta"]["distance"]) == 12 for line in steps)
 
 
+def test_planning_repeats_itself_and_leaves_the_global_random_state_alone() -> None:
+    settings = {"samples": 16, "topk": 4, "iterations": 2}
+    plan = {**PLAN, "episodes": 4, "eval_budget": 10}
+    state = torch.get_rng_state()
+    first = world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU)
+    assert torch.equal(torch.get_rng_state(), state)
+    torch.manual_seed(1)
+    assert world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU) == first
+
+
 def test_planning_refuses_data_with_too_few_starting_points() -> None:
     with pytest.raises(ValueError, match="too few"):
         world.plan_episodes(ExactToyModel(), episodes(32), {**PLAN, "episodes": 50}, {}, CPU)
+
+
+def test_planning_starts_from_every_starting_point_when_there_are_as_many_as_episodes() -> None:
+    eight = Episodes.from_episodes(toy_env.episodes(8, 26, seed=1), 26)
+    settings = {"samples": 64, "topk": 8, "iterations": 5}
+    assert world.plan_episodes(ExactToyModel(), eight, PLAN, settings, CPU)["success_rate"] == 1.0
+
+
+def test_each_replan_starts_its_new_steps_at_the_mean_of_the_data_actions(monkeypatch: pytest.MonkeyPatch) -> None:
+    starts = []
+
+    def first_guess(cost_fn, horizon, low, high, init=None, generator=None, *, num_envs=1):  # type: ignore[no-untyped-def]
+        starts.append(common.initial_plan(horizon, low, high, init, num_envs))
+        return starts[-1]
+
+    monkeypatch.setitem(world.PLANNERS, "cem", first_guess)
+    data = episodes(26)
+    plan = {**PLAN, "episodes": 2, "horizon": 3, "receding_horizon": 1, "eval_budget": 3}
+    world.plan_episodes(ExactToyModel(), data, plan, {}, CPU)
+
+    assert len(starts) == 3 and data.action_mean.abs().min() > 0
+    assert all(torch.equal(start, data.action_mean.expand(2, 3, -1)) for start in starts)
 
 
 def test_rollout_error_is_near_zero_for_an_exact_model_and_grows_with_horizon_when_copying() -> None:
@@ -92,8 +125,31 @@ def test_rollout_error_is_near_zero_for_an_exact_model_and_grows_with_horizon_wh
 
 
 def test_the_state_probe_reads_the_position_from_a_latent_that_holds_it() -> None:
-    settings = {"windows": 200, "test_fraction": 0.2, "ridge": 1.0, "seed": 0}
+    settings = {"env": "toy", "windows": 200, "test_fraction": 0.2, "ridge": 1.0, "seed": 0}
     assert world.state_probe(ExactToyModel(), episodes(2), settings, CPU)["r2"] > 0.99
+
+
+def test_the_state_probe_leaves_a_state_dimension_that_never_varies_out_of_its_score() -> None:
+    made = toy_env.episodes(20, 2, seed=1)
+    for episode in made:
+        episode["state"] = torch.cat([episode["state"], torch.full((2, 1), 0.1)], dim=1)
+    settings = {"env": "toy", "windows": 200, "test_fraction": 0.2, "ridge": 1.0, "seed": 0}
+    assert world.state_probe(ExactToyModel(), Episodes.from_episodes(made, 1), settings, CPU)["r2"] > 0.99
+
+
+def test_the_world_tasks_refuse_held_out_episodes_too_short_for_a_window() -> None:
+    short = Episodes.from_episodes(toy_env.episodes(4, 3, seed=1), 4)
+    with pytest.raises(ValueError, match="no window"):
+        world.rollout_error(ExactToyModel(), short, {"windows": 10, "seed": 0}, CPU)
+
+
+def test_the_state_probe_reads_the_state_column_of_its_environment() -> None:
+    # TwoRoom data has the agent's position as "proprio" and no "state" column.
+    two_room = [
+        {key: episode[key] for key in ("pixels", "action", "proprio")} for episode in toy_env.episodes(20, 2, 1)
+    ]
+    settings = {"env": "tworoom", "windows": 200, "test_fraction": 0.2, "ridge": 1.0, "seed": 0}
+    assert world.state_probe(ExactToyModel(), Episodes.from_episodes(two_room, 1), settings, CPU)["r2"] > 0.99
 
 
 def tiny_run(tmp_path: pathlib.Path) -> pathlib.Path:
@@ -109,8 +165,8 @@ def test_the_eval_command_writes_results_the_table_can_read(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tiny_run(tmp_path)
-    plan = "plan env=toy action_block=1 episodes=2 horizon=1 receding_horizon=1 goal_offset_steps=2 eval_budget=2"
-    for task in (f"{plan} samples=4 topk=2 iterations=1", "rollout action_block=1 horizon=2 windows=4", "state_probe"):
+    plan = "plan env=toy episodes=2 horizon=1 receding_horizon=1 goal_offset_steps=2 eval_budget=2"
+    for task in (f"{plan} samples=4 topk=2 iterations=1", "rollout horizon=2 windows=4", "state_probe env=toy"):
         monkeypatch.setattr(sys, "argv", ["eval", str(path), *task.split(), "--device", "cpu"])
         eval_cli.main()
 
@@ -124,10 +180,11 @@ def test_the_eval_command_writes_results_the_table_can_read(
     ("task", "message"),
     [
         ("plan", "env is None; give env= one of: pusht, toy, tworoom."),
+        ("state_probe", "env is None; give env= one of: pusht, toy, tworoom."),
         ("plan env=toy planner=sgd", "planner is 'sgd'; choose from cem, icem, mppi, grad."),
         (
             "rollout samples=4",
-            "Unknown config key samples. Keys at the top level: action_block, horizon, seed, windows.",
+            "Unknown config key samples. Keys at the top level: horizon, seed, windows.",
         ),
     ],
 )

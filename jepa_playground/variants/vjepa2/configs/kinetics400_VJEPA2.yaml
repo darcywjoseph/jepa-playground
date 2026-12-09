@@ -38,7 +38,6 @@ model:
   predictor: transformer_rope # a key of PREDICTORS
   image_size: 64
   patch_size: 8
-  num_frames: 16 # replaced per phase
   tubelet_size: 2
   embedding_dimension: 192
   depth: 6
@@ -70,7 +69,7 @@ phases:
     num_frames: 32 # official: 16 -> 64 frames
     batch_size: 16 # twice the tokens per clip, so half the clips per batch
     epochs: 10
-    warmup_fraction: 0.0
+    warmup_fraction: 0.0 # the cooldown has no warmup; anything else is refused
     max_steps: null
 
 logging:

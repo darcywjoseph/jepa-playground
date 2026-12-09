@@ -4,7 +4,9 @@ Usage:
     python -m jepa_playground.variants.vjepa.train <config.yaml> optimization.lr=3e-4 data.fake_data=true
 """
 
-import argparse
+import contextlib
+import functools
+import logging
 import pathlib
 from collections.abc import Sequence, Sized
 from typing import Any, cast
@@ -13,13 +15,14 @@ import torch
 from torch import nn
 from torchvision.transforms import v2
 
-from jepa_playground import components, ema, run, runtime, targets
-from jepa_playground.config import load_config
-from jepa_playground.data import SPLITS, Labelled, images, to_pixels, video
+from jepa_playground import components, ema, fit, runtime, targets, variants
+from jepa_playground.data import Labelled, images, to_pixels, video
 from jepa_playground.eval import diagnostics, online, visualize
 from jepa_playground.masking import tube
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.vjepa.model import VJEPA
+
+logger = logging.getLogger(__name__)
 
 
 def load_clips(config: dict[str, Any], split: str, augmentations: Sequence[nn.Module] = ()) -> Labelled:
@@ -65,6 +68,8 @@ def build_model(config: dict[str, Any]) -> VJEPA:
         depth=model_config["predictor_depth"],
         num_heads=model_config["num_heads"],
         num_time_steps=encoder.num_time_steps,
+        num_mask_tokens=len(config["mask"]["num_blocks"]),
+        zero_init_mask_tokens=True,
     )
     prediction_loss = components.lookup(components.PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction")
     target = components.lookup(targets.TARGETS, loss_config["target"], "loss.target")
@@ -156,7 +161,7 @@ def log_media(
         prefix: goes before each kind of image; V-JEPA 2 gives its phase, whose steps start again.
     """
 
-    frames = videos[:2, :, ::tubelet_size].transpose(1, 2)  # [2, T / tubelet, 3, H, W]
+    frames = videos[:2, :, ::tubelet_size].transpose(1, 2)
     pictures = to_pixels(frames.flatten(0, 1))
     visualize.log_masked(path, step, pictures, context_idx, [target_idx], tokens, prediction, frames.size(1), prefix)
 
@@ -173,54 +178,43 @@ def train(config: dict[str, Any]) -> VJEPA:
 
     optimiser_config, logs_config, eval_config = config["optimization"], config["logging"], config["eval"]
 
-    device = training_utils.pick_device(config["runtime"]["device"])
-    settings = runtime.setup(device, config["runtime"])
-    path = run.start_run(config, device, settings)
+    device, settings, path = fit.start(config)
     model, optimizer, loader, num_classes = build(config, device)
 
-    # the probe and the media read the training forward pass rather than running the model again.
-    target_output = online.watch_target_tokens(model.evaluation_encoder)
-    probe = None
-    if eval_config["online_probe"]:
-        probe = online.OnlineProbe(config["model"]["embedding_dimension"], num_classes, eval_config["probe_lr"], device)
-    media_every = logs_config.get("media_every")
-    predicted: dict[str, torch.Tensor] = {}
-    if media_every:
-        # the predictor runs once per mask type, so this holds the last type's output.
-        model.predictor.register_forward_hook(lambda module, args, output: predicted.update(tokens=output))
+    with contextlib.ExitStack() as hooks:
+        target_output, watching = online.watch_target_tokens(model.evaluation_encoder)
+        hooks.enter_context(watching)
+        probe = None
+        if eval_config["online_probe"]:
+            probe = online.OnlineProbe(
+                config["model"]["embedding_dimension"], num_classes, eval_config["probe_lr"], device
+            )
+        media_every = logs_config.get("media_every")
+        predicted: dict[str, torch.Tensor] = {}
+        if media_every:
+            hooks.enter_context(
+                model.predictor.register_forward_hook(
+                    lambda module, args, output: predicted.update(last_mask_type=output)
+                )
+            )
 
-    total_steps = optimiser_config["epochs"] * len(loader)
-    if optimiser_config["max_steps"] is not None:
-        total_steps = min(total_steps, optimiser_config["max_steps"])
+        total_steps = fit.total_steps(config, loader)
 
-    warmup_steps = max(1, round(total_steps * optimiser_config["warmup_fraction"]))
-    # schedules run as if training were schedule_scale times longer then stop.
-    schedule_steps = round(total_steps * optimiser_config["schedule_scale"])
+        warmup_steps = training_utils.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
+        # schedules run as if training were schedule_scale times longer then stop.
+        schedule_steps = round(total_steps * optimiser_config["schedule_scale"])
 
-    print(
-        f"device {device}, {len(cast(Sized, loader.dataset))} videos, {len(loader)} steps per epoch, "
-        f"{total_steps} steps, {warmup_steps} warmup steps"
-    )
+        logger.info(
+            f"device {device}, {len(cast(Sized, loader.dataset))} videos, {len(loader)} steps per epoch, "
+            f"{total_steps} steps, {warmup_steps} warmup steps"
+        )
 
-    state = run.load_checkpoint(path)
-    if state is not None:
-        model.load_state_dict(state["model"])
-        optimizer.load_state_dict(state["optimizer"])
+        parts: dict[str, fit.Stateful] = {"model": model, "optimizer": optimizer}
         if probe is not None:
-            probe.load_state_dict(state["probe"])
-    runtime.compile_modules(settings, *model.children())
-    first_epoch, step = (0, 0) if state is None else (state["epoch"] + 1, state["step"])
-    if step >= total_steps or first_epoch >= optimiser_config["epochs"]:
-        print("already finished, nothing to run")
-
-    for epoch in range(first_epoch, optimiser_config["epochs"]):
-        if step >= total_steps:
-            break
-        run.seed_epoch(config["run"]["seed"], epoch)
-        for videos, labels, context_idxs, target_idxs in loader:
-            if step >= total_steps:
-                break
-
+            parts["probe"] = probe
+        knn = functools.partial(fit.knn, config, model, load_split, config["data"]["batch_size"], device, path)
+        runtime.compile_modules(settings, *model.children())
+        for epoch, step, batch in fit.steps(config, path, loader, parts, device, end_epoch=knn):
             learning_rate = training_utils.warmup_cosine_schedule(
                 step,
                 schedule_steps,
@@ -229,60 +223,29 @@ def train(config: dict[str, Any]) -> VJEPA:
                 optimiser_config["lr"],
                 optimiser_config["final_lr"],
             )
-            weight_decay = training_utils.linear_schedule(
+            weight_decay = training_utils.warmup_cosine_schedule(
                 step,
                 schedule_steps,
-                optimiser_config["weight_decay"],
-                optimiser_config["final_weight_decay"],
+                warmup_steps=0,
+                start=optimiser_config["weight_decay"],
+                peak=optimiser_config["weight_decay"],
+                end=optimiser_config["final_weight_decay"],
             )
 
             training_utils.set_lr_and_weight_decay(optimizer, learning_rate, weight_decay)
 
-            # forward pass
-            videos = videos.to(device)
-            context_idxs = [context_idx.to(device) for context_idx in context_idxs]
-            target_idxs = [target_idx.to(device) for target_idx in target_idxs]
-            with runtime.autocast(device, settings):
-                terms = training_step(model, (videos, labels, context_idxs, target_idxs), step)
-            loss = terms.pop("loss")
+            videos, labels, context_idxs, target_idxs = batch
+            loss, terms = fit.optimize(model, optimizer, training_step, batch, step, device, settings)
+            tokens = target_output["tokens"]
 
-            # backprop
-            optimizer.zero_grad()
-            loss.backward()
-            optimizer.step()
-
-            # ema update of target encoder
             model.update_target_encoder(ema.momentum_at(step, schedule_steps, *optimiser_config["ema"]))
 
             if probe is not None:
-                probe_loss, probe_acc = probe.step(target_output["tokens"].mean(dim=1), labels.to(device))
+                terms["probe_loss"], terms["probe_acc"] = probe.step(tokens.mean(dim=1), labels)
 
             if step % logs_config["log_every"] == 0:
-                # check for collapse.
                 emb = diagnostics.embedding_diagnostics(model.evaluation_encoder, videos)
-                probed = {name: value.item() for name, value in terms.items()}
-                if probe is not None:
-                    probed |= {"probe_loss": probe_loss.item(), "probe_acc": probe_acc.item()}
-
-                loss_value = loss.item()
-                print(
-                    f"epoch {epoch} step {step} loss {loss_value:.2f} lr {learning_rate:.2e} "
-                    f"wd {weight_decay:.3f} emb_std {emb['emb_std']:.4f} emb_std_min {emb['emb_std_min']:.4f} "
-                    f"emb_rank {emb['emb_rank']:.1f}"
-                    + "".join(f" {name} {value:.3f}" for name, value in probed.items())
-                )
-                run.log(
-                    path,
-                    {
-                        "step": step,
-                        "epoch": epoch,
-                        "loss": loss_value,
-                        "lr": learning_rate,
-                        "wd": weight_decay,
-                        **emb,
-                        **probed,
-                    },
-                )
+                fit.log_step(path, epoch, step, loss, learning_rate, emb, terms, weight_decay)
 
             if media_every and step % media_every == 0:
                 log_media(
@@ -291,64 +254,30 @@ def train(config: dict[str, Any]) -> VJEPA:
                     videos,
                     context_idxs[-1],
                     target_idxs[-1],
-                    target_output["tokens"],
-                    predicted["tokens"],
+                    tokens,
+                    predicted["last_mask_type"],
                     config["model"]["tubelet_size"],
                 )
-
-            step += 1
-
-        knn_every = eval_config["knn_every"]
-        if knn_every is not None and (epoch + 1) % knn_every == 0:
-            train_data, test_data = (load_clips(config, split).dataset for split in SPLITS)
-            knn_acc = online.knn_check(model, train_data, test_data, config["data"]["batch_size"], device)
-            print(f"epoch {epoch} knn_acc {knn_acc:.4f}")
-            # logged as the last step trained and before the checkpoint, so a resume keeps it only if that was saved.
-            run.log(path, {"step": step - 1, "epoch": epoch, "knn_acc": knn_acc})
-
-        checkpoint = {
-            "model": model.state_dict(),
-            "optimizer": optimizer.state_dict(),
-            "epoch": epoch,
-            "step": step,
-            "config": config,
-        }
-        if probe is not None:
-            checkpoint["probe"] = probe.state_dict()
-        run.save_checkpoint(path, checkpoint)
 
     return model
 
 
+def check(config: dict[str, Any]) -> None:
+    """Raises ValueError, in one line, unless the data settings can work: dataset, augmentations and held-out videos."""
+
+    video.check_dataset(config["data"]["dataset"])
+    images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"], v2)
+    if config["eval"]["knn_every"] is not None and not config["data"]["test_fraction"]:
+        raise ValueError("eval.knn_every tests on held-out videos, but data.test_fraction is 0.")
+
+
+variants.register("vjepa", variants.Method(build, training_step, load_split))
+
+
 def main() -> None:
-    """Reads the config and launches training."""
+    """Reads the config and its overrides from the command line, checks them and trains."""
 
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument(
-        "config", help="Path to a YAML config, e.g. jepa_playground/variants/vjepa/configs/kinetics400_VJEPA.yaml"
-    )
-    parser.add_argument(
-        "overrides", nargs="*", help="config values to replace, as section.key=value, e.g. optimization.lr=3e-4"
-    )
-    args = parser.parse_args()
-
-    try:
-        config = load_config(args.config, args.overrides)
-        video.check_dataset(config["data"]["dataset"])
-        images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"], v2)
-        components.check(config)
-        if config["eval"]["knn_every"] is not None and not config["data"]["test_fraction"]:
-            raise ValueError("eval.knn_every tests on held-out videos, but data.test_fraction is 0.")
-        runtime.check(config["runtime"])
-        run.check_resume(config)
-    except ValueError as error:
-        parser.error(str(error))
-
-    try:
-        train(config)
-    except FileExistsError as error:
-        parser.error(str(error))
-    print(f"saved {run.run_dir(config) / 'ckpt.pt'}")
+    fit.main(__doc__, train, check)
 
 
 if __name__ == "__main__":

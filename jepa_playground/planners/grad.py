@@ -25,6 +25,9 @@ def plan(
 ) -> Tensor:
     """Plans by AdamW on the actions. cost_fn must be differentiable in them.
 
+    The search moves in units of std from the starting plan, as stable-worldmodel's moves over actions z-scored by
+    the data's mean and spread, so the learning rate and the decay do not depend on the units of the actions.
+
     Args:
         cost_fn: maps candidate plans [B, S, H, A] to their costs [B, S].
         horizon: actions per plan, H.
@@ -34,27 +37,29 @@ def plan(
         num_envs: B when there is no init.
         samples: plans optimised side by side, S. The first starts at init, the others around it.
         iterations: optimiser steps.
-        std: the spread of the starting plans; half the action range when omitted.
+        std: the spread of the starting plans and the unit of the search; half the action range when omitted.
         lr: the learning rate.
-        weight_decay: pulls actions toward zero each step; 0 gives plain Adam.
+        weight_decay: pulls actions toward the starting plan each step; 0 gives plain Adam.
 
     Returns:
         The plan of each environment with the lowest final cost, [B, H, A].
     """
 
-    start = common.initial_plan(horizon, action_low, action_high, init, num_envs)
-    noise = torch.randn(len(start), samples, *start.shape[1:], generator=generator, device=start.device)
-    noise[:, 0] = 0
+    start = common.initial_plan(horizon, action_low, action_high, init, num_envs)[:, None]
     spread = common.initial_std(action_low, action_high, std)
-    plans = (start[:, None] + spread * noise).clamp(action_low, action_high).requires_grad_()
-    optimizer = torch.optim.AdamW([plans], lr=lr, weight_decay=weight_decay)
+    low, high = (action_low - start) / spread, (action_high - start) / spread
+    steps = torch.randn(len(start), samples, *start.shape[2:], generator=generator, device=start.device)
+    steps[:, 0] = 0
+    steps = steps.clamp(low, high).requires_grad_()
+    optimizer = torch.optim.AdamW([steps], lr=lr, weight_decay=weight_decay)
     with torch.enable_grad():
         for _ in range(iterations):
             optimizer.zero_grad()
-            cost_fn(plans).sum().backward()
+            cost_fn(start + spread * steps).sum().backward()
             optimizer.step()
             with torch.no_grad():
-                plans.clamp_(action_low, action_high)
+                steps.clamp_(low, high)
     with torch.no_grad():
+        plans = (start + spread * steps).clamp(action_low, action_high)
         best = cost_fn(plans).argmin(dim=1)
-    return plans.detach()[torch.arange(len(best)), best]
+    return plans[torch.arange(len(best)), best]

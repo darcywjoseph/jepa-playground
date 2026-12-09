@@ -13,10 +13,8 @@ from jepa_playground.data.episodes import EpisodeDataset, split_episodes
 from jepa_playground.planners import PLANNERS
 from jepa_playground.world_model import WorldModel
 
-# the dataset column each environment's state setters take.
-STATE_COLUMNS = {"pusht": "state", "toy": "state", "tworoom": "proprio"}
 BATCH_SIZE = 64
-SHEET_COLUMNS = 10  # episodes across each image that `plan_episodes` logs
+SHEET_COLUMNS = 10
 
 
 def _frames(pixels: Any) -> Tensor:
@@ -28,6 +26,8 @@ def _frames(pixels: Any) -> Tensor:
 def _windows(dataset: EpisodeDataset, count: int, seed: int) -> dict[str, Tensor]:
     """Returns up to count windows drawn from dataset without repeats, stacked by column."""
 
+    if not len(dataset):
+        raise ValueError("the held-out episodes hold no window this long; hold more out or ask for shorter windows.")
     order = torch.randperm(len(dataset), generator=torch.Generator().manual_seed(seed))[:count]
     windows = [dataset[int(index)] for index in order]
     return {key: torch.stack([window[key] for window in windows]) for key in windows[0]}
@@ -58,12 +58,12 @@ def plan_episodes(
 ) -> dict[str, float]:
     """Plans from dataset states to the frame goal_offset_steps later, as the LeWM evaluation does.
 
-    Every `receding_horizon * action_block` environment steps, all environments are planned for in one batch.
+    Every `receding_horizon * model.action_block` environment steps, all environments are planned for in one batch.
     An episode succeeds if the environment reports success at any step within eval_budget.
 
     Args:
         dataset: windows of goal_offset_steps + 1 steps at frameskip 1; the first step is the start, the last the goal.
-        settings: env, planner, episodes, horizon, receding_horizon, action_block, goal_offset_steps, eval_budget,
+        settings: env, planner, episodes, horizon, receding_horizon, goal_offset_steps, eval_budget,
             seed and action_prior. With action_prior "dataset" the search starts at the mean and spread of the
             data's actions and is not clamped, as in the LeWM evaluation; with "range" it starts in the middle of
             the environment's action range with half its width and stays inside it.
@@ -78,17 +78,17 @@ def plan_episodes(
         {"success_rate"}, a fraction of the episodes.
     """
 
-    episodes, block, receding = settings["episodes"], settings["action_block"], settings["receding_horizon"]
-    if len(dataset) <= episodes:
+    episodes, block, receding = settings["episodes"], model.action_block, settings["receding_horizon"]
+    if len(dataset) < episodes:
         raise ValueError(f"the data has {len(dataset)} starting points, too few for {episodes} episodes.")
     # the starting points are drawn as the LeWM evaluation draws them.
-    starts = np.sort(np.random.default_rng(settings["seed"]).choice(len(dataset) - 1, size=episodes, replace=False))
+    starts = np.sort(np.random.default_rng(settings["seed"]).choice(len(dataset), size=episodes, replace=False))
     windows = [dataset[int(index)] for index in starts]
 
     env = envs.make(settings["env"], episodes, settings["seed"])
     if "seed" in windows[0]:
         env.reset(seed=[int(window["seed"][0]) for window in windows])
-    column = STATE_COLUMNS[settings["env"]]
+    column = envs.ENVS[settings["env"]].state_column
     for single, window in zip(env.envs, windows, strict=True):
         single.unwrapped._set_state(window[column][0].numpy())  # type: ignore[attr-defined]
         single.unwrapped._set_goal_state(window[column][-1].numpy())  # type: ignore[attr-defined]
@@ -101,20 +101,21 @@ def plan_episodes(
     action_space = env.single_action_space
     low = torch.as_tensor(action_space.low, device=device).repeat(block)  # type: ignore[attr-defined]
     high = torch.as_tensor(action_space.high, device=device).repeat(block)  # type: ignore[attr-defined]
-    first_plan = None
+    prior_mean = (low + high) / 2
     if settings["action_prior"] == "dataset":
-        first_plan = dataset.action_mean.to(device).repeat(block).expand(episodes, settings["horizon"], -1)
+        prior_mean = dataset.action_mean.to(device).repeat(block)
         low, high = torch.full_like(low, -torch.inf), torch.full_like(high, torch.inf)
         if planner_settings.get("std", 0) is None:
             planner_settings = {**planner_settings, "std": dataset.action_std.to(device).repeat(block)}
-    torch.manual_seed(settings["seed"])  # the planners draw from the global generator.
+    first_plan = prior_mean.expand(episodes, settings["horizon"], -1)
+    generator = torch.Generator(device).manual_seed(settings["seed"])
     success = np.zeros(episodes, dtype=bool)
     plans = None
 
     def sheet(frames: Tensor) -> Tensor:
         return make_grid(_frames(frames), nrow=SHEET_COLUMNS, padding=0)
 
-    searched: list[Tensor] = []  # the lowest cost of each call the planner makes while it plans one step
+    searched: list[Tensor] = []
 
     def log(step: int, latents: Tensor) -> None:
         if run_dir is None:
@@ -142,13 +143,14 @@ def plan_episodes(
                 searched.append(costs.detach().min(dim=1).values)
                 return costs
 
+            start = first_plan if plans is None else torch.cat([plans[:, receding:], first_plan], dim=1)
             plans = PLANNERS[settings["planner"]](
                 cost,
                 settings["horizon"],
                 low,
                 high,
-                # what the last plan had left over starts this one.
-                first_plan if plans is None or receding >= settings["horizon"] else plans[:, receding:],
+                start[:, : settings["horizon"]],
+                generator,
                 num_envs=episodes,
                 **planner_settings,
             )
@@ -177,7 +179,7 @@ def rollout_error(
     """Rolls the model out along held-out actions from one true frame and compares with the true latents.
 
     Args:
-        dataset: windows of horizon + 1 steps at the model's frameskip.
+        dataset: windows of horizon + 1 steps, model.action_block rows apart.
         settings: windows (how many to use) and seed.
 
     Returns:
@@ -208,24 +210,32 @@ def state_probe(
     The probe is fitted on some of the held-out episodes and scored on the others.
 
     Args:
-        dataset: windows with a "state" column; the first step of each is used.
-        settings: windows (how many to use), test_fraction (of episodes), ridge (the penalty) and seed.
+        dataset: windows with the state column of the environment; the first step of each is used.
+        settings: env, windows (how many to use), test_fraction (of episodes), ridge (the penalty) and seed.
 
     Returns:
-        {"r2"}: the variance of the state the probe explains on the test episodes, averaged over its dimensions.
+        {"r2"}: the variance of the state the probe explains on the test episodes, averaged over the dimensions that
+        vary there; one that does not has no variance to explain.
+
+    Raises:
+        ValueError: if no dimension of the state varies on the test episodes.
     """
 
+    column = envs.ENVS[settings["env"]].state_column
     features, states = [], []
     for part in split_episodes(dataset, settings["test_fraction"], settings["seed"]):
         data = _windows(part, settings["windows"], settings["seed"])  # type: ignore[arg-type]
         latents = _encode(model, data["pixels"], device)[:, 0]
         features.append(latents.reshape(*latents.shape[:1], -1, latents.shape[-1]).mean(dim=1).cpu().double())
-        states.append(data["state"][:, 0].double())
+        states.append(data[column][:, 0].double())
 
     mean, std = features[0].mean(dim=0), features[0].std(dim=0).clamp(min=1e-8)
     train, test = (torch.cat([(x - mean) / std, torch.ones(len(x), 1)], dim=1) for x in features)
     penalty = settings["ridge"] * torch.eye(train.size(1), dtype=torch.float64)
     weights = torch.linalg.solve(train.T @ train + penalty, train.T @ states[0])
+    varies = (states[1] != states[1][0]).any(dim=0)
+    if not varies.any():
+        raise ValueError(f"the {column} column does not vary on the test episodes, so there is nothing to probe.")
     residual = (test @ weights - states[1]).square().sum(dim=0)
     total = (states[1] - states[1].mean(dim=0)).square().sum(dim=0)
-    return {"r2": float((1 - residual / total).mean())}
+    return {"r2": float((1 - residual / total)[varies].mean())}

@@ -4,33 +4,18 @@ Usage: python -m jepa_playground.eval.features <run_dir> | --checkpoint <file> -
 """
 
 import argparse
-import contextlib
 import pathlib
-from collections.abc import Iterator
 from typing import Any
 
 import torch
 from torch import nn
 from torch.utils.data import DataLoader
 
-from jepa_playground import variants
+from jepa_playground import configure_logging, variants
 from jepa_playground.config import load_config
 from jepa_playground.data import SPLITS
 from jepa_playground.eval import diagnostics
 from jepa_playground.utils import training_utils
-
-
-@contextlib.contextmanager
-def eval_mode(model: nn.Module) -> Iterator[None]:
-    """Puts a model in eval mode and, at the end, gives each of its modules the mode it had."""
-
-    modes = [(module, module.training) for module in model.modules()]
-    model.eval()
-    try:
-        yield
-    finally:
-        for module, mode in modes:
-            module.training = mode
 
 
 @torch.no_grad()
@@ -46,7 +31,7 @@ def extract_features(model: nn.Module, loader: DataLoader, device: torch.device)
 
     encode = getattr(model, "encode", model)
     features, labels = [], []
-    with eval_mode(model):
+    with training_utils.eval_mode(model):
         for inputs, batch_labels in loader:
             features.append(encode(inputs.to(device)).mean(dim=1).float().cpu())  # [B, N, D] -> [B, D]
             labels.append(batch_labels)
@@ -64,14 +49,14 @@ def _check_source(config: dict[str, Any], split: str) -> None:
 
     if split not in SPLITS:
         raise ValueError(f"split is {split!r}; use one of: {', '.join(SPLITS)}.")
-    if not hasattr(variants.train_module(config), "load_split"):
+    if variants.method(config).load_split is None:
         raise ValueError(f"variant {config['variant']!r} has no feature extraction: its data has no labelled splits.")
 
 
 def checkpoint_features(
     config: dict[str, Any], checkpoint: dict[str, Any], split: str = "train", device: torch.device | None = None
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Returns (features [N, D], labels [N]) of the target encoder in a loaded checkpoint, on split.
+) -> tuple[torch.Tensor, torch.Tensor, int]:
+    """Returns (features [N, D], labels [N], class count of the data) of a loaded checkpoint's target encoder on split.
 
     Args:
         config: the config the checkpoint was trained with.
@@ -82,13 +67,14 @@ def checkpoint_features(
     """
 
     _check_source(config, split)
-    module, phase = variants.train_module(config), variants.final_phase(config)
+    method, phase = variants.method(config), variants.final_phase(config)
+    assert method.load_split is not None
     device = device or training_utils.pick_device("auto")
-    model, _, train_loader, *_ = module.build(config, device, phase)
+    model, _, train_loader, *_ = method.build(config, device, phase)
     model.load_state_dict(checkpoint["model"])
-    dataset = module.load_split(config, split, phase).dataset
+    dataset, num_classes = method.load_split(config, split, phase)
     loader = DataLoader(dataset, batch_size=train_loader.batch_size, num_workers=config["data"]["num_workers"])
-    return extract_features(model, loader, device)
+    return *extract_features(model, loader, device), num_classes
 
 
 def run_features(
@@ -96,7 +82,7 @@ def run_features(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Returns (features [N, D], labels [N]) of a run's target encoder on split, cached in the run directory.
 
-    The cache is reused until `ckpt.pt` has another epoch or step.
+    The cache is reused until `ckpt.pt` is written again.
 
     Args:
         device: where the encoder runs; None picks as runtime.device=auto does.
@@ -107,28 +93,41 @@ def run_features(
 
     if not (run_dir / "config.yaml").is_file():
         raise FileNotFoundError(f"{run_dir} is not a run directory: it has no config.yaml.")
-    config = load_config(str(run_dir / "config.yaml"))
+    config = load_config(str(run_dir / "config.yaml"), check_shipped=False)
     _check_source(config, split)
     checkpoint_file = run_dir / "ckpt.pt"
     if not checkpoint_file.is_file():
         raise FileNotFoundError(f"{checkpoint_file} does not exist; train the run first.")
 
     checkpoint = torch.load(checkpoint_file, map_location="cpu", mmap=True)
-    stamp = {"epoch": checkpoint["epoch"], "step": checkpoint["step"]}
+    written = checkpoint_file.stat()
+    stamp = {
+        "epoch": checkpoint["epoch"],
+        "step": checkpoint["step"],
+        "written": written.st_mtime_ns,
+        "bytes": written.st_size,
+    }
     cache = cache_path(run_dir, split)
     if cache.is_file():
         cached = torch.load(cache)
-        if cached["checkpoint"] == stamp:
+        if cached["checkpoint"] == stamp and "num_classes" in cached:
             return cached["features"], cached["labels"]
 
-    features, labels = checkpoint_features(config, checkpoint, split, device)
-    torch.save({"features": features, "labels": labels, "checkpoint": stamp}, cache)
+    features, labels, num_classes = checkpoint_features(config, checkpoint, split, device)
+    torch.save({"features": features, "labels": labels, "num_classes": num_classes, "checkpoint": stamp}, cache)
     return features, labels
+
+
+def run_num_classes(run_dir: pathlib.Path) -> int:
+    """Returns the class count of the data `run_features` last read the run's train features from."""
+
+    return torch.load(cache_path(run_dir, "train"))["num_classes"]
 
 
 def main() -> None:
     """Extracts or reads a run's cached features and prints their shape and diagnostics."""
 
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("run_dir", type=pathlib.Path, nargs="?", help="a run directory, e.g. runs/ijepa_cifar10")
     parser.add_argument("--checkpoint", type=pathlib.Path, help="a checkpoint outside a run directory; needs --config")
@@ -150,7 +149,9 @@ def main() -> None:
         if args.checkpoint is not None:
             # nothing is cached: a file outside a run directory has no epoch and step to tell when it changed.
             checkpoint = torch.load(args.checkpoint, map_location="cpu", mmap=True)
-            features, _ = checkpoint_features(load_config(args.config), checkpoint, args.split, device)
+            features, *_ = checkpoint_features(
+                load_config(args.config, check_shipped=False), checkpoint, args.split, device
+            )
             source = str(args.checkpoint)
         else:
             cache = cache_path(args.run_dir, args.split)

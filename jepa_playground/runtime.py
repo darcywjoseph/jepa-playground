@@ -4,6 +4,7 @@ Each function takes the device in use and does what that device supports: CUDA, 
 """
 
 import contextlib
+import logging
 import os
 import pathlib
 import platform
@@ -16,6 +17,8 @@ from torch import nn
 from jepa_playground import encoder
 
 CGROUP = pathlib.Path("/sys/fs/cgroup")
+
+logger = logging.getLogger(__name__)
 
 
 class Settings(NamedTuple):
@@ -67,7 +70,7 @@ def setup(device: torch.device, config: dict[str, Any]) -> Settings:
     """Caps the threads at `allowed_cores`, lets CUDA use TF32 for float32 matmuls, and returns the settings in effect.
 
     Args:
-        config: the runtime section. An amp or compile the device cannot honour falls back, printing one line.
+        config: the runtime section. An amp or compile the device cannot honour falls back, logging a warning.
 
     Raises:
         ValueError: if runtime.amp is not none or bf16.
@@ -82,13 +85,13 @@ def setup(device: torch.device, config: dict[str, Any]) -> Settings:
     # on CPU, autocast keeps layer_norm in bf16, so the V-JEPA 2 losses would not be float32.
     bf16 = torch.cuda.is_bf16_supported(including_emulation=False) if device.type == "cuda" else device.type == "mps"
     if amp == "bf16" and not bf16:
-        print(f"runtime.amp=bf16 is not supported on {device.type}; training in float32.")
+        logger.warning(f"runtime.amp=bf16 is not supported on {device.type}; training in float32.")
         amp = "none"
 
     compile_ = config["compile"]
     error = _compile_error(device) if compile_ else None
     if error is not None:
-        print(f"runtime.compile=true does not work on {device.type} ({error}); training uncompiled.")
+        logger.warning(f"runtime.compile=true does not work on {device.type} ({error}); training uncompiled.")
         compile_ = False
 
     fused = adamw_options(device).get("fused", False)
@@ -104,11 +107,13 @@ def autocast(device: torch.device, settings: Settings) -> contextlib.AbstractCon
 
 
 def compile_modules(settings: Settings, *modules: nn.Module) -> None:
-    """Compiles each module in place if settings.compile, so state dict keys and hooks are unchanged."""
+    """Compiles each module in place if settings.compile, so state dict keys and hooks are unchanged.
+
+    A module the compiler fails on raises at its first call rather than running uncompiled, so a run recorded as
+    compiled was; `setup` has already fallen back where compiling does not work at all.
+    """
 
     if settings.compile:
-        # a function the compiler fails on runs uncompiled after PyTorch's warning, instead of ending the run.
-        torch._dynamo.config.suppress_errors = True
         for module in modules:
             module.compile()
 

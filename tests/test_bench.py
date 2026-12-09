@@ -4,7 +4,6 @@ import json
 import math
 import pathlib
 import re
-import sys
 import time
 from typing import Any
 
@@ -12,30 +11,28 @@ import pytest
 import torch
 import yaml
 
-from jepa_playground import bench, run, runtime, variants
+from jepa_playground import bench, run, runtime
 from jepa_playground.data import images, video
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.ijepa.model import IJEPA
+from jepa_playground.variants.lejepa import train as lejepa_train
+from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
+from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, VARIANTS, as_overrides, run_cli, shipped_config
 from tests.test_train_smoke import (
     AC_CONFIG,
-    IJEPA_CONFIG,
     LEJEPA_CONFIG,
     LEWM_CONFIG,
-    TINY_IMAGE_MODEL,
     TINY_LEJEPA_MODEL,
     TINY_LEWM_MODEL,
     TINY_VIDEO_MODEL,
-    VARIANTS,
     VJEPA2_CONFIG,
     VJEPA_CONFIG,
-    as_overrides,
     assert_trained_with_ema,
     clone_state,
     same_state,
-    shipped_config,
 )
 
 CPU = torch.device("cpu")
@@ -112,7 +109,7 @@ def trainable_count(config: dict[str, Any], phase: str | None) -> int:
         return sum(p.numel() for p in predictor.parameters())
 
     if config["variant"] in ("lejepa", "lewm"):
-        whole = variants.train_module(config).build_model(config)
+        whole = {"lejepa": lejepa_train, "lewm": lewm_train}[config["variant"]].build_model(config)
         return sum(p.numel() for p in whole.parameters())
 
     model: IJEPA | VJEPA
@@ -144,9 +141,12 @@ def test_percentile_interpolates_linearly_between_ranks(values: list[float], q: 
     assert bench.percentile(values, q) == pytest.approx(expected)
 
 
-@pytest.mark.parametrize(("values", "q"), [([], 50), ([1.0], -1), ([1.0], 101)])
-def test_percentile_refuses_no_values_or_a_q_outside_0_to_100(values: list[float], q: float) -> None:
-    with pytest.raises(ValueError):
+@pytest.mark.parametrize(
+    ("values", "q", "message"),
+    [([], 50, "needs at least one value"), ([1.0], -1, "q is -1; it must be"), ([1.0], 101, "q is 101; it must be")],
+)
+def test_percentile_refuses_no_values_or_a_q_outside_0_to_100(values: list[float], q: float, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
         bench.percentile(values, q)
 
 
@@ -332,7 +332,7 @@ def without_variant(config: dict[str, Any]) -> dict[str, Any]:
             IJEPA_CONFIG,
             lambda config: {**config, "variant": "mystery"},
             None,
-            "ijepa, lejepa, lewm, vjepa, vjepa2",
+            "not known. Set it to one of: ijepa, lejepa, lewm",
         ),
         (VJEPA2_CONFIG, lambda config: config, None, "--phase with one of: pretrain, cooldown"),
         (IJEPA_CONFIG, lambda config: config, "pretrain", "no phases"),
@@ -386,11 +386,6 @@ CANNED: dict[str, Any] = {
 }
 
 
-def run_cli(monkeypatch: pytest.MonkeyPatch, *argv: str) -> None:
-    monkeypatch.setattr(sys, "argv", ["bench", *argv])
-    bench.main()
-
-
 @pytest.mark.parametrize(
     ("argv", "message"),
     [
@@ -412,11 +407,11 @@ def test_cli_errors_exit_2_with_one_line_and_measure_nothing(
     stubbed_run_bench: list[dict[str, Any]],
 ) -> None:
     with pytest.raises(SystemExit) as exit_info:
-        run_cli(monkeypatch, *argv)
+        run_cli(monkeypatch, bench.main, *argv)
 
     assert exit_info.value.code == 2
     last_line = capsys.readouterr().err.strip().splitlines()[-1]
-    assert last_line.startswith("bench: error: ") and message in last_line
+    assert last_line.startswith("main: error: ") and message in last_line
     assert stubbed_run_bench == []
 
 
@@ -430,7 +425,7 @@ def test_cli_error_for_a_config_without_variant(
     path.write_text(yaml.safe_dump(without_variant(shipped_config(IJEPA_CONFIG, []))))
 
     with pytest.raises(SystemExit) as exit_info:
-        run_cli(monkeypatch, str(path))
+        run_cli(monkeypatch, bench.main, str(path))
 
     assert exit_info.value.code == 2
     assert "no variant key" in capsys.readouterr().err.strip().splitlines()[-1]
@@ -446,7 +441,7 @@ def test_cli_takes_flags_and_overrides_in_any_order_and_writes_the_result(
     out = tmp_path / "a" / "b.json"
 
     run_cli(
-        monkeypatch,
+        monkeypatch, bench.main,
         "--steps", "3", str(VARIANTS / VJEPA2_CONFIG), "runtime.device=cpu", "--phase", "cooldown",
         "data.num_workers=2", "--warmup", "1", "--out", str(out), "--data-batches", "0",
     )  # fmt: skip

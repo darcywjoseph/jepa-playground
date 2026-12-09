@@ -4,7 +4,7 @@ Usage:
     python -m jepa_playground.eval <run_dir> [probe=knn,linear] [--device auto|cuda|mps|cpu]
     python -m jepa_playground.eval <run_dir> plan env=pusht [planner=cem episodes=50 samples=300 ...]
     python -m jepa_playground.eval <run_dir> rollout [horizon=5 ...]
-    python -m jepa_playground.eval <run_dir> state_probe [ridge=1.0 ...]
+    python -m jepa_playground.eval <run_dir> state_probe env=pusht [ridge=1.0 ...]
 
 The first runs kNN and linear probes on frozen features. The others need a world model: plan measures how often
 planning reaches a goal taken from held-out episodes, rollout the error of imagined latents by horizon, and state_probe
@@ -13,17 +13,20 @@ how well a linear map reads the state from a latent. Any setting of the task or 
 
 import argparse
 import inspect
+import logging
 import pathlib
 from typing import Any
 
 import torch
 
-from jepa_playground import run, variants
+from jepa_playground import configure_logging, envs, run, variants
 from jepa_playground.config import apply_override, load_config
 from jepa_playground.data import images
 from jepa_playground.eval import features, probes, visualize, world
 from jepa_playground.planners import PLANNERS
 from jepa_playground.utils import training_utils
+
+logger = logging.getLogger(__name__)
 
 SETTINGS: dict[str, dict[str, Any]] = {
     "knn": {"k": 20, "temperature": 0.07},
@@ -42,15 +45,15 @@ SETTINGS: dict[str, dict[str, Any]] = {
         "episodes": 50,
         "horizon": 5,
         "receding_horizon": 5,
-        "action_block": 5,
         "goal_offset_steps": 25,
         "eval_budget": 50,
         "seed": 42,
         "action_prior": "dataset",  # dataset | range: where the search for actions starts
     },
-    "rollout": {"horizon": 5, "action_block": 5, "windows": 500, "seed": 0},
-    "state_probe": {"windows": 2000, "test_fraction": 0.2, "ridge": 1.0, "seed": 0},
+    "rollout": {"horizon": 5, "windows": 500, "seed": 0},
+    "state_probe": {"env": None, "windows": 2000, "test_fraction": 0.2, "ridge": 1.0, "seed": 0},
 }
+
 PROBES = ("knn", "linear")
 WORLD_TASKS = ("plan", "rollout", "state_probe")
 
@@ -69,6 +72,27 @@ def probe(
     return probes.linear_probe(*train, *test, num_classes, **SETTINGS[name], device=device)
 
 
+def log_neighbours(
+    run_dir: pathlib.Path,
+    config: dict[str, Any],
+    step: int,
+    train: tuple[torch.Tensor, torch.Tensor],
+    test: tuple[torch.Tensor, torch.Tensor],
+) -> None:
+    """Reads the run's data and logs the neighbours image of its features, or warns if the data cannot be read."""
+
+    load_split, phase = variants.method(config).load_split, variants.final_phase(config)
+    assert load_split is not None
+    try:
+        train_data, test_data = (load_split(config, split, phase).dataset for split in ("train", "test"))
+    except (OSError, RuntimeError, ValueError) as error:
+        logger.warning(f"no neighbours image, the run's data could not be read: {error}")
+        return
+    source = images.IMAGE_DATASETS.get(config["data"].get("dataset"))
+    stats = (source.mean, source.std) if source else ()
+    visualize.log_neighbours(run_dir, step, train, test, train_data, test_data, stats)
+
+
 def world_task(run_dir: pathlib.Path, task: str, overrides: list[str], device: torch.device) -> dict[str, Any]:
     """Runs one of WORLD_TASKS on the run's world model and returns its result.
 
@@ -80,7 +104,8 @@ def world_task(run_dir: pathlib.Path, task: str, overrides: list[str], device: t
     settings = dict(SETTINGS[task])
     planner_settings: dict[str, Any] = {}
     if task == "plan":
-        name = next((text.removeprefix("planner=") for text in overrides if text.startswith("planner=")), "cem")
+        default = SETTINGS["plan"]["planner"]
+        name = next((text.removeprefix("planner=") for text in overrides if text.startswith("planner=")), default)
         if name not in PLANNERS:
             raise ValueError(f"planner is {name!r}; choose from {', '.join(PLANNERS)}.")
         parameters = inspect.signature(PLANNERS[name]).parameters.values()
@@ -92,27 +117,28 @@ def world_task(run_dir: pathlib.Path, task: str, overrides: list[str], device: t
     planner_settings = {key: merged[key] for key in planner_settings}
     if task == "plan" and settings["action_prior"] not in ("dataset", "range"):
         raise ValueError(f"action_prior is {settings['action_prior']!r}; use dataset or range.")
-    if task == "plan" and settings["env"] not in world.STATE_COLUMNS:
-        raise ValueError(f"env is {settings['env']!r}; give env= one of: {', '.join(world.STATE_COLUMNS)}.")
+    if "env" in settings and settings["env"] not in envs.ENVS:
+        raise ValueError(f"env is {settings['env']!r}; give env= one of: {', '.join(envs.ENVS)}.")
 
     for file in ("config.yaml", "ckpt.pt"):
         if not (run_dir / file).is_file():
             raise FileNotFoundError(f"{run_dir / file} does not exist; give a run directory that has been trained.")
-    config = load_config(str(run_dir / "config.yaml"))
-    module = variants.train_module(config)
-    if not hasattr(module, "load_world_model"):
+    config = load_config(str(run_dir / "config.yaml"), check_shipped=False)
+    method = variants.method(config)
+    if method.load_world_model is None or method.held_out_episodes is None:
         raise ValueError(f"variant {config['variant']} is not a world model, so it has no {task} evaluation.")
+    held_out_episodes = method.held_out_episodes
     checkpoint = torch.load(run_dir / "ckpt.pt", map_location="cpu")
-    model = module.load_world_model(config, checkpoint, device)
+    model = method.load_world_model(config, checkpoint, device)
 
     if task == "plan":
-        dataset = module.held_out_episodes(config, settings["goal_offset_steps"] + 1)
+        dataset = held_out_episodes(config, settings["goal_offset_steps"] + 1, 1)
         metrics = world.plan_episodes(model, dataset, settings, planner_settings, device, run_dir)
     elif task == "rollout":
-        dataset = module.held_out_episodes(config, settings["horizon"] + 1, settings["action_block"])
+        dataset = held_out_episodes(config, settings["horizon"] + 1, model.action_block)
         metrics = world.rollout_error(model, dataset, settings, device)
     else:
-        metrics = world.state_probe(model, module.held_out_episodes(config, 1), settings, device)
+        metrics = world.state_probe(model, held_out_episodes(config, 1, 1), settings, device)
     return {
         "schema": run.SCHEMA,
         "kind": task,
@@ -126,6 +152,7 @@ def world_task(run_dir: pathlib.Path, task: str, overrides: list[str], device: t
 def main() -> None:
     """Runs the probes or the world-model task asked for, and writes and prints each result."""
 
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("run_dir", type=pathlib.Path, help="a run directory, e.g. runs/ijepa_cifar10")
     parser.add_argument(
@@ -169,9 +196,9 @@ def main() -> None:
     except (FileNotFoundError, ValueError) as error:
         parser.error(str(error))
 
-    config = load_config(str(args.run_dir / "config.yaml"))
+    config = load_config(str(args.run_dir / "config.yaml"), check_shipped=False)
     checkpoint = torch.load(args.run_dir / "ckpt.pt", map_location="cpu", mmap=True)
-    num_classes = int(train[1].max()) + 1
+    num_classes = features.run_num_classes(args.run_dir)
     data = {
         "train_size": len(train[0]),
         "test_size": len(test[0]),
@@ -185,17 +212,11 @@ def main() -> None:
     try:
         run.log_image(args.run_dir, "tsne", step, visualize.tsne(*test))
     except ImportError:
-        print("no t-SNE image without scikit-learn; install the tsne extra for one")
-    module, phase = variants.train_module(config), variants.final_phase(config)
-    source = images.IMAGE_DATASETS.get(config["data"].get("dataset"))
-    stats = (source.mean, source.std) if source else ()
-    try:
-        train_data, test_data = (module.load_split(config, split, phase).dataset for split in ("train", "test"))
-    except (OSError, RuntimeError, ValueError) as error:
-        # the features are cached, so a run copied from another machine is still probed without its data.
-        print(f"no neighbours image, the run's data could not be read: {error}")
-    else:
-        visualize.log_neighbours(args.run_dir, step, train, test, train_data, test_data, stats)
+        logger.warning("no t-SNE image without scikit-learn; install the tsne extra for one")
+    drawn = run.media_file(args.run_dir, "neighbours", step)
+    # the data is read only to draw this image. Skip it when the checkpoint's image is already drawn.
+    if not drawn.is_file() or drawn.stat().st_mtime_ns < (args.run_dir / "ckpt.pt").stat().st_mtime_ns:
+        log_neighbours(args.run_dir, config, step, train, test)
     visualize.log_spectrum(args.run_dir, step, test[0], "test_spectrum")
     for name in names:
         metrics = probe(name, train, test, num_classes, device)

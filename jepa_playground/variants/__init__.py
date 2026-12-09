@@ -1,33 +1,76 @@
-"""JEPA variants, each found by its config's `variant` key."""
+"""JEPA variants, each found by its config's `variant` key once its train module has registered it."""
 
+import dataclasses
+import functools
 import importlib
-from types import ModuleType
+import pkgutil
+from collections.abc import Callable
 from typing import Any
 
-# map variant to train module. Gets imported on first use.
-VARIANTS = {
-    "ijepa": "jepa_playground.variants.ijepa.train",
-    "lejepa": "jepa_playground.variants.lejepa.train",
-    "lewm": "jepa_playground.variants.lewm.train",
-    "vjepa": "jepa_playground.variants.vjepa.train",
-    "vjepa2": "jepa_playground.variants.vjepa2.train",
-    "vjepa2_ac": "jepa_playground.variants.vjepa2.train_ac",
-}
+import torch
+
+from jepa_playground.data import Labelled
+from jepa_playground.data.episodes import EpisodeDataset
+from jepa_playground.world_model import WorldModel
 
 
-def train_module(config: dict[str, Any]) -> ModuleType:
-    """Returns the train module of the config's variant.
+@dataclasses.dataclass(frozen=True)
+class Method:
+    """What the shared tools call in a method's train module.
 
-    Raises:
-        ValueError: if the config has no variant key or it is not in VARIANTS.
+    Attributes:
+        build: build(config, device, phase) returns (model, optimiser, training loader, ...).
+        training_step: training_step(model, batch, step) returns a dict of scalars; "loss" is backpropagated.
+        load_split: load_split(config, split, phase) returns the unaugmented split with labels; None if the data has
+            no labels, so the method cannot be probed.
+        load_world_model: load_world_model(config, checkpoint, device) returns the frozen world model a checkpoint
+            holds; None for a method that is not a world model.
+        held_out_episodes: held_out_episodes(config, num_steps, frameskip) returns windows of episodes training never
+            drew; None for a method that is not a world model.
     """
 
-    known = ", ".join(VARIANTS)
+    build: Callable[[dict[str, Any], torch.device, str | None], tuple[Any, ...]]
+    training_step: Callable[[Any, Any, int], dict[str, torch.Tensor]]
+    load_split: Callable[[dict[str, Any], str, str | None], Labelled] | None = None
+    load_world_model: Callable[[dict[str, Any], dict[str, Any], torch.device], WorldModel] | None = None
+    held_out_episodes: Callable[[dict[str, Any], int, int], EpisodeDataset] | None = None
+
+
+METHODS: dict[str, Method] = {}
+
+
+def register(name: str, method: Method) -> None:
+    """Makes method the one a config with `variant: <name>` trains, benchmarks and evaluates with."""
+
+    METHODS[name] = method
+
+
+@functools.cache
+def _import_shipped() -> None:
+    """Imports each train module of this package, so each shipped method registers itself."""
+
+    for module in pkgutil.walk_packages(__path__, f"{__name__}."):
+        if module.name.rpartition(".")[2].startswith("train"):
+            importlib.import_module(module.name)
+
+
+def method(config: dict[str, Any]) -> Method:
+    """Returns the registered method of the config's variant: a shipped one's name, or another's train module.
+
+    Raises:
+        ValueError: if the config has no variant key or no method is registered under it.
+    """
+
+    _import_shipped()
+    variant = config.get("variant")
+    if isinstance(variant, str) and "." in variant and variant not in METHODS:
+        importlib.import_module(variant)
+    known = ", ".join(sorted(METHODS))
     if "variant" not in config:
         raise ValueError(f"The config has no variant key. Add a top-level `variant:` set to one of: {known}.")
-    if config["variant"] not in VARIANTS:
-        raise ValueError(f"variant is {config['variant']!r}, which is not known. Set it to one of: {known}.")
-    return importlib.import_module(VARIANTS[config["variant"]])
+    if variant not in METHODS:
+        raise ValueError(f"variant is {variant!r}, which is not known. Set it to one of: {known}.")
+    return METHODS[variant]
 
 
 def final_phase(config: dict[str, Any]) -> str | None:

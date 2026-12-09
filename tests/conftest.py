@@ -1,13 +1,74 @@
-"""Fixtures shared across test modules."""
+"""Fixtures and helpers shared across test modules."""
 
+import json
 import pathlib
 import shutil
+import sys
+from collections.abc import Callable
+from typing import Any
 
 import pytest
+import yaml
 
+import jepa_playground
 from jepa_playground import run
+from jepa_playground.config import load_config
 from jepa_playground.variants.ijepa import train as ijepa_train
-from tests.test_train_smoke import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, shipped_config
+
+VARIANTS = pathlib.Path(jepa_playground.__file__).parent / "variants"
+IJEPA_CONFIG = "ijepa/configs/cifar10_IJEPA.yaml"
+# Image sizes and patch sizes stay as shipped: on a 4x4 patch grid the I-JEPA block masks leave too few
+# context tokens in about 15% of batches.
+TINY_IMAGE_MODEL = {
+    "embedding_dimension": 16,
+    "depth": 1,
+    "num_heads": 2,
+    "predictor_dimension": 16,
+    "predictor_depth": 1,
+}
+
+
+class Crash(Exception):
+    """Raised by a test to stop a run part way."""
+
+
+def run_cli(monkeypatch: pytest.MonkeyPatch, main: Callable[[], None], *argv: str) -> None:
+    """Runs a command's main() as the command line `main <argv>` would."""
+
+    monkeypatch.setattr(sys, "argv", ["main", *argv])
+    main()
+
+
+def read_jsonl(path: pathlib.Path) -> list[dict[str, Any]]:
+    """Returns the records of a .jsonl file, one a line."""
+
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def as_overrides(values: dict[str, Any], prefix: str = "") -> list[str]:
+    """Flattens nested config values into the section.key=value strings a user would type.
+
+    Args:
+        values: nested dict of the values to replace, e.g. {"data": {"batch_size": 4}}.
+        prefix: dotted path of values, ending in a dot, for the recursion.
+
+    Returns:
+        One override per leaf, e.g. ["data.batch_size=4"].
+    """
+
+    overrides = []
+    for key, value in values.items():
+        if isinstance(value, dict):
+            overrides += as_overrides(value, f"{prefix}{key}.")
+        else:
+            text = json.dumps(value)
+            assert yaml.safe_load(text) == value, f"{prefix}{key}={text} does not read back as {value!r}"
+            overrides.append(f"{prefix}{key}={text}")
+    return overrides
+
+
+def shipped_config(relative_path: str, overrides: list[str]) -> dict[str, Any]:
+    return load_config(str(VARIANTS / relative_path), overrides)
 
 
 @pytest.fixture(scope="session")

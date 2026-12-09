@@ -1,8 +1,6 @@
 """Resuming a run with run.resume=true: it must end exactly where a run that was never interrupted ends."""
 
-import contextlib
 import functools
-import io
 import json
 import math
 import pathlib
@@ -19,30 +17,27 @@ from jepa_playground import run
 from jepa_playground.config import load_config
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.lejepa import train as lejepa_train
+from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from jepa_playground.variants.vjepa2 import train_ac
+from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, Crash, as_overrides, read_jsonl, shipped_config
 from tests.test_run import META
 from tests.test_train_smoke import (
     AC_CONFIG,
-    IJEPA_CONFIG,
     LEJEPA_CONFIG,
-    TINY_IMAGE_MODEL,
+    LEWM_CONFIG,
     TINY_LEJEPA_MODEL,
+    TINY_LEWM_MODEL,
     TINY_VIDEO_MODEL,
     VJEPA2_CONFIG,
     VJEPA_CONFIG,
     ac_overrides,
-    as_overrides,
+    logged,
     run_main,
-    shipped_config,
 )
 
 RESUME = ["run.resume=true"]
-
-
-class Crash(Exception):
-    pass
 
 
 def ijepa_overrides(tmp_path: pathlib.Path) -> list[str]:
@@ -136,6 +131,21 @@ def ac_resume_overrides(tmp_path: pathlib.Path) -> list[str]:
     return ac_overrides(tmp_path, encoder_checkpoint=None)
 
 
+def lewm_overrides(tmp_path: pathlib.Path) -> list[str]:
+    """2 epochs of 15 steps: windows of the fake episodes in batches of 4, with half the episodes held out."""
+
+    return as_overrides(
+        {
+            "runtime": {"device": "cpu"},
+            "data": {"batch_size": 4, "num_workers": 0, "fake_data": True, "test_fraction": 0.5},
+            "model": TINY_LEWM_MODEL,
+            "optimization": {"epochs": 2},
+            "run": {"dir": str(tmp_path / "runs")},
+            "logging": {"log_every": 1},
+        }
+    )
+
+
 SCRIPTS: dict[str, tuple[ModuleType, str, Callable[[pathlib.Path], list[str]]]] = {
     "ijepa": (ijepa_train, IJEPA_CONFIG, ijepa_overrides),
     "ijepa_probe": (ijepa_train, IJEPA_CONFIG, ijepa_probe_overrides),
@@ -146,6 +156,7 @@ SCRIPTS: dict[str, tuple[ModuleType, str, Callable[[pathlib.Path], list[str]]]] 
     "vjepa2": (vjepa2_train, VJEPA2_CONFIG, vjepa2_overrides),
     "vjepa2_probe": (vjepa2_train, VJEPA2_CONFIG, vjepa2_probe_overrides),
     "vjepa2_ac": (train_ac, AC_CONFIG, ac_resume_overrides),
+    "lewm": (lewm_train, LEWM_CONFIG, lewm_overrides),
 }
 
 
@@ -160,8 +171,7 @@ def run_script(script: str, tmp_path: pathlib.Path, name: str, *extra: str, cras
             raise Crash
         log(path, record)
 
-    output = io.StringIO()
-    with pytest.MonkeyPatch.context() as monkeypatch, contextlib.redirect_stdout(output):
+    with pytest.MonkeyPatch.context() as monkeypatch, logged() as output:
         monkeypatch.setattr(run, "log", crashing_log)
         run_main(monkeypatch, module.main, relative_path, [*overrides(tmp_path), f"run.name={name}", *extra])
     return output.getvalue()
@@ -182,7 +192,7 @@ def same(first: Any, second: Any) -> bool:
 
 
 def records(path: pathlib.Path) -> list[dict[str, Any]]:
-    return [json.loads(line) for line in (path / "metrics.jsonl").read_text().splitlines()]
+    return read_jsonl(path / "metrics.jsonl")
 
 
 def printed_steps(output: str) -> list[tuple[str | None, int]]:
@@ -236,6 +246,7 @@ def straight_run(tmp_path_factory: pytest.TempPathFactory) -> Callable[[str], pa
         ("vjepa2", ("cooldown", 1)),
         ("vjepa2", ("cooldown", 6)),
         ("vjepa2_ac", (None, 4)),
+        ("lewm", (None, 17)),
         ("vjepa_probe", (None, 6)),
         ("vjepa2_probe", ("cooldown", 1)),
         ("vjepa2_probe", ("cooldown", 6)),
@@ -248,6 +259,7 @@ def straight_run(tmp_path_factory: pytest.TempPathFactory) -> Callable[[str], pa
         "vjepa2-cooldown-before-save",
         "vjepa2-cooldown",
         "vjepa2_ac",
+        "lewm",
         "vjepa_probe",
         "vjepa2_probe-cooldown-before-save",
         "vjepa2_probe-cooldown",
@@ -414,3 +426,27 @@ def test_resume_with_a_changed_key_exits_with_one_line_naming_it(
     usage, error = capsys.readouterr().err.splitlines()
     assert usage.startswith("usage: main")
     assert error.startswith("main: error: run.resume=true") and "run.seed" in error
+
+
+@pytest.mark.parametrize("missing", ["config.yaml", "meta.json"])
+@pytest.mark.parametrize("script", list(SCRIPTS))
+def test_resume_of_a_run_missing_its_config_or_meta_exits_with_one_line_naming_it(
+    script: str,
+    missing: str,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    module, relative_path, _ = SCRIPTS[script]
+    overrides = [f"run.dir={tmp_path}", "runtime.device=cpu"]
+    path = run.start_run(shipped_config(relative_path, overrides), torch.device("cpu"))
+    (path / "ckpt.pt").touch()
+    (path / missing).unlink()
+    monkeypatch.setattr(module, "build", lambda *args: pytest.fail("main() resumed a run it could not check"))
+
+    with pytest.raises(SystemExit) as exit_info:
+        run_main(monkeypatch, module.main, relative_path, [*overrides, *RESUME])
+
+    assert exit_info.value.code == 2
+    usage, error = capsys.readouterr().err.splitlines()
+    assert error == f"main: error: run.resume=true found a checkpoint in {path}, but no {missing} to resume with."

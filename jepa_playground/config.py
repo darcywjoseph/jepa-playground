@@ -1,54 +1,133 @@
-"""Read a YAML config and apply `dotted.key=value` overrides from the command line.
+"""Read a YAML config and apply `dotted.key=value` overrides from the command line."""
 
-Example:
-    python -m jepa_playground.variants.ijepa.train <config.yaml> optimization.lr=3e-4 data.fake_data=true
-"""
-
+import functools
+import pathlib
+import re
 from collections.abc import Sequence
 from typing import Any
 
 import yaml
 
+RESUME_MAY_CHANGE = {"run.resume", "run.dir", "data.data_dir", "data.path", "logging.log_every"}
 
-def load_config(path: str, overrides: Sequence[str] = ()) -> dict[str, Any]:
+NULL_TYPES: dict[str, type] = {
+    "max_steps": int,
+    "media_every": int,
+    "knn_every": int,
+    "grad_clip": float,
+    "pretrain_checkpoint": str,
+    "encoder_checkpoint": str,
+}
+
+OPEN_SECTIONS = {"data.augmentations"}
+
+ANY_LENGTH = {"num_blocks", "spatial_scales"}
+
+
+class Loader(yaml.SafeLoader):
+    """A safe YAML loader that reads 3e-4 and 1.0e5 as floats, as YAML 1.2 does, not as strings."""
+
+
+# YAML 1.1, which PyYAML follows, wants a dot and a signed exponent, as in 3.0e-4.
+Loader.add_implicit_resolver(
+    "tag:yaml.org,2002:float",
+    re.compile(r"^[-+]?(?:[0-9][0-9_]*(?:\.[0-9_]*)?|\.[0-9_]+)[eE][-+]?[0-9]+$"),
+    list("-+0123456789."),
+)
+
+
+def experiment_settings(config: dict[str, Any]) -> dict[str, Any]:
+    """Returns config without `run` and the rest of RESUME_MAY_CHANGE: what the seeds of one experiment share."""
+
+    return {
+        section: {name: setting for name, setting in value.items() if f"{section}.{name}" not in RESUME_MAY_CHANGE}
+        if isinstance(value, dict)
+        else value
+        for section, value in config.items()
+        if section != "run"
+    }
+
+
+def load_config(path: str, overrides: Sequence[str] = (), check_shipped: bool = True) -> dict[str, Any]:
     """Reads a YAML config into nested dicts, then applies each override in order.
 
     An override is `dotted.key=value`. The key must already be in the config and name a value, not a
-    section. The value is read with `yaml.safe_load` and must have the existing value's type, except:
-    an existing null takes any value; null is accepted for any key; an int is accepted for a float;
-    `3e-4`, which YAML 1.1 reads as a string, is accepted for a number; a float with no fractional
-    part is accepted for an int. A bool never stands in for a number, or a number for a bool.
+    section. The value is read as YAML, as the file is, and must have the existing value's type, except:
+    an existing null takes a value of the type NULL_TYPES gives its last name, or any value if it gives
+    none; null is accepted for any key; an int is accepted for a float; a float with no fractional
+    part is accepted for an int. A bool never stands in for a number, or a number for a bool. A list
+    keeps its length, unless its last name is in ANY_LENGTH, and each item is checked the same way.
 
-    Example:
-        >>> config = load_config("cifar10_IJEPA.yaml", ["optimization.lr=3e-4", "data.fake_data=true"])
-        >>> config["optimization"]["lr"]
-        0.0003
+    For example, the override `optimization.lr=3e-4` sets the learning rate to the float 0.0003.
+
+    With check_shipped, a file whose `variant` is one the toolkit ships a config for is checked against
+    that config the same way, as if each of its values were an override of it: a key the shipped config
+    does not have is refused.
 
     Args:
         path: Path to a .yaml file whose top level is a mapping.
         overrides: Strings of the form `section.key=value`, e.g. `phases.pretrain.max_steps=100`. A later
             override of the same key wins.
+        check_shipped: False for the config a run was trained with, which is read as it is, even if a key
+            it has was since dropped from the shipped config.
 
     Returns:
         The config as nested dicts, e.g. config["optimization"]["lr"]. Each call returns a new dict.
 
     Raises:
         FileNotFoundError: if path does not exist.
-        ValueError: if the file's top level is not a mapping, or an override is malformed, names a key
-            the config does not have, names a whole section, or gives a value of the wrong type.
+        ValueError: if the file's top level is not a mapping, the file does not fit its variant's shipped
+            config, or an override is malformed, names a key the config does not have, names a whole section,
+            or gives a value of the wrong type.
     """
 
     with open(path) as file:
-        config = yaml.safe_load(file)
+        config = yaml.load(file, Loader)
 
     if not isinstance(config, dict):
         found = "nothing" if config is None else f"a {type(config).__name__}"
         raise ValueError(f"{path} must hold a mapping of config keys at its top level, but it holds {found}.")
 
+    shipped = shipped_configs().get(str(config.get("variant")))
+    if check_shipped and shipped is not None:
+        try:
+            _fit(config, shipped[1])
+        except ValueError as error:
+            raise ValueError(f"{path} does not fit {shipped[0]}, the config it is checked against: {error}") from None
+
     for override in overrides:
         apply_override(config, override)
 
     return config
+
+
+@functools.cache
+def shipped_configs() -> dict[str, tuple[str, dict[str, Any]]]:
+    """Returns {variant: (path, config)} for the first config shipped for each variant, by path."""
+
+    package = pathlib.Path(__file__).parent
+    shipped: dict[str, tuple[str, dict[str, Any]]] = {}
+    for path in sorted(package.glob("variants/*/configs/*.yaml")):
+        with open(path) as file:
+            config = yaml.load(file, Loader)
+        shipped.setdefault(config["variant"], (path.relative_to(package.parent).as_posix(), config))
+    return shipped
+
+
+def _fit(config: dict[str, Any], shipped: dict[str, Any], prefix: str = "") -> None:
+    """Converts each value of config, in place, to the type it has in shipped, as an override of it would be."""
+
+    for name, value in config.items():
+        key = f"{prefix}{name}"
+        if key in OPEN_SECTIONS:
+            continue
+        if name not in shipped:
+            where = f"under {prefix[:-1]}" if prefix else "at the top level"
+            raise ValueError(f"Unknown config key {key}. Keys {where}: {', '.join(sorted(map(str, shipped)))}.")
+        if isinstance(value, dict) and isinstance(shipped[name], dict):
+            _fit(value, shipped[name], f"{key}.")
+        else:
+            config[name] = _convert(key, shipped[name], value, None)
 
 
 def apply_override(config: dict[str, Any], override: str) -> None:
@@ -83,12 +162,32 @@ def _parse(key: str, existing: Any, text: str) -> Any:
     """Returns text read as YAML and converted to existing's type, or raises ValueError if it does not fit."""
 
     try:
-        value = yaml.safe_load(text)
+        value = yaml.load(text, Loader)
     except yaml.YAMLError as error:
         raise ValueError(f"The value of {key} ({text!r}) is not valid YAML: {' '.join(str(error).split())}") from None
+    return _convert(key, existing, value, text)
 
-    if existing is None or value is None:
+
+def _convert(key: str, existing: Any, value: Any, text: str | None) -> Any:
+    """Returns value converted to existing's type, or raises ValueError if it does not fit.
+
+    Args:
+        text: the value as typed on the command line, for the hint to quote a string; None for a list item.
+    """
+
+    if value is None:
         return value
+    if existing is None:
+        declared = NULL_TYPES.get(key.rpartition(".")[2])
+        if declared is None:
+            return value
+        try:
+            return _convert(key, declared(), value, text)
+        except ValueError:
+            found = f"{value!r} ({type(value).__name__})"
+            raise ValueError(
+                f"{key} takes {declared.__name__} values or null, so it cannot be set to {found}."
+            ) from None
 
     # bool subclasses int, so it is tested first: true must never become 1, nor 1 become true.
     if isinstance(existing, bool) or isinstance(value, bool):
@@ -97,32 +196,35 @@ def _parse(key: str, existing: Any, text: str) -> Any:
         raise _type_error(key, existing, value, text)
 
     if isinstance(existing, int | float):
-        number = value
-        if isinstance(value, str):
-            try:
-                number = float(value)  # YAML 1.1 reads 3e-4 (no dot) as a string
-            except ValueError:
-                raise _type_error(key, existing, value, text) from None
-        if isinstance(existing, float) and isinstance(number, int | float):
-            return float(number)
-        if isinstance(number, int):
-            return number
-        if isinstance(number, float) and number.is_integer():
-            return int(number)
+        if isinstance(existing, float) and isinstance(value, int | float):
+            return float(value)
+        if isinstance(value, int):
+            return value
+        if isinstance(value, float) and value.is_integer():
+            return int(value)
         raise _type_error(key, existing, value, text)
 
     if type(value) is not type(existing):
         raise _type_error(key, existing, value, text)
+    if isinstance(existing, list) and existing:
+        if len(value) != len(existing) and key.rpartition(".")[2] not in ANY_LENGTH:
+            raise ValueError(
+                f"{key} is {existing!r} in the config, so it takes {len(existing)} items, not {len(value)}: {value!r}."
+            )
+        return [
+            _convert(f"{key}[{index}]", existing[min(index, len(existing) - 1)], item, None)
+            for index, item in enumerate(value)
+        ]
     return value
 
 
-def _type_error(key: str, existing: Any, value: Any, text: str) -> ValueError:
+def _type_error(key: str, existing: Any, value: Any, text: str | None) -> ValueError:
     """Builds the error for a value whose type does not match the config's."""
 
     message = (
         f"{key} is {existing!r} ({type(existing).__name__}) in the config, "
         f"so it cannot be set to {value!r} ({type(value).__name__})."
     )
-    if isinstance(existing, str):
+    if isinstance(existing, str) and text is not None:
         message += f" To pass it as a string, quote it: {key}=\"'{text}'\""
     return ValueError(message)

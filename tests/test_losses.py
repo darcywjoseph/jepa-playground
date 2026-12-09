@@ -37,7 +37,9 @@ class OffsetPredictor(nn.Module):
         super().__init__()
         self.offsets = offsets
 
-    def forward(self, context: torch.Tensor, context_idx: torch.Tensor, target_idx: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self, context: torch.Tensor, context_idx: torch.Tensor, target_idx: torch.Tensor, mask_index: int = 0
+    ) -> torch.Tensor:
         return PATTERN + self.offsets[target_idx][..., None]
 
 
@@ -88,7 +90,7 @@ def tiny_vjepa(
         num_heads=num_heads,
         num_time_steps=vit.num_time_steps,
     )
-    return VJEPA(vit, predictor, target=target)
+    return VJEPA(vit, predictor, losses.l1, target)
 
 
 def test_ijepa_loss_is_smooth_l1_averaged_over_every_element() -> None:
@@ -146,6 +148,20 @@ def test_vjepa_loss_is_zero_when_the_prediction_is_the_normalised_target() -> No
     model.add_module("predictor", OffsetPredictor(torch.zeros(8)))
     loss = model(torch.randn(2, 3, 4, 8, 8), [torch.tensor([[4], [5]])], [torch.tensor([[0, 1], [2, 3]])])["loss"]
     assert loss.item() == pytest.approx(0.0, abs=1e-4)
+
+
+@pytest.mark.parametrize("name", list(components.PREDICTION_LOSSES))
+def test_a_prediction_loss_is_float32_under_bf16_and_its_gradient_reaches_the_prediction(name: str) -> None:
+    prediction = torch.randn(4, 8, generator=torch.Generator().manual_seed(0)).requires_grad_()
+
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        loss = components.PREDICTION_LOSSES[name](
+            prediction.to(torch.bfloat16), torch.zeros(4, 8, dtype=torch.bfloat16)
+        )
+    loss.backward()
+
+    assert loss.dtype == torch.float32
+    assert prediction.grad is not None and prediction.grad.abs().sum() > 0
 
 
 def build(name: str) -> IJEPA | VJEPA:
@@ -261,3 +277,17 @@ def test_vjepa_loss_with_real_masks_is_finite_and_drops_after_one_step(use_rope:
     assert loss.ndim == 0
     assert torch.isfinite(torch.tensor(losses)).all()
     assert losses[1] < losses[0]
+
+
+@pytest.mark.parametrize("model", [IJEPA, VJEPA])
+@pytest.mark.parametrize("use_rope", [False, True], ids=["sincos", "rope"])
+def test_an_encoder_with_a_class_token_is_refused(model: type[IJEPA] | type[VJEPA], use_rope: bool) -> None:
+    vit = components.ENCODERS["vit_rope" if use_rope else "vit"](
+        image_size=8, patch_size=2, embedding_dimension=24, depth=1, num_heads=2, class_token=True
+    )
+    predictor = components.PREDICTORS["transformer_rope" if use_rope else "transformer"](
+        vit.grid_size, embedding_dimension=24, predictor_dimension=24, depth=1, num_heads=2
+    )
+
+    with pytest.raises(ValueError, match="class_token=False"):
+        model(vit, predictor, losses.l1)

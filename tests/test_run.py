@@ -1,8 +1,12 @@
 """Tests for jepa_playground.run: the run directory, its metrics log and seeding."""
 
+import importlib.metadata
 import json
+import logging
 import pathlib
 import random
+import subprocess
+import sys
 from typing import Any
 
 import av
@@ -12,12 +16,13 @@ import torch
 from torch import nn
 from torchvision.io import decode_image
 
-from jepa_playground import run
+from jepa_playground import run, runtime
 from jepa_playground.config import load_config
-from tests.test_train_smoke import IJEPA_CONFIG, VARIANTS
+from tests.conftest import IJEPA_CONFIG, VARIANTS, Crash, read_jsonl
 
 CPU = torch.device("cpu")
-META = {"git_commit", "git_dirty", "argv", "python", "torch", "platform", "device", "device_name", "runtime", "time"}
+META = {"git_commit", "git_dirty", "argv", "jepa_playground", "python", "torch", "platform", "device", "device_name"}
+META |= {"runtime", "time"}
 
 
 def config_in(directory: pathlib.Path, *overrides: str) -> dict[str, Any]:
@@ -34,6 +39,7 @@ def test_start_run_writes_a_config_that_loads_back_equal_and_the_run_metadata(tm
     meta = json.loads((path / "meta.json").read_text())
     assert set(meta) == META
     assert meta["device"] == "cpu"
+    assert meta["jepa_playground"] == importlib.metadata.version("jepa-playground")
 
 
 def test_a_second_run_with_the_same_name_is_refused_and_leaves_the_first_untouched(tmp_path: pathlib.Path) -> None:
@@ -52,8 +58,7 @@ def test_log_appends_one_json_line_per_call(tmp_path: pathlib.Path) -> None:
     for record in records:
         run.log(tmp_path, record)
 
-    lines = (tmp_path / "metrics.jsonl").read_text().splitlines()
-    assert [json.loads(line) for line in lines] == records
+    assert read_jsonl(tmp_path / "metrics.jsonl") == records
 
 
 def test_seed_everything_repeats_torch_numpy_and_random_draws() -> None:
@@ -75,8 +80,23 @@ def test_git_state_is_null_outside_a_repository(tmp_path: pathlib.Path) -> None:
     assert run.git_state(tmp_path) == (None, None)
 
 
-class Crash(Exception):
-    pass
+def test_git_state_is_that_of_a_checkout_and_null_for_a_copy_installed_inside_another_repository(
+    tmp_path: pathlib.Path,
+) -> None:
+    def git(*args: str) -> str:
+        command = ["git", "-c", "user.name=a", "-c", "user.email=a@b", "-c", "commit.gpgsign=false", *args]
+        return subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=True).stdout.strip()
+
+    checkout, installed = tmp_path / "jepa_playground", tmp_path / ".venv" / "site-packages" / "jepa_playground"
+    for package in (checkout, installed):
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text("")
+    git("init", "-q")
+    git("add", "jepa_playground")
+    git("commit", "-q", "-m", "first")
+
+    assert run.git_state(checkout) == (git("rev-parse", "HEAD"), True)
+    assert run.git_state(installed) == (None, None)
 
 
 def toy_loop(config: dict[str, Any], crash_at: int | None = None) -> nn.Linear:
@@ -102,6 +122,7 @@ def toy_loop(config: dict[str, Any], crash_at: int | None = None) -> nn.Linear:
             loss.backward()
             optimizer.step()
             run.log(path, {"step": step, "epoch": epoch, "loss": loss.item()})
+            run.log_image(path, "weights", step, model.weight.detach().sigmoid().expand(3, 1, -1))
             step += 1
         state = {"model": model.state_dict(), "optimizer": optimizer.state_dict(), "epoch": epoch, "step": step}
         run.save_checkpoint(path, {**state, "config": config})
@@ -123,12 +144,22 @@ def test_a_hand_written_loop_crashed_in_epoch_1_and_resumed_ends_as_an_uninterru
     metrics = [(tmp_path / name / "metrics.jsonl").read_text() for name in ("straight", "crashed")]
     assert metrics[0] == metrics[1]
     assert [json.loads(line)["step"] for line in metrics[1].splitlines()] == list(range(6))
+    media = [read_jsonl(tmp_path / name / "media.jsonl") for name in ("straight", "crashed")]
+    assert media[0] == media[1]
+    assert [record["step"] for record in media[1]] == list(range(6))
     with pytest.raises(ValueError, match="width"):
         toy_loop(config("crashed", resume=True, width=5))
 
 
-def media_index(path: pathlib.Path) -> list[dict[str, Any]]:
-    return [json.loads(line) for line in (path / "media.jsonl").read_text().splitlines()]
+def test_a_new_run_in_a_directory_without_a_checkpoint_drops_the_media_left_there(tmp_path: pathlib.Path) -> None:
+    config = {"run": {"name": "x", "dir": str(tmp_path), "seed": 0, "resume": True}}
+    path = run.run_dir(config)
+    path.mkdir()
+    run.log_image(path, "masks", 3, torch.zeros(3, 2, 2))
+
+    run.start_run(config, CPU)
+
+    assert not (path / "media.jsonl").exists() and not (path / "media").exists()
 
 
 def test_log_image_writes_a_png_that_decodes_to_the_image_and_an_index_line(tmp_path: pathlib.Path) -> None:
@@ -137,7 +168,7 @@ def test_log_image_writes_a_png_that_decodes_to_the_image_and_an_index_line(tmp_
     run.log_image(tmp_path, "masks", 50, image, caption="context and targets", meta={"index": 4})
     run.log_image(tmp_path, "masks", 100, (image[:1] * 255).to(torch.uint8))
 
-    first, second = media_index(tmp_path)
+    first, second = read_jsonl(tmp_path / "media.jsonl")
     assert first == {
         "step": 50,
         "kind": "masks",
@@ -153,13 +184,13 @@ def test_log_image_writes_a_png_that_decodes_to_the_image_and_an_index_line(tmp_
     )
     decoded = decode_image(str(tmp_path / first["path"]))
     assert torch.equal(decoded, (image * 255).round().to(torch.uint8))
-    assert decode_image(str(tmp_path / second["path"])).shape == (3, 9, 12)  # one channel is written as grey RGB
+    assert decode_image(str(tmp_path / second["path"])).shape == (3, 9, 12)
 
 
 def test_log_video_writes_an_h264_file_with_every_frame_and_even_sides(tmp_path: pathlib.Path) -> None:
     run.log_video(tmp_path, "rollout", 7, torch.rand(6, 3, 17, 32), fps=5)
 
-    (record,) = media_index(tmp_path)
+    (record,) = read_jsonl(tmp_path / "media.jsonl")
     assert record["path"] == "media/rollout/00000007.mp4"
     with av.open(str(tmp_path / record["path"])) as container:
         stream = container.streams.video[0]
@@ -174,3 +205,35 @@ def test_media_with_another_channel_count_is_refused_before_anything_is_indexed(
         run.log_image(tmp_path, "masks", 0, torch.rand(4, 8, 8))
 
     assert not (tmp_path / "media.jsonl").exists()
+
+
+def test_a_resume_on_another_device_amp_or_compile_warns_that_the_run_will_differ(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    started = runtime.Settings("bf16", True, False, 4, "highest")
+    path = run.start_run(config_in(tmp_path), CPU, started)
+    run.save_checkpoint(path, {"epoch": 0, "step": 1})
+
+    run.start_run(config_in(tmp_path, "run.resume=true"), CPU, started)
+    assert caplog.records == []
+
+    run.start_run(config_in(tmp_path, "run.resume=true"), CPU, started._replace(amp="none", compile=False))
+    [record] = caplog.records
+    assert record.levelno == logging.WARNING
+    assert record.getMessage() == (
+        "run.resume=true continues on cpu with amp none, compile false, but the run started on cpu with amp bf16, "
+        "compile true, so it will not end as an uninterrupted run would."
+    )
+
+
+def test_a_resumed_command_line_run_prints_its_resume_line_on_stdout(tmp_path: pathlib.Path) -> None:
+    root = pathlib.Path(__file__).parent.parent
+    command = [sys.executable, "-m", "tests.toy_method.train", "tests/toy_method/config.yaml", f"run.dir={tmp_path}"]
+
+    subprocess.run(command, cwd=root, capture_output=True, text=True, check=True)
+    resumed = subprocess.run([*command, "run.resume=true"], cwd=root, capture_output=True, text=True, check=True)
+
+    resume_line = f"resuming {tmp_path / 'toy' / 'ckpt.pt'} after epoch 1, at step 16"
+    saved_line = f"saved {tmp_path / 'toy' / 'ckpt.pt'}"
+    assert resumed.stdout == f"{resume_line}\nalready finished, nothing to run\n{saved_line}\n"
+    assert resumed.stderr == ""

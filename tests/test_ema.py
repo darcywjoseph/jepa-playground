@@ -71,5 +71,5 @@ def test_update_leaves_source_alone_and_builds_no_graph() -> None:
 
 
 def test_modules_with_different_parameter_counts_raise() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="target has 1 parameters but source has 2"):
         ema_update(nn.Linear(1, 1, bias=False), nn.Linear(1, 1), momentum=0.5)

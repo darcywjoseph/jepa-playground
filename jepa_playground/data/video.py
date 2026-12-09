@@ -2,8 +2,11 @@
 
 import csv
 import functools
+import logging
 import multiprocessing
+import os
 import pathlib
+import shutil
 import tarfile
 from collections.abc import Sequence
 from typing import Any
@@ -16,6 +19,10 @@ from torch.utils.data import Dataset
 from torchvision.transforms import v2
 
 from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD, SPLITS, Labelled
+
+logger = logging.getLogger(__name__)
+
+CACHE_VERSION = "all"  # change it when the cache's contents change, so an old cache is rebuilt, not read
 
 
 def decode_video(path: str, frame_stride: int, size: int) -> torch.Tensor | None:
@@ -61,36 +68,45 @@ def _decode_job(job: tuple[str, int, int]) -> torch.Tensor | None:
     return decode_video(*job)
 
 
-def build_kinetics_cache(data_dir: str, frame_stride: int, size: int, min_frames: int) -> pathlib.Path:
+def build_kinetics_cache(data_dir: str, frame_stride: int, size: int) -> pathlib.Path:
     """Extract Kinetics-400 parts and decode every video into a cache.
 
     Expects data_dir/train.csv and data_dir/targz/*.tar.gz (from the CVDF mirror).
     skips if cache exists.
 
+    The cache keeps every video however short, so clips of any length share it and hold out the same videos.
+
     Args:
         data_dir: folder with Kinetics-400.
         frame_stride: which n-th frames to keep.
         size: frame height and width in pixels.
-        min_frames: minimum frames a video must have ot be kept.
 
     Returns:
         Path of the cache file.
+    Raises:
+        FileNotFoundError: if there are no videos to extract or decode, so no empty cache is kept.
     """
 
     root = pathlib.Path(data_dir)
-    cache = root / f"cache_{size}px_stride{frame_stride}.pt"
+    cache = root / f"cache_{size}px_stride{frame_stride}_{CACHE_VERSION}.pt"
 
     if cache.exists():
         return cache
 
     video_dir = root / "videos"
     if not video_dir.exists():
-        video_dir.mkdir()
+        parts = sorted((root / "targz").glob("*.tar.gz"))
+        if not parts:
+            raise FileNotFoundError(f"{root / 'targz'} holds no Kinetics-400 .tar.gz parts. Download them there first.")
+        partial = root / "videos.partial"
+        shutil.rmtree(partial, ignore_errors=True)
+        partial.mkdir()
 
-        for part in sorted((root / "targz").glob("*.tar.gz")):
-            print(f"extracting {part.name}")
+        for part in parts:
+            logger.info(f"extracting {part.name}")
             with tarfile.open(part) as tar:
-                tar.extractall(video_dir, filter="data")
+                tar.extractall(partial, filter="data")
+        partial.rename(video_dir)
 
     # video files are named <youtube_id>_<start:06d>_<end:06d>.mp4
     labels = {}
@@ -102,27 +118,29 @@ def build_kinetics_cache(data_dir: str, frame_stride: int, size: int, min_frames
     classes = sorted(set(labels.values()))
 
     paths = sorted(p for p in video_dir.rglob("*.mp4") if p.stem in labels)
-    print(f"decoding {len(paths)} videos")
+    logger.info(f"decoding {len(paths)} videos")
 
     with multiprocessing.Pool() as pool:
         decoded = pool.map(_decode_job, [(str(p), frame_stride, size) for p in paths], chunksize=8)
 
     kept = [
-        (frames, classes.index(labels[p.stem]))
-        for p, frames in zip(paths, decoded, strict=True)
-        if frames is not None and len(frames) >= min_frames
+        (frames, classes.index(labels[p.stem])) for p, frames in zip(paths, decoded, strict=True) if frames is not None
     ]
 
-    print(f"kept {len(kept)} of {len(paths)} videos")
+    logger.info(f"kept {len(kept)} of {len(paths)} videos")
+    if not kept:
+        raise FileNotFoundError(f"{video_dir} holds no video that decodes and that train.csv names.")
 
+    partial = cache.with_suffix(".pt.partial")
     torch.save(
         {
             "frames": [frames for frames, _ in kept],
             "labels": torch.tensor([label for _, label in kept]),
             "classes": classes,
         },
-        cache,
+        partial,
     )
+    os.replace(partial, cache)
 
     return cache
 
@@ -131,7 +149,7 @@ def held_out(labels: torch.Tensor, test_fraction: float | None) -> torch.Tensor:
     """Returns a bool mask [N] that holds out test_fraction (floor or ceiling) of each class, fixed by labels alone.
 
     Returns:
-        True for a held-out video. A class of one video is never held out, so every test class is also trained on.
+        True for a held-out video. A class never holds out its last video, so every test class is also trained on.
     """
 
     # shuffle with a fixed seed, sort by class, then hold out every (1 / test_fraction)-th video of that order.
@@ -140,7 +158,10 @@ def held_out(labels: torch.Tensor, test_fraction: float | None) -> torch.Tensor:
     position = torch.arange(len(labels) + 1, dtype=torch.float64) * (test_fraction or 0)
     test = torch.zeros(len(labels), dtype=torch.bool)
     test[order] = position[1:].floor() > position[:-1].floor()
-    return test & (torch.bincount(labels)[labels] > 1)
+    first = torch.zeros(len(labels), dtype=torch.bool)
+    first[order] = labels[order].diff(prepend=torch.tensor([-1])) != 0
+    trained = torch.bincount(labels[~test], minlength=len(torch.bincount(labels)))
+    return test & ~(first & (trained[labels] == 0))
 
 
 @functools.lru_cache(maxsize=2)
@@ -291,6 +312,6 @@ def load_videos(
     if fake:
         dataset: VideoClips = FakeVideoClips(num_frames, size, split, test_fraction, augmentations)
     else:
-        cache = VIDEO_DATASETS[name](data_dir, frame_stride, size, min_frames=num_frames)
+        cache = VIDEO_DATASETS[name](data_dir, frame_stride, size)
         dataset = VideoClips(cache, num_frames, split, test_fraction, augmentations)
     return Labelled(dataset, len(dataset.classes))

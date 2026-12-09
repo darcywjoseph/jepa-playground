@@ -33,13 +33,28 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python }}
-      # Install CPU torch; the locked Linux build carries several gigabytes of CUDA libraries.
-      - run: uv venv && uv pip install --torch-backend cpu --editable . --group dev
+      # Install the versions in uv.lock. torch comes as the CPU build of its locked version, without the CUDA packages
+      # the lock adds on Linux, several gigabytes the tests never use.
+      - run: uv export --locked --no-hashes --no-emit-project --group dev -o "$RUNNER_TEMP/locked.txt"
+      - run: grep -vE '^(cuda-|nvidia-|triton)' "$RUNNER_TEMP/locked.txt" > "$RUNNER_TEMP/requirements.txt"
+      - run: uv venv && uv pip install --torch-backend cpu --editable . -r "$RUNNER_TEMP/requirements.txt"
       - run: .venv/bin/mypy jepa_playground tests
       - run: .venv/bin/pytest -q --cov --cov-report=term
-      - name: Build the wheel and import it from a clean environment
+      - name: Build the wheel, find every method and the package data from a clean environment without extras
         run: |
           uv build
           uv venv "$RUNNER_TEMP/wheel"
           uv pip install --python "$RUNNER_TEMP/wheel" --torch-backend cpu dist/*.whl
-          cd "$RUNNER_TEMP" && wheel/bin/python -c "import jepa_playground.variants.lejepa.train"
+          cd "$RUNNER_TEMP" && wheel/bin/python -c "$WHEEL_CHECK"
+        env:
+          WHEEL_CHECK: |
+            from importlib.resources import files
+            from jepa_playground import variants
+            for name in ("ijepa", "lejepa", "lewm", "vjepa", "vjepa2", "vjepa2_ac"):
+                variants.method({"variant": name})
+            for package, data in [
+                ("jepa_playground", "py.typed"),
+                ("jepa_playground.viewer", "static/index.html"),
+                ("jepa_playground.variants.ijepa", "configs/cifar10_IJEPA.yaml"),
+            ]:
+                assert files(package).joinpath(data).is_file(), f"the wheel has no {package}/{data}"

@@ -17,6 +17,8 @@ from typing import Any
 
 import yaml
 
+from jepa_playground.config import experiment_settings
+
 STATIC = pathlib.Path(__file__).parent / "static"
 PAGES = {
     "/": ("index.html", "text/html"),
@@ -24,11 +26,10 @@ PAGES = {
     "/app.js": ("app.js", "text/javascript"),
 }
 WORLD_VARIANTS = {"lewm", "vjepa2_ac"}
-# the columns of the run list; a run's own page gets every key.
 LIST_KEYS = ("loss", "prediction_loss", "probe_acc", "knn_acc", "emb_std", "emb_rank")
 MEDIA_TYPES = {".png": "image/png", ".mp4": "video/mp4"}
-ROLLOUT_KINDS = ("plan_goal", "plan")  # what the planning evaluation logs; these have a screen of their own
-RUNNING_SECONDS = 300  # a run that wrote this recently counts as running
+ROLLOUT_KINDS = ("plan_goal", "plan")
+RUNNING_SECONDS = 300
 
 
 def parse(data: bytes) -> list[dict[str, float]]:
@@ -94,7 +95,7 @@ def rollouts(path: pathlib.Path) -> dict[str, Any] | None:
 
     found = None
     for record in media_records(path):
-        if record["kind"] == "plan_goal":  # a later evaluation replaces an earlier one
+        if record["kind"] == "plan_goal":
             found = {"goal": record["path"], "settings": record["meta"], "steps": []}
         elif record["kind"] == "plan" and found:
             found["steps"].append({"path": record["path"], **record["meta"]})
@@ -112,7 +113,7 @@ class Metrics:
     def restart(self, identity: tuple[int, int] | None) -> None:
         self.identity = identity
         self.offset = 0
-        self.columns: dict[str, tuple[array[float], array[float]]] = {}  # key -> (steps, values)
+        self.columns: dict[str, tuple[array[float], array[float]]] = {}
 
     def refresh(self) -> None:
         try:
@@ -120,7 +121,6 @@ class Metrics:
         except FileNotFoundError:
             self.restart(None)
             return
-        # a new run replaces the file and a resume rewrites it shorter; both start the columns again.
         # shortcut: a resume that has already grown past the old length is missed, restart the viewer then.
         if (stat.st_dev, stat.st_ino) != self.identity or stat.st_size < self.offset:
             self.restart((stat.st_dev, stat.st_ino))
@@ -144,7 +144,7 @@ class Metrics:
             if key in self.columns:
                 steps, values = self.columns[key]
                 stride = -(-len(steps) // points)
-                keep = range(len(steps) - 1, -1, -stride)[::-1]  # counted from the end, so the latest point stays
+                keep = range(len(steps) - 1, -1, -stride)[::-1]
                 out[key] = [[float(steps[i]) for i in keep], [values[i] for i in keep]]
         return out
 
@@ -155,7 +155,7 @@ class Metrics:
 class Viewer(ThreadingHTTPServer):
     """Serves the runs in `root`: each direct child directory that holds a `config.yaml`."""
 
-    poll = 1.0  # seconds between looks at a streamed file
+    poll = 1.0
 
     def __init__(self, address: tuple[str, int], root: pathlib.Path) -> None:
         super().__init__(address, Handler)
@@ -185,11 +185,13 @@ class Viewer(ThreadingHTTPServer):
         with self.lock:
             metrics = self.metrics.setdefault(name, Metrics(path / "metrics.jsonl"))
             metrics.refresh()
-            series = metrics.series(metrics.columns if keys is None else keys, points)
+            # the run list shows the series of a run's latest phase under their plain keys.
+            logged = [phase for phase in config.get("phases") or {} if f"{phase}/epoch" in metrics.columns]
+            prefix = f"{logged[-1]}/" if logged and keys is not None else ""
+            listed = metrics.columns if keys is None else [prefix + key for key in keys]
+            series = {key.removeprefix(prefix): value for key, value in metrics.series(listed, points).items()}
             step, epoch = max((steps[-1] for steps, _ in metrics.columns.values()), default=None), metrics.last("epoch")
             offset, modified = metrics.offset, metrics.modified
-        # a run that has logged nothing yet is as old as the files it started with
-        # a list, so a run deleted while its page is open still has one value to take the largest of.
         started = (file.stat().st_mtime for file in path.glob("*") if file.name in ("meta.json", "config.yaml"))
         modified = max([modified, *started])
 
@@ -206,9 +208,8 @@ class Viewer(ThreadingHTTPServer):
             "variant": config.get("variant"),
             "kind": "world" if config.get("variant") in WORLD_VARIANTS else "image",
             "seed": (config.get("run") or {}).get("seed"),
-            # runs with the same group differ only in their config's `run` section, so they are seeds of one experiment
             "group": hashlib.sha1(
-                json.dumps({k: v for k, v in config.items() if k != "run"}, sort_keys=True, default=str).encode()
+                json.dumps(experiment_settings(config), sort_keys=True, default=str).encode()
             ).hexdigest()[:12],
             "config": config,
             "status": "finished" if finished else "running" if age < RUNNING_SECONDS else "stale",
@@ -233,13 +234,13 @@ class Viewer(ThreadingHTTPServer):
     def results(self) -> list[dict[str, Any]]:
         """Returns the rows `jepa_playground.results` prints for every run, each with the "model" kind it belongs to."""
 
-        from jepa_playground import results  # here because it loads torch, which the rest of the viewer never needs
+        from jepa_playground import results
 
         loaded = []
         for file in sorted(file for name in self.names() for file in (self.root / name).glob("result-*.json")):
             try:
                 loaded += results.load_results([file])
-            except (OSError, ValueError):  # half written, or not a result file
+            except (OSError, ValueError):
                 continue
         rows = []
         for model in ("image", "world"):
@@ -276,7 +277,6 @@ class Handler(BaseHTTPRequestHandler):
             )
         elif parts == ["api", "results"]:
             self.send_json(self.server.results())
-        # a run is only ever looked up by name among the root's own directories, so no path reaches the disk.
         elif parts[:2] == ["api", "runs"] and len(parts) >= 3 and parts[2] in self.server.names():
             if len(parts) == 3:
                 self.send_json(self.server.summary(parts[2], keys=None, points=1000))

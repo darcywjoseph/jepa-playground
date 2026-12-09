@@ -7,10 +7,12 @@ import argparse
 import json
 import os
 import pathlib
+import re
 import statistics
 from typing import Any
 
 from jepa_playground import run
+from jepa_playground.config import experiment_settings
 
 # two-sided 95% Student t critical values for 1 to 30 degrees of freedom; 1.96 beyond.
 T_95 = (
@@ -38,18 +40,23 @@ def load_results(paths: list[pathlib.Path]) -> list[dict[str, Any]]:
 
 
 def _group_key(result: dict[str, Any]) -> str:
-    """Returns what two results must share to be seeds of one experiment: kind, data, and config without `run`."""
+    """Returns what seeds of one experiment share: kind, data, config and, for a bench result, the hardware.
 
-    config = {name: value for name, value in result["config"].items() if name != "run"}
-    return json.dumps([result["kind"], config, result["data"]], sort_keys=True)
+    The config leaves out `run` and the other settings in RESUME_MAY_CHANGE, which cannot change a result.
+    """
+
+    config = experiment_settings(result["config"])
+    hardware = [result["meta"]["device"], result["meta"]["device_name"]] if result["kind"] == "bench" else None
+    return json.dumps([result["kind"], config, result["data"], hardware], sort_keys=True)
 
 
 def aggregate(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Groups results that differ only in their config's `run` section and averages each metric.
+    """Groups the results that are seeds of one experiment and averages each metric.
 
     Returns:
-        One row per group and metric: {"name", "kind", "metric", "n", "mean", "std", "half_width"}. std is the
-        sample standard deviation and half_width the 95% confidence half-width; both are None for n = 1.
+        One row per group and metric: {"name", "kind", "metric", "n", "mean", "std", "half_width"}. n counts the
+        results that record the metric, std is their sample standard deviation and half_width the 95% confidence
+        half-width; both are None for n = 1.
     """
 
     groups: dict[str, list[dict[str, Any]]] = {}
@@ -59,9 +66,12 @@ def aggregate(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     rows = []
     for group in groups.values():
         names = [result["config"].get("run", {}).get("name", "") for result in group]
-        name = os.path.commonprefix(names).rstrip("_-.") or names[0]
-        for metric in group[0]["metrics"]:
-            values = [result["metrics"][metric] for result in group]
+        prefix = os.path.commonprefix(names)
+        if prefix not in names:
+            prefix = re.sub(r"[^_.-]+$", "", prefix) or prefix
+        name = prefix.rstrip("_-.") or names[0]
+        for metric in dict.fromkeys(metric for result in group for metric in result["metrics"]):
+            values = [result["metrics"][metric] for result in group if metric in result["metrics"]]
             n = len(values)
             std = statistics.stdev(values) if n > 1 else None
             critical = T_95[n - 2] if 1 < n <= len(T_95) + 1 else 1.96

@@ -13,7 +13,7 @@ def smooth_l1(prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
 def l1(prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
     """Absolute error."""
 
-    return (prediction - target).abs().mean()
+    return F.l1_loss(prediction, target)
 
 
 def mse(prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:

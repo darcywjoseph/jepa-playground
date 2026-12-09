@@ -3,7 +3,6 @@
 import pathlib
 import re
 import shutil
-import sys
 
 import pytest
 import torch
@@ -14,7 +13,8 @@ from jepa_playground import encoder, run
 from jepa_playground.config import load_config
 from jepa_playground.eval import features
 from jepa_playground.variants.ijepa import train as ijepa_train
-from tests.test_train_smoke import AC_CONFIG, TINY_IMAGE_MODEL, shipped_config
+from tests.conftest import TINY_IMAGE_MODEL, run_cli, shipped_config
+from tests.test_train_smoke import AC_CONFIG
 
 CPU = torch.device("cpu")
 FAKE_IMAGES = 512
@@ -70,14 +70,15 @@ def test_run_features_extracts_the_target_encoder_features_then_reads_them_from_
     assert torch.equal(cached, found) and torch.equal(cached_labels, labels)
 
 
-def test_run_features_extracts_again_after_a_newer_checkpoint(run_dir: pathlib.Path) -> None:
+@pytest.mark.parametrize("steps_later", [1, 0], ids=["a_later_step", "the_same_step"])
+def test_run_features_extracts_again_after_another_checkpoint(run_dir: pathlib.Path, steps_later: int) -> None:
     first, _ = features.run_features(run_dir, "test", CPU)
     checkpoint = torch.load(run_dir / "ckpt.pt")
     model = ijepa_train.build_model(checkpoint["config"])
     model.load_state_dict(checkpoint["model"])
     with torch.no_grad():
         model.get_parameter("target_encoder.norm.bias").add_(1.0)
-    run.save_checkpoint(run_dir, {**checkpoint, "model": model.state_dict(), "step": checkpoint["step"] + 1})
+    run.save_checkpoint(run_dir, {**checkpoint, "model": model.state_dict(), "step": checkpoint["step"] + steps_later})
 
     second, _ = features.run_features(run_dir, "test", CPU)
 
@@ -104,15 +105,10 @@ def test_run_features_refuses_an_action_conditioned_run_in_one_line(tmp_path: pa
         features.run_features(path)
 
 
-def run_cli(monkeypatch: pytest.MonkeyPatch, *args: str) -> None:
-    monkeypatch.setattr(sys, "argv", ["features", *args])
-    features.main()
-
-
 def test_cli_prints_the_shape_cache_and_diagnostics(
     run_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    run_cli(monkeypatch, str(run_dir), "--split", "test", "--device", "cpu")
+    run_cli(monkeypatch, features.main, str(run_dir), "--split", "test", "--device", "cpu")
 
     pattern = (
         rf"^wrote {re.escape(str(run_dir / 'features-test.pt'))}: features \[512, 16\], "
@@ -127,13 +123,13 @@ def test_cli_exits_with_one_line_for_an_action_conditioned_run(
     path = run.start_run(shipped_config(AC_CONFIG, [f"run.dir={tmp_path}"]), CPU)
 
     with pytest.raises(SystemExit) as exit_info:
-        run_cli(monkeypatch, str(path), "--device", "cpu")
+        run_cli(monkeypatch, features.main, str(path), "--device", "cpu")
 
     assert exit_info.value.code == 2
     err = capsys.readouterr().err
-    assert err.startswith("usage: features")
+    assert err.startswith("usage: main")
     assert err.endswith(
-        "\nfeatures: error: variant 'vjepa2_ac' has no feature extraction: its data has no labelled splits.\n"
+        "\nmain: error: variant 'vjepa2_ac' has no feature extraction: its data has no labelled splits.\n"
     )
 
 
@@ -143,7 +139,8 @@ def test_cli_extracts_from_a_checkpoint_outside_a_run_directory_without_caching(
     checkpoint = shutil.move(run_dir / "ckpt.pt", tmp_path / "loose.pt")
     config = shutil.move(run_dir / "config.yaml", tmp_path / "loose.yaml")
 
-    run_cli(monkeypatch, "--checkpoint", str(checkpoint), "--config", str(config), "--split", "test", "--device", "cpu")
+    argv = ["--checkpoint", str(checkpoint), "--config", str(config), "--split", "test", "--device", "cpu"]
+    run_cli(monkeypatch, features.main, *argv)
 
     pattern = rf"^{re.escape(str(checkpoint))}: features \[512, 16\], std \S+ \(min \S+\), effective rank \S+\n$"
     assert re.match(pattern, capsys.readouterr().out)
@@ -157,7 +154,7 @@ def test_cli_needs_a_run_directory_or_a_checkpoint_with_its_config(
     args: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(SystemExit) as exit_info:
-        run_cli(monkeypatch, *args)
+        run_cli(monkeypatch, features.main, *args)
 
     assert exit_info.value.code == 2
     assert capsys.readouterr().err.endswith("error: give a run directory, or --checkpoint with --config.\n")

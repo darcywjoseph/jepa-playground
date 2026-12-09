@@ -23,7 +23,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader
 
-from jepa_playground import run, runtime, variants
+from jepa_playground import configure_logging, fit, run, runtime, variants
 from jepa_playground.config import load_config
 from jepa_playground.utils import training_utils
 
@@ -76,43 +76,22 @@ def fixed_batch(loader: DataLoader) -> tuple[Any, int]:
     return batch, len(batch[0])
 
 
-def set_peak_hyperparameters(optimizer: torch.optim.Optimizer, optimization: dict[str, Any]) -> None:
-    """Sets the config's peak learning rate, and its weight decay on the groups that decay, once for all steps."""
-
-    for group in optimizer.param_groups:
-        group["lr"] = optimization["lr"]
-        if group["decay"]:
-            group["weight_decay"] = optimization["weight_decay"]
-
-
-def to_device(batch: Any, device: torch.device) -> Any:
-    """Returns batch with every tensor in it, however nested in lists and tuples, moved to device."""
-
-    if isinstance(batch, torch.Tensor):
-        return batch.to(device)
-    if isinstance(batch, list | tuple):
-        return type(batch)(to_device(item, device) for item in batch)
-    return batch
-
-
 def make_setup(config: dict[str, Any], phase: str | None, device: torch.device, settings: runtime.Settings) -> Setup:
     """Builds the config's variant on fake data and returns its training step on one fixed batch."""
 
-    module = variants.train_module(config)
+    module = variants.method(config)
     model, optimizer, loader, *_ = module.build(with_fake_data(config), device, phase)
     batch, batch_size = fixed_batch(loader)
-    batch = to_device(batch, device)
-    set_peak_hyperparameters(optimizer, config["optimization"])
+    batch = fit.to_device(batch, device)
+    training_utils.set_lr_and_weight_decay(
+        optimizer, config["optimization"]["lr"], config["optimization"]["weight_decay"]
+    )
     runtime.compile_modules(settings, *model.children())
     # a model without a target encoder to move has no such method.
     update_target = getattr(model, "update_target_encoder", None)
 
     def step() -> None:  # mirrors the loop body of the variant's train script
-        with runtime.autocast(device, settings):
-            loss = module.training_step(model, batch, 0)["loss"]
-        optimizer.zero_grad()
-        loss.backward()
-        optimizer.step()
+        fit.optimize(model, optimizer, module.training_step, batch, 0, device, settings)
         if update_target is not None:
             update_target(EMA_MOMENTUM)
 
@@ -127,13 +106,13 @@ def resolve_variant(config: dict[str, Any], phase: str | None) -> str:
         phase: the phase to measure. Required for a config with `phases` (V-JEPA 2), refused for any other.
 
     Returns:
-        The variant name, a key of variants.VARIANTS.
+        The variant name, one variants.method knows.
 
     Raises:
         ValueError: if the variant key is missing or unknown, or phase is missing, unwanted or unknown.
     """
 
-    variants.train_module(config)
+    variants.method(config)
     variant = config["variant"]
 
     phases = config.get("phases")
@@ -153,9 +132,7 @@ def percentile(values: Sequence[float], q: float) -> float:
     This is numpy.percentile's default method: with the values sorted, the percentile sits at position
     (len - 1) * q / 100.
 
-    Example:
-        >>> percentile([1.0, 2.0, 3.0, 4.0], 50)
-        2.5
+    For example, the 50th percentile of 1, 2, 3 and 4 is 2.5.
 
     Args:
         values: at least one number, in any order.
@@ -358,6 +335,7 @@ def summary(result: dict[str, Any]) -> str:
 def main() -> None:
     """Reads the config and flags, runs the benchmark, prints a summary and writes the result if asked."""
 
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
         "config", help="Path to a YAML config, e.g. jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml"

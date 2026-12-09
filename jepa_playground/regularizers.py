@@ -56,6 +56,10 @@ def covariance_term(embeddings: torch.Tensor) -> torch.Tensor:
 def vicreg(embeddings: torch.Tensor, step: int) -> torch.Tensor:
     """VICReg's variance and covariance terms with the official weights of 25 and 1; step is unused."""
 
+    if embeddings.size(0) < 2:
+        raise ValueError(
+            f"vicreg needs a batch of at least two embeddings to measure their spread; got {len(embeddings)}."
+        )
     with torch.autocast(embeddings.device.type, enabled=False):
         x = embeddings.float()
         return VICREG_VARIANCE_WEIGHT * variance_term(x) + VICREG_COVARIANCE_WEIGHT * covariance_term(x)

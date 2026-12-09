@@ -1,6 +1,5 @@
 """Tests for the ways to make the target: an EMA copy, the same encoder without gradient, and with it."""
 
-import json
 import pathlib
 
 import pytest
@@ -9,8 +8,9 @@ import torch
 from jepa_playground import run, targets
 from jepa_playground.eval import online
 from jepa_playground.variants.ijepa import train as ijepa_train
+from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, read_jsonl, shipped_config
 from tests.test_losses import OffsetPredictor, tiny_ijepa, tiny_vjepa
-from tests.test_train_smoke import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, run_main, shipped_config
+from tests.test_train_smoke import run_main
 
 SHARED = [targets.STOPGRAD, targets.NONE]
 BATCH = (torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])
@@ -55,11 +55,23 @@ def test_without_an_ema_copy_the_encoder_makes_the_targets_and_the_features(targ
 def test_the_watched_tokens_are_the_target_tokens_of_the_whole_image(target: targets.Target) -> None:
     model = tiny_ijepa(target=target)
     images = torch.randn(2, 3, 8, 8)
-    watched = online.watch_target_tokens(model.evaluation_encoder)
+    watched, _ = online.watch_target_tokens(model.evaluation_encoder)
 
     model(images, *BATCH)
 
     assert torch.equal(watched["tokens"], model.encode(images))
+
+
+def test_the_watched_tokens_stay_as_they_were_once_the_watch_is_removed() -> None:
+    model = tiny_ijepa()
+    watched, watching = online.watch_target_tokens(model.evaluation_encoder)
+    model(torch.randn(2, 3, 8, 8), *BATCH)
+    kept = watched["tokens"]
+
+    watching.remove()
+    model(torch.randn(2, 3, 8, 8), *BATCH)
+
+    assert watched["tokens"] is kept
 
 
 @pytest.mark.parametrize("target", SHARED)
@@ -69,7 +81,7 @@ def test_a_video_model_without_an_ema_copy_makes_targets_and_features_with_its_e
 ) -> None:
     model = tiny_vjepa(use_rope=use_rope, embedding_dimension=24, target=target)
     videos = torch.randn(2, 3, 4, 8, 8)
-    watched = online.watch_target_tokens(model.evaluation_encoder)
+    watched, _ = online.watch_target_tokens(model.evaluation_encoder)
 
     loss = model(videos, [torch.tensor([[4, 7], [5, 6]])], [torch.tensor([[0, 1], [2, 3]])])["loss"]
 
@@ -98,7 +110,7 @@ def test_every_target_trains_from_overrides_and_starts_from_the_same_loss(
         )
         run_main(monkeypatch, ijepa_train.main, IJEPA_CONFIG, overrides)
         path = run.run_dir(shipped_config(IJEPA_CONFIG, overrides))
-        logged[name] = [json.loads(line) for line in (path / "metrics.jsonl").read_text().splitlines()]
+        logged[name] = read_jsonl(path / "metrics.jsonl")
         has_copy = any(key.startswith("target_encoder.") for key in torch.load(path / "ckpt.pt")["model"])
         assert has_copy == (name == "ema")
 

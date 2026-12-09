@@ -1,8 +1,8 @@
 """The held-out video split, evaluation clips, and features and probes of V-JEPA and V-JEPA 2 runs on fake data."""
 
-import json
 import math
 import pathlib
+import shutil
 import sys
 from collections.abc import Sequence
 from types import ModuleType
@@ -19,8 +19,9 @@ from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.eval import features
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
+from tests.conftest import read_jsonl, shipped_config
 from tests.test_resume import vjepa2_overrides, vjepa_overrides
-from tests.test_train_smoke import TINY_VIDEO_MODEL, VJEPA2_CONFIG, VJEPA_CONFIG, run_main, shipped_config
+from tests.test_train_smoke import TINY_VIDEO_MODEL, VJEPA2_CONFIG, VJEPA_CONFIG, run_main
 
 CPU = torch.device("cpu")
 # classes of 1 to 12 videos, interleaved so no class sits in one block.
@@ -45,6 +46,15 @@ def test_each_class_holds_out_its_share_rounded_down_or_up_and_never_its_only_vi
     # a quarter of 78 videos, less the one video of the one-video class if its turn came up.
     assert int(test.sum()) in {18, 19}
     assert not video.held_out(LABELS, 0).any() and not video.held_out(LABELS, None).any()
+
+
+@pytest.mark.parametrize("test_fraction", [0.6, 0.9])
+def test_every_class_keeps_a_video_to_train_on_however_large_the_share_held_out(test_fraction: float) -> None:
+    pairs = torch.arange(4).repeat_interleave(2)
+    for labels in (pairs, LABELS):
+        test = video.held_out(labels, test_fraction)
+        assert all((~test[labels == label]).any() for label in labels.unique())
+    assert int(video.held_out(pairs, test_fraction).sum()) == 4
 
 
 def test_the_held_out_videos_depend_on_the_labels_alone() -> None:
@@ -108,8 +118,15 @@ def video_run(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathF
     return tmp_path / "runs" / ("vjepa_kinetics400" if request.param == "vjepa" else "vjepa2_kinetics400")
 
 
+@pytest.fixture
+def video_run_dir(video_run: pathlib.Path, tmp_path: pathlib.Path) -> pathlib.Path:
+    """A copy of the video run that a test may change."""
+
+    return shutil.copytree(video_run, tmp_path / video_run.name)
+
+
 def test_a_video_run_logs_both_online_checks(video_run: pathlib.Path) -> None:
-    records = [json.loads(line) for line in (video_run / "metrics.jsonl").read_text().splitlines()]
+    records = read_jsonl(video_run / "metrics.jsonl")
     knn_records = [record for record in records if "knn_acc" in record]
 
     assert all(0 <= record["probe_acc"] <= 1 for record in records if "knn_acc" not in record)
@@ -118,7 +135,7 @@ def test_a_video_run_logs_both_online_checks(video_run: pathlib.Path) -> None:
 
 
 def test_features_of_a_video_run_are_its_target_encoders_on_the_last_phases_clips(
-    video_run: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    video_run_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     frames_seen = []
     forward = encoder.VisionTransformer.forward
@@ -128,24 +145,24 @@ def test_features_of_a_video_run_are_its_target_encoders_on_the_last_phases_clip
         return forward(self, x, *args, **kwargs)
 
     monkeypatch.setattr(encoder.VisionTransformer, "forward", recording_forward)
-    train, train_labels = features.run_features(video_run, "train", CPU)
-    test, _ = features.run_features(video_run, "test", CPU)
+    train, train_labels = features.run_features(video_run_dir, "train", CPU)
+    test, _ = features.run_features(video_run_dir, "test", CPU)
 
     assert train.shape == (18, TINY_VIDEO_MODEL["embedding_dimension"]) and test.shape[0] == 2
     assert train_labels.shape == (18,)
     # V-JEPA trains on 4-frame clips; V-JEPA 2 cools down on 8-frame clips, as ckpt.pt was saved.
-    assert set(frames_seen) == {4 if video_run.name.startswith("vjepa_") else 8}
+    assert set(frames_seen) == {4 if video_run_dir.name.startswith("vjepa_") else 8}
 
 
 def test_the_eval_command_probes_a_video_run(
-    video_run: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    video_run_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(sys, "argv", ["eval", str(video_run), "--device", "cpu"])
+    monkeypatch.setattr(sys, "argv", ["eval", str(video_run_dir), "--device", "cpu"])
     eval_cli.main()
 
     lines = capsys.readouterr().out.splitlines()
     assert lines[-2].startswith("knn: accuracy ") and lines[-1].startswith("linear: accuracy ")
-    assert (video_run / "result-knn.json").is_file() and (video_run / "result-linear.json").is_file()
+    assert (video_run_dir / "result-knn.json").is_file() and (video_run_dir / "result-linear.json").is_file()
 
 
 def test_the_eval_command_refuses_a_run_that_held_no_videos_out_in_one_line(
@@ -184,4 +201,43 @@ def test_training_refuses_a_knn_check_without_held_out_videos_before_starting_a_
     assert capsys.readouterr().err.endswith(
         "\nmain: error: eval.knn_every tests on held-out videos, but data.test_fraction is 0.\n"
     )
+    assert not any(tmp_path.iterdir())
+
+
+def test_vjepa2_refuses_a_warmup_in_the_cooldown_before_starting_a_run(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        run_main(
+            monkeypatch,
+            vjepa2_train.main,
+            VJEPA2_CONFIG,
+            [f"run.dir={tmp_path}", "phases.cooldown.warmup_fraction=0.5"],
+        )
+
+    assert exit_info.value.code == 2
+    assert "phases.cooldown.warmup_fraction is 0.5" in capsys.readouterr().err
+    assert not any(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(("encoder", "predictor"), [("vit", "transformer_rope"), ("vit_rope", "transformer")])
+def test_vjepa2_refuses_sin_cos_parts_when_the_phases_differ_in_length_before_starting_a_run(
+    encoder: str,
+    predictor: str,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    overrides = [
+        f"run.dir={tmp_path}",
+        f"model.encoder={encoder}",
+        f"model.predictor={predictor}",
+        "data.fake_data=true",
+        "phases.pretrain.max_steps=0",
+    ]
+    with pytest.raises(SystemExit) as exit_info:
+        run_main(monkeypatch, vjepa2_train.main, VJEPA2_CONFIG, overrides)
+
+    assert exit_info.value.code == 2
+    assert "Use vit_rope and transformer_rope" in capsys.readouterr().err
     assert not any(tmp_path.iterdir())

@@ -4,7 +4,6 @@
 
 <p align="center">
   <a href="https://github.com/darcywjoseph/jepa-playground/actions/workflows/ci.yml"><img alt="Tests" src="https://github.com/darcywjoseph/jepa-playground/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="https://pypi.org/project/jepa-playground/"><img alt="PyPI" src="https://img.shields.io/pypi/v/jepa-playground"></a>
   <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-blue">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green"></a>
   <a href="https://pytorch.org"><img alt="PyTorch" src="https://img.shields.io/badge/PyTorch-ee4c2c?logo=pytorch&logoColor=white"></a>
@@ -30,7 +29,7 @@
 
 
 ### 2. V-JEPA — Video JEPA
-**Paper:** [V-JEPA: Latent Video Prediction for Visual Representation Learning](https://arxiv.org/abs/2404.08471) (Bardes et al., 2024)
+**Paper:** [Revisiting Feature Prediction for Learning Visual Representations from Video](https://arxiv.org/abs/2404.08471) (Bardes et al., 2024)
 
 ### 3. V-JEPA 2
 **Paper:** [V-JEPA 2: Self-Supervised Video Models Enable Understanding, Prediction and Planning](https://arxiv.org/abs/2506.09985) (Meta, 2025)
@@ -58,57 +57,54 @@ in `model.py` renames the weights of a checkpoint the authors published to this 
 ```
 jepa-playground/
 ├── jepa_playground/
-│   ├── encoder.py
-│   ├── predictor.py
-│   ├── ema.py
-│   ├── masking/
-│   │   ├── block.py
-│   │   └── tube.py
-│   └── variants/
-│       ├── ijepa/
-│       │   ├── model.py
-│       │   └── train.py
-│       ├── lejepa/
-│       │   ├── model.py
-│       │   └── train.py
-│       ├── lewm/
-│       │   ├── model.py
-│       │   └── train.py
-│       ├── vjepa/
-│       │   ├── model.py
-│       │   └── train.py
-│       └── vjepa2/
-│           └── train.py
+│   ├── encoder.py, predictor.py   ViT encoder and predictor every variant builds on
+│   ├── jepa.py                    the base model I-JEPA and V-JEPA share
+│   ├── ema.py, losses.py, regularizers.py, targets.py
+│   ├── components.py              registries of the parts a config picks by name
+│   ├── config.py                  YAML configs and section.key=value overrides
+│   ├── fit.py                     the training loop parts every method shares
+│   ├── run.py                     run directories: config, metadata, metrics, media, checkpoints
+│   ├── runtime.py                 device, mixed precision and compile settings
+│   ├── world_model.py             the interface planners use to imagine and score futures
+│   ├── bench.py, results.py, view.py
+│   ├── data/                      image, video and episode datasets
+│   ├── masking/                   block masks (I-JEPA) and tube masks (V-JEPA)
+│   ├── envs/                      pusht, tworoom and toy environments
+│   ├── planners/                  cem, icem, mppi and grad
+│   ├── eval/                      features, probes, diagnostics, images, world-model evaluation
+│   ├── viewer/                    the web viewer's server and page
+│   ├── utils/
+│   └── variants/                  Method and register, the registry of methods
+│       ├── ijepa/                 model.py, train.py, configs/
+│       ├── vjepa/                 model.py, train.py, configs/
+│       ├── vjepa2/                train.py, train_ac.py, ac_predictor.py, configs/
+│       ├── lejepa/                model.py, train.py, configs/
+│       └── lewm/                  model.py, train.py, configs/
 ├── tests/
-├── experiments/
-├── reference/
-└── pyproject.toml
-```
-## Shared Architecture (`jepa_playground/`)
-
-All variants share a common skeleton.
-
-```
-jepa_playground/
-├── encoder.py
-├── predictor.py
-├── ema.py
-└── masking/
-    ├── block.py
-    └── tube.py
+│   └── toy_method/                a complete method in one folder, see Add a method
+├── pyproject.toml
+└── uv.lock
 ```
 
 ## Setup
 
 ```bash
+git clone https://github.com/darcywjoseph/jepa-playground
+cd jepa-playground
 uv sync
-uv run *
 ```
+
+`uv sync` installs the package at the versions pinned in `uv.lock`, with the packages of the `envs`, `data` and
+`tsne` extras and the test and lint tools. The commands below run in that environment through `uv run`. Without uv,
+`pip install -e ".[envs,data,tsne]"` from the checkout installs the package and every extra.
 
 ### Overrides
 
 Every train script takes a YAML config followed by `section.key=value` overrides. A key
-must already exist in the config and the value must keep its type, so a typo stops the run with an error.
+must already exist in the config and the value must keep its type, down to the items of a list and the two ends of
+a range, so a typo stops the run with an error. A config file of a variant the toolkit ships is checked the same way
+against the shipped config, so a key it misspells or a value of the wrong type stops the run too. Under
+`data.augmentations` it may list any augmentation.
 
 ```bash
 uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml optimization.lr=3e-4 data.fake_data=true
@@ -116,8 +112,8 @@ uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/i
 
 ### Runs
 
-Each training run writes to `runs/<name>/`: `config.yaml` (the config as run), `meta.json` (git commit,
-command line, versions, device), `metrics.jsonl` (one line per log step) and `ckpt.pt`. The name comes
+Each training run writes to `runs/<name>/`: `config.yaml` (the config as run), `meta.json` (git commit
+when the toolkit runs from its own checkout, command line, versions, device), `metrics.jsonl` (one line per log step) and `ckpt.pt`. The name comes
 from `run.name` and can be used once; pick another with `run.name=...`. `run.seed` seeds the run.
 
 `run.log_image` and `run.log_video` save a tensor as a PNG or an MP4 under `media/<kind>/` in the run directory and
@@ -176,11 +172,7 @@ uv run python -m jepa_playground.variants.lejepa.train jepa_playground/variants/
 `jepa_playground.data.load_episodes` opens an HDF5 episode file in the layout the LeWM datasets are published in. It
 gives windows of `num_steps` steps, `frameskip` rows apart, that never cross an episode boundary: `pixels` as stored
 and `action` with the `frameskip` actions of each step side by side. `split_episodes` in
-`jepa_playground/data/episodes.py` holds out whole episodes. HDF5 files need the `data` extra:
-
-```bash
-uv sync --extra data
-```
+`jepa_playground/data/episodes.py` holds out whole episodes. HDF5 files need the `data` extra, which `uv sync` installs.
 
 V-JEPA 2 also saves `ckpt-pretrain.pt`. To run only the cooldown, set `pretrain_checkpoint=runs/<name>/ckpt-pretrain.pt`.
 
@@ -189,7 +181,9 @@ same videos in every run. `data.test_fraction=0` trains on all of them and leave
 
 To continue an interrupted run from its last checkpoint, rerun the same command with `run.resume=true`. It ends with
 the same weights and metrics as a run that was never interrupted. Only `run.dir`, `data.data_dir` and
-`logging.log_every` may differ from the original command; any other change is refused.
+`logging.log_every` may differ from the original command; any other change is refused. If the machine gives the run
+another device than it started on, or `runtime.amp` or `runtime.compile` falls back where it did not before, the
+resume goes on with a warning that its results will differ.
 
 ### Benchmark
 
@@ -236,9 +230,10 @@ they are not the attentive-probe numbers the V-JEPA papers report.
 uv run python -m jepa_playground.eval runs/vjepa_kinetics400
 ```
 
-To watch the representation while I-JEPA, V-JEPA or V-JEPA 2 trains, `eval.online_probe=true` trains a linear head
-on the target encoder's detached embeddings beside the main loss and logs `probe_loss` and `probe_acc` at each log
-step. `eval.knn_every=N` logs the kNN test accuracy as `knn_acc` every N epochs (of each phase, for V-JEPA 2).
+To watch the representation while I-JEPA, V-JEPA, V-JEPA 2 or LeJEPA trains, `eval.online_probe=true` trains a linear
+head beside the main loss on detached embeddings, the target encoder's or, for LeJEPA, its head's, and logs
+`probe_loss` and `probe_acc` at each log step. `eval.knn_every=N` logs the kNN test accuracy as `knn_acc` every N
+epochs (of each phase, for V-JEPA 2).
 Neither changes the training: with the same seed, the weights and loss curve match a run without them.
 
 ```bash
@@ -248,7 +243,7 @@ uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/i
 ### Planners
 
 `jepa_playground.planners.PLANNERS` holds four planners by name: `cem`, `icem`, `mppi` and `grad` (AdamW on the
-actions). Each takes a cost function over candidate action sequences `[B, S, H, A]` and the action range, and returns
+actions, in units of their spread). Each takes a cost function over candidate action sequences `[B, S, H, A]` and the action range, and returns
 one sequence per environment `[B, H, A]`. A world model (`jepa_playground/world_model.py`) gives the cost: its
 `rollout` imagines each sequence and its `cost` scores the result against a goal. The `plan` task of the
 [world-model evaluation](#world-model-evaluation) uses them.
@@ -258,11 +253,7 @@ one sequence per environment `[B, H, A]`. A world model (`jepa_playground/world_
 `jepa_playground.envs.make(name, num_envs, seed)` returns `num_envs` copies of `pusht`, `tworoom` or `toy` behind
 Gymnasium's vector API. `step` reports success as `terminated`, and `render` gives one frame per environment. `toy` is
 the disc world V-JEPA 2-AC trains on. The other two are copied from [stable-worldmodel](https://github.com/galilai-group/stable-worldmodel) 0.1.1 under its MIT licence
-(`jepa_playground/envs/LICENSE-stable-worldmodel`). They need the `envs` extra:
-
-```bash
-uv sync --extra envs
-```
+(`jepa_playground/envs/LICENSE-stable-worldmodel`). They need the `envs` extra, which `uv sync` installs.
 
 ### World-model evaluation
 
@@ -275,29 +266,31 @@ the run directory, and each uses episodes the model did not train on.
   frame, with its distance to the goal and the planner's costs, which the viewer's Rollouts screen plays back.
 - `rollout` imagines the latents that follow the recorded actions and reports the squared error against the true
   latents at each horizon (`mse_h1`, ...), beside the error of predicting no change (`copy_mse_h1`, ...).
-- `state_probe` fits a ridge regression from a frame's latent to the state and reports `r2` on other episodes.
+- `state_probe` fits a ridge regression from a frame's latent to the environment's state and reports `r2` on other
+  episodes.
 
 The defaults are the settings of the [LeWM](https://github.com/lucas-maes/le-wm) evaluation: 50 episodes, a goal 25
-steps ahead, a budget of 50 steps, a horizon of 5 plan steps of 5 actions each (`action_block=5`), and CEM with 300
+steps ahead, a budget of 50 steps, a horizon of 5 plan steps, and CEM with 300
 samples that start at the mean and spread of the data's actions (`action_prior=dataset`; `action_prior=range` starts
 in the middle of the environment's action range and stays inside it). Any of them, and any setting of the planner,
-can be replaced as `key=value`. V-JEPA 2-AC on the toy world
-takes one action per step, so it needs `action_block=1`:
+can be replaced as `key=value`. A plan step holds as many environment actions as a step of the model's training
+windows did (`data.frameskip`: 5 for LeWM on PushT, 1 for V-JEPA 2-AC on the toy world):
 
 ```bash
-uv run python -m jepa_playground.eval runs/vjepa2_ac_toy plan env=toy action_block=1 episodes=10 samples=100 topk=10
-uv run python -m jepa_playground.eval runs/vjepa2_ac_toy rollout action_block=1
-uv run python -m jepa_playground.eval runs/vjepa2_ac_toy state_probe
+uv run python -m jepa_playground.eval runs/vjepa2_ac_toy plan env=toy episodes=10 samples=100 topk=10
+uv run python -m jepa_playground.eval runs/vjepa2_ac_toy rollout
+uv run python -m jepa_playground.eval runs/vjepa2_ac_toy state_probe env=toy
 ```
 
-A variant can be evaluated this way when its train module has `load_world_model(config, checkpoint, device)` and
-`held_out_episodes(config, num_steps, frameskip)`.
+A variant can be evaluated this way when the method it registers has `load_world_model(config, checkpoint, device)`
+and `held_out_episodes(config, num_steps, frameskip)`.
 
 ### Results
 
 `jepa_playground.results` prints a table of the result files in the run directories you give it. Runs that differ
-only in their `run` section, such as the seed, become one row with the mean, standard deviation and 95% confidence
-half-width of each metric.
+only in their `run` section, such as the seed, or in settings that cannot change a result (`data.data_dir`,
+`logging.log_every`), become one row with the mean, standard deviation and 95% confidence half-width of each metric.
+Bench results from different hardware stay in separate rows.
 
 ```bash
 uv run python -m jepa_playground.results runs/*
@@ -310,7 +303,7 @@ each run that follows `metrics.jsonl` and `media.jsonl` while the run trains. Ro
 evaluation, every episode at once or one with its distance to the goal and the planner's cost, also while the
 evaluation is still running. Compare overlays one metric for the runs
 you tick, lists the config keys they differ on, and shows the results table with its 95% intervals. Runs whose configs
-differ only in their `run` section count as seeds of one experiment and can be drawn as a mean with a band of one
+differ only in their `run` section or in `data.data_dir` and `logging.log_every` count as seeds of one experiment and can be drawn as a mean with a band of one
 standard deviation. It only reads, listens on this machine only, and needs nothing installed beyond the package. On a remote machine, forward the port over SSH and open the address it prints.
 
 ```bash
@@ -319,7 +312,7 @@ uv run python -m jepa_playground.view runs/
 
 ## Add a method
 
-A method is one folder with a train module and a config. `tests/toy_method/` is a complete one in about 90 lines, and
+A method is one folder with a train module and a config. `tests/toy_method/` is a complete one in about 80 lines, and
 `tests/test_toy_method.py` runs it through every tool below.
 
 1. Write a train module with three functions:
@@ -327,12 +320,22 @@ A method is one folder with a train module and a config. `tests/toy_method/` is 
    - `training_step(model, batch, step)` returns a dict of scalars. `"loss"` is the one to backpropagate.
    - `load_split(config, split, phase=None)` returns the `train` or `test` data with labels and no augmentation.
      Leave it out if the data has no labels; the method then trains and benchmarks but cannot be probed.
+
+   Register them under the variant name at the end of the module, as every shipped method does:
+   `variants.register(name, variants.Method(build, training_step, load_split))`. mypy checks each function against
+   what the shared tools call.
 2. Give the model an `encode(inputs)` method that returns tokens of shape `[B, N, D]` for unmasked inputs.
-3. Write the training loop in the same module with the helpers in `jepa_playground/run.py`: `start_run`,
-   `load_checkpoint`, `seed_epoch`, `log` and `save_checkpoint`. A checkpoint holds `model`, `epoch` and `step`.
+3. Write the training loop in the same module with the helpers in `jepa_playground/fit.py`. `start` starts the run
+   directory, and `steps(config, path, loader, parts, device)` yields `(epoch, step, batch)` with the batch on the
+   device: it resumes from the run's checkpoint, seeds each epoch and saves the state of each of `parts`, such as
+   `{"model": model, "optimizer": optimizer}`, after it. `optimize` runs `training_step` and takes the optimiser step,
+   as `jepa_playground.bench` does. Log a record with `run.log`. `main` calls `fit.main(__doc__, train)`, which reads
+   the config and overrides, refuses a setting that cannot work in one line and trains; a method with settings of its
+   own to refuse passes a `check(config)` as well.
 4. Write a config with a top-level `variant` key and the `runtime`, `run`, `data` and `optimization` sections the toy
-   config has.
-5. Add one line to `VARIANTS` in `jepa_playground/variants/__init__.py` that maps the variant name to the train module.
+   config has. A method inside `jepa_playground/variants/` is found by its name. One outside it, like the toy, is
+   registered under the import path of its train module and its config's `variant` is that path, so the shared tools
+   can import it.
 
 The method then works with the shared tools, with no other file edited:
 
@@ -342,8 +345,6 @@ uv run python -m jepa_playground.bench tests/toy_method/config.yaml
 uv run python -m jepa_playground.eval runs/toy
 uv run python -m jepa_playground.results runs/toy
 ```
-
-These four commands need the `VARIANTS` line `"toy": "tests.toy_method.train"`, which the test adds for itself.
 
 ## Add a component
 

@@ -2,11 +2,13 @@
 
 import pathlib
 
+import pytest
 import torch
 from torch.nn import functional as F
 
 from jepa_playground.envs import toy_env
 from jepa_playground.variants.vjepa2 import train_ac
+from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
 from jepa_playground.world_model import WorldModel
 from tests.test_bench import tiny_config
 
@@ -23,6 +25,22 @@ def build(tmp_path: pathlib.Path) -> tuple[train_ac.VJEPA2AC, torch.Tensor, torc
     latents = model.encode(toy_env.render(states, toy_env.random_background(torch.Generator().manual_seed(0))))
     actions = (torch.rand(ENVIRONMENTS, SAMPLES, HORIZON, 2) * 2 - 1) * toy_env.MAX_STEP
     return model, latents, states, actions
+
+
+def test_vjepa2_ac_trains_on_episodes_of_its_seed_and_never_on_the_held_out_ones(tmp_path: pathlib.Path) -> None:
+    config = tiny_config("vjepa2_ac", tmp_path)
+    config["data"] = {**config["data"], "held_out_episodes": 6, "held_out_frames": 4}
+
+    def starts(seed: int) -> set[tuple[float, ...]]:
+        dataset = train_ac.build({**config, "run": {**config["run"], "seed": seed}}, CPU)[2].dataset
+        return {tuple(dataset[index][1][0].tolist()) for index in range(6)}  # type: ignore[arg-type]
+
+    held_out = train_ac.held_out_episodes(config, 4)
+    held_out_starts = {tuple(held_out[index]["state"][0].tolist()) for index in range(len(held_out))}
+    by_seed = [starts(seed) for seed in range(3)]
+
+    assert all(not seed_starts & held_out_starts for seed_starts in by_seed)
+    assert not by_seed[0] & by_seed[1] and not by_seed[1] & by_seed[2] and not by_seed[0] & by_seed[2]
 
 
 def test_vjepa2_ac_is_a_world_model_whose_rollout_feeds_each_prediction_back_in(tmp_path: pathlib.Path) -> None:
@@ -75,3 +93,26 @@ def test_the_cost_of_a_rollout_has_a_gradient_for_every_action(tmp_path: pathlib
     model.cost(model.rollout(latents, actions, states), torch.zeros_like(latents[:, 0])).sum().backward()
 
     assert actions.grad is not None and (actions.grad.abs().sum(dim=-1) > 0).all()
+
+
+@pytest.mark.parametrize("tubelet_size", [1, 2, 4])
+def test_vjepa2_ac_encodes_single_frames_whatever_the_encoders_tubelet(
+    tubelet_size: int, tmp_path: pathlib.Path
+) -> None:
+    config = tiny_config("vjepa2_ac", tmp_path)
+    config["model"]["tubelet_size"] = tubelet_size
+    model = train_ac.build(config, CPU)[0]
+    frames = toy_env.render(torch.full((2, 3, 2), 0.5), toy_env.random_background(torch.Generator().manual_seed(0)))
+
+    latents = model.encode(frames)
+
+    assert latents.shape[:2] == (2, 3) and latents.ndim == 4
+
+
+def test_the_action_conditioned_predictor_refuses_frames_of_another_grid() -> None:
+    predictor = ACPredictor(grid_size=2, embedding_dimension=12, predictor_dimension=18, depth=1, num_heads=3)
+    actions, states = torch.zeros(1, 3, 2), torch.zeros(1, 3, 2)
+
+    assert predictor(torch.zeros(1, 3, 4, 12), actions, states).shape == (1, 3, 4, 12)
+    with pytest.raises(ValueError, match="9 tokens"):
+        predictor(torch.zeros(1, 3, 9, 12), actions, states)

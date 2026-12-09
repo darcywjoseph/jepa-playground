@@ -1,10 +1,13 @@
 """One directory per training run: its config, metadata, metrics, media, checkpoints and result files."""
 
+import importlib.metadata
 import json
+import logging
 import os
 import pathlib
 import platform
 import random
+import shutil
 import subprocess
 import sys
 import zlib
@@ -18,11 +21,12 @@ import yaml
 from torchvision.io import write_png
 
 from jepa_playground import runtime
+from jepa_playground.config import RESUME_MAY_CHANGE
 
 PACKAGE_DIR = pathlib.Path(__file__).parent
 SCHEMA = "jepa.result/v1"
-# a different data.num_workers would change the random streams, so it is not here.
-RESUME_MAY_CHANGE = {"run.resume", "run.dir", "data.data_dir", "logging.log_every"}
+
+logger = logging.getLogger(__name__)
 
 
 def run_dir(config: dict[str, Any]) -> pathlib.Path:
@@ -46,15 +50,29 @@ def seed_epoch(seed: int, epoch: int, phase: str = "") -> None:
 
 
 def git_state(directory: pathlib.Path = PACKAGE_DIR) -> tuple[str | None, bool | None]:
-    """Returns (HEAD commit, whether the work tree has changes) for the repo holding directory, or (None, None)."""
+    """Returns (HEAD commit, whether the work tree has changes) for the repo holding directory, or (None, None).
+
+    A directory the repo does not track, such as a copy installed into a virtual environment inside another
+    repo, gives (None, None), so that repo's commit is not taken for the package's.
+    """
 
     def git(*args: str) -> str:
         return subprocess.run(["git", *args], cwd=directory, capture_output=True, text=True, check=True).stdout
 
     try:
+        git("ls-files", "--error-unmatch", ".")
         return git("rev-parse", "HEAD").strip(), bool(git("status", "--porcelain").strip())
     except (OSError, subprocess.CalledProcessError):
         return None, None
+
+
+def package_version() -> str | None:
+    """Returns the installed version of this package, or None if it runs from source that was never installed."""
+
+    try:
+        return importlib.metadata.version("jepa-playground")
+    except importlib.metadata.PackageNotFoundError:
+        return None
 
 
 def run_metadata(device: torch.device, settings: runtime.Settings | None = None) -> dict[str, Any]:
@@ -65,6 +83,7 @@ def run_metadata(device: torch.device, settings: runtime.Settings | None = None)
         "git_commit": commit,
         "git_dirty": dirty,
         "argv": list(sys.argv),
+        "jepa_playground": package_version(),
         "python": platform.python_version(),
         "torch": torch.__version__,
         "platform": platform.platform(),
@@ -79,13 +98,17 @@ def check_resume(config: dict[str, Any]) -> bool:
     """Returns whether `run.resume` continues a run that has saved a checkpoint.
 
     Raises:
-        ValueError: if it does and the config differs from the run's outside RESUME_MAY_CHANGE.
+        ValueError: if it does and the run's config.yaml or meta.json is missing, or the config differs from
+            the run's outside RESUME_MAY_CHANGE.
     """
 
     path = run_dir(config)
     if not (config["run"]["resume"] and any(path.glob("ckpt*.pt"))):
         return False
 
+    missing = [name for name in ("config.yaml", "meta.json") if not (path / name).is_file()]
+    if missing:
+        raise ValueError(f"run.resume=true found a checkpoint in {path}, but no {' or '.join(missing)} to resume with.")
     saved = yaml.safe_load((path / "config.yaml").read_text())
     key = _first_difference(config, saved)
     if key is not None:
@@ -112,7 +135,8 @@ def start_run(config: dict[str, Any], device: torch.device, settings: runtime.Se
 
     Returns:
         The run directory. A new run writes `config.yaml` and `meta.json`. A resume adds to "resumes" in `meta.json`
-        and drops the `metrics.jsonl` records that no checkpoint covers.
+        and drops the `metrics.jsonl` and `media.jsonl` records that no checkpoint covers. A resume on another device,
+        amp or compile than the run started on logs a warning, as its results will differ from an uninterrupted run's.
     Raises:
         FileExistsError: if the directory already holds a run and `run.resume` is false.
         ValueError: if resuming with a config that differs from the run's, see `check_resume`.
@@ -126,26 +150,50 @@ def start_run(config: dict[str, Any], device: torch.device, settings: runtime.Se
 
     if check_resume(config):
         meta = json.loads((path / "meta.json").read_text())
-        meta.setdefault("resumes", []).append(run_metadata(device, settings))
+        resumed = run_metadata(device, settings)
+        if _setup(resumed) != _setup(meta):
+            logger.warning(
+                f"run.resume=true continues on {_setup(resumed)}, but the run started on {_setup(meta)}, "
+                "so it will not end as an uninterrupted run would."
+            )
+        meta.setdefault("resumes", []).append(resumed)
         (path / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
-        _drop_uncovered_metrics(path)
+        _drop_uncovered_records(path)
     else:
         path.mkdir(parents=True, exist_ok=True)
         (path / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
         (path / "meta.json").write_text(json.dumps(run_metadata(device, settings), indent=2) + "\n")
         (path / "metrics.jsonl").unlink(missing_ok=True)
+        (path / "media.jsonl").unlink(missing_ok=True)
+        shutil.rmtree(path / "media", ignore_errors=True)
 
     seed_everything(config["run"]["seed"])
     return path
 
 
-def _drop_uncovered_metrics(path: pathlib.Path) -> None:
-    """Drops each record whose step is not before the "step" of a checkpoint with the record's "phase"."""
+def _setup(meta: dict[str, Any]) -> str:
+    """Returns the device, amp and compile that run metadata records, e.g. "cuda with amp bf16, compile false"."""
+
+    runtime = meta.get("runtime") or {}
+    parts = [f"{name} {str(runtime[name]).lower()}" for name in ("amp", "compile") if name in runtime]
+    return f"{meta['device']} with {', '.join(parts)}" if parts else meta["device"]
+
+
+def _drop_uncovered_records(path: pathlib.Path) -> None:
+    """Drops each metrics record whose step is not before the "step" of a checkpoint with the record's "phase",
+    and each media record indexed after the last checkpoint was saved."""
 
     covered: dict[str | None, int] = {}
+    media_records: int | None = None
     for file in path.glob("ckpt*.pt"):  # not the features-*.pt caches
         state = torch.load(file, map_location="cpu", mmap=True)
         covered[state.get("phase")] = max(state["step"], covered.get(state.get("phase"), 0))
+        if "media_records" in state:
+            media_records = max(state["media_records"], media_records or 0)
+
+    media = path / "media.jsonl"
+    if media_records is not None and media.exists():
+        media.write_text("".join(media.read_text().splitlines(keepends=True)[:media_records]))
 
     metrics = path / "metrics.jsonl"
     if metrics.exists():
@@ -161,7 +209,7 @@ def load_checkpoint(path: pathlib.Path, name: str = "ckpt.pt") -> dict[str, Any]
     if not file.exists():
         return None
     state = torch.load(file, map_location="cpu")
-    print(f"resuming {file} after epoch {state['epoch']}, at step {state['step']}")
+    logger.info(f"resuming {file} after epoch {state['epoch']}, at step {state['step']}")
     return state
 
 
@@ -170,11 +218,14 @@ def save_checkpoint(path: pathlib.Path, state: dict[str, Any], name: str = "ckpt
 
     Args:
         state: may also hold "phase"; a resume keeps only the metrics records of that phase before "step".
+            The checkpoint also counts the media records indexed so far, the ones a resume keeps.
     """
 
+    media = path / "media.jsonl"
+    media_records = media.read_bytes().count(b"\n") if media.exists() else 0
     file = path / name
     partial = file.with_suffix(".pt.partial")
-    torch.save(state, partial)
+    torch.save({**state, "media_records": media_records}, partial)
     os.replace(partial, file)  # a crash mid-save leaves the previous checkpoint whole
 
 
@@ -196,15 +247,20 @@ def _pixels(media: torch.Tensor) -> torch.Tensor:
     return media.expand(*media.shape[:-3], 3, -1, -1)
 
 
+def media_file(path: pathlib.Path, kind: str, step: int, suffix: str = "png") -> pathlib.Path:
+    """Returns where the run directory path keeps its media of kind at step."""
+
+    return path / "media" / kind / f"{step:08d}.{suffix}"
+
+
 def _log_media(path: pathlib.Path, kind: str, step: int, suffix: str, caption: str, meta: dict[str, Any] | None) -> Any:
     """Returns the file to write, `media/<kind>/<step>.<suffix>`, and a function that adds it to `media.jsonl`."""
 
-    file = path / "media" / kind / f"{step:08d}.{suffix}"
+    file = media_file(path, kind, step, suffix)
     file.parent.mkdir(parents=True, exist_ok=True)
     record = {"step": step, "kind": kind, "path": file.relative_to(path).as_posix(), "caption": caption}
 
     def index() -> None:
-        # after the file, so a reader of the index never finds a file that is still being written.
         with open(path / "media.jsonl", "a") as lines:
             lines.write(json.dumps({**record, "meta": meta or {}}) + "\n")
 

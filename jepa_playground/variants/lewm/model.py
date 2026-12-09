@@ -121,20 +121,29 @@ class LeWM(nn.Module):
         predictor_dropout: float = 0.1,
         regularizer: Callable[[torch.Tensor, int], torch.Tensor] | None = regularizers.sigreg,
         regularizer_weight: float = 0.09,
+        *,
+        action_block: int,
     ) -> None:
         """
         Args:
             encoder: maps images [B, C, H, W] to tokens [B, 1 + N, D], the class token first.
             embedding_dimension: D, the width of the encoder and of the latent.
-            action_dimension: A, the width of one step's action: the environment's action times the frameskip.
+            action_dimension: A, the width of one step's action: the environment's action times action_block.
+            action_block: how many environment actions one step holds, the frameskip of the training windows.
             history_size: how many of the latest steps the predictor sees.
             projector_hidden: width of the hidden layer of the two projectors.
             regularizer: scalar penalty on one time step's latents; see jepa_playground.regularizers.
             regularizer_weight: lambda. The loss is prediction loss + lambda * penalty.
+
+        Raises:
+            ValueError: if the encoder has no class token.
         """
 
         super().__init__()
+        if getattr(encoder, "class_token", None) is None:
+            raise ValueError("LeWM's latent is the encoder's class token. Build the encoder with class_token=True.")
         self.history_size = history_size
+        self.action_block = action_block
         self.regularizer = regularizer
         self.regularizer_weight = regularizer_weight
         self.encoder = encoder
@@ -196,8 +205,13 @@ class LeWM(nn.Module):
             "regularizer_loss": the penalty, averaged over time steps}. Without a regulariser there is only "loss".
         """
 
-        latents = self.encode(frames)
         history = self.history_size
+        if frames.size(1) != history + 1:
+            raise ValueError(
+                f"the windows have {frames.size(1)} steps, but a history of {history} is trained on {history + 1}: "
+                "the history and the step that follows it."
+            )
+        latents = self.encode(frames)
         predicted = self.predict(latents[:, :history], self.embed_actions(actions[:, :history]))
         prediction_loss = (predicted - latents[:, 1:]).square().mean()
         if self.regularizer is None:

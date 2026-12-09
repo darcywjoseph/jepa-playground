@@ -38,6 +38,7 @@ class ACPredictor(nn.Module):
         self.output_projection = nn.Linear(predictor_dimension, embedding_dimension)
 
         self.apply(encoder.init_weights)
+        encoder.rescale_blocks(self.blocks)
 
     def forward(self, frames: torch.Tensor, actions: torch.Tensor, states: torch.Tensor) -> torch.Tensor:
         """Predict the next frame's embedding after every step.
@@ -52,6 +53,11 @@ class ACPredictor(nn.Module):
         """
 
         batch, steps, tokens, _ = frames.shape
+        if tokens != self.tokens_per_frame:
+            raise ValueError(
+                f"each frame has {tokens} tokens, but the predictor was built for {self.tokens_per_frame}: the "
+                "positions of its attention are those of that grid."
+            )
         group = tokens + 2  # action + state + frame tokens for each step
 
         x = self.input_projection(frames)  # [B, T, N, P]

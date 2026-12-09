@@ -19,11 +19,13 @@ class EpisodeDataset(Protocol):
     column the data has, such as "state" or "proprio" ([T, ...]).
 
     Attributes:
+        episodes: Every episode of the dataset, [E], whether or not it is long enough to hold a window.
         episode_ids: The episode of each window, [N].
         action_mean: The mean of a window's action row over every step of the dataset, [frameskip * A].
         action_std: Its standard deviation, [frameskip * A].
     """
 
+    episodes: Tensor
     episode_ids: Tensor
     action_mean: Tensor
     action_std: Tensor
@@ -65,7 +67,8 @@ class Episodes(Dataset):
         lengths = torch.as_tensor(lengths, dtype=torch.long)
         offsets = lengths.cumsum(0) - lengths if offsets is None else torch.as_tensor(offsets, dtype=torch.long)
         windows = (lengths - num_steps * frameskip + 1).clamp(min=0)
-        self.episode_ids = torch.arange(len(lengths)).repeat_interleave(windows)
+        self.episodes = torch.arange(len(lengths))
+        self.episode_ids = self.episodes.repeat_interleave(windows)
         within_episode = torch.arange(int(windows.sum())) - (windows.cumsum(0) - windows)[self.episode_ids]
         self._first_rows = offsets[self.episode_ids] + within_episode
 
@@ -117,14 +120,17 @@ class HDF5Episodes(Episodes):
 
         self.path = str(path)
         self._file: Any = None
-        file = _h5py().File(self.path, "r")
-        self.keys = list(keys or (key for key in file if key not in HDF5_INDEX and file[key].dtype.kind in "biuf"))
-        if missing := [key for key in ["action", *self.keys] if key not in file]:
-            raise KeyError(f"{self.path} has no column {missing}; it has {sorted(set(file) - set(HDF5_INDEX))}")
-        self._file = file
-        super().__init__({}, file["ep_len"][:], num_steps, frameskip, file["ep_offset"][:])
+        h5py = _h5py()
+        with h5py.File(self.path, "r") as file:
+            numeric = [
+                key for key, item in file.items() if isinstance(item, h5py.Dataset) and item.dtype.kind in "biuf"
+            ]
+            self.keys = list(keys or (key for key in numeric if key not in HDF5_INDEX))
+            if missing := [key for key in ["action", *self.keys] if key not in file]:
+                raise KeyError(f"{self.path} has no column {missing}; it has {sorted(set(file) - set(HDF5_INDEX))}")
+            self._file = file
+            super().__init__({}, file["ep_len"][:], num_steps, frameskip, file["ep_offset"][:])
         # each process opens its own handle on its first window, so loader workers never share this one.
-        file.close()
         self._file = None
 
     def _columns(self) -> Mapping[str, Any]:
@@ -172,12 +178,14 @@ def load_episodes(
 
 
 class EpisodeSubset(Subset):
-    """Some of the windows of an episode dataset, with the action statistics of the whole of it."""
+    """The windows of some episodes of an episode dataset, with the action statistics of the whole of it."""
 
-    def __init__(self, dataset: EpisodeDataset, keep: Tensor) -> None:
-        """keep [N] marks the windows of dataset to keep."""
+    def __init__(self, dataset: EpisodeDataset, episodes: Tensor) -> None:
+        """episodes [E'] names the episodes of dataset to keep."""
 
+        keep = torch.isin(dataset.episode_ids, episodes)
         super().__init__(dataset, keep.nonzero().flatten().tolist())  # type: ignore[arg-type]
+        self.episodes = episodes
         self.episode_ids = dataset.episode_ids[keep]
         self.action_mean, self.action_std = dataset.action_mean, dataset.action_std
 
@@ -185,16 +193,25 @@ class EpisodeSubset(Subset):
 def split_episodes(dataset: EpisodeDataset, test_fraction: float, seed: int = 0) -> tuple[EpisodeSubset, EpisodeSubset]:
     """Splits the windows into train and test by episode, so no episode has windows on both sides.
 
+    The episodes are parted before their windows are counted, so a dataset read again with another window length
+    holds the same episodes out.
+
     Args:
         dataset: The windows to split.
-        test_fraction: The share of episodes (not windows) to hold out, rounded to a whole number of episodes.
+        test_fraction: The share of episodes (not windows) to hold out, rounded to a whole number of episodes. 0
+            holds none out.
         seed: Fixes which episodes are held out.
 
     Returns:
         The train windows and the test windows.
+
+    Raises:
+        ValueError: if test_fraction rounds to every episode, or is not 0 and rounds to none.
     """
 
-    episodes = dataset.episode_ids.unique()
+    episodes = dataset.episodes
     order = episodes[torch.randperm(len(episodes), generator=torch.Generator().manual_seed(seed))]
-    test = torch.isin(dataset.episode_ids, order[: round(len(episodes) * test_fraction)])
-    return EpisodeSubset(dataset, ~test), EpisodeSubset(dataset, test)
+    held_out = round(len(episodes) * test_fraction)
+    if held_out == len(episodes) or (test_fraction and not held_out):
+        raise ValueError(f"test_fraction {test_fraction} of {len(episodes)} episodes holds {held_out} out of training.")
+    return EpisodeSubset(dataset, order[held_out:]), EpisodeSubset(dataset, order[:held_out])

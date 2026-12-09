@@ -12,20 +12,17 @@ const xy = (run, k) => run.series[k] || [[], []];
 const flatten = (o, prefix = '') => Object.entries(o).flatMap(([k, v]) => v && typeof v === 'object' && !Array.isArray(v) ? flatten(v, prefix + k + '.') : [[prefix + k, JSON.stringify(v)]]);
 
 const curve = { loss: { k: 'loss', name: 'Loss', log: true, f: fmt }, emb_std: { k: 'emb_std', name: 'Embedding std', full: 'Embedding standard deviation', f: fmt }, emb_rank: { k: 'emb_rank', name: 'Effective rank', f: fmt } };
-// each kind of model has its own columns; a scalar column is one end-of-run number from a result file
 const KINDS = {
   image: { name: 'Representation models', cols: [curve.loss, { k: 'probe_acc', name: 'Online probe', full: 'Online probe accuracy', f: pct }, { k: 'knn_acc', name: 'kNN accuracy', f: pct }, curve.emb_std, curve.emb_rank] },
   world: { name: 'Action-conditioned models', cols: [curve.loss, { k: 'prediction_loss', name: 'Prediction loss', log: true, f: fmt }, curve.emb_std, curve.emb_rank,
     { k: 'state_r2', name: 'State probe R²', f: v => v.toFixed(3), scalar: r => r.results.state_probe?.r2 }, { k: 'plan', name: 'Planning success', f: v => Math.round(v * 100) + '%', scalar: r => r.results.plan?.success_rate }] },
 };
-// the charts of a run's own page, in this order; any other logged key follows under its own name
 const SHEET = [
   { k: 'loss', title: 'Loss', log: true }, { k: 'probe_acc', title: 'Online probe accuracy', f: pct }, { k: 'knn_acc', title: 'kNN accuracy', f: pct },
   { k: 'emb_std', title: 'Embedding std, mean' }, { k: 'emb_rank', title: 'Effective rank' }, { k: 'emb_std_min', title: 'Embedding std, min' },
   { k: 'prediction_loss', title: 'Prediction loss', log: true }, { k: 'regularizer_loss', title: 'Regulariser loss', log: true }, { k: 'probe_loss', title: 'Online probe loss', log: true },
   { k: 'lr', title: 'Learning rate', f: v => v.toExponential(1) }, { k: 'wd', title: 'Weight decay' },
 ];
-// the headline number of each kind of result file
 const RESULTS = { knn: ['kNN accuracy', 'accuracy', pct], linear: ['Linear probe', 'accuracy', pct], plan: ['Planning success', 'success_rate', pct], state_probe: ['State probe R\u00b2', 'r2', v => v.toFixed(3)] };
 
 function ticks(lo, hi, n = 5) {
@@ -39,16 +36,13 @@ function logTicks(lo, hi) {
   return out.filter(v => v >= lo && v <= hi);
 }
 const tickFmt = (v, f) => f === pct ? Math.round(v * 100) + '%' : v && Math.abs(v) < .01 ? v.toExponential(1).replace('.0e', 'e') : String(+v.toPrecision(3));
-// a log scale only when every value is positive
 const canLog = (c, ys) => !!c.log && ys.every(v => v > 0);
 function domain(ys, log) {
   const lo = Math.min(...ys), hi = Math.max(...ys), pad = (hi - lo || Math.abs(hi) || 1) * .05;
   return log ? [lo / 1.08, hi * 1.08] : [lo - pad, hi + pad];
 }
 
-// the index of the point of xs that a cursor at x reads, or -1 past the end of the line; no cursor reads the last
 const reach = (xs, x) => x == null ? xs.length - 1 : x > last(xs) + (xs.length > 1 ? xs[1] - xs[0] : 0) / 2 ? -1 : nearest(xs, x);
-// the mean of several runs' lines on the steps of the longest, with a band one standard deviation either side; the longest is the one that got furthest
 function meanBand(lines) {
   const x = lines.reduce((a, l) => (last(l[0]) ?? -1) > (last(a) ?? -1) ? l[0] : a, []), y = [], lo = [], hi = [];
   for (const step of x) {
@@ -59,11 +53,9 @@ function meanBand(lines) {
   return { x, y, lo, hi };
 }
 
-// o: {series: [{name, x, y, lo?, hi?, color?}], title?, dom?, log?, xmax, h, axes?, f, link, label}
 function chart(host, o) {
   const series = o.series.filter(s => s.x.length), has = series.length > 0, multi = o.series.length > 1;
   const [d0, d1] = o.dom || (has ? domain(series.flatMap(s => [...s.y, ...s.lo || [], ...s.hi || []]).filter(v => !o.log || v > 0), o.log) : [0, 1]);
-  // on a log scale a band that reaches zero or below stops at the bottom of the chart
   const F = o.log ? v => Math.log10(Math.max(v, d0)) : v => v;
   const X = v => v / o.xmax * 1000, Y = v => 96 - (F(v) - F(d0)) / (F(d1) - F(d0) || 1) * 92;
   const path = (x, y) => x.map((v, i) => (i ? 'L' : 'M') + X(v).toFixed(1) + ',' + Y(y[i]).toFixed(2)).join('');
@@ -87,7 +79,6 @@ function chart(host, o) {
   const val = $('.val', host), xh = $('.xh', host), dots = host.querySelectorAll('.dot'), tip = $('.tip', host);
   const set = at => {
     const x = at == null ? null : at * o.xmax, at_ = series.map(s => reach(s.x, x));
-    // the line stands on the point it reads, the nearest of any series, so it never sits beside its dot.
     const read = series.flatMap((s, n) => at_[n] < 0 ? [] : [s.x[at_[n]]]).sort((a, b) => Math.abs(a - x) - Math.abs(b - x))[0];
     xh.hidden = x == null; if (x != null) xh.style.left = (read == null ? at * 100 : X(read) / 10) + '%';
     series.forEach((s, n) => {
@@ -106,9 +97,6 @@ function chart(host, o) {
   o.link.charts.push(set); set(o.link.x ?? o.link.rest);
 }
 
-// one cursor shared by every chart inside box: hover, arrow keys, Home, End, Escape.
-// It is a fraction of the chart width; the step it reads out is on the scale of the chart last pointed at.
-// `rest` is where the cursor sits when nothing points at a chart, and `word` what it counts.
 function link(box, onset, word = 'step') {
   const L = { charts: [], x: null, rest: null, xmax: 1, step() { return this.x == null ? null : Math.round(this.x * this.xmax); }, set(x) { this.x = x; this.charts.forEach(c => c(x ?? this.rest)); onset && onset(this.step()); } };
   box.addEventListener('pointermove', e => {
@@ -132,23 +120,19 @@ function link(box, onset, word = 'step') {
 
 const progress = r => r.status === 'finished' || !r.epoch || !r.epochs ? '' : `<div class="prog"><b aria-hidden="true"><i style="width:${r.epoch / r.epochs * 100}%"></i></b><span class="num">epoch ${int(r.epoch)} of ${int(r.epochs)}</span></div>`;
 
-// what Compare shows; it lasts until the page is reloaded
 const S = { kind: 'image', metric: { image: 'probe_acc', world: 'loss' }, avg: true, off: new Set(), fold: false };
 const COLORS = 6;
 const prefix = names => { let p = names[0]; for (const n of names) while (!n.startsWith(p)) p = p.slice(0, -1); return p.replace(/[_.-]+$/, '') || names[0]; };
 const mean = v => v.length ? v.reduce((a, b) => a + b) / v.length : null;
 
-// the Runs screen, and with cmp the Compare screen: the same matrix with one column opened into an overlay
 function renderWall(el, data, cmp) {
   const { root, runs, results } = data, live = r => r.step != null;
   if (!runs.length) { el.innerHTML = `<div class="title"><h1>${cmp ? 'Compare' : 'Runs'}</h1></div><p class="muted">No runs in ${esc(root)}</p>`; return; }
   const kinds = Object.keys(KINDS).filter(k => runs.some(r => r.kind === k));
   if (cmp && !kinds.includes(S.kind)) S.kind = kinds[0];
-  // a colour belongs to a group of seeds for as long as the group exists, whatever is selected
   const color = r => { const i = [...new Set(runs.filter(o => o.kind === r.kind && live(o)).map(o => o.group))].indexOf(r.group); return i >= 0 && i < COLORS ? `var(--s${i + 1})` : 'var(--ink-3)'; };
   const folded = runs.some(r => live(r) && runs.some(o => o !== r && live(o) && o.group === r.group));
   const rows = [];
-  // runs of one method share an x-scale, so a shorter line is a run that has not got as far; Compare has one for all
   const shown = r => !cmp || (live(r) && !S.off.has(r.name) && r.kind === S.kind);
   const xmax = variant => Math.max(1, ...runs.filter(r => shown(r) && (cmp || r.variant === variant)).map(r => r.step || 0));
   const section = kind => {
@@ -189,7 +173,6 @@ function renderWall(el, data, cmp) {
   const L = link($('.walls', el), x => $('#stepv', el).textContent = x == null ? 'latest' : int(x));
   L.xmax = Math.max(...rows.map(it => xmax(it.runs[0].variant)), 1);
   const line = (it, k) => it.mean ? meanBand(it.runs.map(r => xy(r, k))) : (([x, y]) => ({ x, y }))(xy(it.runs[0], k));
-  // one y-scale per column within a kind, shared by every row so the eye can compare down it
   const scales = {}, scale = (kind, c) => scales[kind + c.k] ||= (() => {
     const ys = runs.filter(r => r.kind === kind).flatMap(r => xy(r, c.k)[1]), log = canLog(c, ys);
     return { log, dom: ys.length ? domain(ys, log) : [0, 1] };
@@ -224,13 +207,11 @@ function renderWall(el, data, cmp) {
     again();
   };
 }
-// redraws with fn and puts the keyboard focus back on the control that had it
 function keepFocus(fn) {
   const a = document.activeElement, sel = a?.dataset.sel ? `[data-sel="${CSS.escape(a.dataset.sel)}"]` : a?.dataset.kind ? `.seg [data-kind="${a.dataset.kind}"]` : a?.dataset.ep ? `[data-ep="${a.dataset.ep}"]` : a?.id ? '#' + a.id : a?.classList.contains('walls') ? '.walls' : null;
   fn(); if (sel) $(sel)?.focus();
 }
 
-// the config keys on which the compared groups of seeds differ, outside `run`
 function renderDiff(host, rows) {
   const groups = [...new Map(rows.map(it => [it.runs[0].group, it])).values()], flat = groups.map(it => new Map(flatten(it.runs[0].config).filter(([k]) => !k.startsWith('run.')))), label = it => prefix(rows.filter(o => o.runs[0].group === it.runs[0].group).flatMap(o => o.runs.map(r => r.name)));
   const keys = [...new Set(flat.flatMap(f => [...f.keys()]))].filter(k => new Set(flat.map(f => f.get(k))).size > 1).sort();
@@ -238,7 +219,6 @@ function renderDiff(host, rows) {
     : `<table><thead><tr><th>Key</th>${groups.map(it => `<th>${esc(label(it))}</th>`).join('')}</tr></thead><tbody>${keys.map(k => `<tr><td class="mono">${esc(k)}</td>${flat.map(f => `<td class="mono">${esc(f.get(k) ?? 'not set')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 }
 
-// the headline rows of the results table, each with its 95% interval drawn on a scale shared by its metric
 function renderResults(host, all) {
   const rows = all.filter(r => RESULTS[r.kind]?.[1] === r.metric).sort((a, b) => a.kind.localeCompare(b.kind) || b.mean - a.mean), W = 180;
   if (!rows.length) { host.innerHTML = '<p class="muted">No result files yet</p>'; return; }
@@ -250,14 +230,11 @@ function renderResults(host, all) {
   }).join('')}</tbody></table>`;
 }
 
-// the two clocks of Rollouts: every episode together, and the one that is open
 const R = { timer: null, etimer: null };
 
-// d: what the server holds of a run's planning evaluation. Returns a function that takes a longer d while it runs.
 function renderRollouts(el, names, name, d) {
   const S = d.settings, n = S.episodes, cols = S.columns, budget = S.eval_budget, pad = v => String(v).padStart(2, '0');
   const images = new Map(), load = path => images.get(path) || images.set(path, new Promise(done => { const im = new Image(); im.onload = () => done(im); im.src = fileUrl(name, path); })).get(path);
-  // every episode's frame at one step is a tile of one image
   const tile = (cv, im, i) => {
     const w = im.naturalWidth / cols, h = im.naturalHeight / Math.ceil(n / cols), c = cv.getContext('2d');
     c.imageSmoothingEnabled = w * 2 >= cv.width;
@@ -284,7 +261,6 @@ function renderRollouts(el, names, name, d) {
   const scrub = $('#t', el), escrub = $('#et', el), focus = $('.focus', el), dl = link($('#dist', el)), cl = link($('#cost', el), null, 'iteration');
   let tiles = [];
   const status = e => e.ok ? `success at step ${e.len}` : done ? `failed, budget of ${budget} steps used` : 'running';
-  // while the evaluation runs the episodes stay in one grid, so that none moves when it succeeds
   const grids = () => {
     const group = (title, list) => `<div class="eph"><span class="caps">${title}</span><span class="muted num">${list.length}</span></div><div class="eps">${list.map(e => `<button class="ep" data-ep="${e.i}"><canvas width="208" height="208"></canvas><span class="cap"></span></button>`).join('')}</div>`;
     $('#grids', el).innerHTML = done ? group('Failed', eps.filter(e => !e.ok)) + group('Success', eps.filter(e => e.ok)) : group('Episodes', eps);
@@ -353,7 +329,6 @@ function renderRollouts(el, names, name, d) {
   el.onchange = null;
   grids(); head(); drawTiles();
   return next => {
-    // a wall left on the latest step follows the evaluation
     const follow = t === d.steps.length - 1 && !R.timer, was = done;
     d = next; derive();
     if (done !== was) keepFocus(grids);
@@ -387,7 +362,6 @@ function renderRun(el, r) {
     const list = [...SHEET.filter(c => keys.includes(c.k)), ...keys.filter(k => !SHEET.some(c => c.k === k)).sort().map(k => ({ k, title: k }))];
     L.charts = []; L.xmax = Math.max(1, r.step || 0);
     if (!list.length) { sheet.innerHTML = '<p class="muted">No metrics yet</p>'; return; }
-    // the chart elements are kept between draws so a live update never moves the page
     for (const p of sheet.querySelectorAll(':scope > p')) p.remove();
     for (const c of list) {
       const host = $(`[data-k="${CSS.escape(c.k)}"]`, sheet) || sheet.appendChild(document.createElement('div')), [x, y] = r.series[c.k], f = c.f || fmt;
@@ -411,11 +385,9 @@ function renderRun(el, r) {
       r.step = Math.max(r.step ?? 0, step);
       for (const [k, v] of Object.entries(rest)) { const s = r.series[k] ||= [[], []]; s[0].push(step); s[1].push(v); }
     }
-    // a page left open on a long run keeps every second point once a series passes 4000
     for (const s of Object.values(r.series)) if (s[0].length > 4000) { const n = s[0].length - 1, keep = (_, i) => i % 2 === n % 2; s[0] = s[0].filter(keep); s[1] = s[1].filter(keep); }
     draw();
   };
-  // no age is sent, so the page's own stands until the status changes
   es.addEventListener('status', e => { const s = JSON.parse(e.data); if (s.status !== r.status) r.age = 0; Object.assign(r, s); head(); });
   es.addEventListener('media', e => media(JSON.parse(e.data)));
   es.addEventListener('reset', () => { es.close(); route(); });
@@ -443,7 +415,6 @@ async function route() {
     if (location.hash !== here) return;
     document.title = 'Rollouts, jepa-playground';
     if (!d?.steps.length) { el.innerHTML = `<div class="title"><h1>Rollouts</h1></div><p class="muted">${name ? `No planning evaluation in ${esc(name)}` : `No planning evaluations in ${esc(list.root ?? 'the runs directory')}`}</p>`;
-      // one may start at any time
       const retry = setTimeout(route, 2000); leave = () => clearTimeout(retry);
       return;
     }
@@ -451,7 +422,6 @@ async function route() {
     const timer = setInterval(async () => {
       const next = await fetchRollouts();
       if (location.hash !== here || !next) return;
-      // a shorter list is a new evaluation, which starts the screen again
       if (next.steps.length < d.steps.length || next.goal !== d.goal) route();
       else if (next.steps.length > d.steps.length) update(d = next);
     }, 2000);
@@ -465,7 +435,6 @@ async function route() {
   const load = async () => {
     const [text, results] = await Promise.all([get('/api/runs'), cmp ? get('/api/results') : '[]']).catch(() => []);
     if (location.hash !== here || !text || !results) return;
-    // ages tick on every load, so compare what is drawn apart from them
     const data = { ...JSON.parse(text), results: JSON.parse(results) }, key = JSON.stringify([data.results, data.runs.map(r => ({ ...r, age: statusText(r) }))]);
     if (key === shown) return;
     shown = key;

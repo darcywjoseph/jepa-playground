@@ -19,7 +19,7 @@ class Source(NamedTuple):
     """Defines the source of a dataset and other known facts."""
 
     load: Callable[[str, bool, Callable[..., Any]], Dataset]  # (data_dir, train, transform)
-    num_classes: int | None  # None = will be counted from the class folders
+    num_classes: int | None
     side: int | None  # None = the images vary in size
     mean: Channels
     std: Channels
@@ -34,11 +34,27 @@ def load_imagenette(data_dir: str, train: bool, transform: Callable[..., Any]) -
     return datasets.Imagenette(data_dir, split=split, size="160px", download=download, transform=transform)
 
 
+class _FolderWithClassesOf(datasets.ImageFolder):
+    """An image folder labelled with the class indices of another, so both number their classes alike."""
+
+    def __init__(self, root: str, classes_of: str, transform: Callable[..., Any]) -> None:
+        self._classes_of = classes_of
+        super().__init__(root, transform=transform, allow_empty=True)
+
+    def find_classes(self, directory: str | pathlib.Path) -> tuple[list[str], dict[str, int]]:
+        classes, class_to_idx = super().find_classes(self._classes_of)
+        if unknown := sorted(set(super().find_classes(directory)[0]) - set(classes)):
+            raise ValueError(f"{directory} has classes that {self._classes_of} lacks: {', '.join(unknown)}.")
+        return classes, class_to_idx
+
+
 def load_folder(data_dir: str, train: bool, transform: Callable[..., Any]) -> Dataset:
     """Returns the images under <data_dir>/train/<class>/, or for testing under test/ or else val/.
 
+    Test images are labelled with the train folder's class indices, so a class the test folder lacks shifts none.
+
     Raises:
-        ValueError: if data_dir has no such folder.
+        ValueError: if data_dir has no such folder, or the test folder has a class the train folder lacks.
     """
 
     names = ("train",) if train else ("test", "val")
@@ -48,7 +64,10 @@ def load_folder(data_dir: str, train: bool, transform: Callable[..., Any]) -> Da
             f"data.data_dir is {data_dir!r}, which has no {' or '.join(names)} folder. "
             "data.dataset=folder reads <data_dir>/train/<class>/ and <data_dir>/test/<class>/ (or val/)."
         )
-    return datasets.ImageFolder(str(found[0]), transform=transform)
+    train_folder = pathlib.Path(data_dir) / "train"
+    if train or not train_folder.is_dir():
+        return datasets.ImageFolder(str(found[0]), transform=transform)
+    return _FolderWithClassesOf(str(found[0]), str(train_folder), transform)
 
 
 # CIFAR is normalised with its own training-set statistics, the others with ImageNet's.

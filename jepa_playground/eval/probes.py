@@ -60,12 +60,19 @@ def linear_probe(
         device: where the heads train; None keeps the features' device.
     Returns:
         {"accuracy", "val_accuracy", "lr", "weight_decay"} of the chosen head.
+    Raises:
+        ValueError: if val_fraction holds out no train rows or all of them.
     """
 
     device = device or train_features.device
     generator = torch.Generator().manual_seed(seed)
     order = torch.randperm(len(train_features), generator=generator)
-    val_rows, fit_rows = order[: round(val_fraction * len(order))], order[round(val_fraction * len(order)) :]
+    held_out = round(val_fraction * len(order))
+    if not 0 < held_out < len(order):
+        raise ValueError(
+            f"val_fraction {val_fraction} of {len(order)} train rows holds {held_out} out to choose a head."
+        )
+    val_rows, fit_rows = order[:held_out], order[held_out:]
     x, y = train_features[fit_rows].to(device).float(), train_labels[fit_rows].to(device)
     mean, std = x.mean(dim=0), x.std(dim=0) + 1e-6
     x = (x - mean) / std

@@ -1,8 +1,9 @@
 """The image loader on each dataset and split, the augmentations a config lists, and runs on other datasets."""
 
-import json
+import logging
 import pathlib
 import re
+import shutil
 import sys
 from collections.abc import Sized
 from typing import Any, cast
@@ -19,17 +20,14 @@ from jepa_playground.data import SPLITS, Labelled, images
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.lejepa import train as lejepa_train
+from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, read_jsonl, shipped_config
 from tests.test_train_smoke import (
-    IJEPA_CONFIG,
     LEJEPA_CONFIG,
     LEJEPA_IMAGENETTE_CONFIG,
-    TINY_IMAGE_MODEL,
     TINY_LEJEPA_MODEL,
     VJEPA2_CONFIG,
     VJEPA_CONFIG,
-    as_overrides,
     run_main,
-    shipped_config,
 )
 
 CLASSES = {"cifar10": 10, "cifar100": 100}
@@ -161,6 +159,24 @@ def test_a_folder_of_images_of_any_size_loads_at_the_asked_size_with_its_classes
     assert [train.dataset[index][1] for index in (0, 4, 8)] == [0, 1, 2]
 
 
+def test_a_test_folder_missing_a_class_keeps_the_labels_of_the_train_folder(tmp_path: pathlib.Path) -> None:
+    root = image_folder(tmp_path / "mine", ("train", "test"))
+    shutil.rmtree(root / "test" / "class1")
+
+    test = images.load_images("folder", str(root), "test", image_size=16)
+
+    assert test.num_classes == 3
+    assert [test.dataset[index][1] for index in range(8)] == [0] * 4 + [2] * 4
+
+
+def test_a_test_folder_with_a_class_the_train_folder_lacks_is_refused(tmp_path: pathlib.Path) -> None:
+    root = image_folder(tmp_path / "mine", ("train", "test"))
+    shutil.rmtree(root / "train" / "class1")
+
+    with pytest.raises(ValueError, match="class1"):
+        images.load_images("folder", str(root), "test", image_size=16)
+
+
 def test_a_folder_without_the_split_and_a_varied_dataset_without_a_size_are_refused(tmp_path: pathlib.Path) -> None:
     root = image_folder(tmp_path / "mine", ("train",))
 
@@ -243,7 +259,9 @@ def test_an_override_changes_one_augmentation_of_the_shipped_config() -> None:
 
 
 def test_lejepa_trains_and_evaluates_on_a_folder_of_images_with_the_imagenette_config(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     root = image_folder(tmp_path / "mine", ("train", "val"), classes=3, per_class=8)
     config = shipped_config(
@@ -260,16 +278,17 @@ def test_lejepa_trains_and_evaluates_on_a_folder_of_images_with_the_imagenette_c
             }
         ),
     )
+    caplog.set_level(logging.INFO)
 
     lejepa_train.train(config)
 
     checkpoint = torch.load(run.run_dir(config) / "ckpt.pt")
     assert checkpoint["step"] == 3 and checkpoint["probe"]["head"]["1.weight"].shape[0] == 3
-    assert re.search(r"^epoch 0 knn_acc \S+$", capsys.readouterr().out, re.MULTILINE)
+    assert re.search(r"^epoch 0 knn_acc \S+$", "\n".join(caplog.messages), re.MULTILINE)
     monkeypatch.setattr(sys, "argv", ["eval", str(run.run_dir(config)), "probe=knn", "--device", "cpu"])
     eval_cli.main()
     assert (run.run_dir(config) / "result-knn.json").is_file()
-    media = [json.loads(line) for line in (run.run_dir(config) / "media.jsonl").read_text().splitlines()]
+    media = read_jsonl(run.run_dir(config) / "media.jsonl")
     assert [(record["step"], record["kind"]) for record in media] == [
         (0, "patch_features"),
         (0, "spectrum"),
@@ -282,13 +301,18 @@ def test_lejepa_trains_and_evaluates_on_a_folder_of_images_with_the_imagenette_c
     ]
     assert all((run.run_dir(config) / record["path"]).is_file() for record in media)
 
-    # the features are cached, so the probe still runs once the images are gone; only their picture is left out.
     root.rename(tmp_path / "moved")
     (run.run_dir(config) / "result-knn.json").unlink()
-    capsys.readouterr()
+    caplog.clear()
     eval_cli.main()
-    assert "no neighbours image, the run's data could not be read" in capsys.readouterr().out
     assert (run.run_dir(config) / "result-knn.json").is_file()
+    assert not [record for record in caplog.records if record.levelno == logging.WARNING]
+    run.media_file(run.run_dir(config), "neighbours", 3).unlink()
+    eval_cli.main()
+    assert any(
+        record.levelno == logging.WARNING and record.getMessage().startswith("no neighbours image, the run's data")
+        for record in caplog.records
+    )
 
 
 @pytest.mark.parametrize(("split", "size"), [("train", 9469), ("test", 3925)])

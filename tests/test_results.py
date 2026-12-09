@@ -23,7 +23,7 @@ def result(seed: int, accuracy: float, lr: float = 0.1, kind: str = "knn") -> di
 def test_aggregate_averages_the_seeds_of_one_experiment() -> None:
     (row,) = results.aggregate([result(0, 0.5), result(1, 0.6), result(2, 0.7)])
 
-    assert (row["name"], row["kind"], row["metric"], row["n"]) == ("ijepa_s", "knn", "accuracy", 3)
+    assert (row["name"], row["kind"], row["metric"], row["n"]) == ("ijepa", "knn", "accuracy", 3)
     assert row["mean"] == pytest.approx(0.6)
     assert row["std"] == pytest.approx(0.1)
     assert row["half_width"] == pytest.approx(4.303 * 0.1 / 3**0.5)
@@ -34,6 +34,52 @@ def test_aggregate_keeps_apart_results_that_differ_in_more_than_the_run_section(
 
     assert [row["n"] for row in rows] == [1, 1, 1]
     assert all(row["std"] is None and row["half_width"] is None for row in rows)
+
+
+@pytest.mark.parametrize(
+    "names, name",
+    [(["ijepa-s1", "ijepa-s2"], "ijepa"), (["ijepa_s1"], "ijepa_s1"), (["run1", "run2"], "run"), (["a", "b"], "a")],
+)
+def test_a_row_is_named_by_the_whole_words_its_run_names_share(names: list[str], name: str) -> None:
+    seeds = [result(seed, 0.5) for seed in range(len(names))]
+    for seed, run_name in zip(seeds, names, strict=True):
+        seed["config"]["run"]["name"] = run_name
+
+    (row,) = results.aggregate(seeds)
+
+    assert row["name"] == name
+
+
+def test_aggregate_averages_seeds_that_read_their_data_from_elsewhere_or_log_at_another_interval() -> None:
+    first, second = result(0, 0.5), result(1, 0.7)
+    first["config"] |= {"data": {"data_dir": "/data", "path": "/data/pusht.h5"}, "logging": {"log_every": 10}}
+    second["config"] |= {"data": {"data_dir": "/mnt/data", "path": "/mnt/pusht.h5"}, "logging": {"log_every": 50}}
+
+    (row,) = results.aggregate([first, second])
+
+    assert row["n"] == 2
+
+
+def test_aggregate_keeps_apart_bench_results_from_different_hardware_but_not_probes() -> None:
+    def on(device_name: str, kind: str) -> dict[str, Any]:
+        measured = result(0, 0.5, kind=kind)
+        measured["meta"] |= {"device": "cuda", "device_name": device_name}
+        return measured
+
+    bench = results.aggregate([on("NVIDIA H100", "bench"), on("NVIDIA A100", "bench")])
+    knn = results.aggregate([on("NVIDIA H100", "knn"), on("NVIDIA A100", "knn")])
+
+    assert ([row["n"] for row in bench], [row["n"] for row in knn]) == ([1, 1], [2])
+
+
+def test_aggregate_averages_each_metric_over_the_results_that_record_it() -> None:
+    first, second = result(0, 0.5), result(1, 0.7)
+    first["metrics"]["peak_memory_mb"] = 100.0
+
+    rows = {row["metric"]: row for row in results.aggregate([first, second])}
+
+    assert (rows["accuracy"]["n"], rows["accuracy"]["mean"]) == (2, pytest.approx(0.6))
+    assert (rows["peak_memory_mb"]["n"], rows["peak_memory_mb"]["mean"]) == (1, 100.0)
 
 
 def test_cli_prints_one_row_for_three_seeds(
@@ -47,7 +93,7 @@ def test_cli_prints_one_row_for_three_seeds(
 
     header, row = capsys.readouterr().out.splitlines()
     assert header.split() == ["run", "kind", "metric", "n", "mean", "std", "±95%"]
-    assert row.split() == ["ijepa_s", "knn", "accuracy", "3", "0.6", "0.1", "0.2484"]
+    assert row.split() == ["ijepa", "knn", "accuracy", "3", "0.6", "0.1", "0.2484"]
 
 
 @pytest.mark.parametrize("content, message", [(None, "no result-*.json files found."), ("{}", "result file.")])

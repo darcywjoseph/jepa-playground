@@ -1,7 +1,4 @@
-"""The local web viewer for a directory of runs.
-
-Usage: python -m jepa_playground.view runs/ [--port 8642] [--no-browser]
-"""
+"""The local web viewer for a directory of runs."""
 
 from jepa_playground.viewer.server import main
 

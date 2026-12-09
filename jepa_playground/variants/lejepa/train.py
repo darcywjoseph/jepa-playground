@@ -4,19 +4,22 @@ Usage:
     python -m jepa_playground.variants.lejepa.train <config.yaml> optimization.lr=1e-3 data.fake_data=true
 """
 
-import argparse
+import contextlib
+import functools
+import logging
 from collections.abc import Sequence
 from typing import Any
 
 import torch
 from torch.utils.data import DataLoader, Dataset, default_collate
 
-from jepa_playground import components, run, runtime
-from jepa_playground.config import load_config
+from jepa_playground import components, fit, runtime, variants
 from jepa_playground.data import Labelled, images
 from jepa_playground.eval import diagnostics, online, visualize
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.lejepa.model import LeJEPA
+
+logger = logging.getLogger(__name__)
 
 
 class Views(Dataset):
@@ -67,6 +70,7 @@ def build_model(config: dict[str, Any]) -> LeJEPA:
         class_token=model_config["class_token"],
         learned_positions=model_config["learned_positions"],
         drop_path=model_config["drop_path"],
+        rescale=False,
     )
     regularizer = components.lookup(components.REGULARIZERS, loss_config["regularizer"], "loss.regularizer")
     return LeJEPA(
@@ -152,49 +156,33 @@ def train(config: dict[str, Any]) -> LeJEPA:
 
     optimiser_config, logs_config, eval_config = config["optimization"], config["logging"], config["eval"]
 
-    device = training_utils.pick_device(config["runtime"]["device"])
-    settings = runtime.setup(device, config["runtime"])
-    path = run.start_run(config, device, settings)
+    device, settings, path = fit.start(config)
     model, optimizer, loader, num_classes = build(config, device)
 
-    # the probe and the diagnostics read the embeddings of the training forward pass instead of encoding again.
-    head_output = online.watch_target_tokens(model.head)
-    media_every = logs_config.get("media_every")
-    if media_every:
-        held_out = visualize.held_out(load_split(config, "test").dataset).to(device)
-        held_out_pictures = images.unnormalize(held_out, config["data"]["dataset"])
-    probe = None
-    if eval_config["online_probe"]:
-        probe = online.OnlineProbe(config["model"]["head_dimension"], num_classes, eval_config["probe_lr"], device)
+    with contextlib.ExitStack() as hooks:
+        # the probe and the diagnostics read the embeddings of the training forward pass instead of encoding again.
+        head_output, watching = online.watch_target_tokens(model.head)
+        hooks.enter_context(watching)
+        media_every = logs_config.get("media_every")
+        if media_every:
+            held_out = visualize.held_out(load_split(config, "test").dataset).to(device)
+            held_out_pictures = images.unnormalize(held_out, config["data"]["dataset"])
+        probe = None
+        if eval_config["online_probe"]:
+            probe = online.OnlineProbe(config["model"]["head_dimension"], num_classes, eval_config["probe_lr"], device)
 
-    total_steps = optimiser_config["epochs"] * len(loader)
+        total_steps = fit.total_steps(config, loader)
 
-    if optimiser_config["max_steps"] is not None:
-        total_steps = min(total_steps, optimiser_config["max_steps"])
+        warmup_steps = training_utils.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
 
-    warmup_steps = max(1, round(total_steps * optimiser_config["warmup_fraction"]))
+        logger.info(f"device {device}, {len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps")
 
-    print(f"device {device}, {len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps")
-
-    state = run.load_checkpoint(path)
-    if state is not None:
-        model.load_state_dict(state["model"])
-        optimizer.load_state_dict(state["optimizer"])
+        parts: dict[str, fit.Stateful] = {"model": model, "optimizer": optimizer}
         if probe is not None:
-            probe.load_state_dict(state["probe"])
-    runtime.compile_modules(settings, *model.children())
-    first_epoch, step = (0, 0) if state is None else (state["epoch"] + 1, state["step"])
-    if step >= total_steps or first_epoch >= optimiser_config["epochs"]:
-        print("already finished, nothing to run")
-
-    for epoch in range(first_epoch, optimiser_config["epochs"]):
-        if step >= total_steps:
-            break
-        run.seed_epoch(config["run"]["seed"], epoch)
-        for views, labels in loader:
-            if step >= total_steps:
-                break
-
+            parts["probe"] = probe
+        knn = functools.partial(fit.knn, config, model, load_split, config["data"]["batch_size"], device, path)
+        runtime.compile_modules(settings, *model.children())
+        for epoch, step, (views, labels) in fit.steps(config, path, loader, parts, device, end_epoch=knn):
             learning_rate = training_utils.warmup_cosine_schedule(
                 step,
                 total_steps,
@@ -206,104 +194,38 @@ def train(config: dict[str, Any]) -> LeJEPA:
             weight_decay = optimiser_config["weight_decay"]
             training_utils.set_lr_and_weight_decay(optimizer, learning_rate, weight_decay)
 
-            # forward pass
-            views = views.to(device)
-            with runtime.autocast(device, settings):
-                terms = training_step(model, (views, labels), step)
-            loss = terms.pop("loss")
-
-            # backprop
-            optimizer.zero_grad()
-            loss.backward()
-            optimizer.step()
+            loss, terms = fit.optimize(model, optimizer, training_step, (views, labels), step, device, settings)
 
             if probe is not None:
-                probe_loss, probe_acc = probe.step(head_output["tokens"], labels.to(device))
+                terms["probe_loss"], terms["probe_acc"] = probe.step(head_output["tokens"], labels)
 
             if step % logs_config["log_every"] == 0:
-                # check for training collapse
                 embeddings = head_output["tokens"].detach().float()
                 std, std_min = diagnostics.feature_std(embeddings)
                 emb = {"emb_std": std, "emb_std_min": std_min, "emb_rank": diagnostics.effective_rank(embeddings)}
-                probed = {name: value.item() for name, value in terms.items()}
-                if probe is not None:
-                    probed |= {"probe_loss": probe_loss.item(), "probe_acc": probe_acc.item()}
-
-                loss_value = loss.item()
-                print(
-                    f"epoch {epoch} step {step} loss {loss_value:.2f} lr {learning_rate:.2e} "
-                    f"wd {weight_decay:.3f} emb_std {emb['emb_std']:.4f} emb_std_min {emb['emb_std_min']:.4f} "
-                    f"emb_rank {emb['emb_rank']:.1f}"
-                    + "".join(f" {name} {value:.3f}" for name, value in probed.items())
-                )
-                run.log(
-                    path,
-                    {
-                        "step": step,
-                        "epoch": epoch,
-                        "loss": loss_value,
-                        "lr": learning_rate,
-                        "wd": weight_decay,
-                        **emb,
-                        **probed,
-                    },
-                )
+                fit.log_step(path, epoch, step, loss, learning_rate, emb, terms, weight_decay)
 
             if media_every and step % media_every == 0:
                 visualize.log_held_out_features(path, step, model.encoder, held_out, held_out_pictures)
                 visualize.log_spectrum(path, step, head_output["tokens"])
 
-            step += 1
-
-        knn_every = eval_config["knn_every"]
-        if knn_every is not None and (epoch + 1) % knn_every == 0:
-            train_data, test_data = (load_split(config, split).dataset for split in ("train", "test"))
-            knn_acc = online.knn_check(model, train_data, test_data, config["data"]["batch_size"], device)
-            print(f"epoch {epoch} knn_acc {knn_acc:.4f}")
-            # logged as the last step trained and before the checkpoint, so a resume keeps it only if that was saved.
-            run.log(path, {"step": step - 1, "epoch": epoch, "knn_acc": knn_acc})
-
-        checkpoint = {
-            "model": model.state_dict(),
-            "optimizer": optimizer.state_dict(),
-            "epoch": epoch,
-            "step": step,
-            "config": config,
-        }
-        if probe is not None:
-            checkpoint["probe"] = probe.state_dict()
-        run.save_checkpoint(path, checkpoint)
-
     return model
 
 
+def check(config: dict[str, Any]) -> None:
+    """Raises ValueError, in one line, unless data.dataset and data.augmentations are known."""
+
+    images.check_dataset(config["data"]["dataset"])
+    images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"])
+
+
+variants.register("lejepa", variants.Method(build, training_step, load_split))
+
+
 def main() -> None:
-    """Reads config and launch training."""
+    """Reads the config and its overrides from the command line, checks them and trains."""
 
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument(
-        "config", help="Path to a YAML config, e.g. jepa_playground/variants/lejepa/configs/cifar10_LeJEPA.yaml"
-    )
-    parser.add_argument(
-        "overrides", nargs="*", help="config values to replace, as section.key=value, e.g. optimization.lr=1e-3"
-    )
-    args = parser.parse_args()
-
-    try:
-        config = load_config(args.config, args.overrides)
-        images.check_dataset(config["data"]["dataset"])
-        images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"])
-        components.check(config)
-        runtime.check(config["runtime"])
-        run.check_resume(config)
-    except ValueError as error:
-        parser.error(str(error))
-
-    try:
-        train(config)
-    except FileExistsError as error:
-        parser.error(str(error))
-    print(f"saved {run.run_dir(config) / 'ckpt.pt'}")
+    fit.main(__doc__, train, check)
 
 
 if __name__ == "__main__":

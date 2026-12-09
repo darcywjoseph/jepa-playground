@@ -7,6 +7,7 @@ D = embedding dimension
 """
 
 import math
+from typing import cast
 
 import torch
 from torch import nn
@@ -121,19 +122,22 @@ def rotate(x: torch.Tensor, positions: torch.Tensor) -> torch.Tensor:
         positions: position of each token along the axis, shape [B, N].
 
     Return:
-        Rotated x, same shape.
+        Rotated x, same shape and dtype.
     """
 
     half = x.size(-1) // 2
     omega = 1.0 / (10000 ** (torch.arange(half, device=x.device, dtype=torch.float32) / half))
     angles = positions.float()[:, None, :, None] * omega  # [B, 1, N, half]
 
+    # repeat_interleave gives both numbers of a pair their pair's angle. The official V-JEPA 2 code uses .repeat,
+    # which mismatches them, and keeps it so its released checkpoints still load.
     cos = angles.cos().repeat_interleave(2, dim=-1)  # [B, 1, N, d]
     sin = angles.sin().repeat_interleave(2, dim=-1)  # [B, 1, N, d]
 
     a, b = x[..., 0::2], x[..., 1::2]
     swapped = torch.stack([-b, a], dim=-1).flatten(-2)
-    return x * cos + swapped * sin
+    # the angles stay float32, as bfloat16 would round those of far positions; the result keeps x's dtype.
+    return (x * cos + swapped * sin).to(x.dtype)
 
 
 def rotate_3d(x: torch.Tensor, token_idx: torch.Tensor, grid_size: int) -> torch.Tensor:
@@ -226,6 +230,9 @@ class Attention(nn.Module):
 
         token_idx is required when RoPE is on: it says where each token sits in the video. It may be shorter
         than N, and then covers the last tokens.
+
+        Raises:
+            ValueError: if RoPE is on and token_idx is None.
         """
 
         batch, tokens, dimension = x.shape
@@ -233,7 +240,8 @@ class Attention(nn.Module):
         q, k, v = qkv.permute(2, 0, 3, 1, 4)  # [B, heads, K, D/heads]
 
         if self.rope_grid_size is not None:
-            assert token_idx is not None, "RoPE needs token_idx"
+            if token_idx is None:
+                raise ValueError("RoPE needs token_idx, the position of each token in the full image or video.")
             # only q and k are rotated: position should change who attends to whom, not the values passed along.
             # leading tokens without a position, such as a class token, are not rotated.
             prefix = tokens - token_idx.size(1)
@@ -294,13 +302,25 @@ def init_weights(module: nn.Module) -> None:
         module: a nn.Module.
     """
 
-    if isinstance(module, nn.Linear):
+    if isinstance(module, (nn.Linear, nn.Conv2d, nn.Conv3d)):
         nn.init.trunc_normal_(module.weight, std=0.02)
         if module.bias is not None:
             nn.init.zeros_(module.bias)
     elif isinstance(module, nn.LayerNorm):
         nn.init.zeros_(module.bias)
         nn.init.ones_(module.weight)
+
+
+def rescale_blocks(blocks: nn.ModuleList) -> None:
+    """Divides the last weight of each block's attention and MLP by sqrt(2 * layer), counting layers from 1.
+
+    Each block adds its output to the residual stream, so deeper blocks start smaller to keep its size steady.
+    """
+
+    with torch.no_grad():
+        for layer, block in enumerate(cast(list[Block], blocks), start=1):
+            block.attention.project.weight.div_(math.sqrt(2 * layer))
+            cast(nn.Linear, block.mlp[-1]).weight.div_(math.sqrt(2 * layer))
 
 
 class VisionTransformer(nn.Module):
@@ -324,6 +344,7 @@ class VisionTransformer(nn.Module):
         learned_positions: bool = False,
         drop_path: float = 0.0,
         norm_eps: float = 1e-5,
+        rescale: bool = True,
     ) -> None:
         """
         Args:
@@ -331,9 +352,21 @@ class VisionTransformer(nn.Module):
             learned_positions: add a trained position table to the patches in place of the fixed sin-cos one.
             drop_path: stochastic depth rate of the last block; it rises linearly from 0 at the first.
             norm_eps: the epsilon of every layer norm. Hugging Face's ViT, which LeWM uses, has 1e-12.
+            rescale: shrink deeper blocks at initialisation with rescale_blocks, as the official I-JEPA and V-JEPA
+                code does. The timm and Hugging Face ViTs that LeJEPA and LeWM use do not.
+
+        Raises:
+            ValueError: if image_size is not a multiple of patch_size, or a clip's num_frames of tubelet_size.
         """
 
         super().__init__()
+
+        if image_size % patch_size:
+            raise ValueError(f"image_size {image_size} is not a multiple of patch_size {patch_size}.")
+        if num_frames > 1 and num_frames % tubelet_size:
+            raise ValueError(f"num_frames {num_frames} is not a multiple of tubelet_size {tubelet_size}.")
+
+        self.input_size = (image_size, image_size) if num_frames == 1 else (num_frames, image_size, image_size)
         self.grid_size = image_size // patch_size
         self.num_time_steps = num_frames // tubelet_size if num_frames > 1 else 1
         self.num_patches = self.num_time_steps * self.grid_size**2
@@ -362,6 +395,8 @@ class VisionTransformer(nn.Module):
         self.norm = nn.LayerNorm(embedding_dimension, eps=norm_eps)
 
         self.apply(init_weights)
+        if rescale:
+            rescale_blocks(self.blocks)
         self.class_token = nn.Parameter(torch.randn(1, 1, embedding_dimension) * 1e-6) if class_token else None
         if learned_positions:
             table = torch.empty(1, self.num_patches, embedding_dimension)
@@ -371,7 +406,7 @@ class VisionTransformer(nn.Module):
         """Forward pass through ViT. Encodes images.
 
         Args:
-            x: Images of shape [B, C, H, W].
+            x: Images of shape [B, C, H, W], or clips [B, C, T, H, W] for a model built with num_frames > 1.
             keep_idx: Optional patch indices to keep. if None, all N patches encoded.
 
         Returns:
@@ -382,14 +417,13 @@ class VisionTransformer(nn.Module):
             ValueError: if the input size does not match the image_size and num_frames the model was built with.
         """
 
-        x = self.patch_embedding(x)  # [B, N, D]
-
-        # RoPE has no position table to mismatch, so a wrong input size would otherwise run with wrong positions.
-        if x.size(1) != self.num_patches:
+        if tuple(x.shape[2:]) != self.input_size:
             raise ValueError(
-                f"input gives {x.size(1)} patches but the model was built for {self.num_patches}. "
+                f"input is {tuple(x.shape[2:])} but the model was built for {self.input_size}. "
                 "Check image_size and num_frames against the data."
             )
+
+        x = self.patch_embedding(x)
 
         if self.adds_positions:
             x = x + self.position_embedding

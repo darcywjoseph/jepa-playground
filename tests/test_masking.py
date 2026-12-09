@@ -153,20 +153,31 @@ def test_tube_covers_the_same_square_at_every_time_step() -> None:
 
 
 def test_tube_needs_one_scale_per_mask_type() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="one scale per mask type"):
         TubeMaskCollator(GRID, TIME_STEPS, num_blocks=(8, 2), spatial_scales=(0.15,))
 
 
 def test_tube_covering_the_whole_frame_raises() -> None:
     collator = TubeMaskCollator(GRID, TIME_STEPS, num_blocks=(1,), spatial_scales=(1.0,), aspect_ratio=(1.0, 1.0))
     torch.manual_seed(0)
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="leave fewer than"):
         collator(video_batch())
 
 
-def test_block_targets_covering_the_whole_grid_raise() -> None:
+def test_a_block_asked_to_cover_the_whole_grid_stops_one_patch_short_of_each_side() -> None:
     collator = MultiBlockMaskCollator(
-        GRID, num_target_blocks=1, target_scale=(1.0, 1.0), target_aspect_ratio=(1.0, 1.0)
+        GRID, num_target_blocks=1, target_scale=(1.0, 1.0), target_aspect_ratio=(1.0, 1.0), context_scale=(1.0, 1.0)
+    )
+    torch.manual_seed(0)
+    _, _, context, (target,) = collator(image_batch())
+
+    assert target.size(1) == (GRID - 1) ** 2
+    assert context.size(1) >= 4
+
+
+def test_block_targets_leaving_too_little_context_raise() -> None:
+    collator = MultiBlockMaskCollator(
+        GRID, num_target_blocks=4, target_scale=(1.0, 1.0), target_aspect_ratio=(1.0, 1.0), min_keep=GRID * 2
     )
     torch.manual_seed(0)
     with pytest.raises(RuntimeError, match="context tokens"):

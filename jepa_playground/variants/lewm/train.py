@@ -8,23 +8,29 @@ Differences from the official code (github.com/lucas-maes/le-wm):
     - A tenth of the episodes are held out of training and evaluation starts from those. The official code holds
       out a tenth of the windows, for a validation loss, and evaluates from states of the whole file.
     - Actions are normalised inside the model, which stores their mean and spread, not in the data pipeline.
+
+The learning rate moves once an epoch along a schedule measured in steps, as in the official code, so it stays far
+below optimization.lr. optimization.schedule_interval=step follows the schedule step by step instead.
 """
 
-import argparse
+import contextlib
 import functools
+import logging
+import pathlib
 from collections.abc import Sequence
 from typing import Any
 
 import torch
 from torch.utils.data import DataLoader, default_collate
 
-from jepa_playground import components, regularizers, run, runtime
-from jepa_playground.config import load_config
+from jepa_playground import components, fit, regularizers, runtime, variants
 from jepa_playground.data import to_pixels
 from jepa_playground.data.episodes import Episodes, EpisodeSubset, load_episodes, split_episodes
 from jepa_playground.eval import diagnostics, online, visualize
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.lewm.model import LeWM
+
+logger = logging.getLogger(__name__)
 
 FAKE_EPISODES, FAKE_LENGTH = 6, 40
 
@@ -81,6 +87,7 @@ def build_model(config: dict[str, Any]) -> LeWM:
         norm_eps=model_config["norm_eps"],
         class_token=True,
         learned_positions=True,
+        rescale=False,
     )
     regularizer = components.lookup(components.REGULARIZERS, loss_config["regularizer"], "loss.regularizer")
     if regularizer is regularizers.sigreg:
@@ -98,6 +105,7 @@ def build_model(config: dict[str, Any]) -> LeWM:
         model_config["predictor_dropout"],
         regularizer,
         loss_config["regularizer_weight"],
+        action_block=config["data"]["frameskip"],
     )
 
 
@@ -166,45 +174,26 @@ def train(config: dict[str, Any]) -> LeWM:
 
     optimiser_config, logs_config = config["optimization"], config["logging"]
 
-    device = training_utils.pick_device(config["runtime"]["device"])
-    settings = runtime.setup(device, config["runtime"])
-    path = run.start_run(config, device, settings)
+    device, settings, path = fit.start(config)
     model, optimizer, loader = build(config, device)
 
-    total_steps = optimiser_config["epochs"] * len(loader)
-    if optimiser_config["max_steps"] is not None:
-        total_steps = min(total_steps, optimiser_config["max_steps"])
-    warmup_steps = max(1, int(total_steps * optimiser_config["warmup_fraction"]))
-    if optimiser_config["schedule_interval"] not in ("epoch", "step"):
-        raise ValueError(
-            f"optimization.schedule_interval is {optimiser_config['schedule_interval']!r}; use epoch or step."
-        )
+    total_steps = fit.total_steps(config, loader)
+    warmup_steps = training_utils.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
 
-    print(f"device {device}, {len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps")
+    logger.info(f"device {device}, {len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps")
 
-    state = run.load_checkpoint(path)
-    if state is not None:
-        model.load_state_dict(state["model"])
-        optimizer.load_state_dict(state["optimizer"])
     runtime.compile_modules(settings, *model.children())
-    # the diagnostics read the latents of the training forward pass instead of encoding again.
-    latents: dict[str, torch.Tensor] = {}
-    model.projector.register_forward_hook(lambda _module, _inputs, output: latents.update(tokens=output))
-    media_every = logs_config.get("media_every")
-    if media_every:
-        encoder_output = online.watch_target_tokens(model.encoder)
-    first_epoch, step = (0, 0) if state is None else (state["epoch"] + 1, state["step"])
-    if step >= total_steps or first_epoch >= optimiser_config["epochs"]:
-        print("already finished, nothing to run")
-
-    for epoch in range(first_epoch, optimiser_config["epochs"]):
-        if step >= total_steps:
-            break
-        run.seed_epoch(config["run"]["seed"], epoch)
-        for frames, actions in loader:
-            if step >= total_steps:
-                break
-
+    with contextlib.ExitStack() as hooks:
+        # the diagnostics read the latents of the training forward pass instead of encoding again.
+        latents: dict[str, torch.Tensor] = {}
+        hooks.enter_context(
+            model.projector.register_forward_hook(lambda _module, _inputs, output: latents.update(tokens=output))
+        )
+        media_every = logs_config.get("media_every")
+        if media_every:
+            encoder_output, watching = online.watch_target_tokens(model.encoder)
+            hooks.enter_context(watching)
+        for epoch, step, batch in fit.steps(config, path, loader, {"model": model, "optimizer": optimizer}, device):
             learning_rate = training_utils.warmup_cosine_schedule(
                 epoch if optimiser_config["schedule_interval"] == "epoch" else step,
                 total_steps,
@@ -216,79 +205,44 @@ def train(config: dict[str, Any]) -> LeWM:
             weight_decay = optimiser_config["weight_decay"]
             training_utils.set_lr_and_weight_decay(optimizer, learning_rate, weight_decay)
 
-            frames, actions = frames.to(device), actions.to(device)
-            with runtime.autocast(device, settings):
-                terms = training_step(model, (frames, actions), step)
-            loss = terms.pop("loss")
-
-            optimizer.zero_grad()
-            loss.backward()
-            if optimiser_config["grad_clip"] is not None:
-                torch.nn.utils.clip_grad_norm_(model.parameters(), optimiser_config["grad_clip"])
-            optimizer.step()
+            loss, terms = fit.optimize(
+                model, optimizer, training_step, batch, step, device, settings, optimiser_config["grad_clip"]
+            )
 
             if step % logs_config["log_every"] == 0:
-                # check for training collapse
                 embeddings = latents["tokens"].detach().float()
                 std, std_min = diagnostics.feature_std(embeddings)
                 emb = {"emb_std": std, "emb_std_min": std_min, "emb_rank": diagnostics.effective_rank(embeddings)}
-                parts = {name: value.item() for name, value in terms.items()}
-
-                loss_value = loss.item()
-                print(
-                    f"epoch {epoch} step {step} loss {loss_value:.4f} lr {learning_rate:.2e} "
-                    f"emb_std {emb['emb_std']:.4f} emb_std_min {emb['emb_std_min']:.4f} emb_rank {emb['emb_rank']:.1f}"
-                    + "".join(f" {name} {value:.4f}" for name, value in parts.items())
-                )
-                run.log(path, {"step": step, "epoch": epoch, "loss": loss_value, "lr": learning_rate, **emb, **parts})
+                fit.log_step(path, epoch, step, loss, learning_rate, emb, terms)
 
             if media_every and step % media_every == 0:
-                # the frames of the first windows, each with its patch tokens; the class token comes first.
-                pictures = to_pixels(frames.flatten(0, 1)[: visualize.SHOWN])
+                pictures = to_pixels(batch[0].flatten(0, 1)[: visualize.SHOWN])
                 visualize.log_patch_features(path, step, pictures, encoder_output["tokens"][:, 1:])
                 visualize.log_spectrum(path, step, latents["tokens"])
-
-            step += 1
-
-        run.save_checkpoint(
-            path,
-            {
-                "model": model.state_dict(),
-                "optimizer": optimizer.state_dict(),
-                "epoch": epoch,
-                "step": step,
-                "config": config,
-            },
-        )
 
     return model
 
 
+def check(config: dict[str, Any]) -> None:
+    """Raises ValueError, in one line, unless optimization.schedule_interval is known and data.path is a file."""
+
+    interval, data_path = config["optimization"]["schedule_interval"], config["data"]["path"]
+    if interval not in ("epoch", "step"):
+        raise ValueError(f"optimization.schedule_interval is {interval!r}; use epoch or step.")
+    if not config["data"]["fake_data"] and not pathlib.Path(data_path).is_file():
+        raise ValueError(f"data.path is {data_path!r}, which is not a file. Give an HDF5 episode file.")
+
+
+variants.register(
+    "lewm",
+    variants.Method(build, training_step, load_world_model=load_world_model, held_out_episodes=held_out_episodes),
+)
+
+
 def main() -> None:
-    """Reads config and launch training."""
+    """Reads the config and its overrides from the command line, checks them and trains."""
 
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument(
-        "config", help="Path to a YAML config, e.g. jepa_playground/variants/lewm/configs/pusht_LeWM.yaml"
-    )
-    parser.add_argument(
-        "overrides", nargs="*", help="config values to replace, as section.key=value, e.g. optimization.lr=1e-4"
-    )
-    args = parser.parse_args()
-
-    try:
-        config = load_config(args.config, args.overrides)
-        components.check(config)
-        runtime.check(config["runtime"])
-        run.check_resume(config)
-    except ValueError as error:
-        parser.error(str(error))
-
-    try:
-        train(config)
-    except (FileExistsError, FileNotFoundError, ImportError, ValueError) as error:
-        parser.error(str(error))
-    print(f"saved {run.run_dir(config) / 'ckpt.pt'}")
+    fit.main(__doc__, train, check, (FileExistsError, FileNotFoundError, ImportError, ValueError))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,8 @@
 """Utility functions related to training."""
 
+import contextlib
 import math
+from collections.abc import Iterator
 
 import torch
 from torch import nn
@@ -35,10 +37,23 @@ def pick_device(name: str = "auto") -> torch.device:
     return torch.device(name)
 
 
+@contextlib.contextmanager
+def eval_mode(model: nn.Module) -> Iterator[None]:
+    """Puts a model in eval mode and, at the end, gives each of its modules the mode it had."""
+
+    modes = [(module, module.training) for module in model.modules()]
+    model.eval()
+    try:
+        yield
+    finally:
+        for module, mode in modes:
+            module.training = mode
+
+
 def sort_parameter_groups(*modules: nn.Module) -> list[dict]:
     """Split parameters into two groups; 1. with weight decay 2. without weight decay.
 
-    exlcude biases and LayerNorm params from weight decay.
+    Excludes biases and LayerNorm params from weight decay.
 
     Args:
         *modules: The modules to train.
@@ -58,6 +73,20 @@ def sort_parameter_groups(*modules: nn.Module) -> list[dict]:
         {"params": with_decay, "decay": True},
         {"params": without_decay, "decay": False, "weight_decay": 0.0},
     ]
+
+
+def warmup_steps(total_steps: int, warmup_fraction: float) -> int:
+    """Returns the steps a schedule spends on warmup: the nearest whole number to that share of the run.
+
+    A share that rounds to no step means no warmup, so the first step runs at the peak value.
+
+    Raises:
+        ValueError: if warmup_fraction is not between 0 and 1.
+    """
+
+    if not 0 <= warmup_fraction <= 1:
+        raise ValueError(f"warmup_fraction is {warmup_fraction}, but it is a share of the run: set it between 0 and 1.")
+    return round(total_steps * warmup_fraction)
 
 
 def warmup_cosine_schedule(

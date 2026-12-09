@@ -90,6 +90,37 @@ def test_a_split_puts_each_episode_on_one_side_and_is_fixed_by_its_seed() -> Non
     assert test[0]["pixels"].shape == (2, 4, 4, 3)
 
 
+def test_a_split_holds_out_the_same_episodes_whatever_the_window_length() -> None:
+    made = make_episodes()
+    held_out = []
+    for num_steps, frameskip in [(1, 1), (2, 2), (5, 1), (3, 3)]:
+        dataset = episodes.Episodes.from_episodes(made, num_steps, frameskip)
+        train, test = episodes.split_episodes(dataset, test_fraction=0.5, seed=3)
+        assert sorted([*train.episodes.tolist(), *test.episodes.tolist()]) == list(range(len(LENGTHS)))
+        assert set(test.episode_ids.tolist()) <= set(test.episodes.tolist())
+        held_out.append(test.episodes.tolist())
+
+    assert all(episode_set == held_out[0] for episode_set in held_out)
+
+
+@pytest.mark.parametrize("test_fraction", [0.1, 0.9])
+def test_a_split_refuses_a_fraction_that_leaves_one_side_without_episodes(test_fraction: float) -> None:
+    dataset = episodes.Episodes.from_episodes(make_episodes(), num_steps=2)
+
+    with pytest.raises(ValueError, match="test_fraction"):
+        episodes.split_episodes(dataset, test_fraction)
+    assert len(episodes.split_episodes(dataset, test_fraction=0)[1]) == 0
+
+
+def test_a_split_of_a_split_stays_inside_its_episodes() -> None:
+    dataset = episodes.Episodes.from_episodes(make_episodes(), num_steps=2)
+    _, test = episodes.split_episodes(dataset, test_fraction=0.5)
+    first, second = episodes.split_episodes(test, test_fraction=0.5)
+
+    assert sorted([*first.episodes.tolist(), *second.episodes.tolist()]) == sorted(test.episodes.tolist())
+    assert len(first) + len(second) == len(test)
+
+
 def test_an_hdf5_file_gives_the_windows_of_the_same_episodes_in_memory(tmp_path: pathlib.Path) -> None:
     in_memory = episodes.Episodes.from_episodes(make_episodes(), num_steps=2, frameskip=2)
     on_disk = episodes.load_episodes(write_hdf5(tmp_path / "episodes.h5"), num_steps=2, frameskip=2)
@@ -104,6 +135,24 @@ def test_an_hdf5_file_gives_the_windows_of_the_same_episodes_in_memory(tmp_path:
         assert window.keys() == in_memory[index].keys()
         for key, expected in in_memory[index].items():
             torch.testing.assert_close(window[key], expected, equal_nan=True)
+
+
+def test_an_hdf5_file_with_a_group_gives_the_windows_of_its_numeric_columns(tmp_path: pathlib.Path) -> None:
+    path = write_hdf5(tmp_path / "episodes.h5")
+    with h5py.File(path, "a") as file:
+        file.create_group("metadata")
+
+    assert episodes.load_episodes(path, num_steps=2)[0].keys() == {"pixels", "action", "state"}
+
+
+def test_an_hdf5_file_that_is_refused_is_closed_again(tmp_path: pathlib.Path) -> None:
+    path = write_hdf5(tmp_path / "episodes.h5")
+    with pytest.raises(KeyError, match="proprio") as error:
+        episodes.load_episodes(path, num_steps=2, keys=["pixels", "proprio"])
+
+    # HDF5 refuses to open a file for writing while this process still reads it, even while the error is kept.
+    h5py.File(path, "a").close()
+    assert error.value
 
 
 def test_an_hdf5_dataset_can_be_sent_to_a_loader_worker_after_it_was_read(tmp_path: pathlib.Path) -> None:

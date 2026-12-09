@@ -6,7 +6,7 @@ Usage:
 as per official implementation, the encoder is frozen and the predictor is trained.
 """
 
-import argparse
+import logging
 import pathlib
 from collections.abc import Callable, Sequence, Sized
 from typing import Any, cast
@@ -16,14 +16,17 @@ from torch import nn
 from torch.nn import functional as F
 from torchvision.utils import make_grid
 
-from jepa_playground import components, encoder, losses, run, runtime
-from jepa_playground.config import load_config
+from jepa_playground import components, encoder, fit, losses, run, runtime, variants
 from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD, to_pixels
 from jepa_playground.data.episodes import Episodes
 from jepa_playground.envs import toy_env
 from jepa_playground.eval import visualize
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
+
+logger = logging.getLogger(__name__)
+
+HELD_OUT_SEED = 1
 
 
 def load_frozen_encoder(checkpoint: str | None, model_config: dict[str, Any]) -> encoder.VisionTransformer:
@@ -51,10 +54,22 @@ def encode_frames(vit: encoder.VisionTransformer, frames: torch.Tensor) -> torch
     """frames [B, T, 3, H, W] -> layer-normed embeddings [B, T, N, D], each frame encoded on its own."""
 
     batch, steps = frames.shape[:2]
-    tubelets = frames.flatten(0, 1).unsqueeze(2).repeat(1, 1, 2, 1, 1)  # [B*T, 3, 2, H, W], frame twice
-    z = vit(tubelets)  # [B*T, N, D]
+    inputs = frames.flatten(0, 1)
+    if len(vit.input_size) == 3:
+        inputs = inputs.unsqueeze(2).repeat(1, 1, vit.input_size[0], 1, 1)
+    z = vit(inputs)
     z = F.layer_norm(z, (z.size(-1),))
     return z.view(batch, steps, *z.shape[1:])
+
+
+def check_auto_steps(auto_steps: int, num_frames: int) -> None:
+    """Raises ValueError unless a clip of num_frames frames holds a rollout of auto_steps predictions."""
+
+    if not 1 <= auto_steps <= num_frames - 1:
+        raise ValueError(
+            f"loss.auto_steps is {auto_steps}, but a clip of {num_frames} frames has {num_frames - 1} frames to "
+            f"predict; use 1 to {num_frames - 1}."
+        )
 
 
 def ac_loss(
@@ -82,6 +97,8 @@ def ac_loss(
         prediction = predictor(frames, actions[:, :steps], states[:, :steps])
         return F.layer_norm(prediction, (prediction.size(-1),))  # same scale as the targets
 
+    check_auto_steps(auto_steps, z.size(1))
+
     # teacher forcing: true frames 0..T-2 in, guesses for frames 1..T-1 out, all in one pass.
     steps = z.size(1) - 1
     teacher = predict(z[:, :-1], steps)
@@ -99,6 +116,8 @@ def ac_loss(
 
 class VJEPA2AC(nn.Module):
     """V-JEPA 2-AC: a frozen V-JEPA 2 encoder and the action-conditioned predictor trained on its embeddings."""
+
+    action_block = 1
 
     def __init__(
         self,
@@ -193,7 +212,10 @@ def build(
         num_heads=model_config["num_heads"],
     ).to(device)
 
-    dataset = toy_env.Trajectories(data_config["num_episodes"], data_config["num_frames"])
+    seed = config["run"]["seed"]
+    dataset = toy_env.Trajectories(
+        data_config["num_episodes"], data_config["num_frames"], seed + (seed >= HELD_OUT_SEED)
+    )
     loader = torch.utils.data.DataLoader(dataset, batch_size=data_config["batch_size"], shuffle=True, drop_last=True)
 
     optimizer = torch.optim.AdamW(training_utils.sort_parameter_groups(predictor), **runtime.adamw_options(device))
@@ -218,7 +240,7 @@ def held_out_episodes(config: dict[str, Any], num_steps: int, frameskip: int = 1
     """Returns windows over toy episodes that training never drew."""
 
     data_config = config["data"]
-    episodes = toy_env.episodes(data_config["held_out_episodes"], data_config["held_out_frames"], seed=1)
+    episodes = toy_env.episodes(data_config["held_out_episodes"], data_config["held_out_frames"], HELD_OUT_SEED)
     return Episodes.from_episodes(episodes, num_steps, frameskip)
 
 
@@ -253,10 +275,10 @@ def log_media(
     """
 
     shown = 2
-    z = encode_frames(model.encoder, frames[:shown])  # [S, T, N, D]
+    z = encode_frames(model.encoder, frames[:shown])
     prediction = model.predictor(z[:, :-1], actions[:shown], states[:shown, :-1])
     prediction = F.layer_norm(prediction, (prediction.size(-1),))
-    error = (prediction - z[:, 1:]).abs().mean(dim=-1).flatten(0, 1).float().cpu()  # [S * (T - 1), N]
+    error = (prediction - z[:, 1:]).abs().mean(dim=-1).flatten(0, 1).float().cpu()
     pictures = to_pixels(frames[:shown, 1:].flatten(0, 1)).cpu()
     steps = frames.size(1) - 1
     image = torch.cat([make_grid(pictures, nrow=steps), visualize.error_overlay(pictures, error, nrow=steps)], dim=1)
@@ -268,119 +290,61 @@ def train(config: dict[str, Any]) -> ACPredictor:
 
     optimiser_config, logs_config = config["optimization"], config["logging"]
 
-    device = training_utils.pick_device(config["runtime"]["device"])
-    settings = runtime.setup(device, config["runtime"])
-    path = run.start_run(config, device, settings)
+    device, settings, path = fit.start(config)
     model, optimizer, loader = build(config, device)
     vit, predictor = model.encoder, model.predictor
 
-    total_steps = optimiser_config["epochs"] * len(loader)
-    if optimiser_config["max_steps"] is not None:
-        total_steps = min(total_steps, optimiser_config["max_steps"])
-    warmup_steps = round(total_steps * optimiser_config["warmup_fraction"])
+    total_steps = fit.total_steps(config, loader)
+    warmup_steps = training_utils.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
 
-    print(f"device {device}, {len(cast(Sized, loader.dataset))} episodes, {total_steps} steps")
+    logger.info(f"device {device}, {len(cast(Sized, loader.dataset))} episodes, {total_steps} steps")
 
-    state = run.load_checkpoint(path)
-    if state is not None:
-        predictor.load_state_dict(state["predictor"])
-        vit.load_state_dict(state["encoder"])
-        optimizer.load_state_dict(state["optimizer"])
     runtime.compile_modules(settings, vit, predictor)
-    first_epoch, step = (0, 0) if state is None else (state["epoch"] + 1, state["step"])
-    if step >= total_steps or first_epoch >= optimiser_config["epochs"]:
-        print("already finished, nothing to run")
-
-    for epoch in range(first_epoch, optimiser_config["epochs"]):
-        if step >= total_steps:
-            break
-        run.seed_epoch(config["run"]["seed"], epoch)
-        for frames, states, actions in loader:
-            if step >= total_steps:
-                break
-
-            learning_rate = training_utils.warmup_cosine_schedule(
-                step,
-                total_steps,
-                warmup_steps,
-                optimiser_config["start_lr"],
-                optimiser_config["lr"],
-                optimiser_config["final_lr"],
-            )
-            training_utils.set_lr_and_weight_decay(optimizer, learning_rate, optimiser_config["weight_decay"])
-
-            frames, states, actions = frames.to(device), states.to(device), actions.to(device)
-            with runtime.autocast(device, settings):
-                losses = training_step(model, (frames, states, actions), step)
-            loss, teacher_loss, rollout_loss = losses["loss"], losses["teacher_loss"], losses["rollout_loss"]
-
-            optimizer.zero_grad()
-            loss.backward()
-            optimizer.step()
-
-            if step % logs_config["log_every"] == 0:
-                loss_value, teacher_value, rollout_value = loss.item(), teacher_loss.item(), rollout_loss.item()
-                print(
-                    f"epoch {epoch} step {step} loss {loss_value:.2f} (teacher {teacher_value:.2f}, "
-                    f"rollout {rollout_value:.2f}) lr {learning_rate:.2e}"
-                )
-                run.log(
-                    path,
-                    {
-                        "step": step,
-                        "epoch": epoch,
-                        "loss": loss_value,
-                        "lr": learning_rate,
-                        "teacher_loss": teacher_value,
-                        "rollout_loss": rollout_value,
-                    },
-                )
-            if logs_config.get("media_every") and step % logs_config["media_every"] == 0:
-                with runtime.autocast(device, settings):
-                    log_media(path, step, model, frames, states, actions)
-            step += 1
-
-        # save the frozen encoder. planning must use the encoder the predictor was trained with.
-        run.save_checkpoint(
-            path,
-            {
-                "predictor": predictor.state_dict(),
-                "encoder": vit.state_dict(),
-                "optimizer": optimizer.state_dict(),
-                "epoch": epoch,
-                "step": step,
-                "config": config,
-            },
+    parts: dict[str, fit.Stateful] = {"predictor": predictor, "encoder": vit, "optimizer": optimizer}
+    for epoch, step, batch in fit.steps(config, path, loader, parts, device):
+        learning_rate = training_utils.warmup_cosine_schedule(
+            step,
+            total_steps,
+            warmup_steps,
+            optimiser_config["start_lr"],
+            optimiser_config["lr"],
+            optimiser_config["final_lr"],
         )
+        training_utils.set_lr_and_weight_decay(optimizer, learning_rate, optimiser_config["weight_decay"])
+
+        loss, terms = fit.optimize(model, optimizer, training_step, batch, step, device, settings)
+
+        if step % logs_config["log_every"] == 0:
+            fit.log_step(path, epoch, step, loss, learning_rate, {}, terms)
+        if logs_config.get("media_every") and step % logs_config["media_every"] == 0:
+            with runtime.autocast(device, settings):
+                log_media(path, step, model, *batch)
 
     return predictor
 
 
+def check(config: dict[str, Any]) -> None:
+    """Raises ValueError, in one line, unless the clips hold the rollout and encoder_checkpoint is a file or null."""
+
+    check_auto_steps(config["loss"]["auto_steps"], config["data"]["num_frames"])
+    checkpoint = config["encoder_checkpoint"]
+    if checkpoint is not None and not pathlib.Path(checkpoint).is_file():
+        raise ValueError(
+            f"encoder_checkpoint is {checkpoint!r}, which is not a file. Train V-JEPA 2 first, or set "
+            "encoder_checkpoint=null for a random frozen encoder."
+        )
+
+
+variants.register(
+    "vjepa2_ac",
+    variants.Method(build, training_step, load_world_model=load_world_model, held_out_episodes=held_out_episodes),
+)
+
+
 def main() -> None:
-    """Reads the config and launches training."""
+    """Reads the config and its overrides from the command line, checks them and trains."""
 
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument(
-        "config", help="Path to a YAML config, e.g. jepa_playground/variants/vjepa2/configs/toy_VJEPA2_AC.yaml"
-    )
-    parser.add_argument(
-        "overrides", nargs="*", help="config values to replace, as section.key=value, e.g. optimization.lr=3e-4"
-    )
-    args = parser.parse_args()
-
-    try:
-        config = load_config(args.config, args.overrides)
-        components.check(config)
-        runtime.check(config["runtime"])
-        run.check_resume(config)
-    except ValueError as error:
-        parser.error(str(error))
-
-    try:
-        train(config)
-    except FileExistsError as error:
-        parser.error(str(error))
-    print(f"saved {run.run_dir(config) / 'ckpt.pt'}")
+    fit.main(__doc__, train, check)
 
 
 if __name__ == "__main__":

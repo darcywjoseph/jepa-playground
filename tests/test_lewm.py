@@ -1,18 +1,21 @@
 """LeWM: what its loss and rollout compute, and a tiny run trained and evaluated through the commands."""
 
 import pathlib
+import shutil
 import sys
 
 import pytest
 import torch
 
 from jepa_playground import results
+from jepa_playground.encoder import VisionTransformer
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.variants.lewm import train as lewm_train
-from jepa_playground.variants.lewm.model import ActionPredictor
+from jepa_playground.variants.lewm.model import ActionPredictor, LeWM
 from jepa_playground.world_model import WorldModel
 from tests.test_bench import tiny_config
-from tests.test_train_smoke import LEWM_CONFIG, TINY_LEWM_MODEL, as_overrides, run_main, run_records
+from tests.test_resume import lewm_overrides
+from tests.test_train_smoke import LEWM_CONFIG, run_main, run_records
 
 CPU = torch.device("cpu")
 
@@ -24,6 +27,17 @@ def build(tmp_path: pathlib.Path) -> tuple[lewm_train.LeWM, torch.Tensor, torch.
     model, _, loader = lewm_train.build(tiny_config("lewm", tmp_path), CPU)
     frames, actions = next(iter(loader))
     return model.eval(), frames, actions
+
+
+@pytest.mark.parametrize("steps", [3, 6])
+def test_the_loss_refuses_windows_that_are_not_one_step_longer_than_the_history(
+    steps: int, tmp_path: pathlib.Path
+) -> None:
+    model, frames, actions = build(tmp_path)
+    frames, actions = (torch.cat([data, data], dim=1)[:, :steps] for data in (frames, actions))
+
+    with pytest.raises(ValueError, match=f"{steps} steps"):
+        model(frames, actions)
 
 
 def test_the_loss_is_the_error_of_each_next_latent_plus_the_weighted_penalty(tmp_path: pathlib.Path) -> None:
@@ -84,22 +98,24 @@ def test_the_predictor_does_not_let_a_step_see_later_steps_and_starts_blind_to_a
     torch.testing.assert_close(predictor(latents, torch.randn(2, 3, 16)), out)
 
 
+def train_tiny_run(tmp_path: pathlib.Path, *overrides: str) -> pathlib.Path:
+    """Trains a tiny run for two epochs on fake episodes through the train command and returns its directory."""
+
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        run_main(monkeypatch, lewm_train.main, LEWM_CONFIG, [*lewm_overrides(tmp_path), *overrides])
+    return tmp_path / "runs" / "lewm_pusht"
+
+
 @pytest.fixture(scope="module")
 def lewm_run(tmp_path_factory: pytest.TempPathFactory) -> pathlib.Path:
-    """A tiny run trained for two epochs on fake episodes through the train command."""
+    return train_tiny_run(tmp_path_factory.mktemp("lewm"))
 
-    tmp_path = tmp_path_factory.mktemp("lewm")
-    values = {
-        "data": {"batch_size": 4, "num_workers": 0, "fake_data": True, "test_fraction": 0.5},
-        "model": TINY_LEWM_MODEL,
-        "runtime": {"device": "cpu"},
-        "run": {"dir": str(tmp_path / "runs")},
-        "optimization": {"epochs": 2},
-        "logging": {"log_every": 1},
-    }
-    with pytest.MonkeyPatch.context() as monkeypatch:
-        run_main(monkeypatch, lewm_train.main, LEWM_CONFIG, as_overrides(values))
-    return tmp_path / "runs" / "lewm_pusht"
+
+@pytest.fixture
+def lewm_run_dir(lewm_run: pathlib.Path, tmp_path: pathlib.Path) -> pathlib.Path:
+    """A copy of the LeWM run that a test may change."""
+
+    return shutil.copytree(lewm_run, tmp_path / lewm_run.name)
 
 
 def test_training_logs_finite_losses_and_saves_a_checkpoint(lewm_run: pathlib.Path) -> None:
@@ -108,17 +124,38 @@ def test_training_logs_finite_losses_and_saves_a_checkpoint(lewm_run: pathlib.Pa
     assert all(torch.isfinite(torch.tensor(record["loss"])) for record in records)
     assert {"prediction_loss", "regularizer_loss", "emb_rank"} <= set(records[0])
     # the schedule moves once an epoch, as in the official code.
-    assert {record["lr"] for record in records if record["epoch"] == 0} == {0.0}
-    assert len({record["lr"] for record in records if record["epoch"] == 1}) == 1
     assert torch.load(lewm_run / "ckpt.pt")["epoch"] == 1
 
 
-def test_the_eval_command_scores_rollouts_and_the_state_probe_of_a_lewm_run(
-    lewm_run: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+def test_the_shipped_schedule_holds_the_learning_rate_through_each_epoch_as_the_official_code_does(
+    lewm_run: pathlib.Path,
 ) -> None:
-    for task in ("rollout windows=4", "state_probe"):
-        monkeypatch.setattr(sys, "argv", ["eval", str(lewm_run), *task.split(), "--device", "cpu"])
+    records = run_records({"run": {"dir": str(lewm_run.parent), "name": lewm_run.name}})
+
+    assert len({record["lr"] for record in records if record["epoch"] == 0}) == 1
+    assert len({record["lr"] for record in records if record["epoch"] == 1}) == 1
+
+
+def test_the_step_schedule_moves_the_learning_rate_every_step(tmp_path: pathlib.Path) -> None:
+    path = train_tiny_run(tmp_path, "optimization.schedule_interval=step")
+    records = run_records({"run": {"dir": str(path.parent), "name": path.name}})
+    last_epoch = [record["lr"] for record in records if record["epoch"] == 1]
+
+    assert len(last_epoch) > 1 and len(set(last_epoch)) == len(last_epoch)
+
+
+def test_the_eval_command_scores_rollouts_and_the_state_probe_of_a_lewm_run(
+    lewm_run_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for task in ("rollout windows=4", "state_probe env=pusht"):
+        monkeypatch.setattr(sys, "argv", ["eval", str(lewm_run_dir), *task.split(), "--device", "cpu"])
         eval_cli.main()
 
-    kinds = {row["kind"]: row for row in results.aggregate(results.load_results([lewm_run]))}
+    kinds = {row["kind"]: row for row in results.aggregate(results.load_results([lewm_run_dir]))}
     assert set(kinds) == {"rollout", "state_probe"}
+
+
+def test_an_encoder_without_a_class_token_is_refused() -> None:
+    encoder = VisionTransformer(image_size=8, patch_size=4, embedding_dimension=16, depth=1, num_heads=2)
+    with pytest.raises(ValueError, match="class_token=True"):
+        LeWM(encoder, 16, action_dimension=2, action_block=1)

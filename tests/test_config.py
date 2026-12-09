@@ -9,7 +9,7 @@ import pytest
 import torch
 
 import jepa_playground
-from jepa_playground.config import load_config
+from jepa_playground.config import NULL_TYPES, load_config
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 
@@ -92,6 +92,13 @@ def test_an_exponent_without_a_dot_is_a_float(path: str) -> None:
     assert lr == 0.0003
 
 
+def test_an_exponent_without_a_dot_in_the_file_is_a_float_and_a_quoted_one_a_string(tmp_path: pathlib.Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text("name: '3e-4'\noptimization:\n  lr: 3e-4\n  decay: 1.0e5\n")
+
+    assert load_config(str(config_path)) == {"name": "3e-4", "optimization": {"lr": 0.0003, "decay": 100000.0}}
+
+
 def test_an_int_for_a_float_key_is_stored_as_a_float(path: str) -> None:
     lr = load_config(path, ["optimization.lr=1"])["optimization"]["lr"]
 
@@ -133,6 +140,36 @@ def test_a_null_key_takes_any_type(path: str, text: str, value: Any) -> None:
     assert load_config(path, [f"checkpoint={text}"]) == {**CONFIG, "checkpoint": value}
 
 
+@pytest.mark.parametrize(("text", "value"), [("100", 100), ("1e2", 100)])
+def test_a_null_key_with_a_declared_type_takes_that_type(path: str, text: str, value: int) -> None:
+    max_steps = load_config(path, [f"phases.pretrain.max_steps={text}"])["phases"]["pretrain"]["max_steps"]
+
+    assert isinstance(max_steps, int)
+    assert max_steps == value
+
+
+@pytest.mark.parametrize("text", ["abc", "true", "[1]", "1.5"])
+def test_a_null_key_with_a_declared_type_refuses_another_type(path: str, text: str) -> None:
+    with pytest.raises(
+        ValueError, match=r"phases\.pretrain\.max_steps takes int values or null, so it cannot be set to"
+    ):
+        load_config(path, [f"phases.pretrain.max_steps={text}"])
+
+
+@pytest.mark.parametrize("config_path", sorted(VARIANTS.glob("*/configs/*.yaml")), ids=lambda p: p.name)
+def test_every_null_in_a_shipped_config_has_a_declared_type(config_path: pathlib.Path) -> None:
+    def null_keys(section: dict[str, Any]) -> list[str]:
+        keys = []
+        for key, value in section.items():
+            if isinstance(value, dict):
+                keys += null_keys(value)
+            elif value is None:
+                keys.append(key)
+        return keys
+
+    assert set(null_keys(load_config(str(config_path)))) <= set(NULL_TYPES)
+
+
 @pytest.mark.parametrize("override", ["data.batch_size=null", "data.batch_size=", "data.path=null"])
 def test_null_switches_off_any_key(path: str, override: str) -> None:
     key = override.split("=")[0].split(".")[1]
@@ -160,6 +197,34 @@ def test_a_number_for_a_string_key_is_an_error_that_says_to_quote_it(path: str) 
 
 def test_a_list_key_takes_a_list(path: str) -> None:
     assert load_config(path, ["data.crop_scale=[0.5, 1.0]"]) == changed("data", "crop_scale", [0.5, 1.0])
+
+
+def test_a_list_of_ints_for_a_list_of_floats_is_stored_as_floats(path: str) -> None:
+    crop_scale = load_config(path, ["data.crop_scale=[1, 1]"])["data"]["crop_scale"]
+
+    assert crop_scale == [1.0, 1.0]
+    assert all(isinstance(item, float) for item in crop_scale)
+
+
+@pytest.mark.parametrize("text", ["[0.5]", "[0.1, 0.5, 1.0]"])
+def test_a_list_of_another_length_is_an_error(path: str, text: str) -> None:
+    with pytest.raises(ValueError, match=r"data\.crop_scale is \[0\.3, 1\.0\] in the config, so it takes 2 items"):
+        load_config(path, [f"data.crop_scale={text}"])
+
+
+def test_a_list_item_of_another_type_is_an_error_naming_the_item(path: str) -> None:
+    with pytest.raises(
+        ValueError, match=r"data\.crop_scale\[1\] is 1\.0 \(float\) in the config, so it cannot be set to 'a'"
+    ):
+        load_config(path, ["data.crop_scale=[0.5, a]"])
+
+
+def test_a_list_with_one_item_per_mask_takes_any_length_of_its_item_type() -> None:
+    config_path = str(VARIANTS / "vjepa/configs/kinetics400_VJEPA.yaml")
+
+    assert load_config(config_path, ["mask.num_blocks=[8, 2, 4]"])["mask"]["num_blocks"] == [8, 2, 4]
+    with pytest.raises(ValueError, match=r"mask\.num_blocks\[2\] is 2 \(int\) in the config"):
+        load_config(config_path, ["mask.num_blocks=[8, 2, 0.5]"])
 
 
 def test_a_scalar_for_a_list_key_is_an_error(path: str) -> None:
@@ -210,6 +275,57 @@ def test_a_file_whose_top_level_is_not_a_mapping_is_an_error_naming_it(tmp_path:
 def test_a_missing_file_is_a_file_not_found_error(tmp_path: pathlib.Path) -> None:
     with pytest.raises(FileNotFoundError):
         load_config(str(tmp_path / "missing.yaml"))
+
+
+def edited_ijepa_config(tmp_path: pathlib.Path, old: str, new: str) -> str:
+    """Writes the shipped I-JEPA config with old replaced by new and returns its path."""
+
+    text = (VARIANTS / "ijepa/configs/cifar10_IJEPA.yaml").read_text()
+    assert old in text
+    config_path = tmp_path / "mine.yaml"
+    config_path.write_text(text.replace(old, new))
+    return str(config_path)
+
+
+def test_a_key_the_shipped_config_lacks_is_an_error_naming_the_file_and_the_key(tmp_path: pathlib.Path) -> None:
+    config_path = edited_ijepa_config(tmp_path, "  lr: 1.0e-3\n", "  lr: 1.0e-3\n  learning_rate: 1.0e-3\n")
+
+    with pytest.raises(
+        ValueError,
+        match=rf"{re.escape(config_path)} does not fit .*cifar10_IJEPA\.yaml.*"
+        r"Unknown config key optimization\.learning_rate\. Keys under optimization:",
+    ):
+        load_config(config_path)
+
+
+def test_a_value_of_another_type_than_the_shipped_config_is_an_error(tmp_path: pathlib.Path) -> None:
+    config_path = edited_ijepa_config(tmp_path, "  lr: 1.0e-3\n", "  lr: '1.0e-3'\n")
+
+    with pytest.raises(ValueError, match=r"optimization\.lr is 0\.001 \(float\) in the config"):
+        load_config(config_path)
+
+
+def test_a_file_value_takes_the_type_of_the_shipped_config(tmp_path: pathlib.Path) -> None:
+    config_path = edited_ijepa_config(tmp_path, "  lr: 1.0e-3\n", "  lr: 1\n")
+
+    lr = load_config(config_path)["optimization"]["lr"]
+
+    assert isinstance(lr, float)
+    assert lr == 1.0
+
+
+def test_a_file_may_list_any_augmentation(tmp_path: pathlib.Path) -> None:
+    config_path = edited_ijepa_config(
+        tmp_path, "    random_resized_crop:", "    random_horizontal_flip: {p: 0.5}\n    random_resized_crop:"
+    )
+
+    assert load_config(config_path)["data"]["augmentations"]["random_horizontal_flip"] == {"p": 0.5}
+
+
+def test_the_config_of_a_run_is_read_as_it_is_without_the_shipped_check(tmp_path: pathlib.Path) -> None:
+    config_path = edited_ijepa_config(tmp_path, "  lr: 1.0e-3\n", "  lr: 1.0e-3\n  dropped: 1\n")
+
+    assert load_config(config_path, check_shipped=False)["optimization"]["dropped"] == 1
 
 
 def test_a_bad_override_on_the_command_line_exits_with_usage_and_one_line_naming_the_key(

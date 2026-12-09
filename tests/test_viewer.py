@@ -77,6 +77,18 @@ def test_a_run_with_no_metrics_is_listed_with_nothing_to_draw(viewer: server.Vie
     assert get(viewer, "/api/runs/first")["offset"] == 0
 
 
+def test_a_run_with_phases_lists_the_series_of_its_latest_phase_and_its_page_every_phase(
+    viewer: server.Viewer,
+) -> None:
+    (viewer.root / "first" / "config.yaml").write_text("variant: vjepa2\nphases: {pretrain: {}, cooldown: {}}\n")
+    log(viewer, '{"phase": "pretrain", "step": 0, "epoch": 0, "loss": 2.0}\n')
+    assert viewer.summary("first")["series"]["loss"] == [[0.0], [2.0]]
+
+    log(viewer, '{"phase": "cooldown", "step": 0, "epoch": 0, "loss": 1.0}\n')
+    assert viewer.summary("first")["series"]["loss"] == [[0.0], [1.0]]
+    assert set(viewer.summary("first", keys=None)["series"]) >= {"pretrain/loss", "cooldown/loss"}
+
+
 def test_a_half_written_last_line_waits_and_values_that_are_not_finite_numbers_are_left_out(
     viewer: server.Viewer,
 ) -> None:
@@ -94,7 +106,7 @@ def test_a_half_written_last_line_waits_and_values_that_are_not_finite_numbers_a
 
     run = get(viewer, "/api/runs/first")
     assert run["series"]["loss"] == [[0, 2], [2.0, 1.0]]
-    assert run["status"] == "finished"  # the last of its 2 epochs has logged
+    assert run["status"] == "finished"
 
 
 def test_a_long_series_is_thinned_and_keeps_its_latest_point(viewer: server.Viewer) -> None:
@@ -170,6 +182,17 @@ def test_runs_that_differ_only_by_seed_share_a_group_and_their_results_are_avera
     assert groups["second"] == groups["third"] != groups["other"]
     assert (rows["second"]["n"], rows["second"]["mean"], rows["second"]["model"]) == (2, pytest.approx(0.6), "image")
     assert (rows["other"]["n"], rows["other"]["half_width"]) == (1, None)
+
+
+def test_runs_that_differ_only_in_settings_that_cannot_change_a_result_share_a_group(viewer: server.Viewer) -> None:
+    for name, data_dir, log_every in (("here", "data", 10), ("there", "/mnt/data", 50)):
+        config = {"variant": "lejepa", "run": {"name": name}, "data": {"data_dir": data_dir, "batch_size": 8}}
+        (viewer.root / name).mkdir()
+        (viewer.root / name / "config.yaml").write_text(json.dumps(config | {"logging": {"log_every": log_every}}))
+
+    groups = {run["name"]: run["group"] for run in get(viewer, "/api/runs")["runs"]}
+
+    assert groups["here"] == groups["there"]
 
 
 def test_the_last_planning_evaluation_is_served_apart_from_the_other_media(viewer: server.Viewer) -> None:

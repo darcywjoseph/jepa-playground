@@ -11,17 +11,10 @@ from jepa_playground import components, losses, run
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train_ac
+from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, shipped_config
 from tests.test_bench import tiny_config
 from tests.test_losses import ConstantEncoder, OffsetPredictor, tiny_ijepa
-from tests.test_train_smoke import (
-    AC_CONFIG,
-    IJEPA_CONFIG,
-    TINY_IMAGE_MODEL,
-    VJEPA_CONFIG,
-    as_overrides,
-    run_main,
-    shipped_config,
-)
+from tests.test_train_smoke import AC_CONFIG, VJEPA_CONFIG, run_main
 
 CPU = torch.device("cpu")
 # differences of 0.5 and 2.0

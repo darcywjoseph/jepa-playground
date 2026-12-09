@@ -19,9 +19,8 @@ TARGETS = torch.tensor(
 )
 
 
-# MPPI never narrows its noise and AdamW's first steps are as long as its learning rate, so each gets a scale to match.
 QUADRATIC_SETTINGS = {"cem": {}, "icem": {}, "mppi": {"std": 0.1, "temperature": 0.01}, "grad": {}}
-POINT_MASS_SETTINGS = {"cem": {}, "icem": {}, "mppi": {"std": 0.03, "temperature": 0.001}, "grad": {"lr": 0.01}}
+POINT_MASS_SETTINGS = {"cem": {}, "icem": {}, "mppi": {"std": 0.03, "temperature": 0.001}, "grad": {}}
 
 
 def quadratic(plans: Tensor) -> Tensor:
@@ -88,6 +87,18 @@ def test_a_sampling_planner_never_does_worse_than_the_plan_it_starts_from(name: 
 
     # the starting plan is one of the candidates and already the best there is.
     torch.testing.assert_close(plan, init, atol=1e-6, rtol=0)
+
+
+def test_the_gradient_planner_finds_the_same_plan_whatever_the_units_and_origin_of_the_actions() -> None:
+    unbounded = torch.full((2,), torch.inf)
+    scale, shift = 10.0, 3.0
+
+    def moved(plans: Tensor) -> Tensor:
+        return quadratic((plans - shift) / scale)
+
+    plan = PLANNERS["grad"](quadratic, 3, -unbounded, unbounded, torch.zeros(3, 3, 2), seeded(), std=1.0)
+    other = PLANNERS["grad"](moved, 3, -unbounded, unbounded, torch.full((3, 3, 2), shift), seeded(), std=scale)
+    torch.testing.assert_close(other, plan * scale + shift)
 
 
 def test_a_plan_starts_from_init_and_the_middle_of_the_range_and_an_unbounded_action_from_zero() -> None:
