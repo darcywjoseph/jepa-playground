@@ -56,7 +56,10 @@ def test_an_unknown_name_is_refused() -> None:
 
 @pytest.mark.parametrize("name", ["pusht", "tworoom"])
 def test_environments_match_stable_worldmodel(name: str) -> None:
-    pytest.importorskip("stable_worldmodel")
+    pytest.importorskip(
+        "stable_worldmodel",
+        reason="needs stable-worldmodel 0.1.1 (github.com/galilai-group/stable-worldmodel), which no extra installs",
+    )
     import gymnasium
 
     ours = envs.make(name, 1, seed=0).envs[0]
