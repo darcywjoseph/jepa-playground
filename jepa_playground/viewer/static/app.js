@@ -14,7 +14,7 @@ const flatten = (o, prefix = '') => Object.entries(o).flatMap(([k, v]) => v && t
 const curve = { loss: { k: 'loss', name: 'Loss', log: true, f: fmt }, emb_std: { k: 'emb_std', name: 'Embedding std', full: 'Embedding standard deviation', f: fmt }, emb_rank: { k: 'emb_rank', name: 'Effective rank', f: fmt } };
 // each kind of model has its own columns; a scalar column is one end-of-run number from a result file
 const KINDS = {
-  image: { name: 'Image models', cols: [curve.loss, { k: 'probe_acc', name: 'Online probe', full: 'Online probe accuracy', f: pct }, { k: 'knn_acc', name: 'kNN accuracy', f: pct }, curve.emb_std, curve.emb_rank] },
+  image: { name: 'Encoder models', cols: [curve.loss, { k: 'probe_acc', name: 'Online probe', full: 'Online probe accuracy', f: pct }, { k: 'knn_acc', name: 'kNN accuracy', f: pct }, curve.emb_std, curve.emb_rank] },
   world: { name: 'World models', cols: [curve.loss, { k: 'prediction_loss', name: 'Prediction loss', log: true, f: fmt }, curve.emb_std, curve.emb_rank,
     { k: 'state_r2', name: 'State probe R²', f: v => v.toFixed(3), scalar: r => r.results.state_probe?.r2 }, { k: 'plan', name: 'Planning success', f: v => Math.round(v * 100) + '%', scalar: r => r.results.plan?.success_rate }] },
 };
