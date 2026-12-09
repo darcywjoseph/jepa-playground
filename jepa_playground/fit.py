@@ -1,4 +1,4 @@
-"""The parts of a training loop every method shares: the run, its epochs and steps, the kNN check and checkpoints."""
+"""The parts of a training loop every method shares: the run, its epochs, optimiser step, kNN check and checkpoints."""
 
 import logging
 import pathlib
@@ -46,10 +46,11 @@ def steps(
     path: pathlib.Path,
     loader: DataLoader,
     parts: Mapping[str, Stateful],
+    device: torch.device,
     phase: str | None = None,
     end_epoch: Callable[[int, int], None] | None = None,
 ) -> Iterator[tuple[int, int, Any]]:
-    """Yields (epoch, step, batch) from where the run's checkpoint left off to `total_steps`.
+    """Yields (epoch, step, batch on device) from where the run's checkpoint left off to `total_steps`.
 
     Each epoch is seeded from run.seed, the phase and the epoch. After it, end_epoch(epoch, next step) runs and the
     state of each part is saved under its key with the epoch, the next step, the phase and the config, as `ckpt.pt`,
@@ -75,13 +76,53 @@ def steps(
         for batch in loader:
             if step >= total:
                 break
-            yield epoch, step, batch
+            yield epoch, step, to_device(batch, device)
             step += 1
         if end_epoch is not None:
             end_epoch(epoch, step)
         phased = {} if phase is None else {"phase": phase}
         state = {key: part.state_dict() for key, part in parts.items()}
         run.save_checkpoint(path, {**state, "epoch": epoch, "step": step, **phased, "config": config}, name)
+
+
+def to_device(batch: Any, device: torch.device) -> Any:
+    """Returns batch with every tensor in it, however nested in lists and tuples, moved to device."""
+
+    if isinstance(batch, torch.Tensor):
+        return batch.to(device)
+    if isinstance(batch, list | tuple):
+        return type(batch)(to_device(item, device) for item in batch)
+    return batch
+
+
+def optimize(
+    model: nn.Module,
+    optimizer: torch.optim.Optimizer,
+    training_step: Callable[[Any, Any, int], dict[str, torch.Tensor]],
+    batch: Any,
+    step: int,
+    device: torch.device,
+    settings: runtime.Settings,
+    grad_clip: float | None = None,
+) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
+    """Runs the method's training_step under the run's autocast and takes one optimiser step on its "loss".
+
+    Args:
+        grad_clip: the largest norm of all of model's gradients together; None leaves them as they are.
+
+    Returns:
+        (the loss, the other terms training_step returned).
+    """
+
+    with runtime.autocast(device, settings):
+        terms = training_step(model, batch, step)
+    loss = terms.pop("loss")
+    optimizer.zero_grad()
+    loss.backward()
+    if grad_clip is not None:
+        nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
+    optimizer.step()
+    return loss, terms
 
 
 def knn(

@@ -172,9 +172,7 @@ def train(config: dict[str, Any]) -> IJEPA:
         parts["probe"] = probe
     knn = functools.partial(fit.knn, config, model, load_split, config["data"]["batch_size"], device, path)
     runtime.compile_modules(settings, *model.children())
-    for epoch, step, (image_batch, labels, context_idx, target_idxs) in fit.steps(
-        config, path, loader, parts, end_epoch=knn
-    ):
+    for epoch, step, batch in fit.steps(config, path, loader, parts, device, end_epoch=knn):
         learning_rate = training_utils.warmup_cosine_schedule(
             step,
             total_steps,
@@ -195,24 +193,14 @@ def train(config: dict[str, Any]) -> IJEPA:
 
         training_utils.set_lr_and_weight_decay(optimizer, learning_rate, weight_decay)
 
-        # forward pass
-        image_batch = image_batch.to(device)
-        context_idx = context_idx.to(device)
-        target_idxs = [target_idx.to(device) for target_idx in target_idxs]
-        with runtime.autocast(device, settings):
-            terms = training_step(model, (image_batch, labels, context_idx, target_idxs), step)
-        loss = terms.pop("loss")
-
-        # backprop
-        optimizer.zero_grad()
-        loss.backward()
-        optimizer.step()
+        image_batch, labels, context_idx, target_idxs = batch
+        loss, terms = fit.optimize(model, optimizer, training_step, batch, step, device, settings)
 
         # ema update of target encoder
         model.update_target_encoder(ema.momentum_at(step, total_steps, *optimiser_config["ema"]))
 
         if probe is not None:
-            probe_loss, probe_acc = probe.step(target_output["tokens"].mean(dim=1), labels.to(device))
+            probe_loss, probe_acc = probe.step(target_output["tokens"].mean(dim=1), labels)
 
         if step % logs_config["log_every"] == 0:
             # check for training collapse

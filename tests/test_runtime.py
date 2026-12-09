@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 import torch
 
-from jepa_playground import bench, ema, run, runtime, variants
+from jepa_playground import bench, ema, fit, run, runtime, variants
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.lejepa import train as lejepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
@@ -48,7 +48,7 @@ def bf16_losses(device: torch.device, tmp_path: pathlib.Path) -> dict[str, torch
         model, _, loader, *_ = module.build(config, device, phase)
         batch, _ = bench.fixed_batch(loader)
         with runtime.autocast(device, BF16):
-            for name, loss in module.training_step(model, bench.to_device(batch, device), 0).items():
+            for name, loss in module.training_step(model, fit.to_device(batch, device), 0).items():
                 losses[f"{variant} {name}"] = loss
     return losses
 

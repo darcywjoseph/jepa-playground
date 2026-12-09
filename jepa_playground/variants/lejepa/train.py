@@ -181,7 +181,7 @@ def train(config: dict[str, Any]) -> LeJEPA:
         parts["probe"] = probe
     knn = functools.partial(fit.knn, config, model, load_split, config["data"]["batch_size"], device, path)
     runtime.compile_modules(settings, *model.children())
-    for epoch, step, (views, labels) in fit.steps(config, path, loader, parts, end_epoch=knn):
+    for epoch, step, (views, labels) in fit.steps(config, path, loader, parts, device, end_epoch=knn):
         learning_rate = training_utils.warmup_cosine_schedule(
             step,
             total_steps,
@@ -193,19 +193,10 @@ def train(config: dict[str, Any]) -> LeJEPA:
         weight_decay = optimiser_config["weight_decay"]
         training_utils.set_lr_and_weight_decay(optimizer, learning_rate, weight_decay)
 
-        # forward pass
-        views = views.to(device)
-        with runtime.autocast(device, settings):
-            terms = training_step(model, (views, labels), step)
-        loss = terms.pop("loss")
-
-        # backprop
-        optimizer.zero_grad()
-        loss.backward()
-        optimizer.step()
+        loss, terms = fit.optimize(model, optimizer, training_step, (views, labels), step, device, settings)
 
         if probe is not None:
-            probe_loss, probe_acc = probe.step(head_output["tokens"], labels.to(device))
+            probe_loss, probe_acc = probe.step(head_output["tokens"], labels)
 
         if step % logs_config["log_every"] == 0:
             # check for training collapse

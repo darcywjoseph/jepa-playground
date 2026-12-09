@@ -336,9 +336,10 @@ A method is one folder with a train module and a config. `tests/toy_method/` is 
      Leave it out if the data has no labels; the method then trains and benchmarks but cannot be probed.
 2. Give the model an `encode(inputs)` method that returns tokens of shape `[B, N, D]` for unmasked inputs.
 3. Write the training loop in the same module with the helpers in `jepa_playground/fit.py`. `start` starts the run
-   directory, and `steps(config, path, loader, parts)` yields `(epoch, step, batch)`: it resumes from the run's
-   checkpoint, seeds each epoch and saves the state of each of `parts`, such as `{"model": model, "optimizer":
-   optimizer}`, after it. Log a record with `run.log`.
+   directory, and `steps(config, path, loader, parts, device)` yields `(epoch, step, batch)` with the batch on the
+   device: it resumes from the run's checkpoint, seeds each epoch and saves the state of each of `parts`, such as
+   `{"model": model, "optimizer": optimizer}`, after it. `optimize` runs `training_step` and takes the optimiser step,
+   as `jepa_playground.bench` does. Log a record with `run.log`.
 4. Write a config with a top-level `variant` key and the `runtime`, `run`, `data` and `optimization` sections the toy
    config has.
 5. Add one line to `VARIANTS` in `jepa_playground/variants/__init__.py` that maps the variant name to the train module.

@@ -191,7 +191,7 @@ def train(config: dict[str, Any]) -> LeWM:
     if media_every:
         encoder_output, watching = online.watch_target_tokens(model.encoder)
         hooks.append(watching)
-    for epoch, step, (frames, actions) in fit.steps(config, path, loader, {"model": model, "optimizer": optimizer}):
+    for epoch, step, batch in fit.steps(config, path, loader, {"model": model, "optimizer": optimizer}, device):
         learning_rate = training_utils.warmup_cosine_schedule(
             epoch if optimiser_config["schedule_interval"] == "epoch" else step,
             total_steps,
@@ -203,16 +203,9 @@ def train(config: dict[str, Any]) -> LeWM:
         weight_decay = optimiser_config["weight_decay"]
         training_utils.set_lr_and_weight_decay(optimizer, learning_rate, weight_decay)
 
-        frames, actions = frames.to(device), actions.to(device)
-        with runtime.autocast(device, settings):
-            terms = training_step(model, (frames, actions), step)
-        loss = terms.pop("loss")
-
-        optimizer.zero_grad()
-        loss.backward()
-        if optimiser_config["grad_clip"] is not None:
-            torch.nn.utils.clip_grad_norm_(model.parameters(), optimiser_config["grad_clip"])
-        optimizer.step()
+        loss, terms = fit.optimize(
+            model, optimizer, training_step, batch, step, device, settings, optimiser_config["grad_clip"]
+        )
 
         if step % logs_config["log_every"] == 0:
             # check for training collapse
@@ -231,7 +224,7 @@ def train(config: dict[str, Any]) -> LeWM:
 
         if media_every and step % media_every == 0:
             # the frames of the first windows, each with its patch tokens; the class token comes first.
-            pictures = to_pixels(frames.flatten(0, 1)[: visualize.SHOWN])
+            pictures = to_pixels(batch[0].flatten(0, 1)[: visualize.SHOWN])  # the frames
             visualize.log_patch_features(path, step, pictures, encoder_output["tokens"][:, 1:])
             visualize.log_spectrum(path, step, latents["tokens"])
 

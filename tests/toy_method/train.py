@@ -63,13 +63,10 @@ def training_step(model: Toy, batch: Sequence[Any], step: int) -> dict[str, torc
 def train(config: dict[str, Any]) -> Toy:
     """Trains in the config's run directory, resuming from its checkpoint if run.resume is set."""
 
-    device, _, path = fit.start(config)
+    device, settings, path = fit.start(config)
     model, optimizer, loader = build(config, device)
-    for epoch, step, (inputs, labels) in fit.steps(config, path, loader, {"model": model, "optimizer": optimizer}):
-        loss = training_step(model, (inputs.to(device), labels), step)["loss"]
-        optimizer.zero_grad()
-        loss.backward()
-        optimizer.step()
+    for epoch, step, batch in fit.steps(config, path, loader, {"model": model, "optimizer": optimizer}, device):
+        loss, _ = fit.optimize(model, optimizer, training_step, batch, step, device, settings)
         run.log(path, {"step": step, "epoch": epoch, "loss": loss.item()})
     return model
 

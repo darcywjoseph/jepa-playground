@@ -23,7 +23,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader
 
-from jepa_playground import configure_logging, run, runtime, variants
+from jepa_playground import configure_logging, fit, run, runtime, variants
 from jepa_playground.config import load_config
 from jepa_playground.utils import training_utils
 
@@ -76,43 +76,23 @@ def fixed_batch(loader: DataLoader) -> tuple[Any, int]:
     return batch, len(batch[0])
 
 
-def set_peak_hyperparameters(optimizer: torch.optim.Optimizer, optimization: dict[str, Any]) -> None:
-    """Sets the config's peak learning rate, and its weight decay on the groups that decay, once for all steps."""
-
-    for group in optimizer.param_groups:
-        group["lr"] = optimization["lr"]
-        if group["decay"]:
-            group["weight_decay"] = optimization["weight_decay"]
-
-
-def to_device(batch: Any, device: torch.device) -> Any:
-    """Returns batch with every tensor in it, however nested in lists and tuples, moved to device."""
-
-    if isinstance(batch, torch.Tensor):
-        return batch.to(device)
-    if isinstance(batch, list | tuple):
-        return type(batch)(to_device(item, device) for item in batch)
-    return batch
-
-
 def make_setup(config: dict[str, Any], phase: str | None, device: torch.device, settings: runtime.Settings) -> Setup:
     """Builds the config's variant on fake data and returns its training step on one fixed batch."""
 
     module = variants.train_module(config)
     model, optimizer, loader, *_ = module.build(with_fake_data(config), device, phase)
     batch, batch_size = fixed_batch(loader)
-    batch = to_device(batch, device)
-    set_peak_hyperparameters(optimizer, config["optimization"])
+    batch = fit.to_device(batch, device)
+    # the config's peak values, held for every step.
+    training_utils.set_lr_and_weight_decay(
+        optimizer, config["optimization"]["lr"], config["optimization"]["weight_decay"]
+    )
     runtime.compile_modules(settings, *model.children())
     # a model without a target encoder to move has no such method.
     update_target = getattr(model, "update_target_encoder", None)
 
     def step() -> None:  # mirrors the loop body of the variant's train script
-        with runtime.autocast(device, settings):
-            loss = module.training_step(model, batch, 0)["loss"]
-        optimizer.zero_grad()
-        loss.backward()
-        optimizer.step()
+        fit.optimize(model, optimizer, module.training_step, batch, 0, device, settings)
         if update_target is not None:
             update_target(EMA_MOMENTUM)
 

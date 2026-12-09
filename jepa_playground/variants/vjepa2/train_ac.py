@@ -306,7 +306,7 @@ def train(config: dict[str, Any]) -> ACPredictor:
     runtime.compile_modules(settings, vit, predictor)
     parts: dict[str, fit.Stateful] = {"predictor": predictor, "encoder": vit, "optimizer": optimizer}
     # the frozen encoder is saved too: planning must use the encoder the predictor was trained with.
-    for epoch, step, (frames, states, actions) in fit.steps(config, path, loader, parts):
+    for epoch, step, batch in fit.steps(config, path, loader, parts, device):
         learning_rate = training_utils.warmup_cosine_schedule(
             step,
             total_steps,
@@ -317,14 +317,8 @@ def train(config: dict[str, Any]) -> ACPredictor:
         )
         training_utils.set_lr_and_weight_decay(optimizer, learning_rate, optimiser_config["weight_decay"])
 
-        frames, states, actions = frames.to(device), states.to(device), actions.to(device)
-        with runtime.autocast(device, settings):
-            terms = training_step(model, (frames, states, actions), step)
-        loss, teacher_loss, rollout_loss = terms["loss"], terms["teacher_loss"], terms["rollout_loss"]
-
-        optimizer.zero_grad()
-        loss.backward()
-        optimizer.step()
+        loss, terms = fit.optimize(model, optimizer, training_step, batch, step, device, settings)
+        teacher_loss, rollout_loss = terms["teacher_loss"], terms["rollout_loss"]
 
         if step % logs_config["log_every"] == 0:
             loss_value, teacher_value, rollout_value = loss.item(), teacher_loss.item(), rollout_loss.item()
@@ -345,7 +339,7 @@ def train(config: dict[str, Any]) -> ACPredictor:
             )
         if logs_config.get("media_every") and step % logs_config["media_every"] == 0:
             with runtime.autocast(device, settings):
-                log_media(path, step, model, frames, states, actions)
+                log_media(path, step, model, *batch)
 
     return predictor
 
