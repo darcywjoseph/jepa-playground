@@ -94,8 +94,17 @@ def test_rollout_error_is_near_zero_for_an_exact_model_and_grows_with_horizon_wh
 
 
 def test_the_state_probe_reads_the_position_from_a_latent_that_holds_it() -> None:
-    settings = {"windows": 200, "test_fraction": 0.2, "ridge": 1.0, "seed": 0}
+    settings = {"env": "toy", "windows": 200, "test_fraction": 0.2, "ridge": 1.0, "seed": 0}
     assert world.state_probe(ExactToyModel(), episodes(2), settings, CPU)["r2"] > 0.99
+
+
+def test_the_state_probe_reads_the_state_column_of_its_environment() -> None:
+    # TwoRoom data has the agent's position as "proprio" and no "state" column.
+    two_room = [
+        {key: episode[key] for key in ("pixels", "action", "proprio")} for episode in toy_env.episodes(20, 2, 1)
+    ]
+    settings = {"env": "tworoom", "windows": 200, "test_fraction": 0.2, "ridge": 1.0, "seed": 0}
+    assert world.state_probe(ExactToyModel(), Episodes.from_episodes(two_room, 1), settings, CPU)["r2"] > 0.99
 
 
 def tiny_run(tmp_path: pathlib.Path) -> pathlib.Path:
@@ -112,7 +121,7 @@ def test_the_eval_command_writes_results_the_table_can_read(
 ) -> None:
     path = tiny_run(tmp_path)
     plan = "plan env=toy episodes=2 horizon=1 receding_horizon=1 goal_offset_steps=2 eval_budget=2"
-    for task in (f"{plan} samples=4 topk=2 iterations=1", "rollout horizon=2 windows=4", "state_probe"):
+    for task in (f"{plan} samples=4 topk=2 iterations=1", "rollout horizon=2 windows=4", "state_probe env=toy"):
         monkeypatch.setattr(sys, "argv", ["eval", str(path), *task.split(), "--device", "cpu"])
         eval_cli.main()
 
@@ -126,6 +135,7 @@ def test_the_eval_command_writes_results_the_table_can_read(
     ("task", "message"),
     [
         ("plan", "env is None; give env= one of: pusht, toy, tworoom."),
+        ("state_probe", "env is None; give env= one of: pusht, toy, tworoom."),
         ("plan env=toy planner=sgd", "planner is 'sgd'; choose from cem, icem, mppi, grad."),
         (
             "rollout samples=4",

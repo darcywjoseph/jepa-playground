@@ -6,10 +6,11 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from gymnasium.vector import SyncVectorEnv
 
+# name: (module, class, the dataset column the environment's state setters take).
 ENVS = {
-    "pusht": ("jepa_playground.envs.pusht", "PushT"),
-    "toy": ("jepa_playground.envs.toy", "ToyEnv"),
-    "tworoom": ("jepa_playground.envs.two_room", "TwoRoomEnv"),
+    "pusht": ("jepa_playground.envs.pusht", "PushT", "state"),
+    "toy": ("jepa_playground.envs.toy", "ToyEnv", "state"),
+    "tworoom": ("jepa_playground.envs.two_room", "TwoRoomEnv", "proprio"),
 }
 
 
@@ -23,7 +24,7 @@ def make(name: str, num_envs: int, seed: int | None = None) -> "SyncVectorEnv":
 
     if name not in ENVS:
         raise ValueError(f"unknown environment {name!r}; choose from {sorted(ENVS)}")
-    module, cls = ENVS[name]
+    module, cls, _ = ENVS[name]
     try:
         from gymnasium.vector import AutoresetMode, SyncVectorEnv
 

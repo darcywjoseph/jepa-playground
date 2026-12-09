@@ -4,7 +4,7 @@ Usage:
     python -m jepa_playground.eval <run_dir> [probe=knn,linear] [--device auto|cuda|mps|cpu]
     python -m jepa_playground.eval <run_dir> plan env=pusht [planner=cem episodes=50 samples=300 ...]
     python -m jepa_playground.eval <run_dir> rollout [horizon=5 ...]
-    python -m jepa_playground.eval <run_dir> state_probe [ridge=1.0 ...]
+    python -m jepa_playground.eval <run_dir> state_probe env=pusht [ridge=1.0 ...]
 
 The first runs kNN and linear probes on frozen features. The others need a world model: plan measures how often
 planning reaches a goal taken from held-out episodes, rollout the error of imagined latents by horizon, and state_probe
@@ -18,7 +18,7 @@ from typing import Any
 
 import torch
 
-from jepa_playground import run, variants
+from jepa_playground import envs, run, variants
 from jepa_playground.config import apply_override, load_config
 from jepa_playground.data import images
 from jepa_playground.eval import features, probes, visualize, world
@@ -48,7 +48,7 @@ SETTINGS: dict[str, dict[str, Any]] = {
         "action_prior": "dataset",  # dataset | range: where the search for actions starts
     },
     "rollout": {"horizon": 5, "windows": 500, "seed": 0},
-    "state_probe": {"windows": 2000, "test_fraction": 0.2, "ridge": 1.0, "seed": 0},
+    "state_probe": {"env": None, "windows": 2000, "test_fraction": 0.2, "ridge": 1.0, "seed": 0},
 }
 PROBES = ("knn", "linear")
 WORLD_TASKS = ("plan", "rollout", "state_probe")
@@ -91,8 +91,8 @@ def world_task(run_dir: pathlib.Path, task: str, overrides: list[str], device: t
     planner_settings = {key: merged[key] for key in planner_settings}
     if task == "plan" and settings["action_prior"] not in ("dataset", "range"):
         raise ValueError(f"action_prior is {settings['action_prior']!r}; use dataset or range.")
-    if task == "plan" and settings["env"] not in world.STATE_COLUMNS:
-        raise ValueError(f"env is {settings['env']!r}; give env= one of: {', '.join(world.STATE_COLUMNS)}.")
+    if "env" in settings and settings["env"] not in envs.ENVS:
+        raise ValueError(f"env is {settings['env']!r}; give env= one of: {', '.join(envs.ENVS)}.")
 
     for file in ("config.yaml", "ckpt.pt"):
         if not (run_dir / file).is_file():

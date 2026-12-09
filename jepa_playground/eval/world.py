@@ -13,8 +13,6 @@ from jepa_playground.data.episodes import EpisodeDataset, split_episodes
 from jepa_playground.planners import PLANNERS
 from jepa_playground.world_model import WorldModel
 
-# the dataset column each environment's state setters take.
-STATE_COLUMNS = {"pusht": "state", "toy": "state", "tworoom": "proprio"}
 BATCH_SIZE = 64
 SHEET_COLUMNS = 10  # episodes across each image that `plan_episodes` logs
 
@@ -88,7 +86,7 @@ def plan_episodes(
     env = envs.make(settings["env"], episodes, settings["seed"])
     if "seed" in windows[0]:
         env.reset(seed=[int(window["seed"][0]) for window in windows])
-    column = STATE_COLUMNS[settings["env"]]
+    _, _, column = envs.ENVS[settings["env"]]
     for single, window in zip(env.envs, windows, strict=True):
         single.unwrapped._set_state(window[column][0].numpy())  # type: ignore[attr-defined]
         single.unwrapped._set_goal_state(window[column][-1].numpy())  # type: ignore[attr-defined]
@@ -208,19 +206,20 @@ def state_probe(
     The probe is fitted on some of the held-out episodes and scored on the others.
 
     Args:
-        dataset: windows with a "state" column; the first step of each is used.
-        settings: windows (how many to use), test_fraction (of episodes), ridge (the penalty) and seed.
+        dataset: windows with the state column of the environment; the first step of each is used.
+        settings: env, windows (how many to use), test_fraction (of episodes), ridge (the penalty) and seed.
 
     Returns:
         {"r2"}: the variance of the state the probe explains on the test episodes, averaged over its dimensions.
     """
 
+    _, _, column = envs.ENVS[settings["env"]]
     features, states = [], []
     for part in split_episodes(dataset, settings["test_fraction"], settings["seed"]):
         data = _windows(part, settings["windows"], settings["seed"])  # type: ignore[arg-type]
         latents = _encode(model, data["pixels"], device)[:, 0]
         features.append(latents.reshape(*latents.shape[:1], -1, latents.shape[-1]).mean(dim=1).cpu().double())
-        states.append(data["state"][:, 0].double())
+        states.append(data[column][:, 0].double())
 
     mean, std = features[0].mean(dim=0), features[0].std(dim=0).clamp(min=1e-8)
     train, test = (torch.cat([(x - mean) / std, torch.ones(len(x), 1)], dim=1) for x in features)

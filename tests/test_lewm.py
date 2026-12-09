@@ -146,7 +146,7 @@ def test_the_step_schedule_moves_the_learning_rate_every_step(tmp_path: pathlib.
 def test_the_eval_command_scores_rollouts_and_the_state_probe_of_a_lewm_run(
     lewm_run_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for task in ("rollout windows=4", "state_probe"):
+    for task in ("rollout windows=4", "state_probe env=pusht"):
         monkeypatch.setattr(sys, "argv", ["eval", str(lewm_run_dir), *task.split(), "--device", "cpu"])
         eval_cli.main()
 

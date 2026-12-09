@@ -275,7 +275,8 @@ the run directory, and each uses episodes the model did not train on.
   frame, with its distance to the goal and the planner's costs, which the viewer's Rollouts screen plays back.
 - `rollout` imagines the latents that follow the recorded actions and reports the squared error against the true
   latents at each horizon (`mse_h1`, ...), beside the error of predicting no change (`copy_mse_h1`, ...).
-- `state_probe` fits a ridge regression from a frame's latent to the state and reports `r2` on other episodes.
+- `state_probe` fits a ridge regression from a frame's latent to the environment's state and reports `r2` on other
+  episodes.
 
 The defaults are the settings of the [LeWM](https://github.com/lucas-maes/le-wm) evaluation: 50 episodes, a goal 25
 steps ahead, a budget of 50 steps, a horizon of 5 plan steps, and CEM with 300
@@ -287,7 +288,7 @@ windows did (`data.frameskip`: 5 for LeWM on PushT, 1 for V-JEPA 2-AC on the toy
 ```bash
 uv run python -m jepa_playground.eval runs/vjepa2_ac_toy plan env=toy episodes=10 samples=100 topk=10
 uv run python -m jepa_playground.eval runs/vjepa2_ac_toy rollout
-uv run python -m jepa_playground.eval runs/vjepa2_ac_toy state_probe
+uv run python -m jepa_playground.eval runs/vjepa2_ac_toy state_probe env=toy
 ```
 
 A variant can be evaluated this way when its train module has `load_world_model(config, checkpoint, device)` and
