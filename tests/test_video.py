@@ -3,6 +3,7 @@
 import json
 import math
 import pathlib
+import shutil
 import sys
 from collections.abc import Sequence
 from types import ModuleType
@@ -108,6 +109,13 @@ def video_run(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathF
     return tmp_path / "runs" / ("vjepa_kinetics400" if request.param == "vjepa" else "vjepa2_kinetics400")
 
 
+@pytest.fixture
+def video_run_dir(video_run: pathlib.Path, tmp_path: pathlib.Path) -> pathlib.Path:
+    """A copy of the video run that a test may change."""
+
+    return shutil.copytree(video_run, tmp_path / video_run.name)
+
+
 def test_a_video_run_logs_both_online_checks(video_run: pathlib.Path) -> None:
     records = [json.loads(line) for line in (video_run / "metrics.jsonl").read_text().splitlines()]
     knn_records = [record for record in records if "knn_acc" in record]
@@ -118,7 +126,7 @@ def test_a_video_run_logs_both_online_checks(video_run: pathlib.Path) -> None:
 
 
 def test_features_of_a_video_run_are_its_target_encoders_on_the_last_phases_clips(
-    video_run: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    video_run_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     frames_seen = []
     forward = encoder.VisionTransformer.forward
@@ -128,24 +136,24 @@ def test_features_of_a_video_run_are_its_target_encoders_on_the_last_phases_clip
         return forward(self, x, *args, **kwargs)
 
     monkeypatch.setattr(encoder.VisionTransformer, "forward", recording_forward)
-    train, train_labels = features.run_features(video_run, "train", CPU)
-    test, _ = features.run_features(video_run, "test", CPU)
+    train, train_labels = features.run_features(video_run_dir, "train", CPU)
+    test, _ = features.run_features(video_run_dir, "test", CPU)
 
     assert train.shape == (18, TINY_VIDEO_MODEL["embedding_dimension"]) and test.shape[0] == 2
     assert train_labels.shape == (18,)
     # V-JEPA trains on 4-frame clips; V-JEPA 2 cools down on 8-frame clips, as ckpt.pt was saved.
-    assert set(frames_seen) == {4 if video_run.name.startswith("vjepa_") else 8}
+    assert set(frames_seen) == {4 if video_run_dir.name.startswith("vjepa_") else 8}
 
 
 def test_the_eval_command_probes_a_video_run(
-    video_run: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    video_run_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(sys, "argv", ["eval", str(video_run), "--device", "cpu"])
+    monkeypatch.setattr(sys, "argv", ["eval", str(video_run_dir), "--device", "cpu"])
     eval_cli.main()
 
     lines = capsys.readouterr().out.splitlines()
     assert lines[-2].startswith("knn: accuracy ") and lines[-1].startswith("linear: accuracy ")
-    assert (video_run / "result-knn.json").is_file() and (video_run / "result-linear.json").is_file()
+    assert (video_run_dir / "result-knn.json").is_file() and (video_run_dir / "result-linear.json").is_file()
 
 
 def test_the_eval_command_refuses_a_run_that_held_no_videos_out_in_one_line(

@@ -1,6 +1,7 @@
 """LeWM: what its loss and rollout compute, and a tiny run trained and evaluated through the commands."""
 
 import pathlib
+import shutil
 import sys
 
 import pytest
@@ -116,6 +117,13 @@ def lewm_run(tmp_path_factory: pytest.TempPathFactory) -> pathlib.Path:
     return train_tiny_run(tmp_path_factory.mktemp("lewm"))
 
 
+@pytest.fixture
+def lewm_run_dir(lewm_run: pathlib.Path, tmp_path: pathlib.Path) -> pathlib.Path:
+    """A copy of the LeWM run that a test may change."""
+
+    return shutil.copytree(lewm_run, tmp_path / lewm_run.name)
+
+
 def test_training_logs_finite_losses_and_saves_a_checkpoint(lewm_run: pathlib.Path) -> None:
     records = run_records({"run": {"dir": str(lewm_run.parent), "name": lewm_run.name}})
     assert len(records) > 2
@@ -143,11 +151,11 @@ def test_the_step_schedule_moves_the_learning_rate_every_step(tmp_path: pathlib.
 
 
 def test_the_eval_command_scores_rollouts_and_the_state_probe_of_a_lewm_run(
-    lewm_run: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    lewm_run_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for task in ("rollout windows=4", "state_probe"):
-        monkeypatch.setattr(sys, "argv", ["eval", str(lewm_run), *task.split(), "--device", "cpu"])
+        monkeypatch.setattr(sys, "argv", ["eval", str(lewm_run_dir), *task.split(), "--device", "cpu"])
         eval_cli.main()
 
-    kinds = {row["kind"]: row for row in results.aggregate(results.load_results([lewm_run]))}
+    kinds = {row["kind"]: row for row in results.aggregate(results.load_results([lewm_run_dir]))}
     assert set(kinds) == {"rollout", "state_probe"}
