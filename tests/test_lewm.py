@@ -13,7 +13,8 @@ from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.lewm.model import ActionPredictor
 from jepa_playground.world_model import WorldModel
 from tests.test_bench import tiny_config
-from tests.test_train_smoke import LEWM_CONFIG, TINY_LEWM_MODEL, as_overrides, run_main, run_records
+from tests.test_resume import lewm_overrides
+from tests.test_train_smoke import LEWM_CONFIG, run_main, run_records
 
 CPU = torch.device("cpu")
 
@@ -99,16 +100,8 @@ def test_the_predictor_does_not_let_a_step_see_later_steps_and_starts_blind_to_a
 def train_tiny_run(tmp_path: pathlib.Path, *overrides: str) -> pathlib.Path:
     """Trains a tiny run for two epochs on fake episodes through the train command and returns its directory."""
 
-    values = {
-        "data": {"batch_size": 4, "num_workers": 0, "fake_data": True, "test_fraction": 0.5},
-        "model": TINY_LEWM_MODEL,
-        "runtime": {"device": "cpu"},
-        "run": {"dir": str(tmp_path / "runs")},
-        "optimization": {"epochs": 2},
-        "logging": {"log_every": 1},
-    }
     with pytest.MonkeyPatch.context() as monkeypatch:
-        run_main(monkeypatch, lewm_train.main, LEWM_CONFIG, [*as_overrides(values), *overrides])
+        run_main(monkeypatch, lewm_train.main, LEWM_CONFIG, [*lewm_overrides(tmp_path), *overrides])
     return tmp_path / "runs" / "lewm_pusht"
 
 
