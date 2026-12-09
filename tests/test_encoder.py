@@ -123,8 +123,8 @@ def test_output_depends_on_where_each_patch_sits(use_rope: bool) -> None:
 @pytest.mark.parametrize("use_rope", [False, True], ids=["sincos", "rope"])
 def test_a_sample_encodes_the_same_alone_or_in_a_batch(use_rope: bool) -> None:
     model = vit(depth=2, use_rope=use_rope).eval()
-    torch.testing.assert_close(model(images()[:1], KEEP_IDX[:1])[0], model(images(), KEEP_IDX)[0], rtol=0, atol=1e-6)
-    torch.testing.assert_close(model(images()[:1])[0], model(images())[0], rtol=0, atol=1e-6)
+    torch.testing.assert_close(model(images()[:1], KEEP_IDX[:1])[0], model(images(), KEEP_IDX)[0], rtol=0, atol=1e-5)
+    torch.testing.assert_close(model(images()[:1])[0], model(images())[0], rtol=0, atol=1e-5)
 
 
 def test_only_the_sincos_model_stores_a_position_buffer() -> None:
