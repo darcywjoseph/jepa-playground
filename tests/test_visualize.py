@@ -92,6 +92,24 @@ def test_spectrum_shows_one_bar_for_rank_one_features_and_a_gap_for_a_dead_dimen
     assert image[0, 0, 0] == visualize.GROUND  # the tallest bar stops a pixel under the top
 
 
+def test_tsne_draws_two_distant_classes_as_two_groups_and_the_same_way_each_time() -> None:
+    pytest.importorskip("sklearn")
+    generator = torch.Generator().manual_seed(0)
+    features = 0.1 * torch.randn(60, 5, generator=generator)
+    features[30:, 2] += 10
+    labels = torch.arange(60) // 30
+
+    image = visualize.tsne(features, labels)
+
+    assert image.shape == (3, visualize.TILE, visualize.TILE)
+    assert torch.equal(image, visualize.tsne(features, labels))
+    drawn = (image != visualize.GROUND).any(dim=0)
+    first = (image == image[:, drawn][:, 0].view(3, 1, 1)).all(dim=0)
+    other = drawn & ~first
+    # no row or column of the tile holds both classes on one of the two axes.
+    assert any(not (first.any(dim=axis) & other.any(dim=axis)).any() for axis in (0, 1))
+
+
 class Patches(nn.Module):
     """Gives a class token and then one token per 2 by 2 patch of an image, with dropout that eval mode turns off."""
 

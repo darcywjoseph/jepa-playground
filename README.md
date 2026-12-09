@@ -135,8 +135,9 @@ Patch tokens are coloured by their first three principal components. I-JEPA and 
 images, the same ones at every step, so two steps or two runs can be compared image by image. The spectrum is the
 singular values and the per-dimension standard deviation of the batch's embeddings. A clip is drawn as one frame per tubelet, and V-JEPA shows
 the last of its mask types. V-JEPA 2 keeps each phase's images apart, as `<phase>/<kind>`. The spectrum of a
-batch smaller than the embedding has one singular value per input. The probe evaluation logs the test embeddings on their first two principal components,
-coloured by class. The functions that draw them are in `jepa_playground.eval.visualize`.
+batch smaller than the embedding has one singular value per input. The probe evaluation logs two images of the test embeddings. `projection` is their first two principal components
+coloured by class, where collapse shows as a line or a dot. `tsne` lays them out with t-SNE, which shows whether
+classes sit apart; it needs scikit-learn, installed by the `tsne` extra, and is left out without it. The functions that draw them are in `jepa_playground.eval.visualize`.
 
 ```bash
 uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml run.name=ijepa_lr3e-4 optimization.lr=3e-4

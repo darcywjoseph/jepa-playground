@@ -276,6 +276,7 @@ def test_lejepa_trains_and_evaluates_on_a_folder_of_images_with_the_imagenette_c
         (2, "patch_features"),
         (2, "spectrum"),
         (3, "projection"),
+        (3, "tsne"),
         (3, "test_spectrum"),
     ]
     assert all((run.run_dir(config) / record["path"]).is_file() for record in media)

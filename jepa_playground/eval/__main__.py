@@ -181,6 +181,10 @@ def main() -> None:
     }
     step = checkpoint["step"]
     run.log_image(args.run_dir, "projection", step, visualize.projection(*test))
+    try:
+        run.log_image(args.run_dir, "tsne", step, visualize.tsne(*test))
+    except ImportError:
+        print("no t-SNE image without scikit-learn; install the tsne extra for one")
     visualize.log_spectrum(args.run_dir, step, test[0], "test_spectrum")
     for name in names:
         metrics = probe(name, train, test, num_classes, device)

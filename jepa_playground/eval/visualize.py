@@ -14,6 +14,7 @@ from jepa_playground.encoder import gather_tokens
 from jepa_playground.eval.features import eval_mode
 
 SHOWN = 8  # inputs in a logged image
+TSNE_POINTS = 5000  # the most points `tsne` lays out
 TILE = 192  # side of a drawn chart in pixels, the height the viewer shows media at
 GROUND, INK = 0.08, 0.85  # greys of a chart's background and its bars
 TARGET = (0.20, 0.55, 0.93)
@@ -109,15 +110,9 @@ def patch_features(images: torch.Tensor, tokens: torch.Tensor) -> torch.Tensor:
     return make_grid(torch.cat([images.cpu(), maps]), nrow=images.size(0))
 
 
-def projection(features: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
-    """Returns a [3, TILE, TILE] scatter of features [N, D] on their first two principal components, on one scale.
+def _scatter(points: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
+    """Returns a [3, TILE, TILE] scatter of points [N, 2] on one scale, each class of labels [N] in its own hue."""
 
-    Args:
-        labels: [N] class indices; each class gets its own hue.
-    """
-
-    # shortcut: a linear projection, so classes that are apart only along curved directions overlap; t-SNE if needed.
-    points = _principal(features, 2)
     points = points - points.min(dim=0).values
     # the wider component spans the tile and the other keeps its share of it, in the middle.
     points = points / points.max().clamp_min(1e-8)
@@ -132,6 +127,40 @@ def projection(features: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
         for right in (0, 1):
             canvas[:, points[:, 1] + down, points[:, 0] + right] = colours[which].T
     return canvas
+
+
+def projection(features: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
+    """Returns a [3, TILE, TILE] scatter of features [N, D] on their first two principal components, on one scale.
+
+    A linear view, so collapse shows as a line or a dot, and classes apart only along curved directions overlap.
+
+    Args:
+        labels: [N] class indices; each class gets its own hue.
+    """
+
+    return _scatter(_principal(features, 2), labels)
+
+
+def tsne(features: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
+    """Returns a [3, TILE, TILE] scatter of features [N, D] laid out by t-SNE, which keeps neighbours together.
+
+    It shows whether classes sit apart. The distance between two groups and a group's size mean nothing, and
+    collapsed features still fill the tile, so collapse is read from `projection`.
+
+    Args:
+        labels: [N] class indices; each class gets its own hue.
+    Raises:
+        ImportError: without scikit-learn, which the `tsne` extra installs.
+    """
+
+    from sklearn.manifold import TSNE
+
+    # shortcut: thinned evenly past TSNE_POINTS, where t-SNE slows and the tile is full; raise it with a larger tile.
+    keep = spread(len(features), min(len(features), TSNE_POINTS))
+    rows = features[keep].detach().cpu().float().numpy()
+    # starting from the principal components with a fixed seed gives the same layout on every call.
+    layout = TSNE(perplexity=min(30.0, (len(rows) - 1) / 3), init="pca", random_state=0).fit_transform(rows)
+    return _scatter(torch.from_numpy(layout), labels[keep])
 
 
 def _bars(heights: torch.Tensor) -> torch.Tensor:
