@@ -1,3 +1,4 @@
+import sys
 from typing import cast
 
 import numpy as np
@@ -28,6 +29,24 @@ def test_the_same_seed_gives_the_same_episodes(name: str) -> None:
 
     assert np.array_equal(frames(0), frames(0))
     assert not np.array_equal(frames(0), frames(1))
+
+
+def test_a_missing_package_of_the_envs_extra_is_named_with_how_to_install_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delitem(sys.modules, "jepa_playground.envs.pusht", raising=False)
+    monkeypatch.setitem(sys.modules, "pymunk", None)
+
+    with pytest.raises(ImportError, match=r'pusht needs the envs extra: pip install "jepa-playground\[envs\]"'):
+        envs.make("pusht", NUM_ENVS)
+
+
+def test_an_import_error_of_an_environment_itself_is_not_taken_for_a_missing_extra(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(envs.ENVS, "broken", ("jepa_playground.envs.no_such_module", "Broken", "state"))
+
+    with pytest.raises(ModuleNotFoundError, match="no_such_module") as error:
+        envs.make("broken", NUM_ENVS)
+    assert "extra" not in str(error.value)
 
 
 def test_an_unknown_name_is_refused() -> None:

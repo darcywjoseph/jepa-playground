@@ -12,6 +12,8 @@ ENVS = {
     "toy": ("jepa_playground.envs.toy", "ToyEnv", "state"),
     "tworoom": ("jepa_playground.envs.two_room", "TwoRoomEnv", "proprio"),
 }
+# the modules the packages of the envs extra install.
+EXTRA_MODULES = ("cv2", "gymnasium", "pygame", "pymunk", "shapely")
 
 
 def make(name: str, num_envs: int, seed: int | None = None) -> "SyncVectorEnv":
@@ -30,7 +32,9 @@ def make(name: str, num_envs: int, seed: int | None = None) -> "SyncVectorEnv":
 
         env_cls = getattr(importlib.import_module(module), cls)
     except ImportError as error:
-        raise ImportError(f"{name} needs the envs extra: uv sync --extra envs") from error
+        if error.name not in EXTRA_MODULES:
+            raise
+        raise ImportError(f'{name} needs the envs extra: pip install "jepa-playground[envs]"') from error
     env = SyncVectorEnv([env_cls] * num_envs, autoreset_mode=AutoresetMode.DISABLED)
     env.action_space.seed(seed)
     env.reset(seed=seed)
