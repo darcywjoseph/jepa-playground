@@ -196,35 +196,14 @@ def train(config: dict[str, Any]) -> LeJEPA:
         loss, terms = fit.optimize(model, optimizer, training_step, (views, labels), step, device, settings)
 
         if probe is not None:
-            probe_loss, probe_acc = probe.step(head_output["tokens"], labels)
+            terms["probe_loss"], terms["probe_acc"] = probe.step(head_output["tokens"], labels)
 
         if step % logs_config["log_every"] == 0:
             # check for training collapse
             embeddings = head_output["tokens"].detach().float()
             std, std_min = diagnostics.feature_std(embeddings)
             emb = {"emb_std": std, "emb_std_min": std_min, "emb_rank": diagnostics.effective_rank(embeddings)}
-            probed = {name: value.item() for name, value in terms.items()}
-            if probe is not None:
-                probed |= {"probe_loss": probe_loss.item(), "probe_acc": probe_acc.item()}
-
-            loss_value = loss.item()
-            logger.info(
-                f"epoch {epoch} step {step} loss {loss_value:.2f} lr {learning_rate:.2e} "
-                f"wd {weight_decay:.3f} emb_std {emb['emb_std']:.4f} emb_std_min {emb['emb_std_min']:.4f} "
-                f"emb_rank {emb['emb_rank']:.1f}" + "".join(f" {name} {value:.3f}" for name, value in probed.items())
-            )
-            run.log(
-                path,
-                {
-                    "step": step,
-                    "epoch": epoch,
-                    "loss": loss_value,
-                    "lr": learning_rate,
-                    "wd": weight_decay,
-                    **emb,
-                    **probed,
-                },
-            )
+            fit.log_step(path, epoch, step, loss, learning_rate, emb, terms, weight_decay)
 
         if media_every and step % media_every == 0:
             visualize.log_held_out_features(path, step, model.encoder, held_out, held_out_pictures)

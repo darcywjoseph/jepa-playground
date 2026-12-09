@@ -236,33 +236,12 @@ def train(config: dict[str, Any]) -> VJEPA:
         model.update_target_encoder(ema.momentum_at(step, schedule_steps, *optimiser_config["ema"]))
 
         if probe is not None:
-            probe_loss, probe_acc = probe.step(target_output["tokens"].mean(dim=1), labels)
+            terms["probe_loss"], terms["probe_acc"] = probe.step(target_output["tokens"].mean(dim=1), labels)
 
         if step % logs_config["log_every"] == 0:
             # check for collapse.
             emb = diagnostics.embedding_diagnostics(model.evaluation_encoder, videos)
-            probed = {name: value.item() for name, value in terms.items()}
-            if probe is not None:
-                probed |= {"probe_loss": probe_loss.item(), "probe_acc": probe_acc.item()}
-
-            loss_value = loss.item()
-            logger.info(
-                f"epoch {epoch} step {step} loss {loss_value:.2f} lr {learning_rate:.2e} "
-                f"wd {weight_decay:.3f} emb_std {emb['emb_std']:.4f} emb_std_min {emb['emb_std_min']:.4f} "
-                f"emb_rank {emb['emb_rank']:.1f}" + "".join(f" {name} {value:.3f}" for name, value in probed.items())
-            )
-            run.log(
-                path,
-                {
-                    "step": step,
-                    "epoch": epoch,
-                    "loss": loss_value,
-                    "lr": learning_rate,
-                    "wd": weight_decay,
-                    **emb,
-                    **probed,
-                },
-            )
+            fit.log_step(path, epoch, step, loss, learning_rate, emb, terms, weight_decay)
 
         if media_every and step % media_every == 0:
             log_media(

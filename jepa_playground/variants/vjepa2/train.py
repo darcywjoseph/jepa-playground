@@ -22,7 +22,7 @@ import torch
 from torch import nn
 from torchvision.transforms import v2
 
-from jepa_playground import components, configure_logging, fit, run, runtime
+from jepa_playground import components, configure_logging, fit, runtime
 from jepa_playground.config import load_config
 from jepa_playground.data import Labelled, images, video
 from jepa_playground.eval import diagnostics, online
@@ -206,33 +206,12 @@ def train_phase(
         model.update_target_encoder(optimiser_config["ema"])
 
         if probe is not None:
-            probe_loss, probe_acc = probe.step(target_output["tokens"].mean(dim=1), labels)
+            terms["probe_loss"], terms["probe_acc"] = probe.step(target_output["tokens"].mean(dim=1), labels)
 
         if step % logs_config["log_every"] == 0:
             # check for encoder collapse
             emb = diagnostics.embedding_diagnostics(model.evaluation_encoder, videos)
-            probed = {name: value.item() for name, value in terms.items()}
-            if probe is not None:
-                probed |= {"probe_loss": probe_loss.item(), "probe_acc": probe_acc.item()}
-
-            loss_value = loss.item()
-            logger.info(
-                f"[{phase}] epoch {epoch} step {step} loss {loss_value:.2f} lr {learning_rate:.2e} "
-                f"emb_std {emb['emb_std']:.4f} emb_std_min {emb['emb_std_min']:.4f} emb_rank {emb['emb_rank']:.1f}"
-                + "".join(f" {name} {value:.3f}" for name, value in probed.items())
-            )
-            run.log(
-                path,
-                {
-                    "phase": phase,
-                    "step": step,
-                    "epoch": epoch,
-                    "loss": loss_value,
-                    "lr": learning_rate,
-                    **emb,
-                    **probed,
-                },
-            )
+            fit.log_step(path, epoch, step, loss, learning_rate, emb, terms, phase=phase)
 
         if media_every and step % media_every == 0:
             log_media(

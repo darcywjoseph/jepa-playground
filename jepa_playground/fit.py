@@ -125,6 +125,40 @@ def optimize(
     return loss, terms
 
 
+def log_step(
+    path: pathlib.Path,
+    epoch: int,
+    step: int,
+    loss: torch.Tensor,
+    learning_rate: float,
+    emb: dict[str, float],
+    terms: dict[str, torch.Tensor],
+    weight_decay: float | None = None,
+    phase: str | None = None,
+) -> None:
+    """Logs a step's loss, learning rate and terms as a line and as a metrics record.
+
+    Args:
+        emb: the embedding diagnostics emb_std, emb_std_min and emb_rank.
+        terms: every other value to log, such as the loss's parts or the online probe's loss and accuracy.
+        weight_decay: logged only if given.
+    """
+
+    values = {name: value.item() for name, value in terms.items()}
+    loss_value = loss.item()
+    prefix = "" if phase is None else f"[{phase}] "
+    decay = "" if weight_decay is None else f"wd {weight_decay:.3f} "
+    logger.info(
+        f"{prefix}epoch {epoch} step {step} loss {loss_value:.2f} lr {learning_rate:.2e} {decay}"
+        f"emb_std {emb['emb_std']:.4f} emb_std_min {emb['emb_std_min']:.4f} emb_rank {emb['emb_rank']:.1f}"
+        + "".join(f" {name} {value:.3f}" for name, value in values.items())
+    )
+    record = {"step": step, "epoch": epoch, "loss": loss_value, "lr": learning_rate}
+    if weight_decay is not None:
+        record["wd"] = weight_decay
+    run.log(path, {**({} if phase is None else {"phase": phase}), **record, **emb, **values})
+
+
 def knn(
     config: dict[str, Any],
     model: nn.Module,
