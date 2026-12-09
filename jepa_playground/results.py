@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import pathlib
+import re
 import statistics
 from typing import Any
 
@@ -71,7 +72,11 @@ def aggregate(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     rows = []
     for group in groups.values():
         names = [result["config"].get("run", {}).get("name", "") for result in group]
-        name = os.path.commonprefix(names).rstrip("_-.") or names[0]
+        prefix = os.path.commonprefix(names)
+        if prefix not in names:
+            # ijepa-s1 and ijepa-s2 share "ijepa-s", whose last word is cut short.
+            prefix = re.sub(r"[^_.-]+$", "", prefix) or prefix
+        name = prefix.rstrip("_-.") or names[0]
         for metric in dict.fromkeys(metric for result in group for metric in result["metrics"]):
             values = [result["metrics"][metric] for result in group if metric in result["metrics"]]
             n = len(values)

@@ -23,7 +23,7 @@ def result(seed: int, accuracy: float, lr: float = 0.1, kind: str = "knn") -> di
 def test_aggregate_averages_the_seeds_of_one_experiment() -> None:
     (row,) = results.aggregate([result(0, 0.5), result(1, 0.6), result(2, 0.7)])
 
-    assert (row["name"], row["kind"], row["metric"], row["n"]) == ("ijepa_s", "knn", "accuracy", 3)
+    assert (row["name"], row["kind"], row["metric"], row["n"]) == ("ijepa", "knn", "accuracy", 3)
     assert row["mean"] == pytest.approx(0.6)
     assert row["std"] == pytest.approx(0.1)
     assert row["half_width"] == pytest.approx(4.303 * 0.1 / 3**0.5)
@@ -34,6 +34,20 @@ def test_aggregate_keeps_apart_results_that_differ_in_more_than_the_run_section(
 
     assert [row["n"] for row in rows] == [1, 1, 1]
     assert all(row["std"] is None and row["half_width"] is None for row in rows)
+
+
+@pytest.mark.parametrize(
+    "names, name",
+    [(["ijepa-s1", "ijepa-s2"], "ijepa"), (["ijepa_s1"], "ijepa_s1"), (["run1", "run2"], "run"), (["a", "b"], "a")],
+)
+def test_a_row_is_named_by_the_whole_words_its_run_names_share(names: list[str], name: str) -> None:
+    seeds = [result(seed, 0.5) for seed in range(len(names))]
+    for seed, run_name in zip(seeds, names, strict=True):
+        seed["config"]["run"]["name"] = run_name
+
+    (row,) = results.aggregate(seeds)
+
+    assert row["name"] == name
 
 
 def test_aggregate_averages_seeds_that_read_their_data_from_elsewhere_or_log_at_another_interval() -> None:
@@ -79,7 +93,7 @@ def test_cli_prints_one_row_for_three_seeds(
 
     header, row = capsys.readouterr().out.splitlines()
     assert header.split() == ["run", "kind", "metric", "n", "mean", "std", "±95%"]
-    assert row.split() == ["ijepa_s", "knn", "accuracy", "3", "0.6", "0.1", "0.2484"]
+    assert row.split() == ["ijepa", "knn", "accuracy", "3", "0.6", "0.1", "0.2484"]
 
 
 @pytest.mark.parametrize("content, message", [(None, "no result-*.json files found."), ("{}", "result file.")])
