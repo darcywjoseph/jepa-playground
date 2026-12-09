@@ -6,13 +6,11 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from gymnasium.vector import SyncVectorEnv
 
-# name: (module, class, the dataset column the environment's state setters take).
 ENVS = {
     "pusht": ("jepa_playground.envs.pusht", "PushT", "state"),
     "toy": ("jepa_playground.envs.toy", "ToyEnv", "state"),
     "tworoom": ("jepa_playground.envs.two_room", "TwoRoomEnv", "proprio"),
 }
-# the modules the packages of the envs extra install.
 EXTRA_MODULES = ("cv2", "gymnasium", "pygame", "pymunk", "shapely")
 
 

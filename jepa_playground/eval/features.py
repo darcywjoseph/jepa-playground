@@ -68,7 +68,7 @@ def checkpoint_features(
 
     _check_source(config, split)
     method, phase = variants.method(config), variants.final_phase(config)
-    assert method.load_split is not None  # _check_source has refused a method without it
+    assert method.load_split is not None
     device = device or training_utils.pick_device("auto")
     model, _, train_loader, *_ = method.build(config, device, phase)
     model.load_state_dict(checkpoint["model"])
@@ -100,7 +100,6 @@ def run_features(
         raise FileNotFoundError(f"{checkpoint_file} does not exist; train the run first.")
 
     checkpoint = torch.load(checkpoint_file, map_location="cpu", mmap=True)
-    # epoch and step alone would take another run's checkpoint, saved into this directory, for the cached one.
     written = checkpoint_file.stat()
     stamp = {
         "epoch": checkpoint["epoch"],

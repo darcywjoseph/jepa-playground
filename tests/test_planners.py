@@ -19,7 +19,6 @@ TARGETS = torch.tensor(
 )
 
 
-# MPPI never narrows its noise, so it gets a scale to match.
 QUADRATIC_SETTINGS = {"cem": {}, "icem": {}, "mppi": {"std": 0.1, "temperature": 0.01}, "grad": {}}
 POINT_MASS_SETTINGS = {"cem": {}, "icem": {}, "mppi": {"std": 0.03, "temperature": 0.001}, "grad": {}}
 
@@ -91,7 +90,6 @@ def test_a_sampling_planner_never_does_worse_than_the_plan_it_starts_from(name: 
 
 
 def test_the_gradient_planner_finds_the_same_plan_whatever_the_units_and_origin_of_the_actions() -> None:
-    # as stable-worldmodel's search over z-scored actions: its steps and decay are in units of the spread.
     unbounded = torch.full((2,), torch.inf)
     scale, shift = 10.0, 3.0
 

@@ -38,7 +38,6 @@ class JEPA(nn.Module):
 
         super().__init__()
 
-        # targets are gathered by patch index and the sin-cos predictor adds one position per context token.
         if getattr(encoder, "class_token", None) is not None:
             raise ValueError(
                 f"{type(self).__name__} predicts patch tokens and has no place for a class token. "

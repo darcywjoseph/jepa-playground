@@ -197,7 +197,6 @@ def train(config: dict[str, Any]) -> LeJEPA:
             terms["probe_loss"], terms["probe_acc"] = probe.step(head_output["tokens"], labels)
 
         if step % logs_config["log_every"] == 0:
-            # check for training collapse
             embeddings = head_output["tokens"].detach().float()
             std, std_min = diagnostics.feature_std(embeddings)
             emb = {"emb_std": std, "emb_std_min": std_min, "emb_rank": diagnostics.effective_rank(embeddings)}

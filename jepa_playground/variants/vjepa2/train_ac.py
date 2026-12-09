@@ -26,7 +26,7 @@ from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
 
 logger = logging.getLogger(__name__)
 
-HELD_OUT_SEED = 1  # draws the toy episodes the evaluation starts from; training never draws with it
+HELD_OUT_SEED = 1
 
 
 def load_frozen_encoder(checkpoint: str | None, model_config: dict[str, Any]) -> encoder.VisionTransformer:
@@ -54,11 +54,10 @@ def encode_frames(vit: encoder.VisionTransformer, frames: torch.Tensor) -> torch
     """frames [B, T, 3, H, W] -> layer-normed embeddings [B, T, N, D], each frame encoded on its own."""
 
     batch, steps = frames.shape[:2]
-    inputs = frames.flatten(0, 1)  # [B*T, 3, H, W]
+    inputs = frames.flatten(0, 1)
     if vit.tubelet_size is not None:
-        # a video encoder reads whole tubelets, so each frame is repeated to fill one: [B*T, 3, tubelet, H, W]
         inputs = inputs.unsqueeze(2).repeat(1, 1, vit.tubelet_size, 1, 1)
-    z = vit(inputs)  # [B*T, N, D]
+    z = vit(inputs)
     z = F.layer_norm(z, (z.size(-1),))
     return z.view(batch, steps, *z.shape[1:])
 
@@ -118,7 +117,7 @@ def ac_loss(
 class VJEPA2AC(nn.Module):
     """V-JEPA 2-AC: a frozen V-JEPA 2 encoder and the action-conditioned predictor trained on its embeddings."""
 
-    action_block = 1  # one environment action per step
+    action_block = 1
 
     def __init__(
         self,
@@ -213,7 +212,6 @@ def build(
         num_heads=model_config["num_heads"],
     ).to(device)
 
-    # the episodes follow run.seed but skip the held-out seed, so seed 0 draws the episodes it always has.
     seed = config["run"]["seed"]
     dataset = toy_env.Trajectories(
         data_config["num_episodes"], data_config["num_frames"], seed + (seed >= HELD_OUT_SEED)
@@ -277,10 +275,10 @@ def log_media(
     """
 
     shown = 2
-    z = encode_frames(model.encoder, frames[:shown])  # [S, T, N, D]
+    z = encode_frames(model.encoder, frames[:shown])
     prediction = model.predictor(z[:, :-1], actions[:shown], states[:shown, :-1])
     prediction = F.layer_norm(prediction, (prediction.size(-1),))
-    error = (prediction - z[:, 1:]).abs().mean(dim=-1).flatten(0, 1).float().cpu()  # [S * (T - 1), N]
+    error = (prediction - z[:, 1:]).abs().mean(dim=-1).flatten(0, 1).float().cpu()
     pictures = to_pixels(frames[:shown, 1:].flatten(0, 1)).cpu()
     steps = frames.size(1) - 1
     image = torch.cat([make_grid(pictures, nrow=steps), visualize.error_overlay(pictures, error, nrow=steps)], dim=1)
@@ -303,7 +301,6 @@ def train(config: dict[str, Any]) -> ACPredictor:
 
     runtime.compile_modules(settings, vit, predictor)
     parts: dict[str, fit.Stateful] = {"predictor": predictor, "encoder": vit, "optimizer": optimizer}
-    # the frozen encoder is saved too: planning must use the encoder the predictor was trained with.
     for epoch, step, batch in fit.steps(config, path, loader, parts, device):
         learning_rate = training_utils.warmup_cosine_schedule(
             step,

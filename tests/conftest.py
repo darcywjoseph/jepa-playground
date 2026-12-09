@@ -34,7 +34,6 @@ def read_jsonl(path: pathlib.Path) -> list[dict[str, Any]]:
 def trained_run(tmp_path_factory: pytest.TempPathFactory) -> pathlib.Path:
     """A tiny I-JEPA run on fake data, trained for one step."""
 
-    # imported here, as test_train_smoke imports the helpers above from this module.
     from tests.test_train_smoke import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, shipped_config
 
     tmp_path = tmp_path_factory.mktemp("ijepa")

@@ -19,7 +19,7 @@ class Source(NamedTuple):
     """Defines the source of a dataset and other known facts."""
 
     load: Callable[[str, bool, Callable[..., Any]], Dataset]  # (data_dir, train, transform)
-    num_classes: int | None  # None = will be counted from the class folders
+    num_classes: int | None
     side: int | None  # None = the images vary in size
     mean: Channels
     std: Channels

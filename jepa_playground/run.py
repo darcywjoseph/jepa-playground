@@ -151,7 +151,6 @@ def start_run(config: dict[str, Any], device: torch.device, settings: runtime.Se
         meta = json.loads((path / "meta.json").read_text())
         resumed = run_metadata(device, settings)
         if _setup(resumed) != _setup(meta):
-            # a warning, not a refusal: the config cannot change the hardware, so a refusal would strand the run.
             logger.warning(
                 f"run.resume=true continues on {_setup(resumed)}, but the run started on {_setup(meta)}, "
                 "so it will not end as an uninterrupted run would."
@@ -242,7 +241,6 @@ def _log_media(path: pathlib.Path, kind: str, step: int, suffix: str, caption: s
     record = {"step": step, "kind": kind, "path": file.relative_to(path).as_posix(), "caption": caption}
 
     def index() -> None:
-        # after the file, so a reader of the index never finds a file that is still being written.
         with open(path / "media.jsonl", "a") as lines:
             lines.write(json.dumps({**record, "meta": meta or {}}) + "\n")
 

@@ -170,7 +170,7 @@ def test_log_image_writes_a_png_that_decodes_to_the_image_and_an_index_line(tmp_
     )
     decoded = decode_image(str(tmp_path / first["path"]))
     assert torch.equal(decoded, (image * 255).round().to(torch.uint8))
-    assert decode_image(str(tmp_path / second["path"])).shape == (3, 9, 12)  # one channel is written as grey RGB
+    assert decode_image(str(tmp_path / second["path"])).shape == (3, 9, 12)
 
 
 def test_log_video_writes_an_h264_file_with_every_frame_and_even_sides(tmp_path: pathlib.Path) -> None:

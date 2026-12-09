@@ -14,10 +14,10 @@ from jepa_playground.data import to_pixels
 from jepa_playground.encoder import gather_tokens
 from jepa_playground.utils.training_utils import eval_mode
 
-SHOWN = 8  # inputs in a logged image
-TSNE_POINTS = 5000  # the most points `tsne` lays out
-TILE = 192  # side of a drawn chart in pixels, the height the viewer shows media at
-GROUND, INK = 0.08, 0.85  # greys of a chart's background and its bars
+SHOWN = 8
+TSNE_POINTS = 5000
+TILE = 192
+GROUND, INK = 0.08, 0.85
 TARGET = (0.20, 0.55, 0.93)
 ERROR = (0.91, 0.40, 0.14)
 
@@ -115,12 +115,10 @@ def _scatter(points: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
     """Returns a [3, TILE, TILE] scatter of points [N, 2] on one scale, each class of labels [N] in its own hue."""
 
     points = points - points.min(dim=0).values
-    # the wider component spans the tile and the other keeps its share of it, in the middle.
     points = points / points.max().clamp_min(1e-8)
     points = ((points + (1 - points.max(dim=0).values) / 2) * (TILE - 2)).long()
     classes, which = labels.cpu().unique(return_inverse=True)
     hue = torch.arange(len(classes)) / len(classes)
-    # HSV to RGB at saturation 0.75 and value 0.95.
     wheel = ((hue.unsqueeze(1) * 6 + torch.tensor([0.0, 4.0, 2.0])) % 6 - 3).abs().sub(1).clamp(0, 1)
     colours = 0.95 * (0.25 + 0.75 * wheel)
     canvas = torch.full((3, TILE, TILE), GROUND)
@@ -159,7 +157,6 @@ def tsne(features: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
     # shortcut: thinned evenly past TSNE_POINTS, where t-SNE slows and the tile is full; raise it with a larger tile.
     keep = spread(len(features), min(len(features), TSNE_POINTS))
     rows = features[keep].detach().cpu().float().numpy()
-    # starting from the principal components with a fixed seed gives the same layout on every call.
     layout = TSNE(perplexity=min(30.0, (len(rows) - 1) / 3), init="pca", random_state=0).fit_transform(rows)
     return _scatter(torch.from_numpy(layout), labels[keep])
 
@@ -175,9 +172,9 @@ def neighbours(queries: torch.Tensor, found: torch.Tensor, same: torch.Tensor, a
         same: [Q, K] bool, whether a neighbour has its query's class.
     """
 
-    tiles = torch.cat([queries.unsqueeze(1), found], dim=1).cpu()  # [Q, 1 + K, 3, H, W]
+    tiles = torch.cat([queries.unsqueeze(1), found], dim=1).cpu()
     frames = torch.where(same.cpu().unsqueeze(-1), torch.tensor(TARGET), torch.tensor(ERROR))
-    frames = torch.cat([torch.full((len(tiles), 1, 3), INK), frames], dim=1)  # [Q, 1 + K, 3]
+    frames = torch.cat([torch.full((len(tiles), 1, 3), INK), frames], dim=1)
     edge = max(1, tiles.size(-1) // 16)
     framed = frames[..., None, None].repeat(1, 1, 1, tiles.size(-2) + 2 * edge, tiles.size(-1) + 2 * edge)
     framed[..., edge:-edge, edge:-edge] = tiles
@@ -239,7 +236,6 @@ def log_held_out_features(
 
     with eval_mode(encoder):
         tokens = encoder(inputs).float()
-    # a class token, if there is one, comes first and belongs to no patch.
     side = math.isqrt(tokens.size(1))
     run.log_image(path, "patch_features", step, patch_features(pictures, tokens[:, -side * side :]))
 
@@ -275,7 +271,7 @@ def log_neighbours(
         return
     asked = spread(len(test[0]), min(queries, len(test[0])))
     similarity = F.normalize(test[0][asked].float(), dim=1) @ F.normalize(train[0].float(), dim=1).T
-    nearest = similarity.topk(min(k, len(train[0])), dim=1).indices  # [Q, K]
+    nearest = similarity.topk(min(k, len(train[0])), dim=1).indices
     found = pictures(train_data, nearest.flatten()).unflatten(0, nearest.shape)
     same = train[1][nearest] == test[1][asked].unsqueeze(1)
     run.log_image(path, "neighbours", step, neighbours(pictures(test_data, asked), found, same))
@@ -322,7 +318,6 @@ def log_masked(
         error.scatter_(1, idx, (made[:shown] - gather_tokens(wanted, idx)).square().mean(dim=-1))
 
     def by_picture(per_input: torch.Tensor) -> torch.Tensor:
-        # [S, frames * G * G, ...] -> [S * frames, G * G, ...], a row for each picture.
         return per_input.unflatten(1, (frames, -1)).flatten(0, 1)
 
     nrow = frames if frames > 1 else SHOWN // 2

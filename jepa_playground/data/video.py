@@ -84,7 +84,6 @@ def build_kinetics_cache(data_dir: str, frame_stride: int, size: int) -> pathlib
     """
 
     root = pathlib.Path(data_dir)
-    # "all" tells it from the caches of earlier versions, which left out videos too short for the first run's clips.
     cache = root / f"cache_{size}px_stride{frame_stride}_all.pt"
 
     if cache.exists():
@@ -92,7 +91,6 @@ def build_kinetics_cache(data_dir: str, frame_stride: int, size: int) -> pathlib
 
     video_dir = root / "videos"
     if not video_dir.exists():
-        # extracted beside it and renamed once every part is out, so a stopped extraction starts again.
         partial = root / "videos.partial"
         shutil.rmtree(partial, ignore_errors=True)
         partial.mkdir()
@@ -133,7 +131,7 @@ def build_kinetics_cache(data_dir: str, frame_stride: int, size: int) -> pathlib
         },
         partial,
     )
-    os.replace(partial, cache)  # a run stopped mid-save leaves no cache to be taken for a whole one
+    os.replace(partial, cache)
 
     return cache
 
@@ -151,7 +149,6 @@ def held_out(labels: torch.Tensor, test_fraction: float | None) -> torch.Tensor:
     position = torch.arange(len(labels) + 1, dtype=torch.float64) * (test_fraction or 0)
     test = torch.zeros(len(labels), dtype=torch.bool)
     test[order] = position[1:].floor() > position[:-1].floor()
-    # a class with every video held out trains on the first of them in that order.
     first = torch.zeros(len(labels), dtype=torch.bool)
     first[order] = labels[order].diff(prepend=torch.tensor([-1])) != 0
     trained = torch.bincount(labels[~test], minlength=len(torch.bincount(labels)))

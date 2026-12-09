@@ -160,7 +160,7 @@ def log_media(
         prefix: goes before each kind of image; V-JEPA 2 gives its phase, whose steps start again.
     """
 
-    frames = videos[:2, :, ::tubelet_size].transpose(1, 2)  # [2, T / tubelet, 3, H, W]
+    frames = videos[:2, :, ::tubelet_size].transpose(1, 2)
     pictures = to_pixels(frames.flatten(0, 1))
     visualize.log_masked(path, step, pictures, context_idx, [target_idx], tokens, prediction, frames.size(1), prefix)
 
@@ -180,7 +180,6 @@ def train(config: dict[str, Any]) -> VJEPA:
     device, settings, path = fit.start(config)
     model, optimizer, loader, num_classes = build(config, device)
 
-    # the probe and the media read the training forward pass rather than running the model again.
     target_output, watching = online.watch_target_tokens(model.evaluation_encoder)
     probe = None
     if eval_config["online_probe"]:
@@ -188,7 +187,6 @@ def train(config: dict[str, Any]) -> VJEPA:
     media_every = logs_config.get("media_every")
     predicted: dict[str, torch.Tensor] = {}
     if media_every:
-        # the predictor runs once per mask type, so this holds the last type's output.
         model.predictor.register_forward_hook(lambda module, args, output: predicted.update(tokens=output))
 
     total_steps = fit.total_steps(config, loader)
@@ -230,14 +228,12 @@ def train(config: dict[str, Any]) -> VJEPA:
         videos, labels, context_idxs, target_idxs = batch
         loss, terms = fit.optimize(model, optimizer, training_step, batch, step, device, settings)
 
-        # ema update of target encoder
         model.update_target_encoder(ema.momentum_at(step, schedule_steps, *optimiser_config["ema"]))
 
         if probe is not None:
             terms["probe_loss"], terms["probe_acc"] = probe.step(target_output["tokens"].mean(dim=1), labels)
 
         if step % logs_config["log_every"] == 0:
-            # check for collapse.
             emb = diagnostics.embedding_diagnostics(model.evaluation_encoder, videos)
             fit.log_step(path, epoch, step, loss, learning_rate, emb, terms, weight_decay)
 

@@ -11,7 +11,7 @@ from torchvision.io import read_image
 
 from jepa_playground.eval import visualize
 
-WHITE = torch.ones(1, 3, 4, 4)  # one image of 2 by 2 patches, each 2 pixels wide
+WHITE = torch.ones(1, 3, 4, 4)
 
 
 def test_mask_overlay_keeps_context_patches_tints_targets_and_dims_the_rest() -> None:
@@ -39,11 +39,11 @@ def test_error_overlay_is_brightest_on_the_worst_patch_and_grey_where_nothing_wa
 
 def test_patch_features_gives_like_tokens_one_colour_and_unlike_tokens_another() -> None:
     left, right = torch.tensor([1.0, 0.0, 0.0, 0.0]), torch.tensor([0.0, 2.0, 0.0, 0.0])
-    tokens = torch.stack([left, right, left, right]).unsqueeze(0)  # [1, 4 patches, 4]
+    tokens = torch.stack([left, right, left, right]).unsqueeze(0)
 
     image = visualize.patch_features(WHITE, tokens)
 
-    assert image.shape == (3, 14, 8)  # two tiles of 4, one above the other, in borders of 2
+    assert image.shape == (3, 14, 8)
     assert bool((image[:, 2:6, 2:6] == 1).all())
     maps = image[:, 8:12, 2:6]
     assert maps[:, 0, 0].tolist() == maps[:, 3, 0].tolist()
@@ -78,7 +78,7 @@ def test_projection_draws_both_components_on_one_scale_so_a_flat_cloud_stays_fla
     rows, columns = drawn.any(dim=1).nonzero(), drawn.any(dim=0).nonzero()
     assert columns.max() - columns.min() > 0.9 * visualize.TILE
     assert rows.max() - rows.min() < 0.2 * visualize.TILE
-    assert abs(int(rows.min() + rows.max()) - visualize.TILE) < 8  # in the middle
+    assert abs(int(rows.min() + rows.max()) - visualize.TILE) < 8
 
 
 def test_spectrum_shows_one_bar_for_rank_one_features_and_a_gap_for_a_dead_dimension() -> None:
@@ -90,7 +90,7 @@ def test_spectrum_shows_one_bar_for_rank_one_features_and_a_gap_for_a_dead_dimen
     singular, std = image[0, -1, : visualize.TILE], image[0, -1, -visualize.TILE :]
     assert singular[0] == visualize.INK and singular[-1] == visualize.GROUND
     assert std[0] == visualize.INK and std[-1] == visualize.GROUND
-    assert image[0, 0, 0] == visualize.GROUND  # the tallest bar stops a pixel under the top
+    assert image[0, 0, 0] == visualize.GROUND
 
 
 def test_tsne_draws_two_distant_classes_as_two_groups_and_the_same_way_each_time() -> None:
@@ -107,7 +107,6 @@ def test_tsne_draws_two_distant_classes_as_two_groups_and_the_same_way_each_time
     drawn = (image != visualize.GROUND).any(dim=0)
     first = (image == image[:, drawn][:, 0].view(3, 1, 1)).all(dim=0)
     other = drawn & ~first
-    # no row or column of the tile holds both classes on one of the two axes.
     assert any(not (first.any(dim=axis) & other.any(dim=axis)).any() for axis in (0, 1))
 
 
@@ -117,7 +116,6 @@ def test_neighbours_frames_a_query_light_a_match_blue_and_a_miss_orange() -> Non
 
     image = visualize.neighbours(queries, found, torch.tensor([[True, False]]))
 
-    # an edge of one pixel around each 16 pixel tile, and one more between tiles and around the grid.
     assert image.shape == (3, 20, 58)
     corners = [image[:, 1, 1 + 19 * tile].tolist() for tile in range(3)]
     assert corners[0] == pytest.approx([visualize.INK] * 3)
@@ -128,7 +126,6 @@ def test_neighbours_frames_a_query_light_a_match_blue_and_a_miss_orange() -> Non
 def test_log_neighbours_puts_the_most_similar_train_inputs_first_and_marks_their_class(
     tmp_path: pathlib.Path,
 ) -> None:
-    # train inputs are flat greys 0.0, 0.5 and 1.0; the test input's features point along the brightest's.
     train_data = TensorDataset(torch.tensor([0.0, 0.5, 1.0]).view(3, 1, 1, 1).expand(3, 3, 16, 16), torch.arange(3))
     test_data = TensorDataset(torch.full((1, 3, 16, 16), 0.25), torch.tensor([2]))
     train = (torch.tensor([[1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]), torch.arange(3))
@@ -164,7 +161,7 @@ class Patches(nn.Module):
         self.dropout = nn.Dropout(0.5)
 
     def forward(self, images: torch.Tensor) -> torch.Tensor:
-        patches = nn.functional.unfold(images, kernel_size=2, stride=2).transpose(1, 2)  # [B, 4, 12]
+        patches = nn.functional.unfold(images, kernel_size=2, stride=2).transpose(1, 2)
         tokens = self.dropout(patches @ self.weight)
         return torch.cat([tokens.mean(dim=1, keepdim=True), tokens], dim=1)
 
@@ -186,7 +183,7 @@ def test_held_out_features_are_drawn_on_the_same_inputs_at_every_step_and_leave_
     visualize.log_held_out_features(tmp_path, 1, encoder, inputs, inputs)
 
     first, later = (read_image(str(tmp_path / "media" / "patch_features" / f"{step:08d}.png")) for step in (0, 1))
-    assert first.shape[1] == 2 * 4 + 3 * 2  # the inputs over their maps, with the grid's padding
-    assert torch.equal(first, again)  # dropout is off while it draws
+    assert first.shape[1] == 2 * 4 + 3 * 2
+    assert torch.equal(first, again)
     assert torch.equal(first[:, :6], later[:, :6]) and not torch.equal(first[:, 6:], later[:, 6:])
     assert encoder.training and encoder.dropout.training

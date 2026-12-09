@@ -156,14 +156,12 @@ def train_phase(
     if init is not None:
         model.load_state_dict(init)
 
-    # the probe and the media read the training forward pass rather than running the model again.
     target_output, watching = online.watch_target_tokens(model.evaluation_encoder)
     if eval_config["online_probe"] and probe is None:
         probe = online.OnlineProbe(config["model"]["embedding_dimension"], num_classes, eval_config["probe_lr"], device)
     media_every = logs_config.get("media_every")
     predicted: dict[str, torch.Tensor] = {}
     if media_every:
-        # the predictor runs once per mask type, so this holds the last type's output.
         model.predictor.register_forward_hook(lambda module, args, output: predicted.update(tokens=output))
 
     total_steps = fit.total_steps(config, loader, phase)
@@ -208,7 +206,6 @@ def train_phase(
             terms["probe_loss"], terms["probe_acc"] = probe.step(target_output["tokens"].mean(dim=1), labels)
 
         if step % logs_config["log_every"] == 0:
-            # check for encoder collapse
             emb = diagnostics.embedding_diagnostics(model.evaluation_encoder, videos)
             fit.log_step(path, epoch, step, loss, learning_rate, emb, terms, phase=phase)
 

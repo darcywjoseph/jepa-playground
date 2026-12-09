@@ -179,13 +179,11 @@ def main() -> None:
     checkpoint = torch.load(args.run_dir / "ckpt.pt", map_location="cpu", mmap=True)
     load_split, phase = variants.method(config).load_split, variants.final_phase(config)
     try:
-        assert load_split is not None  # run_features has refused a method without it
+        assert load_split is not None
         labelled = [load_split(config, split, phase) for split in ("train", "test")]
     except (OSError, RuntimeError, ValueError) as error:
-        # the features are cached, so a run copied from another machine is still probed without its data.
         logger.warning(f"no neighbours image, the run's data could not be read: {error}")
         labelled = []
-    # without the data the classes are counted from the labels, which misses one that no input has.
     num_classes = labelled[0].num_classes if labelled else int(torch.cat([train[1], test[1]]).max()) + 1
     data = {
         "train_size": len(train[0]),

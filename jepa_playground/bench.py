@@ -83,7 +83,6 @@ def make_setup(config: dict[str, Any], phase: str | None, device: torch.device, 
     model, optimizer, loader, *_ = module.build(with_fake_data(config), device, phase)
     batch, batch_size = fixed_batch(loader)
     batch = fit.to_device(batch, device)
-    # the config's peak values, held for every step.
     training_utils.set_lr_and_weight_decay(
         optimizer, config["optimization"]["lr"], config["optimization"]["weight_decay"]
     )

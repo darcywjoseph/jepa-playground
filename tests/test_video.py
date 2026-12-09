@@ -54,7 +54,6 @@ def test_every_class_keeps_a_video_to_train_on_however_large_the_share_held_out(
     for labels in (pairs, LABELS):
         test = video.held_out(labels, test_fraction)
         assert all((~test[labels == label]).any() for label in labels.unique())
-    # one of each pair, where the share alone would hold out both of some.
     assert int(video.held_out(pairs, test_fraction).sum()) == 4
 
 

@@ -361,17 +361,15 @@ class VisionTransformer(nn.Module):
 
         super().__init__()
 
-        # the patch embedding would drop the pixels and frames that do not fill a whole patch.
         if image_size % patch_size:
             raise ValueError(f"image_size {image_size} is not a multiple of patch_size {patch_size}.")
         if num_frames > 1 and num_frames % tubelet_size:
             raise ValueError(f"num_frames {num_frames} is not a multiple of tubelet_size {tubelet_size}.")
 
-        # [T, H, W] of a clip or [H, W] of an image.
         self.input_size = (image_size, image_size) if num_frames == 1 else (num_frames, image_size, image_size)
         self.grid_size = image_size // patch_size
         self.num_time_steps = num_frames // tubelet_size if num_frames > 1 else 1
-        self.tubelet_size = tubelet_size if num_frames > 1 else None  # None: the input is an image, not a clip
+        self.tubelet_size = tubelet_size if num_frames > 1 else None
         self.num_patches = self.num_time_steps * self.grid_size**2
         self.use_rope = use_rope
         self.adds_positions = learned_positions or not use_rope
@@ -420,14 +418,13 @@ class VisionTransformer(nn.Module):
             ValueError: if the input size does not match the image_size and num_frames the model was built with.
         """
 
-        # RoPE has no position table to mismatch, and the patch embedding crops, so a wrong size would run.
         if tuple(x.shape[2:]) != self.input_size:
             raise ValueError(
                 f"input is {tuple(x.shape[2:])} but the model was built for {self.input_size}. "
                 "Check image_size and num_frames against the data."
             )
 
-        x = self.patch_embedding(x)  # [B, N, D]
+        x = self.patch_embedding(x)
 
         if self.adds_positions:
             x = x + self.position_embedding

@@ -36,6 +36,6 @@ def embedding_diagnostics(encoder: nn.Module, inputs: torch.Tensor) -> dict[str,
     """
 
     with training_utils.eval_mode(encoder):
-        embeddings = encoder(inputs).mean(dim=1)  # [B, N, D] -> [B, D]
+        embeddings = encoder(inputs).mean(dim=1)
     std, std_min = feature_std(embeddings)
     return {"emb_std": std, "emb_std_min": std_min, "emb_rank": effective_rank(embeddings)}

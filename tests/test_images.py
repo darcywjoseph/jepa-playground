@@ -305,7 +305,6 @@ def test_lejepa_trains_and_evaluates_on_a_folder_of_images_with_the_imagenette_c
     ]
     assert all((run.run_dir(config) / record["path"]).is_file() for record in media)
 
-    # the features are cached, so the probe still runs once the images are gone; only their picture is left out.
     root.rename(tmp_path / "moved")
     (run.run_dir(config) / "result-knn.json").unlink()
     caplog.clear()

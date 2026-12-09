@@ -148,7 +148,6 @@ def train(config: dict[str, Any]) -> IJEPA:
     device, settings, path = fit.start(config)
     model, optimizer, loader, num_classes = build(config, device)
 
-    # the probe and the media read the training forward pass instead of running the model again.
     target_output, watching = online.watch_target_tokens(model.evaluation_encoder)
     probe = None
     if eval_config["online_probe"]:
@@ -194,14 +193,12 @@ def train(config: dict[str, Any]) -> IJEPA:
         image_batch, labels, context_idx, target_idxs = batch
         loss, terms = fit.optimize(model, optimizer, training_step, batch, step, device, settings)
 
-        # ema update of target encoder
         model.update_target_encoder(ema.momentum_at(step, total_steps, *optimiser_config["ema"]))
 
         if probe is not None:
             terms["probe_loss"], terms["probe_acc"] = probe.step(target_output["tokens"].mean(dim=1), labels)
 
         if step % logs_config["log_every"] == 0:
-            # check for training collapse
             emb = diagnostics.embedding_diagnostics(model.evaluation_encoder, image_batch)
             fit.log_step(path, epoch, step, loss, learning_rate, emb, terms, weight_decay)
 
@@ -217,7 +214,6 @@ def train(config: dict[str, Any]) -> IJEPA:
                 predicted["tokens"],
                 patch_features=False,
             )
-            # last in the step: this pass replaces the tokens the probe read from the training pass.
             visualize.log_held_out_features(path, step, model.evaluation_encoder, held_out, held_out_pictures)
 
     watching.remove()

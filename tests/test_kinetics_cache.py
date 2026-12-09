@@ -65,7 +65,6 @@ def test_a_cache_built_for_long_clips_still_serves_the_shorter_videos_to_short_c
 
 
 def test_clips_of_any_length_hold_out_the_same_videos(tmp_path: pathlib.Path) -> None:
-    # as V-JEPA 2's phases, which cut longer clips from the same videos in the cooldown.
     write_kinetics(tmp_path, [[(label, length) for label in ("a", "b") for length in (10, 20, 10, 20)]])
 
     long_train, long_test = (shades(tmp_path, split, 16, 0.5) for split in ("train", "test"))

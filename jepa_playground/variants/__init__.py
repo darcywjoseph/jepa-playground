@@ -64,7 +64,6 @@ def method(config: dict[str, Any]) -> Method:
     _import_shipped()
     variant = config.get("variant")
     if isinstance(variant, str) and "." in variant and variant not in METHODS:
-        # a method outside the package is named by its train module, which registers it when imported.
         importlib.import_module(variant)
     known = ", ".join(sorted(METHODS))
     if "variant" not in config:

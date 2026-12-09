@@ -14,7 +14,7 @@ from jepa_playground.planners import PLANNERS
 from jepa_playground.world_model import WorldModel
 
 BATCH_SIZE = 64
-SHEET_COLUMNS = 10  # episodes across each image that `plan_episodes` logs
+SHEET_COLUMNS = 10
 
 
 def _frames(pixels: Any) -> Tensor:
@@ -115,7 +115,7 @@ def plan_episodes(
     def sheet(frames: Tensor) -> Tensor:
         return make_grid(_frames(frames), nrow=SHEET_COLUMNS, padding=0)
 
-    searched: list[Tensor] = []  # the lowest cost of each call the planner makes while it plans one step
+    searched: list[Tensor] = []
 
     def log(step: int, latents: Tensor) -> None:
         if run_dir is None:
@@ -143,7 +143,6 @@ def plan_episodes(
                 searched.append(costs.detach().min(dim=1).values)
                 return costs
 
-            # what the last plan had left over starts this one, and its new steps start where the first plan did.
             start = first_plan if plans is None else torch.cat([plans[:, receding:], first_plan], dim=1)
             plans = PLANNERS[settings["planner"]](
                 cost,

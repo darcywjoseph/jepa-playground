@@ -72,9 +72,7 @@ def test_planning_logs_each_step_of_every_episode_for_the_viewer_without_changin
     assert logged == world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU)
     assert (goal["kind"], goal["meta"]["episodes"], goal["meta"]["columns"]) == ("plan_goal", 12, world.SHEET_COLUMNS)
     assert [(line["kind"], line["step"]) for line in steps] == [("plan", step) for step in range(8)]
-    # two rows of toy frames, the second with two episodes
     assert read_image(str(tmp_path / steps[0]["path"])).shape == (3, 2 * toy_env.SIZE, 10 * toy_env.SIZE)
-    # plans are made every three steps, with one cost per iteration for each episode
     assert [step for step, line in enumerate(steps) if "cost" in line["meta"]] == [0, 3, 6]
     assert torch.tensor(steps[3]["meta"]["cost"]).shape == (12, 5)
     assert sum(steps[-1]["meta"]["success"]) == round(logged["success_rate"] * 12)

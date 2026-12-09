@@ -46,7 +46,6 @@ def _group_key(result: dict[str, Any]) -> str:
     """
 
     config = experiment_settings(result["config"])
-    # a bench result measures the machine it ran on; a probe of the same checkpoint scores the same anywhere.
     hardware = [result["meta"]["device"], result["meta"]["device_name"]] if result["kind"] == "bench" else None
     return json.dumps([result["kind"], config, result["data"], hardware], sort_keys=True)
 
@@ -69,7 +68,6 @@ def aggregate(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
         names = [result["config"].get("run", {}).get("name", "") for result in group]
         prefix = os.path.commonprefix(names)
         if prefix not in names:
-            # ijepa-s1 and ijepa-s2 share "ijepa-s", whose last word is cut short.
             prefix = re.sub(r"[^_.-]+$", "", prefix) or prefix
         name = prefix.rstrip("_-.") or names[0]
         for metric in dict.fromkeys(metric for result in group for metric in result["metrics"]):

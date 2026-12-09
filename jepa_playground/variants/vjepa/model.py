@@ -40,7 +40,7 @@ class VJEPA(JEPA):
         # masks may be different sizes so each gets its own context + predictor pass.
         for mask_index, (context_idx, target_idx) in enumerate(zip(context_idxs, target_idxs, strict=True)):
             context_embeddings = self.context_encoder(videos, keep_idx=context_idx)  # [B, K, D]
-            prediction = self.predictor(context_embeddings, context_idx, target_idx, mask_index)  # [B, M, D]
+            prediction = self.predictor(context_embeddings, context_idx, target_idx, mask_index)
             target = gather_tokens(target_embeddings, target_idx)  # [B, M, D]
 
             prediction_losses.append(self.prediction_loss(prediction, target))

@@ -8,11 +8,8 @@ from typing import Any
 
 import yaml
 
-# the settings a resumed run may change, as none can change a result.
-# a different data.num_workers would change the random streams, so it is not here.
 RESUME_MAY_CHANGE = {"run.resume", "run.dir", "data.data_dir", "logging.log_every"}
 
-# the type of each setting that may be null, by its last name, as a null in the config cannot show it.
 NULL_TYPES: dict[str, type] = {
     "max_steps": int,
     "media_every": int,
@@ -22,10 +19,8 @@ NULL_TYPES: dict[str, type] = {
     "encoder_checkpoint": str,
 }
 
-# names under it are keys of AUGMENTATIONS, which build_augmentations checks, so a config may list any of them.
 OPEN_SECTIONS = {"data.augmentations"}
 
-# lists with one item per kind of mask, so any length; every other list, such as a range, keeps its length.
 ANY_LENGTH = {"num_blocks", "spatial_scales"}
 
 
@@ -216,7 +211,6 @@ def _convert(key: str, existing: Any, value: Any, text: str | None) -> Any:
             raise ValueError(
                 f"{key} is {existing!r} in the config, so it takes {len(existing)} items, not {len(value)}: {value!r}."
             )
-        # every list in a config holds items of one type, so a longer list is checked against the last item.
         return [
             _convert(f"{key}[{index}]", existing[min(index, len(existing) - 1)], item, None)
             for index, item in enumerate(value)

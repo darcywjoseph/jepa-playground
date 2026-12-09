@@ -206,7 +206,6 @@ def train(config: dict[str, Any]) -> LeWM:
         )
 
         if step % logs_config["log_every"] == 0:
-            # check for training collapse
             embeddings = latents["tokens"].detach().float()
             std, std_min = diagnostics.feature_std(embeddings)
             emb = {"emb_std": std, "emb_std_min": std_min, "emb_rank": diagnostics.effective_rank(embeddings)}
@@ -221,8 +220,7 @@ def train(config: dict[str, Any]) -> LeWM:
             run.log(path, {"step": step, "epoch": epoch, "loss": loss_value, "lr": learning_rate, **emb, **parts})
 
         if media_every and step % media_every == 0:
-            # the frames of the first windows, each with its patch tokens; the class token comes first.
-            pictures = to_pixels(batch[0].flatten(0, 1)[: visualize.SHOWN])  # the frames
+            pictures = to_pixels(batch[0].flatten(0, 1)[: visualize.SHOWN])
             visualize.log_patch_features(path, step, pictures, encoder_output["tokens"][:, 1:])
             visualize.log_spectrum(path, step, latents["tokens"])
 
@@ -250,7 +248,6 @@ variants.register(
 def main() -> None:
     """Reads the config and its overrides from the command line, checks them and trains."""
 
-    # reading the HDF5 file can fail on the file, a missing h5py or a column it lacks.
     fit.main(__doc__, train, check, (FileExistsError, FileNotFoundError, ImportError, ValueError))
 
 

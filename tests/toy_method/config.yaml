@@ -1,6 +1,6 @@
 # The smallest config the shared tools accept: a linear autoencoder on random vectors.
 
-variant: tests.toy_method.train # the train module that registers the method
+variant: tests.toy_method.train
 
 runtime:
   device: cpu
