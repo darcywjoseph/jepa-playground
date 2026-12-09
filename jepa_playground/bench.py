@@ -133,9 +133,7 @@ def percentile(values: Sequence[float], q: float) -> float:
     This is numpy.percentile's default method: with the values sorted, the percentile sits at position
     (len - 1) * q / 100.
 
-    Example:
-        >>> percentile([1.0, 2.0, 3.0, 4.0], 50)
-        2.5
+    For example, the 50th percentile of 1, 2, 3 and 4 is 2.5.
 
     Args:
         values: at least one number, in any order.

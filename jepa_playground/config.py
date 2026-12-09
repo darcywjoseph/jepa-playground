@@ -1,8 +1,4 @@
-"""Read a YAML config and apply `dotted.key=value` overrides from the command line.
-
-Example:
-    python -m jepa_playground.variants.ijepa.train <config.yaml> optimization.lr=3e-4 data.fake_data=true
-"""
+"""Read a YAML config and apply `dotted.key=value` overrides from the command line."""
 
 import functools
 import pathlib
@@ -67,10 +63,7 @@ def load_config(path: str, overrides: Sequence[str] = (), check_shipped: bool = 
     part is accepted for an int. A bool never stands in for a number, or a number for a bool. A list
     keeps its length, unless its last name is in ANY_LENGTH, and each item is checked the same way.
 
-    Example:
-        >>> config = load_config("cifar10_IJEPA.yaml", ["optimization.lr=3e-4", "data.fake_data=true"])
-        >>> config["optimization"]["lr"]
-        0.0003
+    For example, the override `optimization.lr=3e-4` sets the learning rate to the float 0.0003.
 
     With check_shipped, a file whose `variant` is one the toolkit ships a config for is checked against
     that config the same way, as if each of its values were an override of it: a key the shipped config
