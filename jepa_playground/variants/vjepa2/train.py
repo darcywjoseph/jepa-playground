@@ -162,7 +162,7 @@ def train_phase(
     media_every = logs_config.get("media_every")
     predicted: dict[str, torch.Tensor] = {}
     if media_every:
-        model.predictor.register_forward_hook(lambda module, args, output: predicted.update(tokens=output))
+        model.predictor.register_forward_hook(lambda module, args, output: predicted.update(last_mask_type=output))
 
     total_steps = fit.total_steps(config, loader, phase)
     warmup_steps = training_utils.warmup_steps(total_steps, phase_config["warmup_fraction"])
@@ -218,7 +218,7 @@ def train_phase(
                 context_idxs[-1],
                 target_idxs[-1],
                 tokens,
-                predicted["tokens"],
+                predicted["last_mask_type"],
                 config["model"]["tubelet_size"],
                 f"{phase}/",
             )

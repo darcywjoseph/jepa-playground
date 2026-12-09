@@ -187,7 +187,7 @@ def train(config: dict[str, Any]) -> VJEPA:
     media_every = logs_config.get("media_every")
     predicted: dict[str, torch.Tensor] = {}
     if media_every:
-        model.predictor.register_forward_hook(lambda module, args, output: predicted.update(tokens=output))
+        model.predictor.register_forward_hook(lambda module, args, output: predicted.update(last_mask_type=output))
 
     total_steps = fit.total_steps(config, loader)
 
@@ -246,7 +246,7 @@ def train(config: dict[str, Any]) -> VJEPA:
                 context_idxs[-1],
                 target_idxs[-1],
                 tokens,
-                predicted["tokens"],
+                predicted["last_mask_type"],
                 config["model"]["tubelet_size"],
             )
 
