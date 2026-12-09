@@ -31,9 +31,19 @@ class IJEPA(nn.Module):
             target: how targets are made; see jepa_playground.targets. The default is the paper's EMA copy.
             regularizer: scalar penalty on the context embeddings; see jepa_playground.regularizers.
             regularizer_weight: what the penalty is multiplied by before it is added to the loss.
+
+        Raises:
+            ValueError: if the encoder has a class token.
         """
 
         super().__init__()
+
+        # targets are gathered by patch index and the sin-cos predictor adds one position per context token.
+        if getattr(encoder, "class_token", None) is not None:
+            raise ValueError(
+                "I-JEPA predicts patch tokens and has no place for a class token. "
+                "Build the encoder with class_token=False."
+            )
 
         self.prediction_loss = prediction_loss
         self.target = target

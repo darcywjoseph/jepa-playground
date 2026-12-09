@@ -277,3 +277,17 @@ def test_vjepa_loss_with_real_masks_is_finite_and_drops_after_one_step(use_rope:
     assert loss.ndim == 0
     assert torch.isfinite(torch.tensor(losses)).all()
     assert losses[1] < losses[0]
+
+
+@pytest.mark.parametrize("model", [IJEPA, VJEPA])
+@pytest.mark.parametrize("use_rope", [False, True], ids=["sincos", "rope"])
+def test_an_encoder_with_a_class_token_is_refused(model: type[IJEPA] | type[VJEPA], use_rope: bool) -> None:
+    vit = components.ENCODERS["vit_rope" if use_rope else "vit"](
+        image_size=8, patch_size=2, embedding_dimension=24, depth=1, num_heads=2, class_token=True
+    )
+    predictor = components.PREDICTORS["transformer_rope" if use_rope else "transformer"](
+        vit.grid_size, embedding_dimension=24, predictor_dimension=24, depth=1, num_heads=2
+    )
+
+    with pytest.raises(ValueError, match="class_token=False"):
+        model(vit, predictor)
