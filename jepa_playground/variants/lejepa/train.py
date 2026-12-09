@@ -158,7 +158,7 @@ def train(config: dict[str, Any]) -> LeJEPA:
     model, optimizer, loader, num_classes = build(config, device)
 
     # the probe and the diagnostics read the embeddings of the training forward pass instead of encoding again.
-    head_output = online.watch_target_tokens(model.head)
+    head_output, watching = online.watch_target_tokens(model.head)
     media_every = logs_config.get("media_every")
     if media_every:
         held_out = visualize.held_out(load_split(config, "test").dataset).to(device)
@@ -274,6 +274,7 @@ def train(config: dict[str, Any]) -> LeJEPA:
             checkpoint["probe"] = probe.state_dict()
         run.save_checkpoint(path, checkpoint)
 
+    watching.remove()
     return model
 
 

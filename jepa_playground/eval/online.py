@@ -6,15 +6,19 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 from torch.utils.data import DataLoader, Dataset
+from torch.utils.hooks import RemovableHandle
 
 from jepa_playground.eval import features, probes
 
 
-def watch_target_tokens(encoder: nn.Module) -> dict[str, torch.Tensor]:
+def watch_target_tokens(encoder: nn.Module) -> tuple[dict[str, torch.Tensor], RemovableHandle]:
     """Returns a dict whose "tokens" entry is refreshed with the encoder's tokens [B, N, D] of each unmasked input.
 
     Args:
         encoder: the encoder that makes a model's targets in its training forward pass.
+
+    Returns:
+        (the dict, the handle whose `remove` stops the watching).
     """
 
     watched: dict[str, torch.Tensor] = {}
@@ -24,8 +28,7 @@ def watch_target_tokens(encoder: nn.Module) -> dict[str, torch.Tensor]:
         if kwargs.get("keep_idx") is None:
             watched.update(tokens=output)
 
-    encoder.register_forward_hook(keep, with_kwargs=True)
-    return watched
+    return watched, encoder.register_forward_hook(keep, with_kwargs=True)
 
 
 class OnlineProbe:

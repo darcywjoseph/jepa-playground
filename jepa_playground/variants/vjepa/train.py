@@ -179,7 +179,7 @@ def train(config: dict[str, Any]) -> VJEPA:
     model, optimizer, loader, num_classes = build(config, device)
 
     # the probe and the media read the training forward pass rather than running the model again.
-    target_output = online.watch_target_tokens(model.evaluation_encoder)
+    target_output, watching = online.watch_target_tokens(model.evaluation_encoder)
     probe = None
     if eval_config["online_probe"]:
         probe = online.OnlineProbe(config["model"]["embedding_dimension"], num_classes, eval_config["probe_lr"], device)
@@ -317,6 +317,7 @@ def train(config: dict[str, Any]) -> VJEPA:
             checkpoint["probe"] = probe.state_dict()
         run.save_checkpoint(path, checkpoint)
 
+    watching.remove()
     return model
 
 

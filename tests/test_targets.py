@@ -55,11 +55,23 @@ def test_without_an_ema_copy_the_encoder_makes_the_targets_and_the_features(targ
 def test_the_watched_tokens_are_the_target_tokens_of_the_whole_image(target: targets.Target) -> None:
     model = tiny_ijepa(target=target)
     images = torch.randn(2, 3, 8, 8)
-    watched = online.watch_target_tokens(model.evaluation_encoder)
+    watched, _ = online.watch_target_tokens(model.evaluation_encoder)
 
     model(images, *BATCH)
 
     assert torch.equal(watched["tokens"], model.encode(images))
+
+
+def test_the_watched_tokens_stay_as_they_were_once_the_watch_is_removed() -> None:
+    model = tiny_ijepa()
+    watched, watching = online.watch_target_tokens(model.evaluation_encoder)
+    model(torch.randn(2, 3, 8, 8), *BATCH)
+    kept = watched["tokens"]
+
+    watching.remove()
+    model(torch.randn(2, 3, 8, 8), *BATCH)
+
+    assert watched["tokens"] is kept
 
 
 @pytest.mark.parametrize("target", SHARED)
@@ -69,7 +81,7 @@ def test_a_video_model_without_an_ema_copy_makes_targets_and_features_with_its_e
 ) -> None:
     model = tiny_vjepa(use_rope=use_rope, embedding_dimension=24, target=target)
     videos = torch.randn(2, 3, 4, 8, 8)
-    watched = online.watch_target_tokens(model.evaluation_encoder)
+    watched, _ = online.watch_target_tokens(model.evaluation_encoder)
 
     loss = model(videos, [torch.tensor([[4, 7], [5, 6]])], [torch.tensor([[0, 1], [2, 3]])])["loss"]
 

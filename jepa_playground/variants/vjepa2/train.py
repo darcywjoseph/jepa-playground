@@ -152,7 +152,7 @@ def train_phase(
         model.load_state_dict(init)
 
     # the probe and the media read the training forward pass rather than running the model again.
-    target_output = online.watch_target_tokens(model.evaluation_encoder)
+    target_output, watching = online.watch_target_tokens(model.evaluation_encoder)
     if eval_config["online_probe"] and probe is None:
         probe = online.OnlineProbe(config["model"]["embedding_dimension"], num_classes, eval_config["probe_lr"], device)
     media_every = logs_config.get("media_every")
@@ -288,6 +288,7 @@ def train_phase(
             checkpoint["probe"] = probe.state_dict()
         run.save_checkpoint(path, checkpoint, checkpoint_name)
 
+    watching.remove()
     return model, probe
 
 

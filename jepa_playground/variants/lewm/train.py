@@ -193,10 +193,11 @@ def train(config: dict[str, Any]) -> LeWM:
     runtime.compile_modules(settings, *model.children())
     # the diagnostics read the latents of the training forward pass instead of encoding again.
     latents: dict[str, torch.Tensor] = {}
-    model.projector.register_forward_hook(lambda _module, _inputs, output: latents.update(tokens=output))
+    hooks = [model.projector.register_forward_hook(lambda _module, _inputs, output: latents.update(tokens=output))]
     media_every = logs_config.get("media_every")
     if media_every:
-        encoder_output = online.watch_target_tokens(model.encoder)
+        encoder_output, watching = online.watch_target_tokens(model.encoder)
+        hooks.append(watching)
     first_epoch, step = (0, 0) if state is None else (state["epoch"] + 1, state["step"])
     if step >= total_steps or first_epoch >= optimiser_config["epochs"]:
         print("already finished, nothing to run")
@@ -265,6 +266,8 @@ def train(config: dict[str, Any]) -> LeWM:
             },
         )
 
+    for hook in hooks:
+        hook.remove()
     return model
 
 
