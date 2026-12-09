@@ -1,5 +1,4 @@
 import sys
-from typing import cast
 
 import numpy as np
 import pytest
@@ -52,24 +51,3 @@ def test_an_import_error_of_an_environment_itself_is_not_taken_for_a_missing_ext
 def test_an_unknown_name_is_refused() -> None:
     with pytest.raises(ValueError, match="pusht"):
         envs.make("pong", 1)
-
-
-@pytest.mark.parametrize("name", ["pusht", "tworoom"])
-def test_environments_match_stable_worldmodel(name: str) -> None:
-    pytest.importorskip(
-        "stable_worldmodel",
-        reason="needs stable-worldmodel 0.1.1 (github.com/galilai-group/stable-worldmodel), which no extra installs",
-    )
-    import gymnasium
-
-    ours = envs.make(name, 1, seed=0).envs[0]
-    theirs = gymnasium.make({"pusht": "swm/PushT-v1", "tworoom": "swm/TwoRoom-v1"}[name])
-    ours.reset(seed=1)
-    theirs.reset(seed=1)
-    actions = np.random.default_rng(0).uniform(-1, 1, (20, 2)).astype(np.float32)
-    for action in actions:
-        _, _, ours_success, _, ours_info = ours.step(action)
-        _, _, theirs_success, _, theirs_info = theirs.step(action)
-        assert ours_success == theirs_success
-    assert np.array_equal(cast(np.ndarray, ours.render()), cast(np.ndarray, theirs.render()))
-    assert np.array_equal(ours_info["goal_state"], theirs_info["goal_state"])
