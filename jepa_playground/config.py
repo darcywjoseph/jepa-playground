@@ -15,7 +15,7 @@ RESUME_MAY_CHANGE = {"run.resume", "run.dir", "data.data_dir", "logging.log_ever
 
 
 def experiment_settings(config: dict[str, Any]) -> dict[str, Any]:
-    """Returns config without `run` and the other settings in RESUME_MAY_CHANGE: what the seeds of one run share."""
+    """Returns config without `run` and the rest of RESUME_MAY_CHANGE: what the seeds of one experiment share."""
 
     return {
         section: {name: setting for name, setting in value.items() if f"{section}.{name}" not in RESUME_MAY_CHANGE}
