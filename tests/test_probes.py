@@ -76,6 +76,12 @@ def test_linear_probe_chooses_its_head_without_the_test_labels() -> None:
     assert random["accuracy"] < 0.2 < true["accuracy"]
 
 
+@pytest.mark.parametrize("val_fraction", [0.0, 1e-4, 1.0])
+def test_linear_probe_refuses_a_validation_share_that_leaves_a_side_without_rows(val_fraction: float) -> None:
+    with pytest.raises(ValueError, match="val_fraction"):
+        probes.linear_probe(*NOISY_TRAIN, *NOISY_TEST, CLASSES, epochs=1, val_fraction=val_fraction)
+
+
 def run_cli(monkeypatch: pytest.MonkeyPatch, *args: str) -> None:
     monkeypatch.setattr(sys, "argv", ["eval", *args])
     eval_cli.main()
