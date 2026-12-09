@@ -490,7 +490,7 @@ def assert_ac_run_trained_only_the_predictor(ac: ACRun) -> None:
         assert not torch.equal(checkpoint["predictor"][name], ac.predictor_at_birth[name]), f"{name} did not train"
     assert same_state(checkpoint["encoder"], ac.encoder_at_load), "the frozen encoder changed during training"
 
-    pattern = r"^epoch \d+ step (\d+) loss (\S+) \(teacher (\S+), rollout (\S+)\) lr (\S+)$"
+    pattern = r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) teacher_loss (\S+) rollout_loss (\S+)$"
     assert len(logged_steps(ac.output, pattern)) == AC_EPOCHS * AC_EPISODES // AC_BATCH
     assert len(run_records(ac.config)) == AC_EPOCHS * AC_EPISODES // AC_BATCH
 

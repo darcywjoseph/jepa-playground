@@ -23,7 +23,7 @@ from typing import Any
 import torch
 from torch.utils.data import DataLoader, default_collate
 
-from jepa_playground import components, fit, regularizers, run, runtime, variants
+from jepa_playground import components, fit, regularizers, runtime, variants
 from jepa_playground.data import to_pixels
 from jepa_playground.data.episodes import Episodes, EpisodeSubset, load_episodes, split_episodes
 from jepa_playground.eval import diagnostics, online, visualize
@@ -213,15 +213,7 @@ def train(config: dict[str, Any]) -> LeWM:
                 embeddings = latents["tokens"].detach().float()
                 std, std_min = diagnostics.feature_std(embeddings)
                 emb = {"emb_std": std, "emb_std_min": std_min, "emb_rank": diagnostics.effective_rank(embeddings)}
-                parts = {name: value.item() for name, value in terms.items()}
-
-                loss_value = loss.item()
-                logger.info(
-                    f"epoch {epoch} step {step} loss {loss_value:.4f} lr {learning_rate:.2e} "
-                    f"emb_std {emb['emb_std']:.4f} emb_std_min {emb['emb_std_min']:.4f} emb_rank {emb['emb_rank']:.1f}"
-                    + "".join(f" {name} {value:.4f}" for name, value in parts.items())
-                )
-                run.log(path, {"step": step, "epoch": epoch, "loss": loss_value, "lr": learning_rate, **emb, **parts})
+                fit.log_step(path, epoch, step, loss, learning_rate, emb, terms)
 
             if media_every and step % media_every == 0:
                 pictures = to_pixels(batch[0].flatten(0, 1)[: visualize.SHOWN])

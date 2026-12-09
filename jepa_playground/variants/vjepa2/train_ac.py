@@ -313,25 +313,9 @@ def train(config: dict[str, Any]) -> ACPredictor:
         training_utils.set_lr_and_weight_decay(optimizer, learning_rate, optimiser_config["weight_decay"])
 
         loss, terms = fit.optimize(model, optimizer, training_step, batch, step, device, settings)
-        teacher_loss, rollout_loss = terms["teacher_loss"], terms["rollout_loss"]
 
         if step % logs_config["log_every"] == 0:
-            loss_value, teacher_value, rollout_value = loss.item(), teacher_loss.item(), rollout_loss.item()
-            logger.info(
-                f"epoch {epoch} step {step} loss {loss_value:.2f} (teacher {teacher_value:.2f}, "
-                f"rollout {rollout_value:.2f}) lr {learning_rate:.2e}"
-            )
-            run.log(
-                path,
-                {
-                    "step": step,
-                    "epoch": epoch,
-                    "loss": loss_value,
-                    "lr": learning_rate,
-                    "teacher_loss": teacher_value,
-                    "rollout_loss": rollout_value,
-                },
-            )
+            fit.log_step(path, epoch, step, loss, learning_rate, {}, terms)
         if logs_config.get("media_every") and step % logs_config["media_every"] == 0:
             with runtime.autocast(device, settings):
                 log_media(path, step, model, *batch)
