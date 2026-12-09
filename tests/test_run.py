@@ -227,5 +227,6 @@ def test_a_resumed_command_line_run_prints_its_resume_line_on_stdout(tmp_path: p
     subprocess.run(command, cwd=root, capture_output=True, text=True, check=True)
     resumed = subprocess.run([*command, "run.resume=true"], cwd=root, capture_output=True, text=True, check=True)
 
-    assert resumed.stdout == f"resuming {tmp_path / 'toy' / 'ckpt.pt'} after epoch 1, at step 16\n"
+    resume_line = f"resuming {tmp_path / 'toy' / 'ckpt.pt'} after epoch 1, at step 16"
+    assert resumed.stdout == f"{resume_line}\nalready finished, nothing to run\n"
     assert resumed.stderr == ""

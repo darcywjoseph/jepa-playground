@@ -11,7 +11,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from jepa_playground import configure_logging, run
+from jepa_playground import configure_logging, fit, run
 from jepa_playground.config import load_config
 from jepa_playground.data import Labelled
 from jepa_playground.utils import training_utils
@@ -63,26 +63,14 @@ def training_step(model: Toy, batch: Sequence[Any], step: int) -> dict[str, torc
 def train(config: dict[str, Any]) -> Toy:
     """Trains in the config's run directory, resuming from its checkpoint if run.resume is set."""
 
-    device = training_utils.pick_device(config["runtime"]["device"])
-    path = run.start_run(config, device)
+    device, _, path = fit.start(config)
     model, optimizer, loader = build(config, device)
-    state = run.load_checkpoint(path)
-    if state is not None:
-        model.load_state_dict(state["model"])
-        optimizer.load_state_dict(state["optimizer"])
-    first_epoch, step = (0, 0) if state is None else (state["epoch"] + 1, state["step"])
-
-    for epoch in range(first_epoch, config["optimization"]["epochs"]):
-        run.seed_epoch(config["run"]["seed"], epoch)
-        for inputs, labels in loader:
-            loss = training_step(model, (inputs.to(device), labels), step)["loss"]
-            optimizer.zero_grad()
-            loss.backward()
-            optimizer.step()
-            run.log(path, {"step": step, "epoch": epoch, "loss": loss.item()})
-            step += 1
-        state = {"model": model.state_dict(), "optimizer": optimizer.state_dict(), "epoch": epoch, "step": step}
-        run.save_checkpoint(path, {**state, "config": config})
+    for epoch, step, (inputs, labels) in fit.steps(config, path, loader, {"model": model, "optimizer": optimizer}):
+        loss = training_step(model, (inputs.to(device), labels), step)["loss"]
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+        run.log(path, {"step": step, "epoch": epoch, "loss": loss.item()})
     return model
 
 

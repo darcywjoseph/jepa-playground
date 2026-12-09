@@ -1,0 +1,113 @@
+"""The parts of a training loop every method shares: the run, its epochs and steps, the kNN check and checkpoints."""
+
+import logging
+import pathlib
+from collections.abc import Callable, Iterator, Mapping
+from typing import Any, Protocol
+
+import torch
+from torch import nn
+from torch.utils.data import DataLoader
+
+from jepa_playground import run, runtime, variants
+from jepa_playground.data import SPLITS, Labelled
+from jepa_playground.eval import online
+from jepa_playground.utils import training_utils
+
+logger = logging.getLogger(__name__)
+
+
+class Stateful(Protocol):
+    """What a checkpoint holds the state of: a module, an optimiser or an online probe."""
+
+    def state_dict(self) -> dict[str, Any]: ...
+
+    def load_state_dict(self, state: dict[str, Any], /) -> Any: ...
+
+
+def start(config: dict[str, Any]) -> tuple[torch.device, runtime.Settings, pathlib.Path]:
+    """Returns the device, the runtime settings in effect and the run directory, started or resumed."""
+
+    device = training_utils.pick_device(config["runtime"]["device"])
+    settings = runtime.setup(device, config["runtime"])
+    return device, settings, run.start_run(config, device, settings)
+
+
+def total_steps(config: dict[str, Any], loader: DataLoader, phase: str | None = None) -> int:
+    """Returns the epochs of the loader that optimization, or the phase, trains for, capped at its max_steps."""
+
+    section = config["optimization"] if phase is None else config["phases"][phase]
+    steps = section["epochs"] * len(loader)
+    return steps if section["max_steps"] is None else min(steps, section["max_steps"])
+
+
+def steps(
+    config: dict[str, Any],
+    path: pathlib.Path,
+    loader: DataLoader,
+    parts: Mapping[str, Stateful],
+    phase: str | None = None,
+    end_epoch: Callable[[int, int], None] | None = None,
+) -> Iterator[tuple[int, int, Any]]:
+    """Yields (epoch, step, batch) from where the run's checkpoint left off to `total_steps`.
+
+    Each epoch is seeded from run.seed, the phase and the epoch. After it, end_epoch(epoch, next step) runs and the
+    state of each part is saved under its key with the epoch, the next step, the phase and the config, as `ckpt.pt`,
+    or `ckpt-<phase>.pt` for a phase before the last. A resume loads the parts from that checkpoint first.
+    """
+
+    section = config["optimization"] if phase is None else config["phases"][phase]
+    total, prefix = total_steps(config, loader, phase), "" if phase is None else f"[{phase}] "
+    name = "ckpt.pt" if phase == variants.final_phase(config) else f"ckpt-{phase}.pt"
+    first_epoch, step = 0, 0
+    state = run.load_checkpoint(path, name)
+    if state is not None:
+        for key, part in parts.items():
+            part.load_state_dict(state[key])
+        first_epoch, step = state["epoch"] + 1, state["step"]
+    if step >= total or first_epoch >= section["epochs"]:
+        logger.info(f"{prefix}already finished, nothing to run")
+
+    for epoch in range(first_epoch, section["epochs"]):
+        if step >= total:
+            break
+        run.seed_epoch(config["run"]["seed"], epoch, phase or "")
+        for batch in loader:
+            if step >= total:
+                break
+            yield epoch, step, batch
+            step += 1
+        if end_epoch is not None:
+            end_epoch(epoch, step)
+        phased = {} if phase is None else {"phase": phase}
+        state = {key: part.state_dict() for key, part in parts.items()}
+        run.save_checkpoint(path, {**state, "epoch": epoch, "step": step, **phased, "config": config}, name)
+
+
+def knn(
+    config: dict[str, Any],
+    model: nn.Module,
+    load_split: Callable[[dict[str, Any], str, str | None], Labelled],
+    batch_size: int,
+    device: torch.device,
+    path: pathlib.Path,
+    epoch: int,
+    step: int,
+    phase: str | None = None,
+) -> None:
+    """After every eval.knn_every epochs, logs the kNN test accuracy of model's features as of the last step trained.
+
+    Args:
+        load_split: the method's `load_split`.
+        step: the next step; the record is logged as the step before, so a resume keeps it only if that was saved.
+    """
+
+    knn_every = config["eval"]["knn_every"]
+    if knn_every is None or (epoch + 1) % knn_every:
+        return
+    train_data, test_data = (load_split(config, split, phase).dataset for split in SPLITS)
+    accuracy = online.knn_check(model, train_data, test_data, batch_size, device)
+    logger.info(f"{'' if phase is None else f'[{phase}] '}epoch {epoch} knn_acc {accuracy:.4f}")
+    run.log(
+        path, {**({} if phase is None else {"phase": phase}), "step": step - 1, "epoch": epoch, "knn_acc": accuracy}
+    )

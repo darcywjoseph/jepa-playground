@@ -12,6 +12,7 @@ Differences per the paper:
 """
 
 import argparse
+import functools
 import logging
 import pathlib
 from collections.abc import Sequence, Sized
@@ -21,9 +22,9 @@ import torch
 from torch import nn
 from torchvision.transforms import v2
 
-from jepa_playground import components, configure_logging, run, runtime
+from jepa_playground import components, configure_logging, fit, run, runtime
 from jepa_playground.config import load_config
-from jepa_playground.data import SPLITS, Labelled, images, video
+from jepa_playground.data import Labelled, images, video
 from jepa_playground.eval import diagnostics, online
 from jepa_playground.masking import tube
 from jepa_playground.utils import training_utils
@@ -33,7 +34,9 @@ from jepa_playground.variants.vjepa.train import build_model, log_media
 logger = logging.getLogger(__name__)
 
 
-def load_clips(config: dict[str, Any], phase: str, split: str, augmentations: Sequence[nn.Module] = ()) -> Labelled:
+def load_clips(
+    config: dict[str, Any], phase: str | None, split: str, augmentations: Sequence[nn.Module] = ()
+) -> Labelled:
     """Returns split of data.dataset as clips of the phase's num_frames frames; centre clips without augmentations."""
 
     data_config = config["data"]
@@ -50,7 +53,7 @@ def load_clips(config: dict[str, Any], phase: str, split: str, augmentations: Se
     )
 
 
-def load_split(config: dict[str, Any], split: str, phase: str) -> Labelled:
+def load_split(config: dict[str, Any], split: str, phase: str | None) -> Labelled:
     """Returns split of data.dataset as the phase's centre clips without augmentation, for evaluation."""
 
     return load_clips(config, phase, split)
@@ -164,132 +167,93 @@ def train_phase(
         # the predictor runs once per mask type, so this holds the last type's output.
         model.predictor.register_forward_hook(lambda module, args, output: predicted.update(tokens=output))
 
-    total_steps = phase_config["epochs"] * len(loader)
-    if phase_config["max_steps"] is not None:
-        total_steps = min(total_steps, phase_config["max_steps"])
+    total_steps = fit.total_steps(config, loader, phase)
     warmup_steps = round(total_steps * phase_config["warmup_fraction"])
-
-    checkpoint_name = "ckpt-pretrain.pt" if phase == "pretrain" else "ckpt.pt"
 
     logger.info(
         f"[{phase}] device {device}, {len(cast(Sized, loader.dataset))} videos, {phase_config['num_frames']} frames, "
         f"{len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps"
     )
 
-    state = run.load_checkpoint(path, checkpoint_name)
-    if state is not None:
-        model.load_state_dict(state["model"])
-        optimizer.load_state_dict(state["optimizer"])
-        if probe is not None:
-            probe.load_state_dict(state["probe"])
+    parts: dict[str, fit.Stateful] = {"model": model, "optimizer": optimizer}
+    if probe is not None:
+        parts["probe"] = probe
+    knn = functools.partial(fit.knn, config, model, load_split, phase_config["batch_size"], device, path, phase=phase)
     runtime.compile_modules(settings, *model.children())
-    first_epoch, step = (0, 0) if state is None else (state["epoch"] + 1, state["step"])
-    if step >= total_steps or first_epoch >= phase_config["epochs"]:
-        logger.info(f"[{phase}] already finished, nothing to run")
+    for epoch, step, (videos, labels, context_idxs, target_idxs) in fit.steps(config, path, loader, parts, phase, knn):
+        if phase == "pretrain":
+            learning_rate = training_utils.warmup_cosine_schedule(
+                step,
+                total_steps,
+                warmup_steps,
+                optimiser_config["start_lr"],
+                optimiser_config["lr"],
+                optimiser_config["lr"],
+            )
+        else:
+            learning_rate = training_utils.linear_schedule(
+                step,
+                total_steps,
+                optimiser_config["lr"],
+                optimiser_config["final_lr"],
+            )
 
-    for epoch in range(first_epoch, phase_config["epochs"]):
-        if step >= total_steps:
-            break
-        run.seed_epoch(config["run"]["seed"], epoch, phase)
-        for videos, labels, context_idxs, target_idxs in loader:
-            if step >= total_steps:
-                break
+        training_utils.set_lr_and_weight_decay(optimizer, learning_rate, optimiser_config["weight_decay"])
 
-            if phase == "pretrain":
-                learning_rate = training_utils.warmup_cosine_schedule(
-                    step,
-                    total_steps,
-                    warmup_steps,
-                    optimiser_config["start_lr"],
-                    optimiser_config["lr"],
-                    optimiser_config["lr"],
-                )
-            else:
-                learning_rate = training_utils.linear_schedule(
-                    step,
-                    total_steps,
-                    optimiser_config["lr"],
-                    optimiser_config["final_lr"],
-                )
+        videos = videos.to(device)
+        context_idxs = [context_idx.to(device) for context_idx in context_idxs]
+        target_idxs = [target_idx.to(device) for target_idx in target_idxs]
+        with runtime.autocast(device, settings):
+            terms = training_step(model, (videos, labels, context_idxs, target_idxs), step)
+        loss = terms.pop("loss")
 
-            training_utils.set_lr_and_weight_decay(optimizer, learning_rate, optimiser_config["weight_decay"])
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
 
-            videos = videos.to(device)
-            context_idxs = [context_idx.to(device) for context_idx in context_idxs]
-            target_idxs = [target_idx.to(device) for target_idx in target_idxs]
-            with runtime.autocast(device, settings):
-                terms = training_step(model, (videos, labels, context_idxs, target_idxs), step)
-            loss = terms.pop("loss")
+        model.update_target_encoder(optimiser_config["ema"])
 
-            optimizer.zero_grad()
-            loss.backward()
-            optimizer.step()
-
-            model.update_target_encoder(optimiser_config["ema"])
-
-            if probe is not None:
-                probe_loss, probe_acc = probe.step(target_output["tokens"].mean(dim=1), labels.to(device))
-
-            if step % logs_config["log_every"] == 0:
-                # check for encoder collapse
-                emb = diagnostics.embedding_diagnostics(model.evaluation_encoder, videos)
-                probed = {name: value.item() for name, value in terms.items()}
-                if probe is not None:
-                    probed |= {"probe_loss": probe_loss.item(), "probe_acc": probe_acc.item()}
-
-                loss_value = loss.item()
-                logger.info(
-                    f"[{phase}] epoch {epoch} step {step} loss {loss_value:.2f} lr {learning_rate:.2e} "
-                    f"emb_std {emb['emb_std']:.4f} emb_std_min {emb['emb_std_min']:.4f} emb_rank {emb['emb_rank']:.1f}"
-                    + "".join(f" {name} {value:.3f}" for name, value in probed.items())
-                )
-                run.log(
-                    path,
-                    {
-                        "phase": phase,
-                        "step": step,
-                        "epoch": epoch,
-                        "loss": loss_value,
-                        "lr": learning_rate,
-                        **emb,
-                        **probed,
-                    },
-                )
-
-            if media_every and step % media_every == 0:
-                log_media(
-                    path,
-                    step,
-                    videos,
-                    context_idxs[-1],
-                    target_idxs[-1],
-                    target_output["tokens"],
-                    predicted["tokens"],
-                    config["model"]["tubelet_size"],
-                    f"{phase}/",
-                )
-
-            step += 1
-
-        knn_every = eval_config["knn_every"]
-        if knn_every is not None and (epoch + 1) % knn_every == 0:
-            train_data, test_data = (load_clips(config, phase, split).dataset for split in SPLITS)
-            knn_acc = online.knn_check(model, train_data, test_data, phase_config["batch_size"], device)
-            logger.info(f"[{phase}] epoch {epoch} knn_acc {knn_acc:.4f}")
-            # logged as the last step trained and before the checkpoint, so a resume keeps it only if that was saved.
-            run.log(path, {"phase": phase, "step": step - 1, "epoch": epoch, "knn_acc": knn_acc})
-
-        checkpoint = {
-            "model": model.state_dict(),
-            "optimizer": optimizer.state_dict(),
-            "epoch": epoch,
-            "step": step,
-            "phase": phase,
-            "config": config,
-        }
         if probe is not None:
-            checkpoint["probe"] = probe.state_dict()
-        run.save_checkpoint(path, checkpoint, checkpoint_name)
+            probe_loss, probe_acc = probe.step(target_output["tokens"].mean(dim=1), labels.to(device))
+
+        if step % logs_config["log_every"] == 0:
+            # check for encoder collapse
+            emb = diagnostics.embedding_diagnostics(model.evaluation_encoder, videos)
+            probed = {name: value.item() for name, value in terms.items()}
+            if probe is not None:
+                probed |= {"probe_loss": probe_loss.item(), "probe_acc": probe_acc.item()}
+
+            loss_value = loss.item()
+            logger.info(
+                f"[{phase}] epoch {epoch} step {step} loss {loss_value:.2f} lr {learning_rate:.2e} "
+                f"emb_std {emb['emb_std']:.4f} emb_std_min {emb['emb_std_min']:.4f} emb_rank {emb['emb_rank']:.1f}"
+                + "".join(f" {name} {value:.3f}" for name, value in probed.items())
+            )
+            run.log(
+                path,
+                {
+                    "phase": phase,
+                    "step": step,
+                    "epoch": epoch,
+                    "loss": loss_value,
+                    "lr": learning_rate,
+                    **emb,
+                    **probed,
+                },
+            )
+
+        if media_every and step % media_every == 0:
+            log_media(
+                path,
+                step,
+                videos,
+                context_idxs[-1],
+                target_idxs[-1],
+                target_output["tokens"],
+                predicted["tokens"],
+                config["model"]["tubelet_size"],
+                f"{phase}/",
+            )
 
     watching.remove()
     return model, probe
@@ -338,9 +302,7 @@ def main() -> None:
         parser.error(str(error))
 
     try:
-        device = training_utils.pick_device(config["runtime"]["device"])
-        settings = runtime.setup(device, config["runtime"])
-        path = run.start_run(config, device, settings)
+        _, settings, path = fit.start(config)
     except (FileExistsError, ValueError) as error:
         parser.error(str(error))
 

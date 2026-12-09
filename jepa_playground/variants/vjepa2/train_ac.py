@@ -17,7 +17,7 @@ from torch import nn
 from torch.nn import functional as F
 from torchvision.utils import make_grid
 
-from jepa_playground import components, configure_logging, encoder, losses, run, runtime
+from jepa_playground import components, configure_logging, encoder, fit, losses, run, runtime
 from jepa_playground.config import load_config
 from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD, to_pixels
 from jepa_playground.data.episodes import Episodes
@@ -294,90 +294,58 @@ def train(config: dict[str, Any]) -> ACPredictor:
 
     optimiser_config, logs_config = config["optimization"], config["logging"]
 
-    device = training_utils.pick_device(config["runtime"]["device"])
-    settings = runtime.setup(device, config["runtime"])
-    path = run.start_run(config, device, settings)
+    device, settings, path = fit.start(config)
     model, optimizer, loader = build(config, device)
     vit, predictor = model.encoder, model.predictor
 
-    total_steps = optimiser_config["epochs"] * len(loader)
-    if optimiser_config["max_steps"] is not None:
-        total_steps = min(total_steps, optimiser_config["max_steps"])
+    total_steps = fit.total_steps(config, loader)
     warmup_steps = round(total_steps * optimiser_config["warmup_fraction"])
 
     logger.info(f"device {device}, {len(cast(Sized, loader.dataset))} episodes, {total_steps} steps")
 
-    state = run.load_checkpoint(path)
-    if state is not None:
-        predictor.load_state_dict(state["predictor"])
-        vit.load_state_dict(state["encoder"])
-        optimizer.load_state_dict(state["optimizer"])
     runtime.compile_modules(settings, vit, predictor)
-    first_epoch, step = (0, 0) if state is None else (state["epoch"] + 1, state["step"])
-    if step >= total_steps or first_epoch >= optimiser_config["epochs"]:
-        logger.info("already finished, nothing to run")
-
-    for epoch in range(first_epoch, optimiser_config["epochs"]):
-        if step >= total_steps:
-            break
-        run.seed_epoch(config["run"]["seed"], epoch)
-        for frames, states, actions in loader:
-            if step >= total_steps:
-                break
-
-            learning_rate = training_utils.warmup_cosine_schedule(
-                step,
-                total_steps,
-                warmup_steps,
-                optimiser_config["start_lr"],
-                optimiser_config["lr"],
-                optimiser_config["final_lr"],
-            )
-            training_utils.set_lr_and_weight_decay(optimizer, learning_rate, optimiser_config["weight_decay"])
-
-            frames, states, actions = frames.to(device), states.to(device), actions.to(device)
-            with runtime.autocast(device, settings):
-                terms = training_step(model, (frames, states, actions), step)
-            loss, teacher_loss, rollout_loss = terms["loss"], terms["teacher_loss"], terms["rollout_loss"]
-
-            optimizer.zero_grad()
-            loss.backward()
-            optimizer.step()
-
-            if step % logs_config["log_every"] == 0:
-                loss_value, teacher_value, rollout_value = loss.item(), teacher_loss.item(), rollout_loss.item()
-                logger.info(
-                    f"epoch {epoch} step {step} loss {loss_value:.2f} (teacher {teacher_value:.2f}, "
-                    f"rollout {rollout_value:.2f}) lr {learning_rate:.2e}"
-                )
-                run.log(
-                    path,
-                    {
-                        "step": step,
-                        "epoch": epoch,
-                        "loss": loss_value,
-                        "lr": learning_rate,
-                        "teacher_loss": teacher_value,
-                        "rollout_loss": rollout_value,
-                    },
-                )
-            if logs_config.get("media_every") and step % logs_config["media_every"] == 0:
-                with runtime.autocast(device, settings):
-                    log_media(path, step, model, frames, states, actions)
-            step += 1
-
-        # save the frozen encoder. planning must use the encoder the predictor was trained with.
-        run.save_checkpoint(
-            path,
-            {
-                "predictor": predictor.state_dict(),
-                "encoder": vit.state_dict(),
-                "optimizer": optimizer.state_dict(),
-                "epoch": epoch,
-                "step": step,
-                "config": config,
-            },
+    parts: dict[str, fit.Stateful] = {"predictor": predictor, "encoder": vit, "optimizer": optimizer}
+    # the frozen encoder is saved too: planning must use the encoder the predictor was trained with.
+    for epoch, step, (frames, states, actions) in fit.steps(config, path, loader, parts):
+        learning_rate = training_utils.warmup_cosine_schedule(
+            step,
+            total_steps,
+            warmup_steps,
+            optimiser_config["start_lr"],
+            optimiser_config["lr"],
+            optimiser_config["final_lr"],
         )
+        training_utils.set_lr_and_weight_decay(optimizer, learning_rate, optimiser_config["weight_decay"])
+
+        frames, states, actions = frames.to(device), states.to(device), actions.to(device)
+        with runtime.autocast(device, settings):
+            terms = training_step(model, (frames, states, actions), step)
+        loss, teacher_loss, rollout_loss = terms["loss"], terms["teacher_loss"], terms["rollout_loss"]
+
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+
+        if step % logs_config["log_every"] == 0:
+            loss_value, teacher_value, rollout_value = loss.item(), teacher_loss.item(), rollout_loss.item()
+            logger.info(
+                f"epoch {epoch} step {step} loss {loss_value:.2f} (teacher {teacher_value:.2f}, "
+                f"rollout {rollout_value:.2f}) lr {learning_rate:.2e}"
+            )
+            run.log(
+                path,
+                {
+                    "step": step,
+                    "epoch": epoch,
+                    "loss": loss_value,
+                    "lr": learning_rate,
+                    "teacher_loss": teacher_value,
+                    "rollout_loss": rollout_value,
+                },
+            )
+        if logs_config.get("media_every") and step % logs_config["media_every"] == 0:
+            with runtime.autocast(device, settings):
+                log_media(path, step, model, frames, states, actions)
 
     return predictor
 
