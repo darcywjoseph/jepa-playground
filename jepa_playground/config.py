@@ -22,6 +22,8 @@ NULL_TYPES: dict[str, type] = {
     "pretrain_checkpoint": str,
     "encoder_checkpoint": str,
 }
+# lists with one item per kind of mask, so any length; every other list, such as a range, keeps its length.
+ANY_LENGTH = {"num_blocks", "spatial_scales"}
 
 
 def experiment_settings(config: dict[str, Any]) -> dict[str, Any]:
@@ -44,7 +46,8 @@ def load_config(path: str, overrides: Sequence[str] = ()) -> dict[str, Any]:
     an existing null takes a value of the type NULL_TYPES gives its last name, or any value if it gives
     none; null is accepted for any key; an int is accepted for a float;
     `3e-4`, which YAML 1.1 reads as a string, is accepted for a number; a float with no fractional
-    part is accepted for an int. A bool never stands in for a number, or a number for a bool.
+    part is accepted for an int. A bool never stands in for a number, or a number for a bool. A list
+    keeps its length, unless its last name is in ANY_LENGTH, and each item is checked the same way.
 
     Example:
         >>> config = load_config("cifar10_IJEPA.yaml", ["optimization.lr=3e-4", "data.fake_data=true"])
@@ -113,6 +116,15 @@ def _parse(key: str, existing: Any, text: str) -> Any:
         value = yaml.safe_load(text)
     except yaml.YAMLError as error:
         raise ValueError(f"The value of {key} ({text!r}) is not valid YAML: {' '.join(str(error).split())}") from None
+    return _convert(key, existing, value, text)
+
+
+def _convert(key: str, existing: Any, value: Any, text: str | None) -> Any:
+    """Returns value converted to existing's type, or raises ValueError if it does not fit.
+
+    Args:
+        text: the value as typed on the command line, for the hint to quote a string; None for a list item.
+    """
 
     if value is None:
         return value
@@ -121,7 +133,7 @@ def _parse(key: str, existing: Any, text: str) -> Any:
         if declared is None:
             return value
         try:
-            return _parse(key, declared(), text)
+            return _convert(key, declared(), value, text)
         except ValueError:
             found = f"{value!r} ({type(value).__name__})"
             raise ValueError(
@@ -151,16 +163,26 @@ def _parse(key: str, existing: Any, text: str) -> Any:
 
     if type(value) is not type(existing):
         raise _type_error(key, existing, value, text)
+    if isinstance(existing, list) and existing:
+        if len(value) != len(existing) and key.rpartition(".")[2] not in ANY_LENGTH:
+            raise ValueError(
+                f"{key} is {existing!r} in the config, so it takes {len(existing)} items, not {len(value)}: {value!r}."
+            )
+        # every list in a config holds items of one type, so a longer list is checked against the last item.
+        return [
+            _convert(f"{key}[{index}]", existing[min(index, len(existing) - 1)], item, None)
+            for index, item in enumerate(value)
+        ]
     return value
 
 
-def _type_error(key: str, existing: Any, value: Any, text: str) -> ValueError:
+def _type_error(key: str, existing: Any, value: Any, text: str | None) -> ValueError:
     """Builds the error for a value whose type does not match the config's."""
 
     message = (
         f"{key} is {existing!r} ({type(existing).__name__}) in the config, "
         f"so it cannot be set to {value!r} ({type(value).__name__})."
     )
-    if isinstance(existing, str):
+    if isinstance(existing, str) and text is not None:
         message += f" To pass it as a string, quote it: {key}=\"'{text}'\""
     return ValueError(message)

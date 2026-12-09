@@ -192,6 +192,34 @@ def test_a_list_key_takes_a_list(path: str) -> None:
     assert load_config(path, ["data.crop_scale=[0.5, 1.0]"]) == changed("data", "crop_scale", [0.5, 1.0])
 
 
+def test_a_list_of_ints_for_a_list_of_floats_is_stored_as_floats(path: str) -> None:
+    crop_scale = load_config(path, ["data.crop_scale=[1, 1]"])["data"]["crop_scale"]
+
+    assert crop_scale == [1.0, 1.0]
+    assert all(isinstance(item, float) for item in crop_scale)
+
+
+@pytest.mark.parametrize("text", ["[0.5]", "[0.1, 0.5, 1.0]"])
+def test_a_list_of_another_length_is_an_error(path: str, text: str) -> None:
+    with pytest.raises(ValueError, match=r"data\.crop_scale is \[0\.3, 1\.0\] in the config, so it takes 2 items"):
+        load_config(path, [f"data.crop_scale={text}"])
+
+
+def test_a_list_item_of_another_type_is_an_error_naming_the_item(path: str) -> None:
+    with pytest.raises(
+        ValueError, match=r"data\.crop_scale\[1\] is 1\.0 \(float\) in the config, so it cannot be set to 'a'"
+    ):
+        load_config(path, ["data.crop_scale=[0.5, a]"])
+
+
+def test_a_list_with_one_item_per_mask_takes_any_length_of_its_item_type() -> None:
+    config_path = str(VARIANTS / "vjepa/configs/kinetics400_VJEPA.yaml")
+
+    assert load_config(config_path, ["mask.num_blocks=[8, 2, 4]"])["mask"]["num_blocks"] == [8, 2, 4]
+    with pytest.raises(ValueError, match=r"mask\.num_blocks\[2\] is 2 \(int\) in the config"):
+        load_config(config_path, ["mask.num_blocks=[8, 2, 0.5]"])
+
+
 def test_a_scalar_for_a_list_key_is_an_error(path: str) -> None:
     with pytest.raises(ValueError, match=r"data\.crop_scale is \[0\.3, 1\.0\] \(list\)"):
         load_config(path, ["data.crop_scale=0.5"])
