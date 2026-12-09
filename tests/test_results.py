@@ -36,6 +36,16 @@ def test_aggregate_keeps_apart_results_that_differ_in_more_than_the_run_section(
     assert all(row["std"] is None and row["half_width"] is None for row in rows)
 
 
+def test_aggregate_averages_seeds_that_read_their_data_from_elsewhere_or_log_at_another_interval() -> None:
+    first, second = result(0, 0.5), result(1, 0.7)
+    first["config"] |= {"data": {"data_dir": "/data"}, "logging": {"log_every": 10}}
+    second["config"] |= {"data": {"data_dir": "/mnt/data"}, "logging": {"log_every": 50}}
+
+    (row,) = results.aggregate([first, second])
+
+    assert row["n"] == 2
+
+
 def test_aggregate_keeps_apart_bench_results_from_different_hardware_but_not_probes() -> None:
     def on(device_name: str, kind: str) -> dict[str, Any]:
         measured = result(0, 0.5, kind=kind)

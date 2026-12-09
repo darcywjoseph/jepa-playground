@@ -38,16 +38,25 @@ def load_results(paths: list[pathlib.Path]) -> list[dict[str, Any]]:
 
 
 def _group_key(result: dict[str, Any]) -> str:
-    """Returns what seeds of one experiment share: kind, data, config without `run`, and a bench result's hardware."""
+    """Returns what seeds of one experiment share: kind, data, config and, for a bench result, the hardware.
 
-    config = {name: value for name, value in result["config"].items() if name != "run"}
+    The config leaves out `run` and the other settings in run.RESUME_MAY_CHANGE, which cannot change a result.
+    """
+
+    config = {
+        section: {name: setting for name, setting in value.items() if f"{section}.{name}" not in run.RESUME_MAY_CHANGE}
+        if isinstance(value, dict)
+        else value
+        for section, value in result["config"].items()
+        if section != "run"
+    }
     # a bench result measures the machine it ran on; a probe of the same checkpoint scores the same anywhere.
     hardware = [result["meta"]["device"], result["meta"]["device_name"]] if result["kind"] == "bench" else None
     return json.dumps([result["kind"], config, result["data"], hardware], sort_keys=True)
 
 
 def aggregate(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Groups results that differ only in their config's `run` section and averages each metric.
+    """Groups the results that are seeds of one experiment and averages each metric.
 
     Returns:
         One row per group and metric: {"name", "kind", "metric", "n", "mean", "std", "half_width"}. n counts the

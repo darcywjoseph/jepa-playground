@@ -296,8 +296,9 @@ A variant can be evaluated this way when its train module has `load_world_model(
 ### Results
 
 `jepa_playground.results` prints a table of the result files in the run directories you give it. Runs that differ
-only in their `run` section, such as the seed, become one row with the mean, standard deviation and 95% confidence
-half-width of each metric.
+only in their `run` section, such as the seed, or in settings that cannot change a result (`data.data_dir`,
+`logging.log_every`), become one row with the mean, standard deviation and 95% confidence half-width of each metric.
+Bench results from different hardware stay in separate rows.
 
 ```bash
 uv run python -m jepa_playground.results runs/*
