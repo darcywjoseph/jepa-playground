@@ -58,6 +58,7 @@ in `model.py` renames the weights of a checkpoint the authors published to this 
 jepa-playground/
 ├── jepa_playground/
 │   ├── encoder.py, predictor.py   ViT encoder and predictor every variant builds on
+│   ├── jepa.py                    the base model I-JEPA and V-JEPA share
 │   ├── ema.py, losses.py, regularizers.py, targets.py
 │   ├── components.py              registries of the parts a config picks by name
 │   ├── config.py                  YAML configs and section.key=value overrides

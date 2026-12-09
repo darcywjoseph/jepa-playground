@@ -4,7 +4,7 @@ import torch
 from torch.nn import functional as F
 
 from jepa_playground.encoder import gather_tokens
-from jepa_playground.variants.ijepa.model import JEPA
+from jepa_playground.jepa import JEPA
 
 
 class VJEPA(JEPA):
