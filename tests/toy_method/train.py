@@ -11,7 +11,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from jepa_playground import run
+from jepa_playground import configure_logging, run
 from jepa_playground.config import load_config
 from jepa_playground.data import Labelled
 from jepa_playground.utils import training_utils
@@ -89,6 +89,7 @@ def train(config: dict[str, Any]) -> Toy:
 def main() -> None:
     """Reads the config and overrides, then trains."""
 
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("config", help="Path to a YAML config, e.g. tests/toy_method/config.yaml")
     parser.add_argument("overrides", nargs="*", help="config values to replace, as section.key=value")

@@ -23,7 +23,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader
 
-from jepa_playground import run, runtime, variants
+from jepa_playground import configure_logging, run, runtime, variants
 from jepa_playground.config import load_config
 from jepa_playground.utils import training_utils
 
@@ -358,6 +358,7 @@ def summary(result: dict[str, Any]) -> str:
 def main() -> None:
     """Reads the config and flags, runs the benchmark, prints a summary and writes the result if asked."""
 
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
         "config", help="Path to a YAML config, e.g. jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml"

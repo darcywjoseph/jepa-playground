@@ -1,6 +1,7 @@
 """Tests for the speed settings: fallbacks, autocast, compile, the thread cap and the CUDA paths."""
 
 import json
+import logging
 import pathlib
 import sys
 from collections.abc import Iterator
@@ -52,15 +53,17 @@ def bf16_losses(device: torch.device, tmp_path: pathlib.Path) -> dict[str, torch
     return losses
 
 
-def test_amp_on_cpu_falls_back_to_float32_with_one_line(capsys: pytest.CaptureFixture[str]) -> None:
+def test_amp_on_cpu_falls_back_to_float32_with_one_warning(caplog: pytest.LogCaptureFixture) -> None:
     settings = runtime.setup(CPU, {**REQUESTED, "compile": False})
 
     assert settings.amp == "none"
-    assert capsys.readouterr().out.splitlines() == ["runtime.amp=bf16 is not supported on cpu; training in float32."]
+    assert [(record.levelno, record.getMessage()) for record in caplog.records] == [
+        (logging.WARNING, "runtime.amp=bf16 is not supported on cpu; training in float32.")
+    ]
 
 
-def test_compile_that_fails_on_the_device_falls_back_with_one_line(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_compile_that_fails_on_the_device_falls_back_with_one_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     def broken(*args: object, **kwargs: object) -> None:
         raise RuntimeError("no compiler\nsecond line")
@@ -70,8 +73,8 @@ def test_compile_that_fails_on_the_device_falls_back_with_one_line(
     settings = runtime.setup(CPU, {**REQUESTED, "amp": "none"})
 
     assert settings.compile is False
-    assert capsys.readouterr().out.splitlines() == [
-        "runtime.compile=true does not work on cpu (RuntimeError: no compiler); training uncompiled."
+    assert [(record.levelno, record.getMessage()) for record in caplog.records] == [
+        (logging.WARNING, "runtime.compile=true does not work on cpu (RuntimeError: no compiler); training uncompiled.")
     ]
 
 

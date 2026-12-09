@@ -18,7 +18,7 @@ from typing import Any
 
 import torch
 
-from jepa_playground import envs, run, variants
+from jepa_playground import configure_logging, envs, run, variants
 from jepa_playground.config import apply_override, load_config
 from jepa_playground.data import images
 from jepa_playground.eval import features, probes, visualize, world
@@ -126,6 +126,7 @@ def world_task(run_dir: pathlib.Path, task: str, overrides: list[str], device: t
 def main() -> None:
     """Runs the probes or the world-model task asked for, and writes and prints each result."""
 
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("run_dir", type=pathlib.Path, help="a run directory, e.g. runs/ijepa_cifar10")
     parser.add_argument(

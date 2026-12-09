@@ -11,7 +11,7 @@ from typing import Any
 import torch
 from torch.utils.data import DataLoader, Dataset, default_collate
 
-from jepa_playground import components, run, runtime
+from jepa_playground import components, configure_logging, run, runtime
 from jepa_playground.config import load_config
 from jepa_playground.data import Labelled, images
 from jepa_playground.eval import diagnostics, online, visualize
@@ -282,6 +282,7 @@ def train(config: dict[str, Any]) -> LeJEPA:
 def main() -> None:
     """Reads config and launch training."""
 
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
         "config", help="Path to a YAML config, e.g. jepa_playground/variants/lejepa/configs/cifar10_LeJEPA.yaml"

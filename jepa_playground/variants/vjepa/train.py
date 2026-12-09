@@ -13,7 +13,7 @@ import torch
 from torch import nn
 from torchvision.transforms import v2
 
-from jepa_playground import components, ema, run, runtime, targets
+from jepa_playground import components, configure_logging, ema, run, runtime, targets
 from jepa_playground.config import load_config
 from jepa_playground.data import SPLITS, Labelled, images, to_pixels, video
 from jepa_playground.eval import diagnostics, online, visualize
@@ -328,6 +328,7 @@ def train(config: dict[str, Any]) -> VJEPA:
 def main() -> None:
     """Reads the config and launches training."""
 
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
         "config", help="Path to a YAML config, e.g. jepa_playground/variants/vjepa/configs/kinetics400_VJEPA.yaml"

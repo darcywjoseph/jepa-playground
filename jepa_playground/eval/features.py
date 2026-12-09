@@ -11,7 +11,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader
 
-from jepa_playground import variants
+from jepa_playground import configure_logging, variants
 from jepa_playground.config import load_config
 from jepa_playground.data import SPLITS
 from jepa_playground.eval import diagnostics
@@ -121,6 +121,7 @@ def run_features(
 def main() -> None:
     """Extracts or reads a run's cached features and prints their shape and diagnostics."""
 
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("run_dir", type=pathlib.Path, nargs="?", help="a run directory, e.g. runs/ijepa_cifar10")
     parser.add_argument("--checkpoint", type=pathlib.Path, help="a checkpoint outside a run directory; needs --config")

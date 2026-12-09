@@ -2,6 +2,7 @@
 
 import csv
 import functools
+import logging
 import multiprocessing
 import os
 import pathlib
@@ -18,6 +19,8 @@ from torch.utils.data import Dataset
 from torchvision.transforms import v2
 
 from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD, SPLITS, Labelled
+
+logger = logging.getLogger(__name__)
 
 
 def decode_video(path: str, frame_stride: int, size: int) -> torch.Tensor | None:
@@ -95,7 +98,7 @@ def build_kinetics_cache(data_dir: str, frame_stride: int, size: int) -> pathlib
         partial.mkdir()
 
         for part in sorted((root / "targz").glob("*.tar.gz")):
-            print(f"extracting {part.name}")
+            logger.info(f"extracting {part.name}")
             with tarfile.open(part) as tar:
                 tar.extractall(partial, filter="data")
         partial.rename(video_dir)
@@ -110,7 +113,7 @@ def build_kinetics_cache(data_dir: str, frame_stride: int, size: int) -> pathlib
     classes = sorted(set(labels.values()))
 
     paths = sorted(p for p in video_dir.rglob("*.mp4") if p.stem in labels)
-    print(f"decoding {len(paths)} videos")
+    logger.info(f"decoding {len(paths)} videos")
 
     with multiprocessing.Pool() as pool:
         decoded = pool.map(_decode_job, [(str(p), frame_stride, size) for p in paths], chunksize=8)
@@ -119,7 +122,7 @@ def build_kinetics_cache(data_dir: str, frame_stride: int, size: int) -> pathlib
         (frames, classes.index(labels[p.stem])) for p, frames in zip(paths, decoded, strict=True) if frames is not None
     ]
 
-    print(f"kept {len(kept)} of {len(paths)} videos")
+    logger.info(f"kept {len(kept)} of {len(paths)} videos")
 
     partial = cache.with_suffix(".pt.partial")
     torch.save(

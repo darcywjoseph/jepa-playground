@@ -20,7 +20,7 @@ import torch
 from torch import nn
 from torchvision.transforms import v2
 
-from jepa_playground import components, run, runtime
+from jepa_playground import components, configure_logging, run, runtime
 from jepa_playground.config import load_config
 from jepa_playground.data import SPLITS, Labelled, images, video
 from jepa_playground.eval import diagnostics, online
@@ -295,6 +295,7 @@ def train_phase(
 def main() -> None:
     """Read config and run two stage training."""
 
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
         "config", help="Path to a YAML config, e.g. jepa_playground/variants/vjepa2/configs/kinetics400_VJEPA2.yaml"

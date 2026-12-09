@@ -22,7 +22,7 @@ from typing import Any
 import torch
 from torch.utils.data import DataLoader, default_collate
 
-from jepa_playground import components, regularizers, run, runtime
+from jepa_playground import components, configure_logging, regularizers, run, runtime
 from jepa_playground.config import load_config
 from jepa_playground.data import to_pixels
 from jepa_playground.data.episodes import Episodes, EpisodeSubset, load_episodes, split_episodes
@@ -272,6 +272,7 @@ def train(config: dict[str, Any]) -> LeWM:
 def main() -> None:
     """Reads config and launch training."""
 
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
         "config", help="Path to a YAML config, e.g. jepa_playground/variants/lewm/configs/pusht_LeWM.yaml"

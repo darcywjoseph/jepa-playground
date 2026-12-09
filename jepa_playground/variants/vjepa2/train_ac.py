@@ -16,7 +16,7 @@ from torch import nn
 from torch.nn import functional as F
 from torchvision.utils import make_grid
 
-from jepa_playground import components, encoder, losses, run, runtime
+from jepa_playground import components, configure_logging, encoder, losses, run, runtime
 from jepa_playground.config import load_config
 from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD, to_pixels
 from jepa_playground.data.episodes import Episodes
@@ -382,6 +382,7 @@ def train(config: dict[str, Any]) -> ACPredictor:
 def main() -> None:
     """Reads the config and launches training."""
 
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
         "config", help="Path to a YAML config, e.g. jepa_playground/variants/vjepa2/configs/toy_VJEPA2_AC.yaml"

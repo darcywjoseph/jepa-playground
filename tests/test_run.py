@@ -6,6 +6,7 @@ import logging
 import pathlib
 import random
 import subprocess
+import sys
 from typing import Any
 
 import av
@@ -217,3 +218,14 @@ def test_a_resume_on_another_device_amp_or_compile_warns_that_the_run_will_diffe
         "run.resume=true continues on cpu with amp none, compile false, but the run started on cpu with amp bf16, "
         "compile true, so it will not end as an uninterrupted run would."
     )
+
+
+def test_a_resumed_command_line_run_prints_its_resume_line_on_stdout(tmp_path: pathlib.Path) -> None:
+    root = pathlib.Path(__file__).parent.parent
+    command = [sys.executable, "-m", "tests.toy_method.train", "tests/toy_method/config.yaml", f"run.dir={tmp_path}"]
+
+    subprocess.run(command, cwd=root, capture_output=True, text=True, check=True)
+    resumed = subprocess.run([*command, "run.resume=true"], cwd=root, capture_output=True, text=True, check=True)
+
+    assert resumed.stdout == f"resuming {tmp_path / 'toy' / 'ckpt.pt'} after epoch 1, at step 16\n"
+    assert resumed.stderr == ""

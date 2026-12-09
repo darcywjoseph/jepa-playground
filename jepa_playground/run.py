@@ -199,7 +199,7 @@ def load_checkpoint(path: pathlib.Path, name: str = "ckpt.pt") -> dict[str, Any]
     if not file.exists():
         return None
     state = torch.load(file, map_location="cpu")
-    print(f"resuming {file} after epoch {state['epoch']}, at step {state['step']}")
+    logger.info(f"resuming {file} after epoch {state['epoch']}, at step {state['step']}")
     return state
 
 
