@@ -165,6 +165,14 @@ def test_a_compiled_model_keeps_its_checkpoint_keys_hooks_and_ema(tmp_path: path
     assert all(torch.equal(value, eager.state_dict()[key]) for key, value in model.state_dict().items())
 
 
+def test_compiling_leaves_the_compiler_raising_its_errors_as_it_did() -> None:
+    before = torch._dynamo.config.suppress_errors
+
+    runtime.compile_modules(runtime.Settings("none", True, False, 1, "highest"), torch.nn.Linear(2, 2))
+
+    assert torch._dynamo.config.suppress_errors is before
+
+
 @cuda
 def test_cuda_uses_tf32_fused_adamw_and_float32_losses_under_bf16(tmp_path: pathlib.Path) -> None:
     device = torch.device("cuda")

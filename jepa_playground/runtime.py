@@ -104,11 +104,13 @@ def autocast(device: torch.device, settings: Settings) -> contextlib.AbstractCon
 
 
 def compile_modules(settings: Settings, *modules: nn.Module) -> None:
-    """Compiles each module in place if settings.compile, so state dict keys and hooks are unchanged."""
+    """Compiles each module in place if settings.compile, so state dict keys and hooks are unchanged.
+
+    A module the compiler fails on raises at its first call rather than running uncompiled, so a run recorded as
+    compiled was; `setup` has already fallen back where compiling does not work at all.
+    """
 
     if settings.compile:
-        # a function the compiler fails on runs uncompiled after PyTorch's warning, instead of ending the run.
-        torch._dynamo.config.suppress_errors = True
         for module in modules:
             module.compile()
 
