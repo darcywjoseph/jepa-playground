@@ -70,7 +70,7 @@ phases:
     num_frames: 32 # official: 16 -> 64 frames
     batch_size: 16 # twice the tokens per clip, so half the clips per batch
     epochs: 10
-    warmup_fraction: 0.0
+    warmup_fraction: 0.0 # the cooldown has no warmup; anything else is refused
     max_steps: null
 
 logging:

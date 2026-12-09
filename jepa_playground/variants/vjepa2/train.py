@@ -310,6 +310,11 @@ def main() -> None:
         components.check(config)
         if config["eval"]["knn_every"] is not None and not config["data"]["test_fraction"]:
             raise ValueError("eval.knn_every tests on held-out videos, but data.test_fraction is 0.")
+        if config["phases"]["cooldown"]["warmup_fraction"]:
+            raise ValueError(
+                f"phases.cooldown.warmup_fraction is {config['phases']['cooldown']['warmup_fraction']}, but the "
+                "cooldown has no warmup: its learning rate falls in a line from lr to final_lr. Set it to 0."
+            )
     except ValueError as error:
         parser.error(str(error))
 
