@@ -8,8 +8,9 @@ Differences from the official code (github.com/lucas-maes/le-wm):
     - A tenth of the episodes are held out of training and evaluation starts from those. The official code holds
       out a tenth of the windows, for a validation loss, and evaluates from states of the whole file.
     - Actions are normalised inside the model, which stores their mean and spread, not in the data pipeline.
-    - The learning rate follows its schedule step by step. The official code counts epochs along a schedule measured
-      in steps, which leaves the rate far below its peak; optimization.schedule_interval=epoch reproduces that.
+
+The learning rate moves once an epoch along a schedule measured in steps, as in the official code, so it stays far
+below optimization.lr. optimization.schedule_interval=step follows the schedule step by step instead.
 """
 
 import argparse

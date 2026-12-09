@@ -125,21 +125,21 @@ def test_training_logs_finite_losses_and_saves_a_checkpoint(lewm_run: pathlib.Pa
     assert torch.load(lewm_run / "ckpt.pt")["epoch"] == 1
 
 
-def test_the_shipped_schedule_moves_the_learning_rate_every_step(lewm_run: pathlib.Path) -> None:
-    records = run_records({"run": {"dir": str(lewm_run.parent), "name": lewm_run.name}})
-    last_epoch = [record["lr"] for record in records if record["epoch"] == 1]
-
-    assert len(last_epoch) > 1 and len(set(last_epoch)) == len(last_epoch)
-
-
-def test_the_epoch_schedule_holds_the_learning_rate_through_each_epoch_as_the_official_code_does(
-    tmp_path: pathlib.Path,
+def test_the_shipped_schedule_holds_the_learning_rate_through_each_epoch_as_the_official_code_does(
+    lewm_run: pathlib.Path,
 ) -> None:
-    path = train_tiny_run(tmp_path, "optimization.schedule_interval=epoch")
-    records = run_records({"run": {"dir": str(path.parent), "name": path.name}})
+    records = run_records({"run": {"dir": str(lewm_run.parent), "name": lewm_run.name}})
 
     assert {record["lr"] for record in records if record["epoch"] == 0} == {0.0}
     assert len({record["lr"] for record in records if record["epoch"] == 1}) == 1
+
+
+def test_the_step_schedule_moves_the_learning_rate_every_step(tmp_path: pathlib.Path) -> None:
+    path = train_tiny_run(tmp_path, "optimization.schedule_interval=step")
+    records = run_records({"run": {"dir": str(path.parent), "name": path.name}})
+    last_epoch = [record["lr"] for record in records if record["epoch"] == 1]
+
+    assert len(last_epoch) > 1 and len(set(last_epoch)) == len(last_epoch)
 
 
 def test_the_eval_command_scores_rollouts_and_the_state_probe_of_a_lewm_run(
