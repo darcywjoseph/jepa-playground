@@ -30,7 +30,7 @@
 
 
 ### 2. V-JEPA — Video JEPA
-**Paper:** [V-JEPA: Latent Video Prediction for Visual Representation Learning](https://arxiv.org/abs/2404.08471) (Bardes et al., 2024)
+**Paper:** [Revisiting Feature Prediction for Learning Visual Representations from Video](https://arxiv.org/abs/2404.08471) (Bardes et al., 2024)
 
 ### 3. V-JEPA 2
 **Paper:** [V-JEPA 2: Self-Supervised Video Models Enable Understanding, Prediction and Planning](https://arxiv.org/abs/2506.09985) (Meta, 2025)
