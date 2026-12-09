@@ -103,6 +103,15 @@ def test_a_split_holds_out_the_same_episodes_whatever_the_window_length() -> Non
     assert all(episode_set == held_out[0] for episode_set in held_out)
 
 
+@pytest.mark.parametrize("test_fraction", [0.1, 0.9])
+def test_a_split_refuses_a_fraction_that_leaves_one_side_without_episodes(test_fraction: float) -> None:
+    dataset = episodes.Episodes.from_episodes(make_episodes(), num_steps=2)
+
+    with pytest.raises(ValueError, match="test_fraction"):
+        episodes.split_episodes(dataset, test_fraction)
+    assert len(episodes.split_episodes(dataset, test_fraction=0)[1]) == 0
+
+
 def test_a_split_of_a_split_stays_inside_its_episodes() -> None:
     dataset = episodes.Episodes.from_episodes(make_episodes(), num_steps=2)
     _, test = episodes.split_episodes(dataset, test_fraction=0.5)

@@ -26,6 +26,8 @@ def _frames(pixels: Any) -> Tensor:
 def _windows(dataset: EpisodeDataset, count: int, seed: int) -> dict[str, Tensor]:
     """Returns up to count windows drawn from dataset without repeats, stacked by column."""
 
+    if not len(dataset):
+        raise ValueError("the held-out episodes hold no window this long; hold more out or ask for shorter windows.")
     order = torch.randperm(len(dataset), generator=torch.Generator().manual_seed(seed))[:count]
     windows = [dataset[int(index)] for index in order]
     return {key: torch.stack([window[key] for window in windows]) for key in windows[0]}
@@ -213,7 +215,11 @@ def state_probe(
         settings: env, windows (how many to use), test_fraction (of episodes), ridge (the penalty) and seed.
 
     Returns:
-        {"r2"}: the variance of the state the probe explains on the test episodes, averaged over its dimensions.
+        {"r2"}: the variance of the state the probe explains on the test episodes, averaged over the dimensions that
+        vary there; one that does not has no variance to explain.
+
+    Raises:
+        ValueError: if no dimension of the state varies on the test episodes.
     """
 
     _, _, column = envs.ENVS[settings["env"]]
@@ -228,6 +234,9 @@ def state_probe(
     train, test = (torch.cat([(x - mean) / std, torch.ones(len(x), 1)], dim=1) for x in features)
     penalty = settings["ridge"] * torch.eye(train.size(1), dtype=torch.float64)
     weights = torch.linalg.solve(train.T @ train + penalty, train.T @ states[0])
+    varies = (states[1] != states[1][0]).any(dim=0)
+    if not varies.any():
+        raise ValueError(f"the {column} column does not vary on the test episodes, so there is nothing to probe.")
     residual = (test @ weights - states[1]).square().sum(dim=0)
     total = (states[1] - states[1].mean(dim=0)).square().sum(dim=0)
-    return {"r2": float((1 - residual / total).mean())}
+    return {"r2": float((1 - residual / total)[varies].mean())}

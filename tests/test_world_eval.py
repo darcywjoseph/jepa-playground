@@ -131,6 +131,20 @@ def test_the_state_probe_reads_the_position_from_a_latent_that_holds_it() -> Non
     assert world.state_probe(ExactToyModel(), episodes(2), settings, CPU)["r2"] > 0.99
 
 
+def test_the_state_probe_leaves_a_state_dimension_that_never_varies_out_of_its_score() -> None:
+    made = toy_env.episodes(20, 2, seed=1)
+    for episode in made:
+        episode["state"] = torch.cat([episode["state"], torch.full((2, 1), 0.1)], dim=1)
+    settings = {"env": "toy", "windows": 200, "test_fraction": 0.2, "ridge": 1.0, "seed": 0}
+    assert world.state_probe(ExactToyModel(), Episodes.from_episodes(made, 1), settings, CPU)["r2"] > 0.99
+
+
+def test_the_world_tasks_refuse_held_out_episodes_too_short_for_a_window() -> None:
+    short = Episodes.from_episodes(toy_env.episodes(4, 3, seed=1), 4)
+    with pytest.raises(ValueError, match="no window"):
+        world.rollout_error(ExactToyModel(), short, {"windows": 10, "seed": 0}, CPU)
+
+
 def test_the_state_probe_reads_the_state_column_of_its_environment() -> None:
     # TwoRoom data has the agent's position as "proprio" and no "state" column.
     two_room = [

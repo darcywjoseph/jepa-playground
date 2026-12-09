@@ -195,14 +195,20 @@ def split_episodes(dataset: EpisodeDataset, test_fraction: float, seed: int = 0)
 
     Args:
         dataset: The windows to split.
-        test_fraction: The share of episodes (not windows) to hold out, rounded to a whole number of episodes.
+        test_fraction: The share of episodes (not windows) to hold out, rounded to a whole number of episodes. 0
+            holds none out.
         seed: Fixes which episodes are held out.
 
     Returns:
         The train windows and the test windows.
+
+    Raises:
+        ValueError: if test_fraction rounds to every episode, or is not 0 and rounds to none.
     """
 
     episodes = dataset.episodes
     order = episodes[torch.randperm(len(episodes), generator=torch.Generator().manual_seed(seed))]
     held_out = round(len(episodes) * test_fraction)
+    if held_out == len(episodes) or (test_fraction and not held_out):
+        raise ValueError(f"test_fraction {test_fraction} of {len(episodes)} episodes holds {held_out} out of training.")
     return EpisodeSubset(dataset, order[held_out:]), EpisodeSubset(dataset, order[:held_out])
