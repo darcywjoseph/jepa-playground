@@ -395,14 +395,14 @@ def main() -> None:
         config = load_config(args.config, args.overrides)
         components.check(config)
         check_auto_steps(config["loss"]["auto_steps"], config["data"]["num_frames"])
+        runtime.check(config["runtime"])
+        run.check_resume(config)
         checkpoint = config["encoder_checkpoint"]
         if checkpoint is not None and not pathlib.Path(checkpoint).is_file():
             raise ValueError(
                 f"encoder_checkpoint is {checkpoint!r}, which is not a file. Train V-JEPA 2 first, or set "
                 "encoder_checkpoint=null for a random frozen encoder."
             )
-        runtime.check(config["runtime"])
-        run.check_resume(config)
     except ValueError as error:
         parser.error(str(error))
 

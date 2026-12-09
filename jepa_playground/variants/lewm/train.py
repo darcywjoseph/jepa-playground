@@ -288,9 +288,9 @@ def main() -> None:
         interval, data_path = config["optimization"]["schedule_interval"], config["data"]["path"]
         if interval not in ("epoch", "step"):
             raise ValueError(f"optimization.schedule_interval is {interval!r}; use epoch or step.")
+        run.check_resume(config)
         if not config["data"]["fake_data"] and not pathlib.Path(data_path).is_file():
             raise ValueError(f"data.path is {data_path!r}, which is not a file. Give an HDF5 episode file.")
-        run.check_resume(config)
     except ValueError as error:
         parser.error(str(error))
 

@@ -553,18 +553,24 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
 
 
 @pytest.mark.parametrize(
-    ("module", "relative_path"),
-    [(ijepa_train, IJEPA_CONFIG), (vjepa_train, VJEPA_CONFIG), (vjepa2_train, VJEPA2_CONFIG), (train_ac, AC_CONFIG)],
+    ("module", "relative_path", "extra"),
+    [
+        (ijepa_train, IJEPA_CONFIG, []),
+        (vjepa_train, VJEPA_CONFIG, []),
+        (vjepa2_train, VJEPA2_CONFIG, []),
+        (train_ac, AC_CONFIG, ["encoder_checkpoint=null"]),
+    ],
     ids=["ijepa", "vjepa", "vjepa2", "vjepa2_ac"],
 )
 def test_a_taken_run_name_exits_with_one_line_naming_the_run_directory(
     module: Any,
     relative_path: str,
+    extra: list[str],
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    overrides = [f"run.dir={tmp_path}", "runtime.device=cpu"]
+    overrides = [f"run.dir={tmp_path}", "runtime.device=cpu", *extra]
     taken = run.start_run(shipped_config(relative_path, overrides), torch.device("cpu"))
     # If the name were wrongly accepted, fail here rather than start a real training.
     monkeypatch.setattr(module, "build", lambda *args: pytest.fail("main() trained in a taken run directory"))
