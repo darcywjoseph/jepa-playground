@@ -101,3 +101,21 @@ def test_an_extraction_that_stopped_part_way_starts_again(tmp_path: pathlib.Path
     second.write_bytes(whole)
 
     assert shades(tmp_path, "train", 8) == {0, 8}
+
+
+def test_a_data_dir_without_archives_is_refused_and_extracts_them_once_they_are_there(tmp_path: pathlib.Path) -> None:
+    (tmp_path / "targz").mkdir()
+    with pytest.raises(FileNotFoundError, match="holds no Kinetics-400 .tar.gz parts"):
+        shades(tmp_path, "train", 8)
+    write_kinetics(tmp_path, [[("a", 10)], [("b", 20)]])
+
+    assert shades(tmp_path, "train", 8) == {0, 8}
+
+
+def test_videos_that_train_csv_does_not_name_leave_no_cache(tmp_path: pathlib.Path) -> None:
+    write_kinetics(tmp_path, [[("a", 10)]])
+    (tmp_path / "train.csv").write_text("label,youtube_id,time_start,time_end,split\n")
+
+    with pytest.raises(FileNotFoundError, match="holds no video"):
+        shades(tmp_path, "train", 8)
+    assert not list(tmp_path.glob("cache_*.pt"))

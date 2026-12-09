@@ -83,6 +83,8 @@ def build_kinetics_cache(data_dir: str, frame_stride: int, size: int) -> pathlib
 
     Returns:
         Path of the cache file.
+    Raises:
+        FileNotFoundError: if there are no videos to extract or decode, so no empty cache is kept.
     """
 
     root = pathlib.Path(data_dir)
@@ -93,11 +95,14 @@ def build_kinetics_cache(data_dir: str, frame_stride: int, size: int) -> pathlib
 
     video_dir = root / "videos"
     if not video_dir.exists():
+        parts = sorted((root / "targz").glob("*.tar.gz"))
+        if not parts:
+            raise FileNotFoundError(f"{root / 'targz'} holds no Kinetics-400 .tar.gz parts. Download them there first.")
         partial = root / "videos.partial"
         shutil.rmtree(partial, ignore_errors=True)
         partial.mkdir()
 
-        for part in sorted((root / "targz").glob("*.tar.gz")):
+        for part in parts:
             logger.info(f"extracting {part.name}")
             with tarfile.open(part) as tar:
                 tar.extractall(partial, filter="data")
@@ -123,6 +128,8 @@ def build_kinetics_cache(data_dir: str, frame_stride: int, size: int) -> pathlib
     ]
 
     logger.info(f"kept {len(kept)} of {len(paths)} videos")
+    if not kept:
+        raise FileNotFoundError(f"{video_dir} holds no video that decodes and that train.csv names.")
 
     partial = cache.with_suffix(".pt.partial")
     torch.save(
