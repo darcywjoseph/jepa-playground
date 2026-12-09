@@ -227,11 +227,12 @@ def train(config: dict[str, Any]) -> VJEPA:
 
         videos, labels, context_idxs, target_idxs = batch
         loss, terms = fit.optimize(model, optimizer, training_step, batch, step, device, settings)
+        tokens = target_output["tokens"]
 
         model.update_target_encoder(ema.momentum_at(step, schedule_steps, *optimiser_config["ema"]))
 
         if probe is not None:
-            terms["probe_loss"], terms["probe_acc"] = probe.step(target_output["tokens"].mean(dim=1), labels)
+            terms["probe_loss"], terms["probe_acc"] = probe.step(tokens.mean(dim=1), labels)
 
         if step % logs_config["log_every"] == 0:
             emb = diagnostics.embedding_diagnostics(model.evaluation_encoder, videos)
@@ -244,7 +245,7 @@ def train(config: dict[str, Any]) -> VJEPA:
                 videos,
                 context_idxs[-1],
                 target_idxs[-1],
-                target_output["tokens"],
+                tokens,
                 predicted["tokens"],
                 config["model"]["tubelet_size"],
             )

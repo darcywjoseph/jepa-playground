@@ -192,11 +192,12 @@ def train(config: dict[str, Any]) -> IJEPA:
 
         image_batch, labels, context_idx, target_idxs = batch
         loss, terms = fit.optimize(model, optimizer, training_step, batch, step, device, settings)
+        tokens = target_output["tokens"]
 
         model.update_target_encoder(ema.momentum_at(step, total_steps, *optimiser_config["ema"]))
 
         if probe is not None:
-            terms["probe_loss"], terms["probe_acc"] = probe.step(target_output["tokens"].mean(dim=1), labels)
+            terms["probe_loss"], terms["probe_acc"] = probe.step(tokens.mean(dim=1), labels)
 
         if step % logs_config["log_every"] == 0:
             emb = diagnostics.embedding_diagnostics(model.evaluation_encoder, image_batch)
@@ -210,7 +211,7 @@ def train(config: dict[str, Any]) -> IJEPA:
                 pictures,
                 context_idx,
                 target_idxs,
-                target_output["tokens"],
+                tokens,
                 predicted["tokens"],
                 patch_features=False,
             )
