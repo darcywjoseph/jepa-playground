@@ -1,5 +1,6 @@
 """The parts of a training loop every method shares: the run, its epochs, optimiser step, kNN check and checkpoints."""
 
+import argparse
 import logging
 import pathlib
 from collections.abc import Callable, Iterator, Mapping
@@ -9,7 +10,8 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader
 
-from jepa_playground import run, runtime, variants
+from jepa_playground import components, configure_logging, run, runtime, variants
+from jepa_playground.config import load_config
 from jepa_playground.data import SPLITS, Labelled
 from jepa_playground.eval import online
 from jepa_playground.utils import training_utils
@@ -23,6 +25,49 @@ class Stateful(Protocol):
     def state_dict(self) -> dict[str, Any]: ...
 
     def load_state_dict(self, state: dict[str, Any], /) -> Any: ...
+
+
+def main(
+    description: str | None,
+    train: Callable[[dict[str, Any]], object],
+    check: Callable[[dict[str, Any]], None] = lambda config: None,
+    errors: tuple[type[Exception], ...] = (FileExistsError,),
+) -> None:
+    """Reads a config and its overrides from the command line, checks them, trains and prints where it saved.
+
+    A setting that cannot work stops the command with one line before the run directory is made: one of the
+    components it names, runtime, a resume that differs from the run (see `run.check_resume`), or what the method's
+    check refuses.
+
+    Args:
+        description: the train module's docstring, shown by --help.
+        train: the method's train(config).
+        check: raises ValueError for a setting of the method's that cannot work.
+        errors: what train may raise that is the config's fault, shown as one line too.
+    """
+
+    configure_logging()
+    parser = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("config", help="Path to a YAML config, e.g. one in jepa_playground/variants/*/configs/")
+    parser.add_argument(
+        "overrides", nargs="*", help="config values to replace, as section.key=value, e.g. optimization.lr=3e-4"
+    )
+    args = parser.parse_args()
+
+    try:
+        config = load_config(args.config, args.overrides)
+        components.check(config)
+        runtime.check(config["runtime"])
+        run.check_resume(config)
+        check(config)
+    except ValueError as error:
+        parser.error(str(error))
+
+    try:
+        train(config)
+    except errors as error:
+        parser.error(str(error))
+    print(f"saved {run.run_dir(config) / 'ckpt.pt'}")
 
 
 def start(config: dict[str, Any]) -> tuple[torch.device, runtime.Settings, pathlib.Path]:

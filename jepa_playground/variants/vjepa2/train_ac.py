@@ -6,7 +6,6 @@ Usage:
 as per official implementation, the encoder is frozen and the predictor is trained.
 """
 
-import argparse
 import logging
 import pathlib
 from collections.abc import Callable, Sequence, Sized
@@ -17,8 +16,7 @@ from torch import nn
 from torch.nn import functional as F
 from torchvision.utils import make_grid
 
-from jepa_playground import components, configure_logging, encoder, fit, losses, run, runtime
-from jepa_playground.config import load_config
+from jepa_playground import components, encoder, fit, losses, run, runtime
 from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD, to_pixels
 from jepa_playground.data.episodes import Episodes
 from jepa_playground.envs import toy_env
@@ -344,39 +342,22 @@ def train(config: dict[str, Any]) -> ACPredictor:
     return predictor
 
 
+def check(config: dict[str, Any]) -> None:
+    """Raises ValueError, in one line, unless the clips hold the rollout and encoder_checkpoint is a file or null."""
+
+    check_auto_steps(config["loss"]["auto_steps"], config["data"]["num_frames"])
+    checkpoint = config["encoder_checkpoint"]
+    if checkpoint is not None and not pathlib.Path(checkpoint).is_file():
+        raise ValueError(
+            f"encoder_checkpoint is {checkpoint!r}, which is not a file. Train V-JEPA 2 first, or set "
+            "encoder_checkpoint=null for a random frozen encoder."
+        )
+
+
 def main() -> None:
-    """Reads the config and launches training."""
+    """Reads the config and its overrides from the command line, checks them and trains."""
 
-    configure_logging()
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument(
-        "config", help="Path to a YAML config, e.g. jepa_playground/variants/vjepa2/configs/toy_VJEPA2_AC.yaml"
-    )
-    parser.add_argument(
-        "overrides", nargs="*", help="config values to replace, as section.key=value, e.g. optimization.lr=3e-4"
-    )
-    args = parser.parse_args()
-
-    try:
-        config = load_config(args.config, args.overrides)
-        components.check(config)
-        check_auto_steps(config["loss"]["auto_steps"], config["data"]["num_frames"])
-        runtime.check(config["runtime"])
-        run.check_resume(config)
-        checkpoint = config["encoder_checkpoint"]
-        if checkpoint is not None and not pathlib.Path(checkpoint).is_file():
-            raise ValueError(
-                f"encoder_checkpoint is {checkpoint!r}, which is not a file. Train V-JEPA 2 first, or set "
-                "encoder_checkpoint=null for a random frozen encoder."
-            )
-    except ValueError as error:
-        parser.error(str(error))
-
-    try:
-        train(config)
-    except FileExistsError as error:
-        parser.error(str(error))
-    print(f"saved {run.run_dir(config) / 'ckpt.pt'}")
+    fit.main(__doc__, train, check)
 
 
 if __name__ == "__main__":

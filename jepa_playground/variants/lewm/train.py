@@ -13,7 +13,6 @@ The learning rate moves once an epoch along a schedule measured in steps, as in 
 below optimization.lr. optimization.schedule_interval=step follows the schedule step by step instead.
 """
 
-import argparse
 import functools
 import logging
 import pathlib
@@ -23,8 +22,7 @@ from typing import Any
 import torch
 from torch.utils.data import DataLoader, default_collate
 
-from jepa_playground import components, configure_logging, fit, regularizers, run, runtime
-from jepa_playground.config import load_config
+from jepa_playground import components, fit, regularizers, run, runtime
 from jepa_playground.data import to_pixels
 from jepa_playground.data.episodes import Episodes, EpisodeSubset, load_episodes, split_episodes
 from jepa_playground.eval import diagnostics, online, visualize
@@ -233,37 +231,21 @@ def train(config: dict[str, Any]) -> LeWM:
     return model
 
 
+def check(config: dict[str, Any]) -> None:
+    """Raises ValueError, in one line, unless optimization.schedule_interval is known and data.path is a file."""
+
+    interval, data_path = config["optimization"]["schedule_interval"], config["data"]["path"]
+    if interval not in ("epoch", "step"):
+        raise ValueError(f"optimization.schedule_interval is {interval!r}; use epoch or step.")
+    if not config["data"]["fake_data"] and not pathlib.Path(data_path).is_file():
+        raise ValueError(f"data.path is {data_path!r}, which is not a file. Give an HDF5 episode file.")
+
+
 def main() -> None:
-    """Reads config and launch training."""
+    """Reads the config and its overrides from the command line, checks them and trains."""
 
-    configure_logging()
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument(
-        "config", help="Path to a YAML config, e.g. jepa_playground/variants/lewm/configs/pusht_LeWM.yaml"
-    )
-    parser.add_argument(
-        "overrides", nargs="*", help="config values to replace, as section.key=value, e.g. optimization.lr=1e-4"
-    )
-    args = parser.parse_args()
-
-    try:
-        config = load_config(args.config, args.overrides)
-        components.check(config)
-        runtime.check(config["runtime"])
-        interval, data_path = config["optimization"]["schedule_interval"], config["data"]["path"]
-        if interval not in ("epoch", "step"):
-            raise ValueError(f"optimization.schedule_interval is {interval!r}; use epoch or step.")
-        run.check_resume(config)
-        if not config["data"]["fake_data"] and not pathlib.Path(data_path).is_file():
-            raise ValueError(f"data.path is {data_path!r}, which is not a file. Give an HDF5 episode file.")
-    except ValueError as error:
-        parser.error(str(error))
-
-    try:
-        train(config)
-    except (FileExistsError, FileNotFoundError, ImportError, ValueError) as error:
-        parser.error(str(error))
-    print(f"saved {run.run_dir(config) / 'ckpt.pt'}")
+    # reading the HDF5 file can fail on the file, a missing h5py or a column it lacks.
+    fit.main(__doc__, train, check, (FileExistsError, FileNotFoundError, ImportError, ValueError))
 
 
 if __name__ == "__main__":

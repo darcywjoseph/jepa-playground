@@ -339,7 +339,9 @@ A method is one folder with a train module and a config. `tests/toy_method/` is 
    directory, and `steps(config, path, loader, parts, device)` yields `(epoch, step, batch)` with the batch on the
    device: it resumes from the run's checkpoint, seeds each epoch and saves the state of each of `parts`, such as
    `{"model": model, "optimizer": optimizer}`, after it. `optimize` runs `training_step` and takes the optimiser step,
-   as `jepa_playground.bench` does. Log a record with `run.log`.
+   as `jepa_playground.bench` does. Log a record with `run.log`. `main` calls `fit.main(__doc__, train)`, which reads
+   the config and overrides, refuses a setting that cannot work in one line and trains; a method with settings of its
+   own to refuse passes a `check(config)` as well.
 4. Write a config with a top-level `variant` key and the `runtime`, `run`, `data` and `optimization` sections the toy
    config has.
 5. Add one line to `VARIANTS` in `jepa_playground/variants/__init__.py` that maps the variant name to the train module.

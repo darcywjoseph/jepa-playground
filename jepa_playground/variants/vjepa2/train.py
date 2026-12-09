@@ -11,7 +11,6 @@ Differences per the paper:
 - cooldown changes clip length only not resolution
 """
 
-import argparse
 import functools
 import logging
 import pathlib
@@ -22,12 +21,12 @@ import torch
 from torch import nn
 from torchvision.transforms import v2
 
-from jepa_playground import components, configure_logging, fit, runtime
-from jepa_playground.config import load_config
+from jepa_playground import fit, runtime
 from jepa_playground.data import Labelled, images, video
 from jepa_playground.eval import diagnostics, online
 from jepa_playground.masking import tube
 from jepa_playground.utils import training_utils
+from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa.train import build_model, log_media
 
@@ -230,53 +229,35 @@ def train_phase(
     return model, probe
 
 
-def main() -> None:
-    """Read config and run two stage training."""
+def check(config: dict[str, Any]) -> None:
+    """Raises ValueError, in one line, unless V-JEPA's checks pass and the phases and pretrain_checkpoint can work."""
 
-    configure_logging()
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument(
-        "config", help="Path to a YAML config, e.g. jepa_playground/variants/vjepa2/configs/kinetics400_VJEPA2.yaml"
-    )
-    parser.add_argument(
-        "overrides", nargs="*", help="config values to replace, as section.key=value, e.g. optimization.lr=3e-4"
-    )
-    args = parser.parse_args()
+    vjepa_train.check(config)
+    checkpoint = config["pretrain_checkpoint"]
+    if checkpoint is not None and not pathlib.Path(checkpoint).is_file():
+        raise ValueError(
+            f"pretrain_checkpoint is {checkpoint!r}, which is not a file. Set it to a run's ckpt-pretrain.pt, "
+            "or to null to run pretrain."
+        )
+    if config["phases"]["cooldown"]["warmup_fraction"]:
+        raise ValueError(
+            f"phases.cooldown.warmup_fraction is {config['phases']['cooldown']['warmup_fraction']}, but the "
+            "cooldown has no warmup: its learning rate falls in a line from lr to final_lr. Set it to 0."
+        )
+    frames = {phase_config["num_frames"] for phase_config in config["phases"].values()}
+    parts = (config["model"]["encoder"], config["model"]["predictor"])
+    if len(frames) > 1 and parts != ("vit_rope", "transformer_rope"):
+        raise ValueError(
+            f"model.encoder and model.predictor are {' and '.join(parts)}, but only the RoPE parts carry their "
+            "weights from one clip length to another: a sin-cos position table is sized for one. Use vit_rope "
+            "and transformer_rope, or give both phases the same num_frames."
+        )
 
-    try:
-        config = load_config(args.config, args.overrides)
-        video.check_dataset(config["data"]["dataset"])
-        images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"], v2)
-        components.check(config)
-        checkpoint = config["pretrain_checkpoint"]
-        if checkpoint is not None and not pathlib.Path(checkpoint).is_file():
-            raise ValueError(
-                f"pretrain_checkpoint is {checkpoint!r}, which is not a file. Set it to a run's ckpt-pretrain.pt, "
-                "or to null to run pretrain."
-            )
-        if config["eval"]["knn_every"] is not None and not config["data"]["test_fraction"]:
-            raise ValueError("eval.knn_every tests on held-out videos, but data.test_fraction is 0.")
-        if config["phases"]["cooldown"]["warmup_fraction"]:
-            raise ValueError(
-                f"phases.cooldown.warmup_fraction is {config['phases']['cooldown']['warmup_fraction']}, but the "
-                "cooldown has no warmup: its learning rate falls in a line from lr to final_lr. Set it to 0."
-            )
-        frames = {config["phases"][phase]["num_frames"] for phase in ("pretrain", "cooldown")}
-        parts = (config["model"]["encoder"], config["model"]["predictor"])
-        if len(frames) > 1 and parts != ("vit_rope", "transformer_rope"):
-            raise ValueError(
-                f"model.encoder and model.predictor are {' and '.join(parts)}, but only the RoPE parts carry their "
-                "weights from one clip length to another: a sin-cos position table is sized for one. Use vit_rope "
-                "and transformer_rope, or give both phases the same num_frames."
-            )
-    except ValueError as error:
-        parser.error(str(error))
 
-    try:
-        _, settings, path = fit.start(config)
-    except (FileExistsError, ValueError) as error:
-        parser.error(str(error))
+def train(config: dict[str, Any]) -> None:
+    """Trains each phase in turn in a new run directory, the pretrain phase only without pretrain_checkpoint."""
 
+    _, settings, path = fit.start(config)
     probe = None
     if config["pretrain_checkpoint"] is None:
         model, probe = train_phase(config, "pretrain", None, path, settings)
@@ -285,7 +266,12 @@ def main() -> None:
         init = torch.load(config["pretrain_checkpoint"], map_location="cpu")["model"]
 
     train_phase(config, "cooldown", init, path, settings, probe)
-    print(f"saved {path / 'ckpt.pt'}")
+
+
+def main() -> None:
+    """Reads the config and its overrides from the command line, checks them and trains."""
+
+    fit.main(__doc__, train, check)
 
 
 if __name__ == "__main__":

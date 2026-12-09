@@ -4,7 +4,6 @@ Usage:
     python -m jepa_playground.variants.lejepa.train <config.yaml> optimization.lr=1e-3 data.fake_data=true
 """
 
-import argparse
 import functools
 import logging
 from collections.abc import Sequence
@@ -13,8 +12,7 @@ from typing import Any
 import torch
 from torch.utils.data import DataLoader, Dataset, default_collate
 
-from jepa_playground import components, configure_logging, fit, run, runtime
-from jepa_playground.config import load_config
+from jepa_playground import components, fit, runtime
 from jepa_playground.data import Labelled, images
 from jepa_playground.eval import diagnostics, online, visualize
 from jepa_playground.utils import training_utils
@@ -213,34 +211,17 @@ def train(config: dict[str, Any]) -> LeJEPA:
     return model
 
 
+def check(config: dict[str, Any]) -> None:
+    """Raises ValueError, in one line, unless data.dataset and data.augmentations are known."""
+
+    images.check_dataset(config["data"]["dataset"])
+    images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"])
+
+
 def main() -> None:
-    """Reads config and launch training."""
+    """Reads the config and its overrides from the command line, checks them and trains."""
 
-    configure_logging()
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument(
-        "config", help="Path to a YAML config, e.g. jepa_playground/variants/lejepa/configs/cifar10_LeJEPA.yaml"
-    )
-    parser.add_argument(
-        "overrides", nargs="*", help="config values to replace, as section.key=value, e.g. optimization.lr=1e-3"
-    )
-    args = parser.parse_args()
-
-    try:
-        config = load_config(args.config, args.overrides)
-        images.check_dataset(config["data"]["dataset"])
-        images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"])
-        components.check(config)
-        runtime.check(config["runtime"])
-        run.check_resume(config)
-    except ValueError as error:
-        parser.error(str(error))
-
-    try:
-        train(config)
-    except FileExistsError as error:
-        parser.error(str(error))
-    print(f"saved {run.run_dir(config) / 'ckpt.pt'}")
+    fit.main(__doc__, train, check)
 
 
 if __name__ == "__main__":

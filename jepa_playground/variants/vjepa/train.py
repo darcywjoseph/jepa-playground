@@ -4,7 +4,6 @@ Usage:
     python -m jepa_playground.variants.vjepa.train <config.yaml> optimization.lr=3e-4 data.fake_data=true
 """
 
-import argparse
 import functools
 import logging
 import pathlib
@@ -15,8 +14,7 @@ import torch
 from torch import nn
 from torchvision.transforms import v2
 
-from jepa_playground import components, configure_logging, ema, fit, run, runtime, targets
-from jepa_playground.config import load_config
+from jepa_playground import components, ema, fit, runtime, targets
 from jepa_playground.data import Labelled, images, to_pixels, video
 from jepa_playground.eval import diagnostics, online, visualize
 from jepa_playground.masking import tube
@@ -259,36 +257,19 @@ def train(config: dict[str, Any]) -> VJEPA:
     return model
 
 
+def check(config: dict[str, Any]) -> None:
+    """Raises ValueError, in one line, unless the data settings can work: dataset, augmentations and held-out videos."""
+
+    video.check_dataset(config["data"]["dataset"])
+    images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"], v2)
+    if config["eval"]["knn_every"] is not None and not config["data"]["test_fraction"]:
+        raise ValueError("eval.knn_every tests on held-out videos, but data.test_fraction is 0.")
+
+
 def main() -> None:
-    """Reads the config and launches training."""
+    """Reads the config and its overrides from the command line, checks them and trains."""
 
-    configure_logging()
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument(
-        "config", help="Path to a YAML config, e.g. jepa_playground/variants/vjepa/configs/kinetics400_VJEPA.yaml"
-    )
-    parser.add_argument(
-        "overrides", nargs="*", help="config values to replace, as section.key=value, e.g. optimization.lr=3e-4"
-    )
-    args = parser.parse_args()
-
-    try:
-        config = load_config(args.config, args.overrides)
-        video.check_dataset(config["data"]["dataset"])
-        images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"], v2)
-        components.check(config)
-        if config["eval"]["knn_every"] is not None and not config["data"]["test_fraction"]:
-            raise ValueError("eval.knn_every tests on held-out videos, but data.test_fraction is 0.")
-        runtime.check(config["runtime"])
-        run.check_resume(config)
-    except ValueError as error:
-        parser.error(str(error))
-
-    try:
-        train(config)
-    except FileExistsError as error:
-        parser.error(str(error))
-    print(f"saved {run.run_dir(config) / 'ckpt.pt'}")
+    fit.main(__doc__, train, check)
 
 
 if __name__ == "__main__":

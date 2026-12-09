@@ -3,7 +3,6 @@
 Usage: python -m tests.toy_method.train tests/toy_method/config.yaml run.dir=/tmp/runs
 """
 
-import argparse
 from collections.abc import Sequence
 from typing import Any
 
@@ -11,8 +10,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from jepa_playground import configure_logging, fit, run
-from jepa_playground.config import load_config
+from jepa_playground import fit, run
 from jepa_playground.data import Labelled
 from jepa_playground.utils import training_utils
 
@@ -72,14 +70,9 @@ def train(config: dict[str, Any]) -> Toy:
 
 
 def main() -> None:
-    """Reads the config and overrides, then trains."""
+    """Reads the config and its overrides from the command line, checks them and trains."""
 
-    configure_logging()
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("config", help="Path to a YAML config, e.g. tests/toy_method/config.yaml")
-    parser.add_argument("overrides", nargs="*", help="config values to replace, as section.key=value")
-    args = parser.parse_args()
-    train(load_config(args.config, args.overrides))
+    fit.main(__doc__, train)
 
 
 if __name__ == "__main__":
