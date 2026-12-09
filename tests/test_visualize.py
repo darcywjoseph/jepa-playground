@@ -176,6 +176,7 @@ def test_held_out_features_are_drawn_on_the_same_inputs_at_every_step_and_leave_
     encoder = Patches().train()
 
     visualize.log_held_out_features(tmp_path, 0, encoder, inputs, inputs)
+    once = read_image(str(tmp_path / "media" / "patch_features" / "00000000.png"))
     visualize.log_held_out_features(tmp_path, 0, encoder, inputs, inputs)
     again = read_image(str(tmp_path / "media" / "patch_features" / "00000000.png"))
     with torch.no_grad():
@@ -184,6 +185,6 @@ def test_held_out_features_are_drawn_on_the_same_inputs_at_every_step_and_leave_
 
     first, later = (read_image(str(tmp_path / "media" / "patch_features" / f"{step:08d}.png")) for step in (0, 1))
     assert first.shape[1] == 2 * 4 + 3 * 2
-    assert torch.equal(first, again)
+    assert torch.equal(once, again)
     assert torch.equal(first[:, :6], later[:, :6]) and not torch.equal(first[:, 6:], later[:, 6:])
     assert encoder.training and encoder.dropout.training
