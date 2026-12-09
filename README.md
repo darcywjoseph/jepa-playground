@@ -57,44 +57,32 @@ in `model.py` renames the weights of a checkpoint the authors published to this 
 ```
 jepa-playground/
 ├── jepa_playground/
-│   ├── encoder.py
-│   ├── predictor.py
-│   ├── ema.py
-│   ├── masking/
-│   │   ├── block.py
-│   │   └── tube.py
-│   └── variants/
-│       ├── ijepa/
-│       │   ├── model.py
-│       │   └── train.py
-│       ├── lejepa/
-│       │   ├── model.py
-│       │   └── train.py
-│       ├── lewm/
-│       │   ├── model.py
-│       │   └── train.py
-│       ├── vjepa/
-│       │   ├── model.py
-│       │   └── train.py
-│       └── vjepa2/
-│           └── train.py
+│   ├── encoder.py, predictor.py   ViT encoder and predictor every variant builds on
+│   ├── ema.py, losses.py, regularizers.py, targets.py
+│   ├── components.py              registries of the parts a config picks by name
+│   ├── config.py                  YAML configs and section.key=value overrides
+│   ├── fit.py                     the training loop parts every method shares
+│   ├── run.py                     run directories: config, metadata, metrics, media, checkpoints
+│   ├── runtime.py                 device, mixed precision and compile settings
+│   ├── world_model.py             the interface planners use to imagine and score futures
+│   ├── bench.py, results.py, view.py
+│   ├── data/                      image, video and episode datasets
+│   ├── masking/                   block masks (I-JEPA) and tube masks (V-JEPA)
+│   ├── envs/                      pusht, tworoom and toy environments
+│   ├── planners/                  cem, icem, mppi and grad
+│   ├── eval/                      features, probes, diagnostics, images, world-model evaluation
+│   ├── viewer/                    the web viewer's server and page
+│   ├── utils/
+│   └── variants/                  Method and register, the registry of methods
+│       ├── ijepa/                 model.py, train.py, configs/
+│       ├── vjepa/                 model.py, train.py, configs/
+│       ├── vjepa2/                train.py, train_ac.py, ac_predictor.py, configs/
+│       ├── lejepa/                model.py, train.py, configs/
+│       └── lewm/                  model.py, train.py, configs/
 ├── tests/
-├── experiments/
-├── reference/
-└── pyproject.toml
-```
-## Shared Architecture (`jepa_playground/`)
-
-All variants share a common skeleton.
-
-```
-jepa_playground/
-├── encoder.py
-├── predictor.py
-├── ema.py
-└── masking/
-    ├── block.py
-    └── tube.py
+│   └── toy_method/                a complete method in one folder, see Add a method
+├── pyproject.toml
+└── uv.lock
 ```
 
 ## Setup
