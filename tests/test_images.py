@@ -265,7 +265,6 @@ def test_an_override_changes_one_augmentation_of_the_shipped_config() -> None:
 def test_lejepa_trains_and_evaluates_on_a_folder_of_images_with_the_imagenette_config(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     root = image_folder(tmp_path / "mine", ("train", "val"), classes=3, per_class=8)
@@ -309,9 +308,12 @@ def test_lejepa_trains_and_evaluates_on_a_folder_of_images_with_the_imagenette_c
     # the features are cached, so the probe still runs once the images are gone; only their picture is left out.
     root.rename(tmp_path / "moved")
     (run.run_dir(config) / "result-knn.json").unlink()
-    capsys.readouterr()
+    caplog.clear()
     eval_cli.main()
-    assert "no neighbours image, the run's data could not be read" in capsys.readouterr().out
+    assert any(
+        record.levelno == logging.WARNING and record.getMessage().startswith("no neighbours image, the run's data")
+        for record in caplog.records
+    )
     assert (run.run_dir(config) / "result-knn.json").is_file()
 
 

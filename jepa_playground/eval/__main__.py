@@ -13,6 +13,7 @@ how well a linear map reads the state from a latent. Any setting of the task or 
 
 import argparse
 import inspect
+import logging
 import pathlib
 from typing import Any
 
@@ -24,6 +25,8 @@ from jepa_playground.data import images
 from jepa_playground.eval import features, probes, visualize, world
 from jepa_playground.planners import PLANNERS
 from jepa_playground.utils import training_utils
+
+logger = logging.getLogger(__name__)
 
 SETTINGS: dict[str, dict[str, Any]] = {
     "knn": {"k": 20, "temperature": 0.07},
@@ -50,6 +53,7 @@ SETTINGS: dict[str, dict[str, Any]] = {
     "rollout": {"horizon": 5, "windows": 500, "seed": 0},
     "state_probe": {"env": None, "windows": 2000, "test_fraction": 0.2, "ridge": 1.0, "seed": 0},
 }
+
 PROBES = ("knn", "linear")
 WORLD_TASKS = ("plan", "rollout", "state_probe")
 
@@ -177,7 +181,7 @@ def main() -> None:
         labelled = [module.load_split(config, split, phase) for split in ("train", "test")]
     except (OSError, RuntimeError, ValueError) as error:
         # the features are cached, so a run copied from another machine is still probed without its data.
-        print(f"no neighbours image, the run's data could not be read: {error}")
+        logger.warning(f"no neighbours image, the run's data could not be read: {error}")
         labelled = []
     # without the data the classes are counted from the labels, which misses one that no input has.
     num_classes = labelled[0].num_classes if labelled else int(torch.cat([train[1], test[1]]).max()) + 1
@@ -194,7 +198,7 @@ def main() -> None:
     try:
         run.log_image(args.run_dir, "tsne", step, visualize.tsne(*test))
     except ImportError:
-        print("no t-SNE image without scikit-learn; install the tsne extra for one")
+        logger.warning("no t-SNE image without scikit-learn; install the tsne extra for one")
     source = images.IMAGE_DATASETS.get(config["data"].get("dataset"))
     stats = (source.mean, source.std) if source else ()
     if labelled:
