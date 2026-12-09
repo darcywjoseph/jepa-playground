@@ -22,6 +22,8 @@ from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD, SPLITS, Labelled
 
 logger = logging.getLogger(__name__)
 
+CACHE_VERSION = "all"  # change it when the cache's contents change, so an old cache is rebuilt, not read
+
 
 def decode_video(path: str, frame_stride: int, size: int) -> torch.Tensor | None:
     """Decode every frame_stride-th frame + resize & crop to size.
@@ -84,7 +86,7 @@ def build_kinetics_cache(data_dir: str, frame_stride: int, size: int) -> pathlib
     """
 
     root = pathlib.Path(data_dir)
-    cache = root / f"cache_{size}px_stride{frame_stride}_all.pt"
+    cache = root / f"cache_{size}px_stride{frame_stride}_{CACHE_VERSION}.pt"
 
     if cache.exists():
         return cache
