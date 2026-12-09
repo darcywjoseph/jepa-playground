@@ -5,6 +5,7 @@ import functools
 import multiprocessing
 import os
 import pathlib
+import shutil
 import tarfile
 from collections.abc import Sequence
 from typing import Any
@@ -88,12 +89,16 @@ def build_kinetics_cache(data_dir: str, frame_stride: int, size: int) -> pathlib
 
     video_dir = root / "videos"
     if not video_dir.exists():
-        video_dir.mkdir()
+        # extracted beside it and renamed once every part is out, so a stopped extraction starts again.
+        partial = root / "videos.partial"
+        shutil.rmtree(partial, ignore_errors=True)
+        partial.mkdir()
 
         for part in sorted((root / "targz").glob("*.tar.gz")):
             print(f"extracting {part.name}")
             with tarfile.open(part) as tar:
-                tar.extractall(video_dir, filter="data")
+                tar.extractall(partial, filter="data")
+        partial.rename(video_dir)
 
     # video files are named <youtube_id>_<start:06d>_<end:06d>.mp4
     labels = {}

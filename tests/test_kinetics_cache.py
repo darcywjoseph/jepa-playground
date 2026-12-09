@@ -89,3 +89,16 @@ def test_a_cache_left_half_written_is_built_again(tmp_path: pathlib.Path, monkey
     monkeypatch.setattr(torch, "save", save)
 
     assert shades(tmp_path, "train", 8) == {0, 8}
+
+
+def test_an_extraction_that_stopped_part_way_starts_again(tmp_path: pathlib.Path) -> None:
+    write_kinetics(tmp_path, [[("a", 10)], [("b", 20)]])
+    second = tmp_path / "targz" / "part_1.tar.gz"
+    whole = second.read_bytes()
+    second.write_bytes(b"a download still running")
+
+    with pytest.raises(tarfile.ReadError):
+        shades(tmp_path, "train", 8)
+    second.write_bytes(whole)
+
+    assert shades(tmp_path, "train", 8) == {0, 8}
