@@ -153,14 +153,14 @@ def test_tube_covers_the_same_square_at_every_time_step() -> None:
 
 
 def test_tube_needs_one_scale_per_mask_type() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="one scale per mask type"):
         TubeMaskCollator(GRID, TIME_STEPS, num_blocks=(8, 2), spatial_scales=(0.15,))
 
 
 def test_tube_covering_the_whole_frame_raises() -> None:
     collator = TubeMaskCollator(GRID, TIME_STEPS, num_blocks=(1,), spatial_scales=(1.0,), aspect_ratio=(1.0, 1.0))
     torch.manual_seed(0)
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="leave fewer than"):
         collator(video_batch())
 
 

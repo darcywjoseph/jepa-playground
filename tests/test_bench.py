@@ -146,9 +146,12 @@ def test_percentile_interpolates_linearly_between_ranks(values: list[float], q: 
     assert bench.percentile(values, q) == pytest.approx(expected)
 
 
-@pytest.mark.parametrize(("values", "q"), [([], 50), ([1.0], -1), ([1.0], 101)])
-def test_percentile_refuses_no_values_or_a_q_outside_0_to_100(values: list[float], q: float) -> None:
-    with pytest.raises(ValueError):
+@pytest.mark.parametrize(
+    ("values", "q", "message"),
+    [([], 50, "needs at least one value"), ([1.0], -1, "q is -1; it must be"), ([1.0], 101, "q is 101; it must be")],
+)
+def test_percentile_refuses_no_values_or_a_q_outside_0_to_100(values: list[float], q: float, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
         bench.percentile(values, q)
 
 
