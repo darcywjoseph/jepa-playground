@@ -25,6 +25,8 @@ from jepa_playground.eval import visualize
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
 
+HELD_OUT_SEED = 1  # draws the toy episodes the evaluation starts from; training never draws with it
+
 
 def load_frozen_encoder(checkpoint: str | None, model_config: dict[str, Any]) -> encoder.VisionTransformer:
     """Builds the encoder model.encoder names, loads a V-JEPA 2 checkpoint's weights into it and freezes it."""
@@ -210,7 +212,11 @@ def build(
         num_heads=model_config["num_heads"],
     ).to(device)
 
-    dataset = toy_env.Trajectories(data_config["num_episodes"], data_config["num_frames"])
+    # the episodes follow run.seed but skip the held-out seed, so seed 0 draws the episodes it always has.
+    seed = config["run"]["seed"]
+    dataset = toy_env.Trajectories(
+        data_config["num_episodes"], data_config["num_frames"], seed + (seed >= HELD_OUT_SEED)
+    )
     loader = torch.utils.data.DataLoader(dataset, batch_size=data_config["batch_size"], shuffle=True, drop_last=True)
 
     optimizer = torch.optim.AdamW(training_utils.sort_parameter_groups(predictor), **runtime.adamw_options(device))
@@ -235,7 +241,7 @@ def held_out_episodes(config: dict[str, Any], num_steps: int, frameskip: int = 1
     """Returns windows over toy episodes that training never drew."""
 
     data_config = config["data"]
-    episodes = toy_env.episodes(data_config["held_out_episodes"], data_config["held_out_frames"], seed=1)
+    episodes = toy_env.episodes(data_config["held_out_episodes"], data_config["held_out_frames"], HELD_OUT_SEED)
     return Episodes.from_episodes(episodes, num_steps, frameskip)
 
 

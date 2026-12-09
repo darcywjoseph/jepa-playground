@@ -27,6 +27,22 @@ def build(tmp_path: pathlib.Path) -> tuple[train_ac.VJEPA2AC, torch.Tensor, torc
     return model, latents, states, actions
 
 
+def test_vjepa2_ac_trains_on_episodes_of_its_seed_and_never_on_the_held_out_ones(tmp_path: pathlib.Path) -> None:
+    config = tiny_config("vjepa2_ac", tmp_path)
+    config["data"] = {**config["data"], "held_out_episodes": 6, "held_out_frames": 4}
+
+    def starts(seed: int) -> set[tuple[float, ...]]:
+        dataset = train_ac.build({**config, "run": {**config["run"], "seed": seed}}, CPU)[2].dataset
+        return {tuple(dataset[index][1][0].tolist()) for index in range(6)}  # type: ignore[arg-type]
+
+    held_out = train_ac.held_out_episodes(config, 4)
+    held_out_starts = {tuple(held_out[index]["state"][0].tolist()) for index in range(len(held_out))}
+    by_seed = [starts(seed) for seed in range(3)]
+
+    assert all(not seed_starts & held_out_starts for seed_starts in by_seed)
+    assert not by_seed[0] & by_seed[1] and not by_seed[1] & by_seed[2] and not by_seed[0] & by_seed[2]
+
+
 def test_vjepa2_ac_is_a_world_model_whose_rollout_feeds_each_prediction_back_in(tmp_path: pathlib.Path) -> None:
     model, latents, states, actions = build(tmp_path)
     assert isinstance(model, WorldModel)
