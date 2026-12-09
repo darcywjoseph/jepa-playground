@@ -219,3 +219,26 @@ def test_vjepa2_refuses_a_warmup_in_the_cooldown_before_starting_a_run(
     assert exit_info.value.code == 2
     assert "phases.cooldown.warmup_fraction is 0.5" in capsys.readouterr().err
     assert not any(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(("encoder", "predictor"), [("vit", "transformer_rope"), ("vit_rope", "transformer")])
+def test_vjepa2_refuses_sin_cos_parts_when_the_phases_differ_in_length_before_starting_a_run(
+    encoder: str,
+    predictor: str,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    overrides = [
+        f"run.dir={tmp_path}",
+        f"model.encoder={encoder}",
+        f"model.predictor={predictor}",
+        "data.fake_data=true",
+        "phases.pretrain.max_steps=0",
+    ]
+    with pytest.raises(SystemExit) as exit_info:
+        run_main(monkeypatch, vjepa2_train.main, VJEPA2_CONFIG, overrides)
+
+    assert exit_info.value.code == 2
+    assert "Use vit_rope and transformer_rope" in capsys.readouterr().err
+    assert not any(tmp_path.iterdir())

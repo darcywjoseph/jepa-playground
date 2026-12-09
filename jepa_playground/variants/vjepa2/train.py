@@ -316,6 +316,14 @@ def main() -> None:
                 f"phases.cooldown.warmup_fraction is {config['phases']['cooldown']['warmup_fraction']}, but the "
                 "cooldown has no warmup: its learning rate falls in a line from lr to final_lr. Set it to 0."
             )
+        frames = {config["phases"][phase]["num_frames"] for phase in ("pretrain", "cooldown")}
+        parts = (config["model"]["encoder"], config["model"]["predictor"])
+        if len(frames) > 1 and parts != ("vit_rope", "transformer_rope"):
+            raise ValueError(
+                f"model.encoder and model.predictor are {' and '.join(parts)}, but only the RoPE parts carry their "
+                "weights from one clip length to another: a sin-cos position table is sized for one. Use vit_rope "
+                "and transformer_rope, or give both phases the same num_frames."
+            )
     except ValueError as error:
         parser.error(str(error))
 
