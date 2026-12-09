@@ -53,7 +53,7 @@ def eval_mode(model: nn.Module) -> Iterator[None]:
 def sort_parameter_groups(*modules: nn.Module) -> list[dict]:
     """Split parameters into two groups; 1. with weight decay 2. without weight decay.
 
-    exlcude biases and LayerNorm params from weight decay.
+    Excludes biases and LayerNorm params from weight decay.
 
     Args:
         *modules: The modules to train.

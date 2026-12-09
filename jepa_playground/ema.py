@@ -1,7 +1,7 @@
 """
 Exponential Moving Average (EMA) updates for the target encoder.
 
-The target encoder is moved toward the context endoer at after each optimiser step via an ema.
+The target encoder is moved toward the context encoder after each optimiser step via an ema.
 """
 
 import torch
