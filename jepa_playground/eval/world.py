@@ -88,7 +88,7 @@ def plan_episodes(
     env = envs.make(settings["env"], episodes, settings["seed"])
     if "seed" in windows[0]:
         env.reset(seed=[int(window["seed"][0]) for window in windows])
-    _, _, column = envs.ENVS[settings["env"]]
+    column = envs.ENVS[settings["env"]].state_column
     for single, window in zip(env.envs, windows, strict=True):
         single.unwrapped._set_state(window[column][0].numpy())  # type: ignore[attr-defined]
         single.unwrapped._set_goal_state(window[column][-1].numpy())  # type: ignore[attr-defined]
@@ -221,7 +221,7 @@ def state_probe(
         ValueError: if no dimension of the state varies on the test episodes.
     """
 
-    _, _, column = envs.ENVS[settings["env"]]
+    column = envs.ENVS[settings["env"]].state_column
     features, states = [], []
     for part in split_episodes(dataset, settings["test_fraction"], settings["seed"]):
         data = _windows(part, settings["windows"], settings["seed"])  # type: ignore[arg-type]

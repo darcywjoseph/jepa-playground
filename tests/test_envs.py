@@ -41,7 +41,7 @@ def test_a_missing_package_of_the_envs_extra_is_named_with_how_to_install_it(mon
 def test_an_import_error_of_an_environment_itself_is_not_taken_for_a_missing_extra(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setitem(envs.ENVS, "broken", ("jepa_playground.envs.no_such_module", "Broken", "state"))
+    monkeypatch.setitem(envs.ENVS, "broken", envs.Env("jepa_playground.envs.no_such_module", "Broken", "state"))
 
     with pytest.raises(ModuleNotFoundError, match="no_such_module") as error:
         envs.make("broken", NUM_ENVS)
