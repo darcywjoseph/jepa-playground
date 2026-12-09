@@ -61,24 +61,26 @@ def _decode_job(job: tuple[str, int, int]) -> torch.Tensor | None:
     return decode_video(*job)
 
 
-def build_kinetics_cache(data_dir: str, frame_stride: int, size: int, min_frames: int) -> pathlib.Path:
+def build_kinetics_cache(data_dir: str, frame_stride: int, size: int) -> pathlib.Path:
     """Extract Kinetics-400 parts and decode every video into a cache.
 
     Expects data_dir/train.csv and data_dir/targz/*.tar.gz (from the CVDF mirror).
     skips if cache exists.
 
+    The cache keeps every video however short, so clips of any length share it and hold out the same videos.
+
     Args:
         data_dir: folder with Kinetics-400.
         frame_stride: which n-th frames to keep.
         size: frame height and width in pixels.
-        min_frames: minimum frames a video must have ot be kept.
 
     Returns:
         Path of the cache file.
     """
 
     root = pathlib.Path(data_dir)
-    cache = root / f"cache_{size}px_stride{frame_stride}.pt"
+    # "all" tells it from the caches of earlier versions, which left out videos too short for the first run's clips.
+    cache = root / f"cache_{size}px_stride{frame_stride}_all.pt"
 
     if cache.exists():
         return cache
@@ -108,9 +110,7 @@ def build_kinetics_cache(data_dir: str, frame_stride: int, size: int, min_frames
         decoded = pool.map(_decode_job, [(str(p), frame_stride, size) for p in paths], chunksize=8)
 
     kept = [
-        (frames, classes.index(labels[p.stem]))
-        for p, frames in zip(paths, decoded, strict=True)
-        if frames is not None and len(frames) >= min_frames
+        (frames, classes.index(labels[p.stem])) for p, frames in zip(paths, decoded, strict=True) if frames is not None
     ]
 
     print(f"kept {len(kept)} of {len(paths)} videos")
@@ -291,6 +291,6 @@ def load_videos(
     if fake:
         dataset: VideoClips = FakeVideoClips(num_frames, size, split, test_fraction, augmentations)
     else:
-        cache = VIDEO_DATASETS[name](data_dir, frame_stride, size, min_frames=num_frames)
+        cache = VIDEO_DATASETS[name](data_dir, frame_stride, size)
         dataset = VideoClips(cache, num_frames, split, test_fraction, augmentations)
     return Labelled(dataset, len(dataset.classes))

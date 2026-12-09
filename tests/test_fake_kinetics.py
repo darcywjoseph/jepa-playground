@@ -52,7 +52,7 @@ def test_fake_clips_are_served_exactly_as_the_real_loader_serves_the_same_videos
     # The real loader reads a cache named after size and stride, so it never decodes anything here.
     torch.save(
         {"frames": every.frames, "labels": every.labels, "classes": every.classes},
-        tmp_path / f"cache_{size}px_stride{frame_stride}.pt",
+        tmp_path / f"cache_{size}px_stride{frame_stride}_all.pt",
     )
     real = load(tmp_path, split, num_frames, frame_stride, size, augmentations())
 
@@ -110,7 +110,7 @@ def test_the_splits_of_one_cache_share_its_videos_and_read_the_file_once(
 ) -> None:
     frames = [torch.zeros(6, 16, 16, 3, dtype=torch.uint8) for _ in range(20)]
     labels = torch.arange(20) % 4
-    torch.save({"frames": frames, "labels": labels, "classes": list("abcd")}, tmp_path / "cache_16px_stride4.pt")
+    torch.save({"frames": frames, "labels": labels, "classes": list("abcd")}, tmp_path / "cache_16px_stride4_all.pt")
     reads = []
     read = torch.load
 
