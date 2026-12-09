@@ -10,18 +10,10 @@ from jepa_playground import regularizers, run, targets
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
-from tests.conftest import read_jsonl
+from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, read_jsonl, shipped_config
 from tests.test_losses import tiny_ijepa
 from tests.test_resume import vjepa2_probe_overrides, vjepa_probe_overrides
-from tests.test_train_smoke import (
-    IJEPA_CONFIG,
-    TINY_IMAGE_MODEL,
-    VJEPA2_CONFIG,
-    VJEPA_CONFIG,
-    as_overrides,
-    run_main,
-    shipped_config,
-)
+from tests.test_train_smoke import VJEPA2_CONFIG, VJEPA_CONFIG, run_main
 
 BATCH = (torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])
 

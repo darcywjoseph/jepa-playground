@@ -2,7 +2,6 @@
 
 import contextlib
 import io
-import json
 import logging
 import math
 import pathlib
@@ -14,12 +13,9 @@ from typing import Any, NamedTuple
 
 import pytest
 import torch
-import yaml
 from torch import nn
 
-import jepa_playground
 from jepa_playground import run
-from jepa_playground.config import load_config
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.ijepa.model import IJEPA
 from jepa_playground.variants.lewm import train as lewm_train
@@ -28,27 +24,18 @@ from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from jepa_playground.variants.vjepa2 import train_ac
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
-from tests.conftest import read_jsonl
+from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, VARIANTS, as_overrides, read_jsonl, shipped_config
 
-VARIANTS = pathlib.Path(jepa_playground.__file__).parent / "variants"
 STEPS = 5
 PHASES = ("pretrain", "cooldown")
 State = dict[str, torch.Tensor]
 
-# Image sizes and patch sizes stay as shipped: on a 4x4 patch grid the I-JEPA block masks leave too few
-# context tokens in about 15% of batches. Two heads of 12 numbers keep every RoPE axis rotating.
+# Two heads of 12 numbers keep every RoPE axis rotating.
 TINY_VIDEO_MODEL = {
     "embedding_dimension": 24,
     "depth": 1,
     "num_heads": 2,
     "predictor_dimension": 24,
-    "predictor_depth": 1,
-}
-TINY_IMAGE_MODEL = {
-    "embedding_dimension": 16,
-    "depth": 1,
-    "num_heads": 2,
-    "predictor_dimension": 16,
     "predictor_depth": 1,
 }
 TINY_LEJEPA_MODEL = {
@@ -60,7 +47,6 @@ TINY_LEJEPA_MODEL = {
 }
 AC_EPISODES, AC_BATCH, AC_EPOCHS = 6, 2, 2
 AC_CONFIG = "vjepa2/configs/toy_VJEPA2_AC.yaml"
-IJEPA_CONFIG = "ijepa/configs/cifar10_IJEPA.yaml"
 LEJEPA_CONFIG = "lejepa/configs/cifar10_LeJEPA.yaml"
 LEWM_CONFIG = "lewm/configs/pusht_LeWM.yaml"
 TINY_LEWM_MODEL = {
@@ -79,32 +65,6 @@ VJEPA_CONFIG = "vjepa/configs/kinetics400_VJEPA.yaml"
 VJEPA2_CONFIG = "vjepa2/configs/kinetics400_VJEPA2.yaml"
 RUN_FILES = {"config.yaml", "meta.json", "metrics.jsonl", "ckpt.pt"}
 DIAGNOSTICS = r"emb_std (\S+) emb_std_min (\S+) emb_rank (\S+)$"
-
-
-def as_overrides(values: dict[str, Any], prefix: str = "") -> list[str]:
-    """Flattens nested config values into the section.key=value strings a user would type.
-
-    Args:
-        values: nested dict of the values to replace, e.g. {"data": {"batch_size": 4}}.
-        prefix: dotted path of values, ending in a dot, for the recursion.
-
-    Returns:
-        One override per leaf, e.g. ["data.batch_size=4"].
-    """
-
-    overrides = []
-    for key, value in values.items():
-        if isinstance(value, dict):
-            overrides += as_overrides(value, f"{prefix}{key}.")
-        else:
-            text = json.dumps(value)
-            assert yaml.safe_load(text) == value, f"{prefix}{key}={text} does not read back as {value!r}"
-            overrides.append(f"{prefix}{key}={text}")
-    return overrides
-
-
-def shipped_config(relative_path: str, overrides: list[str]) -> dict[str, Any]:
-    return load_config(str(VARIANTS / relative_path), overrides)
 
 
 def clone_state(module: nn.Module) -> State:

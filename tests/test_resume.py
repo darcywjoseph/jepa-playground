@@ -21,24 +21,20 @@ from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from jepa_playground.variants.vjepa2 import train_ac
-from tests.conftest import Crash, read_jsonl
+from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, Crash, as_overrides, read_jsonl, shipped_config
 from tests.test_run import META
 from tests.test_train_smoke import (
     AC_CONFIG,
-    IJEPA_CONFIG,
     LEJEPA_CONFIG,
     LEWM_CONFIG,
-    TINY_IMAGE_MODEL,
     TINY_LEJEPA_MODEL,
     TINY_LEWM_MODEL,
     TINY_VIDEO_MODEL,
     VJEPA2_CONFIG,
     VJEPA_CONFIG,
     ac_overrides,
-    as_overrides,
     logged,
     run_main,
-    shipped_config,
 )
 
 RESUME = ["run.resume=true"]

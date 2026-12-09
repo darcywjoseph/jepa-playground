@@ -8,9 +8,9 @@ import torch
 from jepa_playground import run, targets
 from jepa_playground.eval import online
 from jepa_playground.variants.ijepa import train as ijepa_train
-from tests.conftest import read_jsonl
+from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, read_jsonl, shipped_config
 from tests.test_losses import OffsetPredictor, tiny_ijepa, tiny_vjepa
-from tests.test_train_smoke import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, run_main, shipped_config
+from tests.test_train_smoke import run_main
 
 SHARED = [targets.STOPGRAD, targets.NONE]
 BATCH = (torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])

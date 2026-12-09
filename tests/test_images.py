@@ -20,18 +20,14 @@ from jepa_playground.data import SPLITS, Labelled, images
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.lejepa import train as lejepa_train
-from tests.conftest import read_jsonl
+from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, read_jsonl, shipped_config
 from tests.test_train_smoke import (
-    IJEPA_CONFIG,
     LEJEPA_CONFIG,
     LEJEPA_IMAGENETTE_CONFIG,
-    TINY_IMAGE_MODEL,
     TINY_LEJEPA_MODEL,
     VJEPA2_CONFIG,
     VJEPA_CONFIG,
-    as_overrides,
     run_main,
-    shipped_config,
 )
 
 CLASSES = {"cifar10": 10, "cifar100": 100}

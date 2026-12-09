@@ -20,24 +20,19 @@ from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
-from tests.conftest import run_cli
+from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, VARIANTS, as_overrides, run_cli, shipped_config
 from tests.test_train_smoke import (
     AC_CONFIG,
-    IJEPA_CONFIG,
     LEJEPA_CONFIG,
     LEWM_CONFIG,
-    TINY_IMAGE_MODEL,
     TINY_LEJEPA_MODEL,
     TINY_LEWM_MODEL,
     TINY_VIDEO_MODEL,
-    VARIANTS,
     VJEPA2_CONFIG,
     VJEPA_CONFIG,
-    as_overrides,
     assert_trained_with_ema,
     clone_state,
     same_state,
-    shipped_config,
 )
 
 CPU = torch.device("cpu")

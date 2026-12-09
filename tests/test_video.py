@@ -19,9 +19,9 @@ from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.eval import features
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
-from tests.conftest import read_jsonl
+from tests.conftest import read_jsonl, shipped_config
 from tests.test_resume import vjepa2_overrides, vjepa_overrides
-from tests.test_train_smoke import TINY_VIDEO_MODEL, VJEPA2_CONFIG, VJEPA_CONFIG, run_main, shipped_config
+from tests.test_train_smoke import TINY_VIDEO_MODEL, VJEPA2_CONFIG, VJEPA_CONFIG, run_main
 
 CPU = torch.device("cpu")
 # classes of 1 to 12 videos, interleaved so no class sits in one block.

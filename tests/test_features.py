@@ -13,8 +13,8 @@ from jepa_playground import encoder, run
 from jepa_playground.config import load_config
 from jepa_playground.eval import features
 from jepa_playground.variants.ijepa import train as ijepa_train
-from tests.conftest import run_cli
-from tests.test_train_smoke import AC_CONFIG, TINY_IMAGE_MODEL, shipped_config
+from tests.conftest import TINY_IMAGE_MODEL, run_cli, shipped_config
+from tests.test_train_smoke import AC_CONFIG
 
 CPU = torch.device("cpu")
 FAKE_IMAGES = 512

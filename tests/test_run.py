@@ -18,8 +18,7 @@ from torchvision.io import decode_image
 
 from jepa_playground import run, runtime
 from jepa_playground.config import load_config
-from tests.conftest import Crash, read_jsonl
-from tests.test_train_smoke import IJEPA_CONFIG, VARIANTS
+from tests.conftest import IJEPA_CONFIG, VARIANTS, Crash, read_jsonl
 
 CPU = torch.device("cpu")
 META = {"git_commit", "git_dirty", "argv", "jepa_playground", "python", "torch", "platform", "device", "device_name"}
