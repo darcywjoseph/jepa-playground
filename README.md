@@ -229,9 +229,10 @@ they are not the attentive-probe numbers the V-JEPA papers report.
 uv run python -m jepa_playground.eval runs/vjepa_kinetics400
 ```
 
-To watch the representation while I-JEPA, V-JEPA or V-JEPA 2 trains, `eval.online_probe=true` trains a linear head
-on the target encoder's detached embeddings beside the main loss and logs `probe_loss` and `probe_acc` at each log
-step. `eval.knn_every=N` logs the kNN test accuracy as `knn_acc` every N epochs (of each phase, for V-JEPA 2).
+To watch the representation while I-JEPA, V-JEPA, V-JEPA 2 or LeJEPA trains, `eval.online_probe=true` trains a linear
+head beside the main loss on detached embeddings, the target encoder's or, for LeJEPA, its head's, and logs
+`probe_loss` and `probe_acc` at each log step. `eval.knn_every=N` logs the kNN test accuracy as `knn_acc` every N
+epochs (of each phase, for V-JEPA 2).
 Neither changes the training: with the same seed, the weights and loss curve match a run without them.
 
 ```bash
