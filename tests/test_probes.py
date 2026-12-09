@@ -11,7 +11,7 @@ import torch
 from jepa_playground import run
 from jepa_playground.config import load_config
 from jepa_playground.eval import __main__ as eval_cli
-from jepa_playground.eval import probes
+from jepa_playground.eval import features, probes
 
 CPU = torch.device("cpu")
 CLASSES = 10
@@ -104,6 +104,23 @@ def test_cli_writes_a_result_per_probe_and_prints_a_line_each(
         assert result["data"]["train_size"] == result["data"]["test_size"] == 512
         assert (result["data"]["checkpoint_epoch"], result["data"]["checkpoint_step"]) == (0, 1)
         assert result["meta"]["device"] == "cpu"
+
+
+def test_cli_counts_the_classes_of_the_data_when_training_never_sees_the_last(
+    run_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = features.run_features
+
+    def without_last_class(
+        run_dir: pathlib.Path, split: str, device: torch.device
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        found, labels = read(run_dir, split, device)
+        return found, labels.clamp(max=CLASSES - 2) if split == "train" else labels
+
+    monkeypatch.setattr(features, "run_features", without_last_class)
+    run_cli(monkeypatch, str(run_dir), "probe=knn", "--device", "cpu")
+
+    assert json.loads((run_dir / "result-knn.json").read_text())["data"]["num_classes"] == CLASSES
 
 
 def test_cli_exits_with_one_line_for_an_unknown_probe(

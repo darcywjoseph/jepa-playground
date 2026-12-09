@@ -170,7 +170,15 @@ def main() -> None:
 
     config = load_config(str(args.run_dir / "config.yaml"))
     checkpoint = torch.load(args.run_dir / "ckpt.pt", map_location="cpu", mmap=True)
-    num_classes = int(train[1].max()) + 1
+    module, phase = variants.train_module(config), variants.final_phase(config)
+    try:
+        labelled = [module.load_split(config, split, phase) for split in ("train", "test")]
+    except (OSError, RuntimeError, ValueError) as error:
+        # the features are cached, so a run copied from another machine is still probed without its data.
+        print(f"no neighbours image, the run's data could not be read: {error}")
+        labelled = []
+    # without the data the classes are counted from the labels, which misses one that no input has.
+    num_classes = labelled[0].num_classes if labelled else int(torch.cat([train[1], test[1]]).max()) + 1
     data = {
         "train_size": len(train[0]),
         "test_size": len(test[0]),
@@ -185,16 +193,10 @@ def main() -> None:
         run.log_image(args.run_dir, "tsne", step, visualize.tsne(*test))
     except ImportError:
         print("no t-SNE image without scikit-learn; install the tsne extra for one")
-    module, phase = variants.train_module(config), variants.final_phase(config)
     source = images.IMAGE_DATASETS.get(config["data"].get("dataset"))
     stats = (source.mean, source.std) if source else ()
-    try:
-        train_data, test_data = (module.load_split(config, split, phase).dataset for split in ("train", "test"))
-    except (OSError, RuntimeError, ValueError) as error:
-        # the features are cached, so a run copied from another machine is still probed without its data.
-        print(f"no neighbours image, the run's data could not be read: {error}")
-    else:
-        visualize.log_neighbours(args.run_dir, step, train, test, train_data, test_data, stats)
+    if labelled:
+        visualize.log_neighbours(args.run_dir, step, train, test, labelled[0].dataset, labelled[1].dataset, stats)
     visualize.log_spectrum(args.run_dir, step, test[0], "test_spectrum")
     for name in names:
         metrics = probe(name, train, test, num_classes, device)
