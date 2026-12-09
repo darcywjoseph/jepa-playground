@@ -164,9 +164,20 @@ def test_tube_covering_the_whole_frame_raises() -> None:
         collator(video_batch())
 
 
-def test_block_targets_covering_the_whole_grid_raise() -> None:
+def test_a_block_asked_to_cover_the_whole_grid_stops_one_patch_short_of_each_side() -> None:
     collator = MultiBlockMaskCollator(
-        GRID, num_target_blocks=1, target_scale=(1.0, 1.0), target_aspect_ratio=(1.0, 1.0)
+        GRID, num_target_blocks=1, target_scale=(1.0, 1.0), target_aspect_ratio=(1.0, 1.0), context_scale=(1.0, 1.0)
+    )
+    torch.manual_seed(0)
+    _, _, context, (target,) = collator(image_batch())
+
+    assert target.size(1) == (GRID - 1) ** 2
+    assert context.size(1) >= 4
+
+
+def test_block_targets_leaving_too_little_context_raise() -> None:
+    collator = MultiBlockMaskCollator(
+        GRID, num_target_blocks=4, target_scale=(1.0, 1.0), target_aspect_ratio=(1.0, 1.0), min_keep=GRID * 2
     )
     torch.manual_seed(0)
     with pytest.raises(RuntimeError, match="context tokens"):

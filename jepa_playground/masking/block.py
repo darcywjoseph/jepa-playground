@@ -51,8 +51,9 @@ class MultiBlockMaskCollator:
         height = round(math.sqrt(area * ratio))
         width = round(math.sqrt(area / ratio))
 
-        height = min(max(height, 1), self.grid_size)
-        width = min(max(width, 1), self.grid_size)
+        # as in the official code, a block never spans the whole grid.
+        height = max(min(height, self.grid_size - 1), 1)
+        width = max(min(width, self.grid_size - 1), 1)
 
         return height, width
 
