@@ -8,9 +8,10 @@ import pytest
 import torch
 
 from jepa_playground import results
+from jepa_playground.encoder import VisionTransformer
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.variants.lewm import train as lewm_train
-from jepa_playground.variants.lewm.model import ActionPredictor
+from jepa_playground.variants.lewm.model import ActionPredictor, LeWM
 from jepa_playground.world_model import WorldModel
 from tests.test_bench import tiny_config
 from tests.test_resume import lewm_overrides
@@ -152,3 +153,9 @@ def test_the_eval_command_scores_rollouts_and_the_state_probe_of_a_lewm_run(
 
     kinds = {row["kind"]: row for row in results.aggregate(results.load_results([lewm_run_dir]))}
     assert set(kinds) == {"rollout", "state_probe"}
+
+
+def test_an_encoder_without_a_class_token_is_refused() -> None:
+    encoder = VisionTransformer(image_size=8, patch_size=4, embedding_dimension=16, depth=1, num_heads=2)
+    with pytest.raises(ValueError, match="class_token=True"):
+        LeWM(encoder, 16, action_dimension=2, action_block=1)

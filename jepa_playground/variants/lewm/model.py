@@ -134,9 +134,14 @@ class LeWM(nn.Module):
             projector_hidden: width of the hidden layer of the two projectors.
             regularizer: scalar penalty on one time step's latents; see jepa_playground.regularizers.
             regularizer_weight: lambda. The loss is prediction loss + lambda * penalty.
+
+        Raises:
+            ValueError: if the encoder has no class token.
         """
 
         super().__init__()
+        if getattr(encoder, "class_token", None) is None:
+            raise ValueError("LeWM's latent is the encoder's class token. Build the encoder with class_token=True.")
         self.history_size = history_size
         self.action_block = action_block
         self.regularizer = regularizer
