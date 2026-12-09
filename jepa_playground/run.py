@@ -2,6 +2,7 @@
 
 import importlib.metadata
 import json
+import logging
 import os
 import pathlib
 import platform
@@ -23,6 +24,8 @@ from jepa_playground.config import RESUME_MAY_CHANGE
 
 PACKAGE_DIR = pathlib.Path(__file__).parent
 SCHEMA = "jepa.result/v1"
+
+logger = logging.getLogger(__name__)
 
 
 def run_dir(config: dict[str, Any]) -> pathlib.Path:
@@ -131,7 +134,8 @@ def start_run(config: dict[str, Any], device: torch.device, settings: runtime.Se
 
     Returns:
         The run directory. A new run writes `config.yaml` and `meta.json`. A resume adds to "resumes" in `meta.json`
-        and drops the `metrics.jsonl` records that no checkpoint covers.
+        and drops the `metrics.jsonl` records that no checkpoint covers. A resume on another device, amp or compile
+        than the run started on logs a warning, as its results will differ from an uninterrupted run's.
     Raises:
         FileExistsError: if the directory already holds a run and `run.resume` is false.
         ValueError: if resuming with a config that differs from the run's, see `check_resume`.
@@ -145,7 +149,14 @@ def start_run(config: dict[str, Any], device: torch.device, settings: runtime.Se
 
     if check_resume(config):
         meta = json.loads((path / "meta.json").read_text())
-        meta.setdefault("resumes", []).append(run_metadata(device, settings))
+        resumed = run_metadata(device, settings)
+        if _setup(resumed) != _setup(meta):
+            # a warning, not a refusal: the config cannot change the hardware, so a refusal would strand the run.
+            logger.warning(
+                f"run.resume=true continues on {_setup(resumed)}, but the run started on {_setup(meta)}, "
+                "so it will not end as an uninterrupted run would."
+            )
+        meta.setdefault("resumes", []).append(resumed)
         (path / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
         _drop_uncovered_metrics(path)
     else:
@@ -156,6 +167,14 @@ def start_run(config: dict[str, Any], device: torch.device, settings: runtime.Se
 
     seed_everything(config["run"]["seed"])
     return path
+
+
+def _setup(meta: dict[str, Any]) -> str:
+    """Returns the device, amp and compile that run metadata records, e.g. "cuda with amp bf16, compile false"."""
+
+    runtime = meta.get("runtime") or {}
+    parts = [f"{name} {str(runtime[name]).lower()}" for name in ("amp", "compile") if name in runtime]
+    return f"{meta['device']} with {', '.join(parts)}" if parts else meta["device"]
 
 
 def _drop_uncovered_metrics(path: pathlib.Path) -> None:

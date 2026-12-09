@@ -2,6 +2,7 @@
 
 import importlib.metadata
 import json
+import logging
 import pathlib
 import random
 import subprocess
@@ -14,7 +15,7 @@ import torch
 from torch import nn
 from torchvision.io import decode_image
 
-from jepa_playground import run
+from jepa_playground import run, runtime
 from jepa_playground.config import load_config
 from tests.test_train_smoke import IJEPA_CONFIG, VARIANTS
 
@@ -197,3 +198,22 @@ def test_media_with_another_channel_count_is_refused_before_anything_is_indexed(
         run.log_image(tmp_path, "masks", 0, torch.rand(4, 8, 8))
 
     assert not (tmp_path / "media.jsonl").exists()
+
+
+def test_a_resume_on_another_device_amp_or_compile_warns_that_the_run_will_differ(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    started = runtime.Settings("bf16", True, False, 4, "highest")
+    path = run.start_run(config_in(tmp_path), CPU, started)
+    run.save_checkpoint(path, {"epoch": 0, "step": 1})
+
+    run.start_run(config_in(tmp_path, "run.resume=true"), CPU, started)
+    assert caplog.records == []
+
+    run.start_run(config_in(tmp_path, "run.resume=true"), CPU, started._replace(amp="none", compile=False))
+    [record] = caplog.records
+    assert record.levelno == logging.WARNING
+    assert record.getMessage() == (
+        "run.resume=true continues on cpu with amp none, compile false, but the run started on cpu with amp bf16, "
+        "compile true, so it will not end as an uninterrupted run would."
+    )

@@ -192,7 +192,9 @@ same videos in every run. `data.test_fraction=0` trains on all of them and leave
 
 To continue an interrupted run from its last checkpoint, rerun the same command with `run.resume=true`. It ends with
 the same weights and metrics as a run that was never interrupted. Only `run.dir`, `data.data_dir` and
-`logging.log_every` may differ from the original command; any other change is refused.
+`logging.log_every` may differ from the original command; any other change is refused. If the machine gives the run
+another device than it started on, or `runtime.amp` or `runtime.compile` falls back where it did not before, the
+resume goes on with a warning that its results will differ.
 
 ### Benchmark
 
