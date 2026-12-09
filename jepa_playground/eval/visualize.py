@@ -12,7 +12,7 @@ from torchvision.utils import make_grid
 from jepa_playground import run
 from jepa_playground.data import to_pixels
 from jepa_playground.encoder import gather_tokens
-from jepa_playground.eval.features import eval_mode
+from jepa_playground.utils.training_utils import eval_mode
 
 SHOWN = 8  # inputs in a logged image
 TSNE_POINTS = 5000  # the most points `tsne` lays out

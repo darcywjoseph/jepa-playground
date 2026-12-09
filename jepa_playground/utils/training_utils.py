@@ -1,6 +1,8 @@
 """Utility functions related to training."""
 
+import contextlib
 import math
+from collections.abc import Iterator
 
 import torch
 from torch import nn
@@ -33,6 +35,19 @@ def pick_device(name: str = "auto") -> torch.device:
         raise RuntimeError(f"runtime.device is {name!r}, which is not available here. Set it to auto or cpu.")
 
     return torch.device(name)
+
+
+@contextlib.contextmanager
+def eval_mode(model: nn.Module) -> Iterator[None]:
+    """Puts a model in eval mode and, at the end, gives each of its modules the mode it had."""
+
+    modes = [(module, module.training) for module in model.modules()]
+    model.eval()
+    try:
+        yield
+    finally:
+        for module, mode in modes:
+            module.training = mode
 
 
 def sort_parameter_groups(*modules: nn.Module) -> list[dict]:

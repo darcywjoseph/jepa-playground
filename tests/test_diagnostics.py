@@ -4,8 +4,9 @@ import math
 
 import pytest
 import torch
+from torch import nn
 
-from jepa_playground.eval.diagnostics import effective_rank, feature_std
+from jepa_playground.eval.diagnostics import effective_rank, embedding_diagnostics, feature_std
 
 
 def equal_singular_values(rank: int, rows: int = 12, columns: int = 8) -> torch.Tensor:
@@ -45,3 +46,11 @@ def test_feature_std_returns_the_mean_and_minimum_of_the_per_dimension_spread() 
 
     assert mean == pytest.approx((2 + 0 + math.sqrt(12)) / 3)
     assert minimum == 0.0
+
+
+def test_embedding_diagnostics_run_the_encoder_in_eval_mode_and_give_it_back_in_its_mode() -> None:
+    inputs = torch.randn(8, 5, 4, generator=torch.Generator().manual_seed(0))
+    encoder = nn.Dropout(0.5).train()
+
+    assert embedding_diagnostics(encoder, inputs) == embedding_diagnostics(nn.Identity(), inputs)
+    assert encoder.training

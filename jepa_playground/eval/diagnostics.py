@@ -3,6 +3,8 @@
 import torch
 from torch import nn
 
+from jepa_playground.utils import training_utils
+
 
 def feature_std(features: torch.Tensor) -> tuple[float, float]:
     """Returns the (mean, minimum) over dimensions of each dimension's standard deviation across the N rows."""
@@ -28,8 +30,12 @@ def effective_rank(features: torch.Tensor) -> float:
 
 @torch.no_grad()
 def embedding_diagnostics(encoder: nn.Module, inputs: torch.Tensor) -> dict[str, float]:
-    """Returns emb_std, emb_std_min and emb_rank of the batch's mean-pooled embeddings; rank is at most min(B, D)."""
+    """Returns emb_std, emb_std_min and emb_rank of the batch's mean-pooled embeddings; rank is at most min(B, D).
 
-    embeddings = encoder(inputs).mean(dim=1)  # [B, N, D] -> [B, D]
+    The encoder runs in eval mode and is given back in the mode it had.
+    """
+
+    with training_utils.eval_mode(encoder):
+        embeddings = encoder(inputs).mean(dim=1)  # [B, N, D] -> [B, D]
     std, std_min = feature_std(embeddings)
     return {"emb_std": std, "emb_std_min": std_min, "emb_rank": effective_rank(embeddings)}
