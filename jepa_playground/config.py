@@ -4,6 +4,7 @@ Example:
     python -m jepa_playground.variants.ijepa.train <config.yaml> optimization.lr=3e-4 data.fake_data=true
 """
 
+import re
 from collections.abc import Sequence
 from typing import Any
 
@@ -22,8 +23,21 @@ NULL_TYPES: dict[str, type] = {
     "pretrain_checkpoint": str,
     "encoder_checkpoint": str,
 }
+
 # lists with one item per kind of mask, so any length; every other list, such as a range, keeps its length.
 ANY_LENGTH = {"num_blocks", "spatial_scales"}
+
+
+class Loader(yaml.SafeLoader):
+    """A safe YAML loader that reads 3e-4 and 1.0e5 as floats, as YAML 1.2 does, not as strings."""
+
+
+# YAML 1.1, which PyYAML follows, wants a dot and a signed exponent, as in 3.0e-4.
+Loader.add_implicit_resolver(
+    "tag:yaml.org,2002:float",
+    re.compile(r"^[-+]?(?:[0-9][0-9_]*(?:\.[0-9_]*)?|\.[0-9_]+)[eE][-+]?[0-9]+$"),
+    list("-+0123456789."),
+)
 
 
 def experiment_settings(config: dict[str, Any]) -> dict[str, Any]:
@@ -42,10 +56,9 @@ def load_config(path: str, overrides: Sequence[str] = ()) -> dict[str, Any]:
     """Reads a YAML config into nested dicts, then applies each override in order.
 
     An override is `dotted.key=value`. The key must already be in the config and name a value, not a
-    section. The value is read with `yaml.safe_load` and must have the existing value's type, except:
+    section. The value is read as YAML, as the file is, and must have the existing value's type, except:
     an existing null takes a value of the type NULL_TYPES gives its last name, or any value if it gives
-    none; null is accepted for any key; an int is accepted for a float;
-    `3e-4`, which YAML 1.1 reads as a string, is accepted for a number; a float with no fractional
+    none; null is accepted for any key; an int is accepted for a float; a float with no fractional
     part is accepted for an int. A bool never stands in for a number, or a number for a bool. A list
     keeps its length, unless its last name is in ANY_LENGTH, and each item is checked the same way.
 
@@ -69,7 +82,7 @@ def load_config(path: str, overrides: Sequence[str] = ()) -> dict[str, Any]:
     """
 
     with open(path) as file:
-        config = yaml.safe_load(file)
+        config = yaml.load(file, Loader)
 
     if not isinstance(config, dict):
         found = "nothing" if config is None else f"a {type(config).__name__}"
@@ -113,7 +126,7 @@ def _parse(key: str, existing: Any, text: str) -> Any:
     """Returns text read as YAML and converted to existing's type, or raises ValueError if it does not fit."""
 
     try:
-        value = yaml.safe_load(text)
+        value = yaml.load(text, Loader)
     except yaml.YAMLError as error:
         raise ValueError(f"The value of {key} ({text!r}) is not valid YAML: {' '.join(str(error).split())}") from None
     return _convert(key, existing, value, text)
@@ -147,18 +160,12 @@ def _convert(key: str, existing: Any, value: Any, text: str | None) -> Any:
         raise _type_error(key, existing, value, text)
 
     if isinstance(existing, int | float):
-        number = value
-        if isinstance(value, str):
-            try:
-                number = float(value)  # YAML 1.1 reads 3e-4 (no dot) as a string
-            except ValueError:
-                raise _type_error(key, existing, value, text) from None
-        if isinstance(existing, float) and isinstance(number, int | float):
-            return float(number)
-        if isinstance(number, int):
-            return number
-        if isinstance(number, float) and number.is_integer():
-            return int(number)
+        if isinstance(existing, float) and isinstance(value, int | float):
+            return float(value)
+        if isinstance(value, int):
+            return value
+        if isinstance(value, float) and value.is_integer():
+            return int(value)
         raise _type_error(key, existing, value, text)
 
     if type(value) is not type(existing):

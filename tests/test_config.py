@@ -92,6 +92,13 @@ def test_an_exponent_without_a_dot_is_a_float(path: str) -> None:
     assert lr == 0.0003
 
 
+def test_an_exponent_without_a_dot_in_the_file_is_a_float_and_a_quoted_one_a_string(tmp_path: pathlib.Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text("name: '3e-4'\noptimization:\n  lr: 3e-4\n  decay: 1.0e5\n")
+
+    assert load_config(str(config_path)) == {"name": "3e-4", "optimization": {"lr": 0.0003, "decay": 100000.0}}
+
+
 def test_an_int_for_a_float_key_is_stored_as_a_float(path: str) -> None:
     lr = load_config(path, ["optimization.lr=1"])["optimization"]["lr"]
 
