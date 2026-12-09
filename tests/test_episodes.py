@@ -137,6 +137,24 @@ def test_an_hdf5_file_gives_the_windows_of_the_same_episodes_in_memory(tmp_path:
             torch.testing.assert_close(window[key], expected, equal_nan=True)
 
 
+def test_an_hdf5_file_with_a_group_gives_the_windows_of_its_numeric_columns(tmp_path: pathlib.Path) -> None:
+    path = write_hdf5(tmp_path / "episodes.h5")
+    with h5py.File(path, "a") as file:
+        file.create_group("metadata")
+
+    assert episodes.load_episodes(path, num_steps=2)[0].keys() == {"pixels", "action", "state"}
+
+
+def test_an_hdf5_file_that_is_refused_is_closed_again(tmp_path: pathlib.Path) -> None:
+    path = write_hdf5(tmp_path / "episodes.h5")
+    with pytest.raises(KeyError, match="proprio") as error:
+        episodes.load_episodes(path, num_steps=2, keys=["pixels", "proprio"])
+
+    # HDF5 refuses to open a file for writing while this process still reads it, even while the error is kept.
+    h5py.File(path, "a").close()
+    assert error.value
+
+
 def test_an_hdf5_dataset_can_be_sent_to_a_loader_worker_after_it_was_read(tmp_path: pathlib.Path) -> None:
     dataset = episodes.load_episodes(write_hdf5(tmp_path / "episodes.h5"), num_steps=3, keys=["pixels"])
     first = dataset[0]

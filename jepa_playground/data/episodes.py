@@ -120,14 +120,17 @@ class HDF5Episodes(Episodes):
 
         self.path = str(path)
         self._file: Any = None
-        file = _h5py().File(self.path, "r")
-        self.keys = list(keys or (key for key in file if key not in HDF5_INDEX and file[key].dtype.kind in "biuf"))
-        if missing := [key for key in ["action", *self.keys] if key not in file]:
-            raise KeyError(f"{self.path} has no column {missing}; it has {sorted(set(file) - set(HDF5_INDEX))}")
-        self._file = file
-        super().__init__({}, file["ep_len"][:], num_steps, frameskip, file["ep_offset"][:])
+        h5py = _h5py()
+        with h5py.File(self.path, "r") as file:
+            numeric = [
+                key for key, item in file.items() if isinstance(item, h5py.Dataset) and item.dtype.kind in "biuf"
+            ]
+            self.keys = list(keys or (key for key in numeric if key not in HDF5_INDEX))
+            if missing := [key for key in ["action", *self.keys] if key not in file]:
+                raise KeyError(f"{self.path} has no column {missing}; it has {sorted(set(file) - set(HDF5_INDEX))}")
+            self._file = file
+            super().__init__({}, file["ep_len"][:], num_steps, frameskip, file["ep_offset"][:])
         # each process opens its own handle on its first window, so loader workers never share this one.
-        file.close()
         self._file = None
 
     def _columns(self) -> Mapping[str, Any]:
