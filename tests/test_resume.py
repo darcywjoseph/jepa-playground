@@ -435,3 +435,27 @@ def test_resume_with_a_changed_key_exits_with_one_line_naming_it(
     usage, error = capsys.readouterr().err.splitlines()
     assert usage.startswith("usage: main")
     assert error.startswith("main: error: run.resume=true") and "run.seed" in error
+
+
+@pytest.mark.parametrize("missing", ["config.yaml", "meta.json"])
+@pytest.mark.parametrize("script", list(SCRIPTS))
+def test_resume_of_a_run_missing_its_config_or_meta_exits_with_one_line_naming_it(
+    script: str,
+    missing: str,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    module, relative_path, _ = SCRIPTS[script]
+    overrides = [f"run.dir={tmp_path}", "runtime.device=cpu"]
+    path = run.start_run(shipped_config(relative_path, overrides), torch.device("cpu"))
+    (path / "ckpt.pt").touch()
+    (path / missing).unlink()
+    monkeypatch.setattr(module, "build", lambda *args: pytest.fail("main() resumed a run it could not check"))
+
+    with pytest.raises(SystemExit) as exit_info:
+        run_main(monkeypatch, module.main, relative_path, [*overrides, *RESUME])
+
+    assert exit_info.value.code == 2
+    usage, error = capsys.readouterr().err.splitlines()
+    assert error == f"main: error: run.resume=true found a checkpoint in {path}, but no {missing} to resume with."

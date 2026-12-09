@@ -94,13 +94,17 @@ def check_resume(config: dict[str, Any]) -> bool:
     """Returns whether `run.resume` continues a run that has saved a checkpoint.
 
     Raises:
-        ValueError: if it does and the config differs from the run's outside RESUME_MAY_CHANGE.
+        ValueError: if it does and the run's config.yaml or meta.json is missing, or the config differs from
+            the run's outside RESUME_MAY_CHANGE.
     """
 
     path = run_dir(config)
     if not (config["run"]["resume"] and any(path.glob("ckpt*.pt"))):
         return False
 
+    missing = [name for name in ("config.yaml", "meta.json") if not (path / name).is_file()]
+    if missing:
+        raise ValueError(f"run.resume=true found a checkpoint in {path}, but no {' or '.join(missing)} to resume with.")
     saved = yaml.safe_load((path / "config.yaml").read_text())
     key = _first_difference(config, saved)
     if key is not None:
