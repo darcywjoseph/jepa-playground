@@ -148,6 +148,20 @@ def test_vjepa_loss_is_zero_when_the_prediction_is_the_normalised_target() -> No
     assert loss.item() == pytest.approx(0.0, abs=1e-4)
 
 
+@pytest.mark.parametrize("name", list(components.PREDICTION_LOSSES))
+def test_a_prediction_loss_is_float32_under_bf16_and_its_gradient_reaches_the_prediction(name: str) -> None:
+    prediction = torch.randn(4, 8, generator=torch.Generator().manual_seed(0)).requires_grad_()
+
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        loss = components.PREDICTION_LOSSES[name](
+            prediction.to(torch.bfloat16), torch.zeros(4, 8, dtype=torch.bfloat16)
+        )
+    loss.backward()
+
+    assert loss.dtype == torch.float32
+    assert prediction.grad is not None and prediction.grad.abs().sum() > 0
+
+
 def build(name: str) -> IJEPA | VJEPA:
     if name == "ijepa":
         return tiny_ijepa()
