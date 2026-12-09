@@ -122,6 +122,7 @@ def toy_loop(config: dict[str, Any], crash_at: int | None = None) -> nn.Linear:
             loss.backward()
             optimizer.step()
             run.log(path, {"step": step, "epoch": epoch, "loss": loss.item()})
+            run.log_image(path, "weights", step, model.weight.detach().sigmoid().expand(3, 1, -1))
             step += 1
         state = {"model": model.state_dict(), "optimizer": optimizer.state_dict(), "epoch": epoch, "step": step}
         run.save_checkpoint(path, {**state, "config": config})
@@ -143,8 +144,22 @@ def test_a_hand_written_loop_crashed_in_epoch_1_and_resumed_ends_as_an_uninterru
     metrics = [(tmp_path / name / "metrics.jsonl").read_text() for name in ("straight", "crashed")]
     assert metrics[0] == metrics[1]
     assert [json.loads(line)["step"] for line in metrics[1].splitlines()] == list(range(6))
+    media = [read_jsonl(tmp_path / name / "media.jsonl") for name in ("straight", "crashed")]
+    assert media[0] == media[1]
+    assert [record["step"] for record in media[1]] == list(range(6))
     with pytest.raises(ValueError, match="width"):
         toy_loop(config("crashed", resume=True, width=5))
+
+
+def test_a_new_run_in_a_directory_without_a_checkpoint_drops_the_media_left_there(tmp_path: pathlib.Path) -> None:
+    config = {"run": {"name": "x", "dir": str(tmp_path), "seed": 0, "resume": True}}
+    path = run.run_dir(config)
+    path.mkdir()
+    run.log_image(path, "masks", 3, torch.zeros(3, 2, 2))
+
+    run.start_run(config, CPU)
+
+    assert not (path / "media.jsonl").exists() and not (path / "media").exists()
 
 
 def test_log_image_writes_a_png_that_decodes_to_the_image_and_an_index_line(tmp_path: pathlib.Path) -> None:

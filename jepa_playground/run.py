@@ -7,6 +7,7 @@ import os
 import pathlib
 import platform
 import random
+import shutil
 import subprocess
 import sys
 import zlib
@@ -134,8 +135,8 @@ def start_run(config: dict[str, Any], device: torch.device, settings: runtime.Se
 
     Returns:
         The run directory. A new run writes `config.yaml` and `meta.json`. A resume adds to "resumes" in `meta.json`
-        and drops the `metrics.jsonl` records that no checkpoint covers. A resume on another device, amp or compile
-        than the run started on logs a warning, as its results will differ from an uninterrupted run's.
+        and drops the `metrics.jsonl` and `media.jsonl` records that no checkpoint covers. A resume on another device,
+        amp or compile than the run started on logs a warning, as its results will differ from an uninterrupted run's.
     Raises:
         FileExistsError: if the directory already holds a run and `run.resume` is false.
         ValueError: if resuming with a config that differs from the run's, see `check_resume`.
@@ -157,12 +158,14 @@ def start_run(config: dict[str, Any], device: torch.device, settings: runtime.Se
             )
         meta.setdefault("resumes", []).append(resumed)
         (path / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
-        _drop_uncovered_metrics(path)
+        _drop_uncovered_records(path)
     else:
         path.mkdir(parents=True, exist_ok=True)
         (path / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
         (path / "meta.json").write_text(json.dumps(run_metadata(device, settings), indent=2) + "\n")
         (path / "metrics.jsonl").unlink(missing_ok=True)
+        (path / "media.jsonl").unlink(missing_ok=True)
+        shutil.rmtree(path / "media", ignore_errors=True)
 
     seed_everything(config["run"]["seed"])
     return path
@@ -176,13 +179,21 @@ def _setup(meta: dict[str, Any]) -> str:
     return f"{meta['device']} with {', '.join(parts)}" if parts else meta["device"]
 
 
-def _drop_uncovered_metrics(path: pathlib.Path) -> None:
-    """Drops each record whose step is not before the "step" of a checkpoint with the record's "phase"."""
+def _drop_uncovered_records(path: pathlib.Path) -> None:
+    """Drops each metrics record whose step is not before the "step" of a checkpoint with the record's "phase",
+    and each media record indexed after the last checkpoint was saved."""
 
     covered: dict[str | None, int] = {}
+    media_records: int | None = None
     for file in path.glob("ckpt*.pt"):  # not the features-*.pt caches
         state = torch.load(file, map_location="cpu", mmap=True)
         covered[state.get("phase")] = max(state["step"], covered.get(state.get("phase"), 0))
+        if "media_records" in state:
+            media_records = max(state["media_records"], media_records or 0)
+
+    media = path / "media.jsonl"
+    if media_records is not None and media.exists():
+        media.write_text("".join(media.read_text().splitlines(keepends=True)[:media_records]))
 
     metrics = path / "metrics.jsonl"
     if metrics.exists():
@@ -207,11 +218,14 @@ def save_checkpoint(path: pathlib.Path, state: dict[str, Any], name: str = "ckpt
 
     Args:
         state: may also hold "phase"; a resume keeps only the metrics records of that phase before "step".
+            The checkpoint also counts the media records indexed so far, the ones a resume keeps.
     """
 
+    media = path / "media.jsonl"
+    media_records = media.read_bytes().count(b"\n") if media.exists() else 0
     file = path / name
     partial = file.with_suffix(".pt.partial")
-    torch.save(state, partial)
+    torch.save({**state, "media_records": media_records}, partial)
     os.replace(partial, file)  # a crash mid-save leaves the previous checkpoint whole
 
 

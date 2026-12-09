@@ -115,7 +115,7 @@ def run_main(
 def load_checkpoint(path: pathlib.Path, keys: set[str]) -> dict[str, Any]:
     assert path.is_file()
     checkpoint = torch.load(path, map_location="cpu")
-    assert set(checkpoint) == keys
+    assert set(checkpoint) == keys | {"media_records"}
     return checkpoint
 
 
