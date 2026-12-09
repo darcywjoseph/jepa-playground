@@ -129,6 +129,8 @@ def rotate(x: torch.Tensor, positions: torch.Tensor) -> torch.Tensor:
     omega = 1.0 / (10000 ** (torch.arange(half, device=x.device, dtype=torch.float32) / half))
     angles = positions.float()[:, None, :, None] * omega  # [B, 1, N, half]
 
+    # repeat_interleave gives both numbers of a pair their pair's angle. The official V-JEPA 2 code uses .repeat,
+    # which mismatches them, and keeps it so its released checkpoints still load.
     cos = angles.cos().repeat_interleave(2, dim=-1)  # [B, 1, N, d]
     sin = angles.sin().repeat_interleave(2, dim=-1)  # [B, 1, N, d]
 

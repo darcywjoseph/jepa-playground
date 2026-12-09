@@ -11,7 +11,11 @@ from jepa_playground.encoder import init_weights
 
 
 class LeJEPA(nn.Module):
-    """LeJEPA comprised of an encoder, the head that makes its embedding and the projector the loss is taken on."""
+    """LeJEPA comprised of an encoder, the head that makes its embedding and the projector the loss is taken on.
+
+    It follows the official minimal recipe (MINIMAL.md): every view is the same size and each is pulled toward the mean
+    of all of them. The paper's full recipe draws two large global views and six small local ones instead.
+    """
 
     def __init__(
         self,
