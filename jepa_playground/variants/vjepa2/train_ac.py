@@ -60,6 +60,16 @@ def encode_frames(vit: encoder.VisionTransformer, frames: torch.Tensor) -> torch
     return z.view(batch, steps, *z.shape[1:])
 
 
+def check_auto_steps(auto_steps: int, num_frames: int) -> None:
+    """Raises ValueError unless a clip of num_frames frames holds a rollout of auto_steps predictions."""
+
+    if not 1 <= auto_steps <= num_frames - 1:
+        raise ValueError(
+            f"loss.auto_steps is {auto_steps}, but a clip of {num_frames} frames has {num_frames - 1} frames to "
+            f"predict; use 1 to {num_frames - 1}."
+        )
+
+
 def ac_loss(
     predictor: ACPredictor,
     z: torch.Tensor,
@@ -84,6 +94,8 @@ def ac_loss(
     def predict(frames: torch.Tensor, steps: int) -> torch.Tensor:
         prediction = predictor(frames, actions[:, :steps], states[:, :steps])
         return F.layer_norm(prediction, (prediction.size(-1),))  # same scale as the targets
+
+    check_auto_steps(auto_steps, z.size(1))
 
     # teacher forcing: true frames 0..T-2 in, guesses for frames 1..T-1 out, all in one pass.
     steps = z.size(1) - 1
@@ -376,6 +388,7 @@ def main() -> None:
     try:
         config = load_config(args.config, args.overrides)
         components.check(config)
+        check_auto_steps(config["loss"]["auto_steps"], config["data"]["num_frames"])
         runtime.check(config["runtime"])
         run.check_resume(config)
     except ValueError as error:

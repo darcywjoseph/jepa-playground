@@ -501,6 +501,19 @@ def test_vjepa2_ac_stops_at_max_steps(tmp_path: pathlib.Path) -> None:
     assert [record["step"] for record in run_records(ac.config)] == [0, 1]
 
 
+@pytest.mark.parametrize("auto_steps", [0, 4])
+def test_vjepa2_ac_refuses_a_rollout_the_clips_cannot_hold_before_starting_a_run(
+    auto_steps: int, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    overrides = [*ac_overrides(tmp_path, None), f"loss.auto_steps={auto_steps}"]
+    with pytest.raises(SystemExit) as exit_info:
+        run_main(monkeypatch, train_ac.main, AC_CONFIG, overrides)
+
+    assert exit_info.value.code == 2
+    assert f"loss.auto_steps is {auto_steps}" in capsys.readouterr().err
+    assert not (tmp_path / "runs").exists()
+
+
 def train_tiny_ijepa(tmp_path: pathlib.Path, name: str, seed: int) -> State:
     """Trains a tiny I-JEPA for 2 steps as run name and returns its final weights."""
 
