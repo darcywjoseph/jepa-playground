@@ -38,10 +38,12 @@ def load_results(paths: list[pathlib.Path]) -> list[dict[str, Any]]:
 
 
 def _group_key(result: dict[str, Any]) -> str:
-    """Returns what two results must share to be seeds of one experiment: kind, data, and config without `run`."""
+    """Returns what seeds of one experiment share: kind, data, config without `run`, and a bench result's hardware."""
 
     config = {name: value for name, value in result["config"].items() if name != "run"}
-    return json.dumps([result["kind"], config, result["data"]], sort_keys=True)
+    # a bench result measures the machine it ran on; a probe of the same checkpoint scores the same anywhere.
+    hardware = [result["meta"]["device"], result["meta"]["device_name"]] if result["kind"] == "bench" else None
+    return json.dumps([result["kind"], config, result["data"], hardware], sort_keys=True)
 
 
 def aggregate(results: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -36,6 +36,18 @@ def test_aggregate_keeps_apart_results_that_differ_in_more_than_the_run_section(
     assert all(row["std"] is None and row["half_width"] is None for row in rows)
 
 
+def test_aggregate_keeps_apart_bench_results_from_different_hardware_but_not_probes() -> None:
+    def on(device_name: str, kind: str) -> dict[str, Any]:
+        measured = result(0, 0.5, kind=kind)
+        measured["meta"] |= {"device": "cuda", "device_name": device_name}
+        return measured
+
+    bench = results.aggregate([on("NVIDIA H100", "bench"), on("NVIDIA A100", "bench")])
+    knn = results.aggregate([on("NVIDIA H100", "knn"), on("NVIDIA A100", "knn")])
+
+    assert ([row["n"] for row in bench], [row["n"] for row in knn]) == ([1, 1], [2])
+
+
 def test_aggregate_averages_each_metric_over_the_results_that_record_it() -> None:
     first, second = result(0, 0.5), result(1, 0.7)
     first["metrics"]["peak_memory_mb"] = 100.0
