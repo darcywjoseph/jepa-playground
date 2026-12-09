@@ -13,6 +13,7 @@ from jepa_playground.data.episodes import Episodes
 from jepa_playground.envs import toy_env
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.eval import world
+from jepa_playground.planners import common
 from jepa_playground.variants.vjepa2 import train_ac
 from tests.test_bench import tiny_config
 
@@ -89,6 +90,22 @@ def test_planning_starts_from_every_starting_point_when_there_are_as_many_as_epi
     eight = Episodes.from_episodes(toy_env.episodes(8, 26, seed=1), 26)
     settings = {"samples": 64, "topk": 8, "iterations": 5}
     assert world.plan_episodes(ExactToyModel(), eight, PLAN, settings, CPU)["success_rate"] == 1.0
+
+
+def test_each_replan_starts_its_new_steps_at_the_mean_of_the_data_actions(monkeypatch: pytest.MonkeyPatch) -> None:
+    starts = []
+
+    def first_guess(cost_fn, horizon, low, high, init=None, generator=None, *, num_envs=1):  # type: ignore[no-untyped-def]
+        starts.append(common.initial_plan(horizon, low, high, init, num_envs))
+        return starts[-1]
+
+    monkeypatch.setitem(world.PLANNERS, "cem", first_guess)
+    data = episodes(26)
+    plan = {**PLAN, "episodes": 2, "horizon": 3, "receding_horizon": 1, "eval_budget": 3}
+    world.plan_episodes(ExactToyModel(), data, plan, {}, CPU)
+
+    assert len(starts) == 3 and data.action_mean.abs().min() > 0
+    assert all(torch.equal(start, data.action_mean.expand(2, 3, -1)) for start in starts)
 
 
 def test_rollout_error_is_near_zero_for_an_exact_model_and_grows_with_horizon_when_copying() -> None:

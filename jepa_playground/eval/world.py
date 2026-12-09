@@ -99,12 +99,13 @@ def plan_episodes(
     action_space = env.single_action_space
     low = torch.as_tensor(action_space.low, device=device).repeat(block)  # type: ignore[attr-defined]
     high = torch.as_tensor(action_space.high, device=device).repeat(block)  # type: ignore[attr-defined]
-    first_plan = None
+    prior_mean = (low + high) / 2
     if settings["action_prior"] == "dataset":
-        first_plan = dataset.action_mean.to(device).repeat(block).expand(episodes, settings["horizon"], -1)
+        prior_mean = dataset.action_mean.to(device).repeat(block)
         low, high = torch.full_like(low, -torch.inf), torch.full_like(high, torch.inf)
         if planner_settings.get("std", 0) is None:
             planner_settings = {**planner_settings, "std": dataset.action_std.to(device).repeat(block)}
+    first_plan = prior_mean.expand(episodes, settings["horizon"], -1)
     torch.manual_seed(settings["seed"])  # the planners draw from the global generator.
     success = np.zeros(episodes, dtype=bool)
     plans = None
@@ -140,13 +141,14 @@ def plan_episodes(
                 searched.append(costs.detach().min(dim=1).values)
                 return costs
 
+            # what the last plan had left over starts this one, and its new steps start where the first plan did.
+            start = first_plan if plans is None else torch.cat([plans[:, receding:], first_plan], dim=1)
             plans = PLANNERS[settings["planner"]](
                 cost,
                 settings["horizon"],
                 low,
                 high,
-                # what the last plan had left over starts this one.
-                first_plan if plans is None or receding >= settings["horizon"] else plans[:, receding:],
+                start[:, : settings["horizon"]],
                 num_envs=episodes,
                 **planner_settings,
             )
