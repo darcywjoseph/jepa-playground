@@ -38,6 +38,7 @@ class ACPredictor(nn.Module):
         self.output_projection = nn.Linear(predictor_dimension, embedding_dimension)
 
         self.apply(encoder.init_weights)
+        encoder.rescale_blocks(self.blocks)
 
     def forward(self, frames: torch.Tensor, actions: torch.Tensor, states: torch.Tensor) -> torch.Tensor:
         """Predict the next frame's embedding after every step.

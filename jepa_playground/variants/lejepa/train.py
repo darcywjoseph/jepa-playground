@@ -67,6 +67,7 @@ def build_model(config: dict[str, Any]) -> LeJEPA:
         class_token=model_config["class_token"],
         learned_positions=model_config["learned_positions"],
         drop_path=model_config["drop_path"],
+        rescale=False,
     )
     regularizer = components.lookup(components.REGULARIZERS, loss_config["regularizer"], "loss.regularizer")
     return LeJEPA(

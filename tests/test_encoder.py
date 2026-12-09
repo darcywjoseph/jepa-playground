@@ -1,5 +1,6 @@
 """Tests for token gathering, patch embedding, the Vision Transformer encoder and the predictor."""
 
+import math
 from typing import Any, cast
 
 import pytest
@@ -8,6 +9,7 @@ from torch import nn
 
 from jepa_playground.encoder import Block, PatchEmbedding, PatchEmbedding3D, VisionTransformer, gather_tokens
 from jepa_playground.predictor import Predictor
+from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
 
 # image 8, patch 2: a 4x4 grid of 16 patches.
 KEEP_IDX = torch.tensor([[0, 3, 5, 6, 9, 15], [1, 2, 4, 8, 13, 14]])
@@ -297,3 +299,42 @@ def test_learned_positions_are_trained_and_tell_patches_apart(use_rope: bool) ->
     assert isinstance(model.position_embedding, nn.Parameter) and model.position_embedding.shape == (1, 4, 24)
     assert model.position_embedding.grad is not None and model.position_embedding.grad.abs().sum() > 0
     assert not torch.allclose(tokens[0, 0], tokens[0, 1], atol=1e-4)
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: VisionTransformer(image_size=32, patch_size=8, embedding_dimension=192, depth=3, num_heads=3),
+        lambda: Predictor(grid_size=4, embedding_dimension=192, predictor_dimension=192, depth=3, num_heads=3),
+        lambda: ACPredictor(grid_size=4, embedding_dimension=192, predictor_dimension=192, depth=3, num_heads=3),
+    ],
+)
+def test_each_block_starts_with_its_output_weights_shrunk_by_its_depth(build: Any) -> None:
+    torch.manual_seed(0)
+    model = build()
+
+    for layer, block in enumerate(cast(list[Block], model.blocks), start=1):
+        expected = 0.02 / math.sqrt(2 * layer)
+        assert block.attention.project.weight.std().item() == pytest.approx(expected, rel=0.05)
+        assert cast(nn.Linear, block.mlp[-1]).weight.std().item() == pytest.approx(expected, rel=0.05)
+        assert block.attention.qkv.weight.std().item() == pytest.approx(0.02, rel=0.05)
+
+
+def test_an_unrescaled_encoder_keeps_std_002_in_every_block() -> None:
+    torch.manual_seed(0)
+    model = VisionTransformer(image_size=32, patch_size=8, embedding_dimension=192, depth=3, num_heads=3, rescale=False)
+
+    blocks = cast(list[Block], model.blocks)
+    assert [round(block.attention.project.weight.std().item(), 3) for block in blocks] == [0.02] * 3
+
+
+@pytest.mark.parametrize("num_frames", [1, 4])
+def test_the_patch_embedding_starts_at_std_002_with_zero_bias(num_frames: int) -> None:
+    torch.manual_seed(0)
+    model = VisionTransformer(
+        image_size=32, patch_size=8, embedding_dimension=192, depth=1, num_heads=3, num_frames=num_frames
+    )
+    weights = model.state_dict()
+
+    assert weights["patch_embedding.projection.weight"].std().item() == pytest.approx(0.02, rel=0.05)
+    assert torch.equal(weights["patch_embedding.projection.bias"], torch.zeros(192))

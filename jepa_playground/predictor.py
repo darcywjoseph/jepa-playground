@@ -47,6 +47,7 @@ class Predictor(nn.Module):
 
         self.apply(encoder.init_weights)
         nn.init.trunc_normal_(self.mask_token, std=0.02)
+        encoder.rescale_blocks(self.blocks)
 
     def forward(
         self,

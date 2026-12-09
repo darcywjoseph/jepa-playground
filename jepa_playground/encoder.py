@@ -7,6 +7,7 @@ D = embedding dimension
 """
 
 import math
+from typing import cast
 
 import torch
 from torch import nn
@@ -294,13 +295,25 @@ def init_weights(module: nn.Module) -> None:
         module: a nn.Module.
     """
 
-    if isinstance(module, nn.Linear):
+    if isinstance(module, (nn.Linear, nn.Conv2d, nn.Conv3d)):
         nn.init.trunc_normal_(module.weight, std=0.02)
         if module.bias is not None:
             nn.init.zeros_(module.bias)
     elif isinstance(module, nn.LayerNorm):
         nn.init.zeros_(module.bias)
         nn.init.ones_(module.weight)
+
+
+def rescale_blocks(blocks: nn.ModuleList) -> None:
+    """Divides the last weight of each block's attention and MLP by sqrt(2 * layer), counting layers from 1.
+
+    Each block adds its output to the residual stream, so deeper blocks start smaller to keep its size steady.
+    """
+
+    with torch.no_grad():
+        for layer, block in enumerate(cast(list[Block], blocks), start=1):
+            block.attention.project.weight.div_(math.sqrt(2 * layer))
+            cast(nn.Linear, block.mlp[-1]).weight.div_(math.sqrt(2 * layer))
 
 
 class VisionTransformer(nn.Module):
@@ -324,6 +337,7 @@ class VisionTransformer(nn.Module):
         learned_positions: bool = False,
         drop_path: float = 0.0,
         norm_eps: float = 1e-5,
+        rescale: bool = True,
     ) -> None:
         """
         Args:
@@ -331,6 +345,8 @@ class VisionTransformer(nn.Module):
             learned_positions: add a trained position table to the patches in place of the fixed sin-cos one.
             drop_path: stochastic depth rate of the last block; it rises linearly from 0 at the first.
             norm_eps: the epsilon of every layer norm. Hugging Face's ViT, which LeWM uses, has 1e-12.
+            rescale: shrink deeper blocks at initialisation with rescale_blocks, as the official I-JEPA and V-JEPA
+                code does. The timm and Hugging Face ViTs that LeJEPA and LeWM use do not.
         """
 
         super().__init__()
@@ -363,6 +379,8 @@ class VisionTransformer(nn.Module):
         self.norm = nn.LayerNorm(embedding_dimension, eps=norm_eps)
 
         self.apply(init_weights)
+        if rescale:
+            rescale_blocks(self.blocks)
         self.class_token = nn.Parameter(torch.randn(1, 1, embedding_dimension) * 1e-6) if class_token else None
         if learned_positions:
             table = torch.empty(1, self.num_patches, embedding_dimension)

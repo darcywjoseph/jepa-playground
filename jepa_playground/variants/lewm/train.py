@@ -84,6 +84,7 @@ def build_model(config: dict[str, Any]) -> LeWM:
         norm_eps=model_config["norm_eps"],
         class_token=True,
         learned_positions=True,
+        rescale=False,
     )
     regularizer = components.lookup(components.REGULARIZERS, loss_config["regularizer"], "loss.regularizer")
     if regularizer is regularizers.sigreg:
