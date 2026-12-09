@@ -37,7 +37,7 @@ class FakeImages(Dataset):
         return 512
 
     def __getitem__(self, index: int) -> tuple[Any, int]:
-        # a generator of its own: seeding the global one for every image, as torchvision's FakeData does, is slow.
+
         generator = torch.Generator().manual_seed(index)
         image = transforms.functional.to_pil_image(torch.randn(self.shape, generator=generator))
         label = torch.randint(0, self.num_classes, (1,), generator=generator)
