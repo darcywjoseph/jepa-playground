@@ -3,6 +3,7 @@
 import json
 import pathlib
 import re
+import shutil
 import sys
 from collections.abc import Sized
 from typing import Any, cast
@@ -159,6 +160,24 @@ def test_a_folder_of_images_of_any_size_loads_at_the_asked_size_with_its_classes
     assert len(cast(Sized, train.dataset)) == len(cast(Sized, test.dataset)) == 12
     assert {train.dataset[index][0].shape for index in range(12)} == {(3, 16, 16)}
     assert [train.dataset[index][1] for index in (0, 4, 8)] == [0, 1, 2]
+
+
+def test_a_test_folder_missing_a_class_keeps_the_labels_of_the_train_folder(tmp_path: pathlib.Path) -> None:
+    root = image_folder(tmp_path / "mine", ("train", "test"))
+    shutil.rmtree(root / "test" / "class1")
+
+    test = images.load_images("folder", str(root), "test", image_size=16)
+
+    assert test.num_classes == 3
+    assert [test.dataset[index][1] for index in range(8)] == [0] * 4 + [2] * 4
+
+
+def test_a_test_folder_with_a_class_the_train_folder_lacks_is_refused(tmp_path: pathlib.Path) -> None:
+    root = image_folder(tmp_path / "mine", ("train", "test"))
+    shutil.rmtree(root / "train" / "class1")
+
+    with pytest.raises(ValueError, match="class1"):
+        images.load_images("folder", str(root), "test", image_size=16)
 
 
 def test_a_folder_without_the_split_and_a_varied_dataset_without_a_size_are_refused(tmp_path: pathlib.Path) -> None:
