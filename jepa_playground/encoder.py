@@ -230,6 +230,9 @@ class Attention(nn.Module):
 
         token_idx is required when RoPE is on: it says where each token sits in the video. It may be shorter
         than N, and then covers the last tokens.
+
+        Raises:
+            ValueError: if RoPE is on and token_idx is None.
         """
 
         batch, tokens, dimension = x.shape
@@ -237,7 +240,8 @@ class Attention(nn.Module):
         q, k, v = qkv.permute(2, 0, 3, 1, 4)  # [B, heads, K, D/heads]
 
         if self.rope_grid_size is not None:
-            assert token_idx is not None, "RoPE needs token_idx"
+            if token_idx is None:
+                raise ValueError("RoPE needs token_idx, the position of each token in the full image or video.")
             # only q and k are rotated: position should change who attends to whom, not the values passed along.
             # leading tokens without a position, such as a class token, are not rotated.
             prefix = tokens - token_idx.size(1)

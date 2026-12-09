@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from jepa_playground.encoder import VisionTransformer, rotate, rotate_3d
+from jepa_playground.encoder import Attention, VisionTransformer, rotate, rotate_3d
 
 SIN_1, COS_1 = 0.8414709848078965, 0.5403023058681398
 SIN_3, COS_3 = 0.1411200080598672, -0.9899924966004454
@@ -120,3 +120,9 @@ def test_a_rope_encoder_runs_in_bfloat16_and_matches_float32() -> None:
 
     assert tokens.dtype == torch.bfloat16
     torch.testing.assert_close(tokens.float(), expected, atol=0.1, rtol=0.05)
+
+
+def test_rope_attention_without_token_positions_is_refused() -> None:
+    attention = Attention(embedding_dimension=12, num_heads=2, rope_grid_size=2)
+    with pytest.raises(ValueError, match="token_idx"):
+        attention(torch.randn(1, 4, 12))
