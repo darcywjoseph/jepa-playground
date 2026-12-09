@@ -92,7 +92,7 @@ def run_features(
 
     if not (run_dir / "config.yaml").is_file():
         raise FileNotFoundError(f"{run_dir} is not a run directory: it has no config.yaml.")
-    config = load_config(str(run_dir / "config.yaml"))
+    config = load_config(str(run_dir / "config.yaml"), check_shipped=False)
     _check_source(config, split)
     checkpoint_file = run_dir / "ckpt.pt"
     if not checkpoint_file.is_file():
@@ -142,7 +142,9 @@ def main() -> None:
         if args.checkpoint is not None:
             # nothing is cached: a file outside a run directory has no epoch and step to tell when it changed.
             checkpoint = torch.load(args.checkpoint, map_location="cpu", mmap=True)
-            features, _ = checkpoint_features(load_config(args.config), checkpoint, args.split, device)
+            features, _ = checkpoint_features(
+                load_config(args.config, check_shipped=False), checkpoint, args.split, device
+            )
             source = str(args.checkpoint)
         else:
             cache = cache_path(args.run_dir, args.split)

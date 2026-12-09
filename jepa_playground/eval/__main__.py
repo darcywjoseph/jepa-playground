@@ -98,7 +98,7 @@ def world_task(run_dir: pathlib.Path, task: str, overrides: list[str], device: t
     for file in ("config.yaml", "ckpt.pt"):
         if not (run_dir / file).is_file():
             raise FileNotFoundError(f"{run_dir / file} does not exist; give a run directory that has been trained.")
-    config = load_config(str(run_dir / "config.yaml"))
+    config = load_config(str(run_dir / "config.yaml"), check_shipped=False)
     module = variants.train_module(config)
     if not hasattr(module, "load_world_model"):
         raise ValueError(f"variant {config['variant']} is not a world model, so it has no {task} evaluation.")
@@ -169,7 +169,7 @@ def main() -> None:
     except (FileNotFoundError, ValueError) as error:
         parser.error(str(error))
 
-    config = load_config(str(args.run_dir / "config.yaml"))
+    config = load_config(str(args.run_dir / "config.yaml"), check_shipped=False)
     checkpoint = torch.load(args.run_dir / "ckpt.pt", map_location="cpu", mmap=True)
     module, phase = variants.train_module(config), variants.final_phase(config)
     try:

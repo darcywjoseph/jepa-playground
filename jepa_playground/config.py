@@ -4,6 +4,8 @@ Example:
     python -m jepa_playground.variants.ijepa.train <config.yaml> optimization.lr=3e-4 data.fake_data=true
 """
 
+import functools
+import pathlib
 import re
 from collections.abc import Sequence
 from typing import Any
@@ -23,6 +25,9 @@ NULL_TYPES: dict[str, type] = {
     "pretrain_checkpoint": str,
     "encoder_checkpoint": str,
 }
+
+# names under it are keys of AUGMENTATIONS, which build_augmentations checks, so a config may list any of them.
+OPEN_SECTIONS = {"data.augmentations"}
 
 # lists with one item per kind of mask, so any length; every other list, such as a range, keeps its length.
 ANY_LENGTH = {"num_blocks", "spatial_scales"}
@@ -52,7 +57,7 @@ def experiment_settings(config: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def load_config(path: str, overrides: Sequence[str] = ()) -> dict[str, Any]:
+def load_config(path: str, overrides: Sequence[str] = (), check_shipped: bool = True) -> dict[str, Any]:
     """Reads a YAML config into nested dicts, then applies each override in order.
 
     An override is `dotted.key=value`. The key must already be in the config and name a value, not a
@@ -67,18 +72,25 @@ def load_config(path: str, overrides: Sequence[str] = ()) -> dict[str, Any]:
         >>> config["optimization"]["lr"]
         0.0003
 
+    With check_shipped, a file whose `variant` is one the toolkit ships a config for is checked against
+    that config the same way, as if each of its values were an override of it: a key the shipped config
+    does not have is refused.
+
     Args:
         path: Path to a .yaml file whose top level is a mapping.
         overrides: Strings of the form `section.key=value`, e.g. `phases.pretrain.max_steps=100`. A later
             override of the same key wins.
+        check_shipped: False for the config a run was trained with, which is read as it is, even if a key
+            it has was since dropped from the shipped config.
 
     Returns:
         The config as nested dicts, e.g. config["optimization"]["lr"]. Each call returns a new dict.
 
     Raises:
         FileNotFoundError: if path does not exist.
-        ValueError: if the file's top level is not a mapping, or an override is malformed, names a key
-            the config does not have, names a whole section, or gives a value of the wrong type.
+        ValueError: if the file's top level is not a mapping, the file does not fit its variant's shipped
+            config, or an override is malformed, names a key the config does not have, names a whole section,
+            or gives a value of the wrong type.
     """
 
     with open(path) as file:
@@ -88,10 +100,46 @@ def load_config(path: str, overrides: Sequence[str] = ()) -> dict[str, Any]:
         found = "nothing" if config is None else f"a {type(config).__name__}"
         raise ValueError(f"{path} must hold a mapping of config keys at its top level, but it holds {found}.")
 
+    shipped = shipped_configs().get(str(config.get("variant")))
+    if check_shipped and shipped is not None:
+        try:
+            _fit(config, shipped[1])
+        except ValueError as error:
+            raise ValueError(f"{path} does not fit {shipped[0]}, the config it is checked against: {error}") from None
+
     for override in overrides:
         apply_override(config, override)
 
     return config
+
+
+@functools.cache
+def shipped_configs() -> dict[str, tuple[str, dict[str, Any]]]:
+    """Returns {variant: (path, config)} for the first config shipped for each variant, by path."""
+
+    package = pathlib.Path(__file__).parent
+    shipped: dict[str, tuple[str, dict[str, Any]]] = {}
+    for path in sorted(package.glob("variants/*/configs/*.yaml")):
+        with open(path) as file:
+            config = yaml.load(file, Loader)
+        shipped.setdefault(config["variant"], (path.relative_to(package.parent).as_posix(), config))
+    return shipped
+
+
+def _fit(config: dict[str, Any], shipped: dict[str, Any], prefix: str = "") -> None:
+    """Converts each value of config, in place, to the type it has in shipped, as an override of it would be."""
+
+    for name, value in config.items():
+        key = f"{prefix}{name}"
+        if key in OPEN_SECTIONS:
+            continue
+        if name not in shipped:
+            where = f"under {prefix[:-1]}" if prefix else "at the top level"
+            raise ValueError(f"Unknown config key {key}. Keys {where}: {', '.join(sorted(map(str, shipped)))}.")
+        if isinstance(value, dict) and isinstance(shipped[name], dict):
+            _fit(value, shipped[name], f"{key}.")
+        else:
+            config[name] = _convert(key, shipped[name], value, None)
 
 
 def apply_override(config: dict[str, Any], override: str) -> None:

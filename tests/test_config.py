@@ -277,6 +277,57 @@ def test_a_missing_file_is_a_file_not_found_error(tmp_path: pathlib.Path) -> Non
         load_config(str(tmp_path / "missing.yaml"))
 
 
+def edited_ijepa_config(tmp_path: pathlib.Path, old: str, new: str) -> str:
+    """Writes the shipped I-JEPA config with old replaced by new and returns its path."""
+
+    text = (VARIANTS / "ijepa/configs/cifar10_IJEPA.yaml").read_text()
+    assert old in text
+    config_path = tmp_path / "mine.yaml"
+    config_path.write_text(text.replace(old, new))
+    return str(config_path)
+
+
+def test_a_key_the_shipped_config_lacks_is_an_error_naming_the_file_and_the_key(tmp_path: pathlib.Path) -> None:
+    config_path = edited_ijepa_config(tmp_path, "  lr: 1.0e-3\n", "  lr: 1.0e-3\n  learning_rate: 1.0e-3\n")
+
+    with pytest.raises(
+        ValueError,
+        match=rf"{re.escape(config_path)} does not fit .*cifar10_IJEPA\.yaml.*"
+        r"Unknown config key optimization\.learning_rate\. Keys under optimization:",
+    ):
+        load_config(config_path)
+
+
+def test_a_value_of_another_type_than_the_shipped_config_is_an_error(tmp_path: pathlib.Path) -> None:
+    config_path = edited_ijepa_config(tmp_path, "  lr: 1.0e-3\n", "  lr: '1.0e-3'\n")
+
+    with pytest.raises(ValueError, match=r"optimization\.lr is 0\.001 \(float\) in the config"):
+        load_config(config_path)
+
+
+def test_a_file_value_takes_the_type_of_the_shipped_config(tmp_path: pathlib.Path) -> None:
+    config_path = edited_ijepa_config(tmp_path, "  lr: 1.0e-3\n", "  lr: 1\n")
+
+    lr = load_config(config_path)["optimization"]["lr"]
+
+    assert isinstance(lr, float)
+    assert lr == 1.0
+
+
+def test_a_file_may_list_any_augmentation(tmp_path: pathlib.Path) -> None:
+    config_path = edited_ijepa_config(
+        tmp_path, "    random_resized_crop:", "    random_horizontal_flip: {p: 0.5}\n    random_resized_crop:"
+    )
+
+    assert load_config(config_path)["data"]["augmentations"]["random_horizontal_flip"] == {"p": 0.5}
+
+
+def test_the_config_of_a_run_is_read_as_it_is_without_the_shipped_check(tmp_path: pathlib.Path) -> None:
+    config_path = edited_ijepa_config(tmp_path, "  lr: 1.0e-3\n", "  lr: 1.0e-3\n  dropped: 1\n")
+
+    assert load_config(config_path, check_shipped=False)["optimization"]["dropped"] == 1
+
+
 def test_a_bad_override_on_the_command_line_exits_with_usage_and_one_line_naming_the_key(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
