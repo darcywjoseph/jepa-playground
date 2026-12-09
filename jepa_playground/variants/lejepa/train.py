@@ -6,7 +6,7 @@ Usage:
 
 import argparse
 from collections.abc import Sequence
-from typing import Any, cast
+from typing import Any
 
 import torch
 from torch.utils.data import DataLoader, Dataset, default_collate
@@ -161,7 +161,8 @@ def train(config: dict[str, Any]) -> LeJEPA:
     head_output = online.watch_target_tokens(model.head)
     media_every = logs_config.get("media_every")
     if media_every:
-        encoder_output = online.watch_target_tokens(model.encoder)
+        held_out = visualize.held_out(load_split(config, "test").dataset).to(device)
+        held_out_pictures = images.unnormalize(held_out, config["data"]["dataset"])
     probe = None
     if eval_config["online_probe"]:
         probe = online.OnlineProbe(config["model"]["head_dimension"], num_classes, eval_config["probe_lr"], device)
@@ -249,10 +250,7 @@ def train(config: dict[str, Any]) -> LeJEPA:
                 )
 
             if media_every and step % media_every == 0:
-                pictures = images.unnormalize(views[: visualize.SHOWN], config["data"]["dataset"])
-                # a class token, if there is one, comes first and belongs to no patch.
-                patch_tokens = encoder_output["tokens"][: visualize.SHOWN, -cast(int, model.encoder.num_patches) :]
-                visualize.log_patch_features(path, step, pictures, patch_tokens)
+                visualize.log_held_out_features(path, step, model.encoder, held_out, held_out_pictures)
                 visualize.log_spectrum(path, step, head_output["tokens"])
 
             step += 1

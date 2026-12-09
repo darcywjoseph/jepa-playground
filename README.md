@@ -131,8 +131,9 @@ add a line to `media.jsonl`. The viewer shows the latest of each kind on the run
 | LeJEPA, LeWM | patch tokens as colour, spectrum |
 | V-JEPA 2-AC | prediction error of each patch of the next frames |
 
-Patch tokens are coloured by their first three principal components. The spectrum is the singular values and the
-per-dimension standard deviation of the batch's embeddings. A clip is drawn as one frame per tubelet, and V-JEPA shows
+Patch tokens are coloured by their first three principal components. I-JEPA and LeJEPA draw them on eight test
+images, the same ones at every step, so two steps or two runs can be compared image by image. The spectrum is the
+singular values and the per-dimension standard deviation of the batch's embeddings. A clip is drawn as one frame per tubelet, and V-JEPA shows
 the last of its mask types. V-JEPA 2 keeps each phase's images apart, as `<phase>/<kind>`. The spectrum of a
 batch smaller than the embedding has one singular value per input. The probe evaluation logs the test embeddings on their first two principal components,
 coloured by class. The functions that draw them are in `jepa_playground.eval.visualize`.

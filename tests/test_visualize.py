@@ -1,7 +1,12 @@
 """Each image a model's tensors are drawn as, on inputs small enough to check by hand."""
 
+import pathlib
+
 import pytest
 import torch
+from torch import nn
+from torch.utils.data import TensorDataset
+from torchvision.io import read_image
 
 from jepa_playground.eval import visualize
 
@@ -85,3 +90,40 @@ def test_spectrum_shows_one_bar_for_rank_one_features_and_a_gap_for_a_dead_dimen
     assert singular[0] == visualize.INK and singular[-1] == visualize.GROUND
     assert std[0] == visualize.INK and std[-1] == visualize.GROUND
     assert image[0, 0, 0] == visualize.GROUND  # the tallest bar stops a pixel under the top
+
+
+class Patches(nn.Module):
+    """Gives a class token and then one token per 2 by 2 patch of an image, with dropout that eval mode turns off."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.weight = nn.Parameter(torch.randn(12, 5, generator=torch.Generator().manual_seed(0)))
+        self.dropout = nn.Dropout(0.5)
+
+    def forward(self, images: torch.Tensor) -> torch.Tensor:
+        patches = nn.functional.unfold(images, kernel_size=2, stride=2).transpose(1, 2)  # [B, 4, 12]
+        tokens = self.dropout(patches @ self.weight)
+        return torch.cat([tokens.mean(dim=1, keepdim=True), tokens], dim=1)
+
+
+def test_held_out_features_are_drawn_on_the_same_inputs_at_every_step_and_leave_the_encoder_training(
+    tmp_path: pathlib.Path,
+) -> None:
+    generator = torch.Generator().manual_seed(0)
+    dataset = TensorDataset(torch.rand(20, 3, 4, 4, generator=generator), torch.zeros(20, dtype=torch.long))
+    inputs = visualize.held_out(dataset, 3)
+    assert torch.equal(inputs, dataset.tensors[0][[0, 10, 19]])
+    encoder = Patches().train()
+
+    visualize.log_held_out_features(tmp_path, 0, encoder, inputs, inputs)
+    visualize.log_held_out_features(tmp_path, 0, encoder, inputs, inputs)
+    again = read_image(str(tmp_path / "media" / "patch_features" / "00000000.png"))
+    with torch.no_grad():
+        encoder.weight.copy_(torch.randn(12, 5, generator=generator))
+    visualize.log_held_out_features(tmp_path, 1, encoder, inputs, inputs)
+
+    first, later = (read_image(str(tmp_path / "media" / "patch_features" / f"{step:08d}.png")) for step in (0, 1))
+    assert first.shape[1] == 2 * 4 + 3 * 2  # the inputs over their maps, with the grid's padding
+    assert torch.equal(first, again)  # dropout is off while it draws
+    assert torch.equal(first[:, :6], later[:, :6]) and not torch.equal(first[:, 6:], later[:, 6:])
+    assert encoder.training and encoder.dropout.training

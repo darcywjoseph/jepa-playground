@@ -157,6 +157,8 @@ def train(config: dict[str, Any]) -> IJEPA:
     predicted: dict[str, torch.Tensor] = {}
     if media_every:
         model.predictor.register_forward_hook(lambda module, args, output: predicted.update(tokens=output))
+        held_out = visualize.held_out(load_split(config, "test").dataset).to(device)
+        held_out_pictures = images.unnormalize(held_out, config["data"]["dataset"])
 
     total_steps = optimiser_config["epochs"] * len(loader)
 
@@ -250,8 +252,17 @@ def train(config: dict[str, Any]) -> IJEPA:
             if media_every and step % media_every == 0:
                 pictures = images.unnormalize(image_batch[: visualize.SHOWN], config["data"]["dataset"])
                 visualize.log_masked(
-                    path, step, pictures, context_idx, target_idxs, target_output["tokens"], predicted["tokens"]
+                    path,
+                    step,
+                    pictures,
+                    context_idx,
+                    target_idxs,
+                    target_output["tokens"],
+                    predicted["tokens"],
+                    patch_features=False,
                 )
+                # last in the step: this pass replaces the tokens the probe read from the training pass.
+                visualize.log_held_out_features(path, step, model.evaluation_encoder, held_out, held_out_pictures)
 
             step += 1
 

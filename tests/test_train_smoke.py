@@ -242,7 +242,12 @@ def test_ijepa_trains_max_steps_and_saves_a_checkpoint_that_loads(
 MASKED_MEDIA = ["masks", "prediction_error", "patch_features", "spectrum"]
 FAKE_DATA = {"batch_size": 4, "num_workers": 0, "fake_data": True}
 MEDIA_RUNS: dict[str, tuple[Any, str, dict[str, Any], list[str]]] = {
-    "ijepa": (ijepa_train, IJEPA_CONFIG, {"data": FAKE_DATA, "model": TINY_IMAGE_MODEL}, MASKED_MEDIA),
+    "ijepa": (
+        ijepa_train,
+        IJEPA_CONFIG,
+        {"data": FAKE_DATA, "model": TINY_IMAGE_MODEL},
+        ["masks", "prediction_error", "spectrum", "patch_features"],
+    ),
     "vjepa": (
         vjepa_train,
         VJEPA_CONFIG,

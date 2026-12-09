@@ -4,11 +4,14 @@ import math
 import pathlib
 
 import torch
+from torch import nn
 from torch.nn import functional as F
+from torch.utils.data import Dataset
 from torchvision.utils import make_grid
 
 from jepa_playground import run
 from jepa_playground.encoder import gather_tokens
+from jepa_playground.eval.features import eval_mode
 
 SHOWN = 8  # inputs in a logged image
 TILE = 192  # side of a drawn chart in pixels, the height the viewer shows media at
@@ -21,6 +24,12 @@ def patch_mask(idx: torch.Tensor, num_patches: int) -> torch.Tensor:
     """Returns [B, N] bool, true at the patch indices idx [B, K] of each row."""
 
     return torch.zeros(idx.size(0), num_patches, dtype=torch.bool).scatter_(1, idx.cpu(), True)
+
+
+def spread(size: int, count: int) -> torch.Tensor:
+    """Returns count indices spread evenly from 0 to size - 1, the same on every call."""
+
+    return torch.linspace(0, size - 1, count).round().long()
 
 
 def _patches(values: torch.Tensor, size: tuple[int, int]) -> torch.Tensor:
@@ -159,6 +168,32 @@ def log_patch_features(
     run.log_image(path, kind, step, image)
 
 
+def held_out(dataset: Dataset, count: int = SHOWN) -> torch.Tensor:
+    """Returns count inputs spread evenly over a dataset of (input, label) pairs, the same ones on every call."""
+
+    return torch.stack([dataset[index][0] for index in spread(len(dataset), count).tolist()])  # type: ignore[arg-type]
+
+
+@torch.no_grad()
+def log_held_out_features(
+    path: pathlib.Path, step: int, encoder: nn.Module, inputs: torch.Tensor, pictures: torch.Tensor
+) -> None:
+    """Logs `patch_features` of inputs the encoder does not train on, as it encodes them now.
+
+    The same inputs at every step, so the images of two steps or of two runs differ only by what was learned.
+
+    Args:
+        inputs: [B, 3, H, W] as the encoder takes them, on its device; see `held_out`.
+        pictures: the inputs from 0 to 1.
+    """
+
+    with eval_mode(encoder):
+        tokens = encoder(inputs).float()
+    # a class token, if there is one, comes first and belongs to no patch.
+    side = math.isqrt(tokens.size(1))
+    run.log_image(path, "patch_features", step, patch_features(pictures, tokens[:, -side * side :]))
+
+
 def log_spectrum(path: pathlib.Path, step: int, features: torch.Tensor, kind: str = "spectrum") -> None:
     """Logs `spectrum` of features [N, D] to run path."""
 
@@ -175,6 +210,7 @@ def log_masked(
     prediction: torch.Tensor,
     frames: int = 1,
     prefix: str = "",
+    patch_features: bool = True,
 ) -> None:
     """Logs a masked model's training step to run path: masks, prediction error, patch features and the spectrum.
 
@@ -187,6 +223,7 @@ def log_masked(
         prediction: the predictor's output for the batch, every target block stacked, [blocks * B, M, D].
         frames: time steps in an input's tokens; 1 for an image.
         prefix: goes before each kind, e.g. "pretrain/" where steps restart in each phase.
+        patch_features: False leaves that image to the caller, who draws it on other inputs.
     """
 
     shown, num_tokens = len(pictures) // frames, tokens.size(1)
@@ -206,5 +243,6 @@ def log_masked(
     target = by_picture(patch_mask(torch.cat(target_idxs, dim=1), num_tokens))
     run.log_image(path, prefix + "masks", step, mask_overlay(pictures, context, target, nrow))
     run.log_image(path, prefix + "prediction_error", step, error_overlay(pictures, by_picture(error), nrow))
-    log_patch_features(path, step, pictures, by_picture(tokens[:shown]), prefix + "patch_features")
+    if patch_features:
+        log_patch_features(path, step, pictures, by_picture(tokens[:shown]), prefix + "patch_features")
     log_spectrum(path, step, tokens.mean(dim=1), prefix + "spectrum")
