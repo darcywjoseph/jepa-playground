@@ -81,6 +81,16 @@ def test_planning_logs_each_step_of_every_episode_for_the_viewer_without_changin
     assert all(len(line["meta"]["distance"]) == 12 for line in steps)
 
 
+def test_planning_repeats_itself_and_leaves_the_global_random_state_alone() -> None:
+    settings = {"samples": 16, "topk": 4, "iterations": 2}
+    plan = {**PLAN, "episodes": 4, "eval_budget": 10}
+    state = torch.get_rng_state()
+    first = world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU)
+    assert torch.equal(torch.get_rng_state(), state)
+    torch.manual_seed(1)
+    assert world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU) == first
+
+
 def test_planning_refuses_data_with_too_few_starting_points() -> None:
     with pytest.raises(ValueError, match="too few"):
         world.plan_episodes(ExactToyModel(), episodes(32), {**PLAN, "episodes": 50}, {}, CPU)

@@ -106,7 +106,7 @@ def plan_episodes(
         if planner_settings.get("std", 0) is None:
             planner_settings = {**planner_settings, "std": dataset.action_std.to(device).repeat(block)}
     first_plan = prior_mean.expand(episodes, settings["horizon"], -1)
-    torch.manual_seed(settings["seed"])  # the planners draw from the global generator.
+    generator = torch.Generator(device).manual_seed(settings["seed"])
     success = np.zeros(episodes, dtype=bool)
     plans = None
 
@@ -149,6 +149,7 @@ def plan_episodes(
                 low,
                 high,
                 start[:, : settings["horizon"]],
+                generator,
                 num_envs=episodes,
                 **planner_settings,
             )
