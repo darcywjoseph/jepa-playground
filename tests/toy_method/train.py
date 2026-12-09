@@ -45,7 +45,10 @@ def build(
     """Builds the model, its optimiser and the training loader of (inputs [B, D_in], labels [B])."""
 
     model = Toy(config["model"]["input_dimension"], config["model"]["embedding_dimension"]).to(device)
-    optimizer = torch.optim.AdamW(training_utils.sort_parameter_groups(model), lr=config["optimization"]["lr"])
+    optimization = config["optimization"]
+    optimizer = torch.optim.AdamW(
+        training_utils.sort_parameter_groups(model), lr=optimization["lr"], weight_decay=optimization["weight_decay"]
+    )
     loader = DataLoader(load_split(config, "train").dataset, batch_size=config["data"]["batch_size"], shuffle=True)
     return model, optimizer, loader
 

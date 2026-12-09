@@ -68,3 +68,13 @@ def test_a_method_in_its_own_folder_trains_resumes_and_is_benchmarked_probed_and
     rows = results.aggregate(results.load_results([tmp_path / "straight", tmp_path / "seed1"]))
     assert {(row["kind"], row["n"]) for row in rows} == {("knn", 2), ("linear", 2)}
     assert "wrote" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("weight_decay", [0.0, 0.5])
+def test_the_method_decays_its_weights_by_the_configured_weight_decay(
+    weight_decay: float, tmp_path: pathlib.Path
+) -> None:
+    toy.train(load_config(CONFIG, [f"run.dir={tmp_path}", f"optimization.weight_decay={weight_decay}"]))
+
+    decay, no_decay = torch.load(tmp_path / "toy" / "ckpt.pt")["optimizer"]["param_groups"]
+    assert (decay["weight_decay"], no_decay["weight_decay"]) == (weight_decay, 0.0)
