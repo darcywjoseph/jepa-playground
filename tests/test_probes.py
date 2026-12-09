@@ -3,7 +3,6 @@
 import json
 import pathlib
 import re
-import sys
 
 import pytest
 import torch
@@ -12,6 +11,7 @@ from jepa_playground import run
 from jepa_playground.config import load_config
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.eval import features, probes
+from tests.conftest import run_cli
 
 CPU = torch.device("cpu")
 CLASSES = 10
@@ -82,15 +82,10 @@ def test_linear_probe_refuses_a_validation_share_that_leaves_a_side_without_rows
         probes.linear_probe(*NOISY_TRAIN, *NOISY_TEST, CLASSES, epochs=1, val_fraction=val_fraction)
 
 
-def run_cli(monkeypatch: pytest.MonkeyPatch, *args: str) -> None:
-    monkeypatch.setattr(sys, "argv", ["eval", *args])
-    eval_cli.main()
-
-
 def test_cli_writes_a_result_per_probe_and_prints_a_line_each(
     run_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    run_cli(monkeypatch, str(run_dir), "--device", "cpu")
+    run_cli(monkeypatch, eval_cli.main, str(run_dir), "--device", "cpu")
 
     lines = capsys.readouterr().out.splitlines()
     assert re.fullmatch(rf"knn: accuracy \S+, wrote {re.escape(str(run_dir / 'result-knn.json'))}", lines[0])
@@ -124,7 +119,7 @@ def test_cli_counts_the_classes_of_the_data_when_training_never_sees_the_last(
         return found, labels.clamp(max=CLASSES - 2) if split == "train" else labels
 
     monkeypatch.setattr(features, "run_features", without_last_class)
-    run_cli(monkeypatch, str(run_dir), "probe=knn", "--device", "cpu")
+    run_cli(monkeypatch, eval_cli.main, str(run_dir), "probe=knn", "--device", "cpu")
 
     assert json.loads((run_dir / "result-knn.json").read_text())["data"]["num_classes"] == CLASSES
 
@@ -133,11 +128,11 @@ def test_cli_exits_with_one_line_for_an_unknown_probe(
     run_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(SystemExit) as exit_info:
-        run_cli(monkeypatch, str(run_dir), "probe=knn,svm", "--device", "cpu")
+        run_cli(monkeypatch, eval_cli.main, str(run_dir), "probe=knn,svm", "--device", "cpu")
 
     assert exit_info.value.code == 2
     assert capsys.readouterr().err.endswith(
-        "\neval: error: task is 'probe=knn,svm'; use probe= with one or more of knn, linear, "
+        "\nmain: error: task is 'probe=knn,svm'; use probe= with one or more of knn, linear, "
         "or one of: plan, rollout, state_probe.\n"
     )
     assert not list(run_dir.glob("result-*.json"))
@@ -147,11 +142,11 @@ def test_cli_exits_with_one_line_for_a_missing_run_directory(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(SystemExit) as exit_info:
-        run_cli(monkeypatch, str(tmp_path / "missing"), "--device", "cpu")
+        run_cli(monkeypatch, eval_cli.main, str(tmp_path / "missing"), "--device", "cpu")
 
     assert exit_info.value.code == 2
     assert capsys.readouterr().err.endswith(
-        f"\neval: error: {tmp_path / 'missing'} is not a run directory: it has no config.yaml.\n"
+        f"\nmain: error: {tmp_path / 'missing'} is not a run directory: it has no config.yaml.\n"
     )
 
 

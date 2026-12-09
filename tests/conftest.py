@@ -1,18 +1,41 @@
-"""Fixtures shared across test modules."""
+"""Fixtures and helpers shared across test modules."""
 
+import json
 import pathlib
 import shutil
+import sys
+from collections.abc import Callable
+from typing import Any
 
 import pytest
 
 from jepa_playground import run
 from jepa_playground.variants.ijepa import train as ijepa_train
-from tests.test_train_smoke import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, shipped_config
+
+
+class Crash(Exception):
+    """Raised by a test to stop a run part way."""
+
+
+def run_cli(monkeypatch: pytest.MonkeyPatch, main: Callable[[], None], *argv: str) -> None:
+    """Runs a command's main() as the command line `main <argv>` would."""
+
+    monkeypatch.setattr(sys, "argv", ["main", *argv])
+    main()
+
+
+def read_jsonl(path: pathlib.Path) -> list[dict[str, Any]]:
+    """Returns the records of a .jsonl file, one a line."""
+
+    return [json.loads(line) for line in path.read_text().splitlines()]
 
 
 @pytest.fixture(scope="session")
 def trained_run(tmp_path_factory: pytest.TempPathFactory) -> pathlib.Path:
     """A tiny I-JEPA run on fake data, trained for one step."""
+
+    # imported here, as test_train_smoke imports the helpers above from this module.
+    from tests.test_train_smoke import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, shipped_config
 
     tmp_path = tmp_path_factory.mktemp("ijepa")
     config = shipped_config(

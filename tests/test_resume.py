@@ -21,6 +21,7 @@ from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from jepa_playground.variants.vjepa2 import train_ac
+from tests.conftest import Crash, read_jsonl
 from tests.test_run import META
 from tests.test_train_smoke import (
     AC_CONFIG,
@@ -41,10 +42,6 @@ from tests.test_train_smoke import (
 )
 
 RESUME = ["run.resume=true"]
-
-
-class Crash(Exception):
-    pass
 
 
 def ijepa_overrides(tmp_path: pathlib.Path) -> list[str]:
@@ -199,7 +196,7 @@ def same(first: Any, second: Any) -> bool:
 
 
 def records(path: pathlib.Path) -> list[dict[str, Any]]:
-    return [json.loads(line) for line in (path / "metrics.jsonl").read_text().splitlines()]
+    return read_jsonl(path / "metrics.jsonl")
 
 
 def printed_steps(output: str) -> list[tuple[str | None, int]]:

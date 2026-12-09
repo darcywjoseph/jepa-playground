@@ -4,7 +4,6 @@ import json
 import math
 import pathlib
 import re
-import sys
 import time
 from typing import Any
 
@@ -21,6 +20,7 @@ from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
+from tests.conftest import run_cli
 from tests.test_train_smoke import (
     AC_CONFIG,
     IJEPA_CONFIG,
@@ -388,11 +388,6 @@ CANNED: dict[str, Any] = {
 }
 
 
-def run_cli(monkeypatch: pytest.MonkeyPatch, *argv: str) -> None:
-    monkeypatch.setattr(sys, "argv", ["bench", *argv])
-    bench.main()
-
-
 @pytest.mark.parametrize(
     ("argv", "message"),
     [
@@ -414,11 +409,11 @@ def test_cli_errors_exit_2_with_one_line_and_measure_nothing(
     stubbed_run_bench: list[dict[str, Any]],
 ) -> None:
     with pytest.raises(SystemExit) as exit_info:
-        run_cli(monkeypatch, *argv)
+        run_cli(monkeypatch, bench.main, *argv)
 
     assert exit_info.value.code == 2
     last_line = capsys.readouterr().err.strip().splitlines()[-1]
-    assert last_line.startswith("bench: error: ") and message in last_line
+    assert last_line.startswith("main: error: ") and message in last_line
     assert stubbed_run_bench == []
 
 
@@ -432,7 +427,7 @@ def test_cli_error_for_a_config_without_variant(
     path.write_text(yaml.safe_dump(without_variant(shipped_config(IJEPA_CONFIG, []))))
 
     with pytest.raises(SystemExit) as exit_info:
-        run_cli(monkeypatch, str(path))
+        run_cli(monkeypatch, bench.main, str(path))
 
     assert exit_info.value.code == 2
     assert "no variant key" in capsys.readouterr().err.strip().splitlines()[-1]
@@ -448,7 +443,7 @@ def test_cli_takes_flags_and_overrides_in_any_order_and_writes_the_result(
     out = tmp_path / "a" / "b.json"
 
     run_cli(
-        monkeypatch,
+        monkeypatch, bench.main,
         "--steps", "3", str(VARIANTS / VJEPA2_CONFIG), "runtime.device=cpu", "--phase", "cooldown",
         "data.num_workers=2", "--warmup", "1", "--out", str(out), "--data-batches", "0",
     )  # fmt: skip

@@ -1,6 +1,5 @@
 """The held-out video split, evaluation clips, and features and probes of V-JEPA and V-JEPA 2 runs on fake data."""
 
-import json
 import math
 import pathlib
 import shutil
@@ -20,6 +19,7 @@ from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.eval import features
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
+from tests.conftest import read_jsonl
 from tests.test_resume import vjepa2_overrides, vjepa_overrides
 from tests.test_train_smoke import TINY_VIDEO_MODEL, VJEPA2_CONFIG, VJEPA_CONFIG, run_main, shipped_config
 
@@ -127,7 +127,7 @@ def video_run_dir(video_run: pathlib.Path, tmp_path: pathlib.Path) -> pathlib.Pa
 
 
 def test_a_video_run_logs_both_online_checks(video_run: pathlib.Path) -> None:
-    records = [json.loads(line) for line in (video_run / "metrics.jsonl").read_text().splitlines()]
+    records = read_jsonl(video_run / "metrics.jsonl")
     knn_records = [record for record in records if "knn_acc" in record]
 
     assert all(0 <= record["probe_acc"] <= 1 for record in records if "knn_acc" not in record)

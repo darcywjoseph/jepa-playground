@@ -18,6 +18,7 @@ from torchvision.io import decode_image
 
 from jepa_playground import run, runtime
 from jepa_playground.config import load_config
+from tests.conftest import Crash, read_jsonl
 from tests.test_train_smoke import IJEPA_CONFIG, VARIANTS
 
 CPU = torch.device("cpu")
@@ -58,8 +59,7 @@ def test_log_appends_one_json_line_per_call(tmp_path: pathlib.Path) -> None:
     for record in records:
         run.log(tmp_path, record)
 
-    lines = (tmp_path / "metrics.jsonl").read_text().splitlines()
-    assert [json.loads(line) for line in lines] == records
+    assert read_jsonl(tmp_path / "metrics.jsonl") == records
 
 
 def test_seed_everything_repeats_torch_numpy_and_random_draws() -> None:
@@ -98,10 +98,6 @@ def test_git_state_is_that_of_a_checkout_and_null_for_a_copy_installed_inside_an
 
     assert run.git_state(checkout) == (git("rev-parse", "HEAD"), True)
     assert run.git_state(installed) == (None, None)
-
-
-class Crash(Exception):
-    pass
 
 
 def toy_loop(config: dict[str, Any], crash_at: int | None = None) -> nn.Linear:
@@ -152,17 +148,13 @@ def test_a_hand_written_loop_crashed_in_epoch_1_and_resumed_ends_as_an_uninterru
         toy_loop(config("crashed", resume=True, width=5))
 
 
-def media_index(path: pathlib.Path) -> list[dict[str, Any]]:
-    return [json.loads(line) for line in (path / "media.jsonl").read_text().splitlines()]
-
-
 def test_log_image_writes_a_png_that_decodes_to_the_image_and_an_index_line(tmp_path: pathlib.Path) -> None:
     image = torch.rand(3, 9, 12)
 
     run.log_image(tmp_path, "masks", 50, image, caption="context and targets", meta={"index": 4})
     run.log_image(tmp_path, "masks", 100, (image[:1] * 255).to(torch.uint8))
 
-    first, second = media_index(tmp_path)
+    first, second = read_jsonl(tmp_path / "media.jsonl")
     assert first == {
         "step": 50,
         "kind": "masks",
@@ -184,7 +176,7 @@ def test_log_image_writes_a_png_that_decodes_to_the_image_and_an_index_line(tmp_
 def test_log_video_writes_an_h264_file_with_every_frame_and_even_sides(tmp_path: pathlib.Path) -> None:
     run.log_video(tmp_path, "rollout", 7, torch.rand(6, 3, 17, 32), fps=5)
 
-    (record,) = media_index(tmp_path)
+    (record,) = read_jsonl(tmp_path / "media.jsonl")
     assert record["path"] == "media/rollout/00000007.mp4"
     with av.open(str(tmp_path / record["path"])) as container:
         stream = container.streams.video[0]

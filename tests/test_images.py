@@ -1,6 +1,5 @@
 """The image loader on each dataset and split, the augmentations a config lists, and runs on other datasets."""
 
-import json
 import logging
 import pathlib
 import re
@@ -21,6 +20,7 @@ from jepa_playground.data import SPLITS, Labelled, images
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.lejepa import train as lejepa_train
+from tests.conftest import read_jsonl
 from tests.test_train_smoke import (
     IJEPA_CONFIG,
     LEJEPA_CONFIG,
@@ -292,7 +292,7 @@ def test_lejepa_trains_and_evaluates_on_a_folder_of_images_with_the_imagenette_c
     monkeypatch.setattr(sys, "argv", ["eval", str(run.run_dir(config)), "probe=knn", "--device", "cpu"])
     eval_cli.main()
     assert (run.run_dir(config) / "result-knn.json").is_file()
-    media = [json.loads(line) for line in (run.run_dir(config) / "media.jsonl").read_text().splitlines()]
+    media = read_jsonl(run.run_dir(config) / "media.jsonl")
     assert [(record["step"], record["kind"]) for record in media] == [
         (0, "patch_features"),
         (0, "spectrum"),

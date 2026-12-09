@@ -12,13 +12,10 @@ from jepa_playground import bench, results, run
 from jepa_playground.config import load_config
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.eval import features
+from tests.conftest import Crash
 from tests.toy_method import train as toy
 
 CONFIG = str(pathlib.Path(toy.__file__).with_name("config.yaml"))
-
-
-class Crash(Exception):
-    pass
 
 
 def test_a_method_in_its_own_folder_trains_resumes_and_is_benchmarked_probed_and_tabled(

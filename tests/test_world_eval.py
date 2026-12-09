@@ -1,6 +1,5 @@
 """World-model evaluation, on a model that knows the toy world exactly and through the command on a tiny run."""
 
-import json
 import pathlib
 import sys
 
@@ -15,6 +14,7 @@ from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.eval import world
 from jepa_playground.planners import common
 from jepa_playground.variants.vjepa2 import train_ac
+from tests.conftest import read_jsonl
 from tests.test_bench import tiny_config
 
 CPU = torch.device("cpu")
@@ -66,7 +66,7 @@ def test_planning_logs_each_step_of_every_episode_for_the_viewer_without_changin
     plan = {**PLAN, "episodes": 12, "horizon": 3, "receding_horizon": 3, "eval_budget": 7}
     settings = {"samples": 16, "topk": 4, "iterations": 5}
     logged = world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU, tmp_path)
-    lines = [json.loads(line) for line in (tmp_path / "media.jsonl").read_text().splitlines()]
+    lines = read_jsonl(tmp_path / "media.jsonl")
     goal, steps = lines[0], lines[1:]
 
     assert logged == world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU)

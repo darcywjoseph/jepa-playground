@@ -28,6 +28,7 @@ from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from jepa_playground.variants.vjepa2 import train_ac
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
+from tests.conftest import read_jsonl
 
 VARIANTS = pathlib.Path(jepa_playground.__file__).parent / "variants"
 STEPS = 5
@@ -163,7 +164,7 @@ def run_records(config: dict[str, Any], files: set[str] = RUN_FILES) -> list[dic
 
     path = run.run_dir(config)
     assert {child.name for child in path.iterdir()} == files
-    records = [json.loads(line) for line in (path / "metrics.jsonl").read_text().splitlines()]
+    records = read_jsonl(path / "metrics.jsonl")
     for record in records:
         assert {"step", "epoch", "loss"} <= record.keys()
     return records
@@ -315,7 +316,7 @@ def test_a_run_with_media_every_logs_its_images_at_those_steps(variant: str, tmp
     module.train(config)
 
     path = run.run_dir(config)
-    media = [json.loads(line) for line in (path / "media.jsonl").read_text().splitlines()]
+    media = read_jsonl(path / "media.jsonl")
     assert [(record["step"], record["kind"]) for record in media] == [(step, kind) for step in (0, 2) for kind in kinds]
     assert all((path / record["path"]).is_file() for record in media)
 
@@ -395,7 +396,7 @@ def vjepa2_run(tmp_path_factory: pytest.TempPathFactory) -> VJEPA2Run:
 
 def test_vjepa2_keeps_the_media_of_each_phase_apart_because_their_steps_start_again(vjepa2_run: VJEPA2Run) -> None:
     path = run.run_dir(vjepa2_run.config)
-    media = [json.loads(line) for line in (path / "media.jsonl").read_text().splitlines()]
+    media = read_jsonl(path / "media.jsonl")
 
     assert [(record["step"], record["kind"]) for record in media] == [
         (step, f"{phase}/{kind}") for phase in PHASES for step in (0, 4) for kind in MASKED_MEDIA

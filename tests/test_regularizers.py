@@ -1,6 +1,5 @@
 """Tests for the regularisers against collapse, SIGReg and VICReg, and for I-JEPA trained with one."""
 
-import json
 import pathlib
 from typing import Any
 
@@ -11,6 +10,7 @@ from jepa_playground import regularizers, run, targets
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
+from tests.conftest import read_jsonl
 from tests.test_losses import tiny_ijepa
 from tests.test_resume import vjepa2_probe_overrides, vjepa_probe_overrides
 from tests.test_train_smoke import (
@@ -132,8 +132,7 @@ def test_overrides_train_ijepa_without_an_ema_copy_and_log_the_penalty_on_its_ow
 
     config = shipped_config(IJEPA_CONFIG, overrides)
     assert ijepa_train.build_model(config).target is targets.STOPGRAD
-    for line in (run.run_dir(config) / "metrics.jsonl").read_text().splitlines():
-        record = json.loads(line)
+    for record in read_jsonl(run.run_dir(config) / "metrics.jsonl"):
         assert record["regularizer_loss"] > 0
         assert record["loss"] == pytest.approx(record["prediction_loss"] + 0.25 * record["regularizer_loss"])
 
@@ -152,7 +151,7 @@ def test_overrides_train_a_video_variant_without_an_ema_copy_and_with_sigreg(
 
     path = run.run_dir(shipped_config(config_path, chosen))
     assert not any(key.startswith("target_encoder.") for key in torch.load(path / "ckpt.pt")["model"])
-    records = [json.loads(line) for line in (path / "metrics.jsonl").read_text().splitlines()]
+    records = read_jsonl(path / "metrics.jsonl")
     steps = [record for record in records if "loss" in record]
     assert steps and any("knn_acc" in record for record in records)
     for record in steps:
