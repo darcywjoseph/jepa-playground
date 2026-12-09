@@ -51,9 +51,9 @@ def episodes(num_steps: int) -> Episodes:
 
 
 def test_planning_with_an_exact_model_reaches_goals_that_a_model_blind_to_actions_does_not() -> None:
-    settings = {"samples": 64, "topk": 8, "iterations": 5}
-    exact = world.plan_episodes(ExactToyModel(), episodes(26), PLAN, settings, CPU)
-    blind = world.plan_episodes(ExactToyModel(moves=False), episodes(26), PLAN, settings, CPU)
+    plan, settings = {**PLAN, "episodes": 16}, {"samples": 64, "topk": 8, "iterations": 5}
+    exact = world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU)
+    blind = world.plan_episodes(ExactToyModel(moves=False), episodes(26), plan, settings, CPU)
     assert exact["success_rate"] == 1.0
     # a disc moved at random for 50 steps still passes within reach of many goals.
     assert blind["success_rate"] < 1.0
@@ -83,6 +83,12 @@ def test_planning_logs_each_step_of_every_episode_for_the_viewer_without_changin
 def test_planning_refuses_data_with_too_few_starting_points() -> None:
     with pytest.raises(ValueError, match="too few"):
         world.plan_episodes(ExactToyModel(), episodes(32), {**PLAN, "episodes": 50}, {}, CPU)
+
+
+def test_planning_starts_from_every_starting_point_when_there_are_as_many_as_episodes() -> None:
+    eight = Episodes.from_episodes(toy_env.episodes(8, 26, seed=1), 26)
+    settings = {"samples": 64, "topk": 8, "iterations": 5}
+    assert world.plan_episodes(ExactToyModel(), eight, PLAN, settings, CPU)["success_rate"] == 1.0
 
 
 def test_rollout_error_is_near_zero_for_an_exact_model_and_grows_with_horizon_when_copying() -> None:

@@ -77,10 +77,10 @@ def plan_episodes(
     """
 
     episodes, block, receding = settings["episodes"], model.action_block, settings["receding_horizon"]
-    if len(dataset) <= episodes:
+    if len(dataset) < episodes:
         raise ValueError(f"the data has {len(dataset)} starting points, too few for {episodes} episodes.")
     # the starting points are drawn as the LeWM evaluation draws them.
-    starts = np.sort(np.random.default_rng(settings["seed"]).choice(len(dataset) - 1, size=episodes, replace=False))
+    starts = np.sort(np.random.default_rng(settings["seed"]).choice(len(dataset), size=episodes, replace=False))
     windows = [dataset[int(index)] for index in starts]
 
     env = envs.make(settings["env"], episodes, settings["seed"])
