@@ -5,9 +5,7 @@ from typing import NamedTuple
 import torch
 from torch.utils.data import Dataset
 
-from jepa_playground.data.episodes import load_episodes
-
-__all__ = ["IMAGENET_MEAN", "IMAGENET_STD", "SPLITS", "Labelled", "load_episodes", "to_pixels"]
+from jepa_playground.data.episodes import load_episodes as load_episodes
 
 SPLITS = ("train", "test")
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
