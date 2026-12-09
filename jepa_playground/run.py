@@ -1,5 +1,6 @@
 """One directory per training run: its config, metadata, metrics, media, checkpoints and result files."""
 
+import importlib.metadata
 import json
 import os
 import pathlib
@@ -46,15 +47,29 @@ def seed_epoch(seed: int, epoch: int, phase: str = "") -> None:
 
 
 def git_state(directory: pathlib.Path = PACKAGE_DIR) -> tuple[str | None, bool | None]:
-    """Returns (HEAD commit, whether the work tree has changes) for the repo holding directory, or (None, None)."""
+    """Returns (HEAD commit, whether the work tree has changes) for the repo holding directory, or (None, None).
+
+    A directory the repo does not track, such as a copy installed into a virtual environment inside another
+    repo, gives (None, None), so that repo's commit is not taken for the package's.
+    """
 
     def git(*args: str) -> str:
         return subprocess.run(["git", *args], cwd=directory, capture_output=True, text=True, check=True).stdout
 
     try:
+        git("ls-files", "--error-unmatch", ".")
         return git("rev-parse", "HEAD").strip(), bool(git("status", "--porcelain").strip())
     except (OSError, subprocess.CalledProcessError):
         return None, None
+
+
+def package_version() -> str | None:
+    """Returns the installed version of this package, or None if it runs from source that was never installed."""
+
+    try:
+        return importlib.metadata.version("jepa-playground")
+    except importlib.metadata.PackageNotFoundError:
+        return None
 
 
 def run_metadata(device: torch.device, settings: runtime.Settings | None = None) -> dict[str, Any]:
@@ -65,6 +80,7 @@ def run_metadata(device: torch.device, settings: runtime.Settings | None = None)
         "git_commit": commit,
         "git_dirty": dirty,
         "argv": list(sys.argv),
+        "jepa_playground": package_version(),
         "python": platform.python_version(),
         "torch": torch.__version__,
         "platform": platform.platform(),

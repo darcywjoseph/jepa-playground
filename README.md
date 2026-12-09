@@ -116,8 +116,8 @@ uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/i
 
 ### Runs
 
-Each training run writes to `runs/<name>/`: `config.yaml` (the config as run), `meta.json` (git commit,
-command line, versions, device), `metrics.jsonl` (one line per log step) and `ckpt.pt`. The name comes
+Each training run writes to `runs/<name>/`: `config.yaml` (the config as run), `meta.json` (git commit
+when the toolkit runs from its own checkout, command line, versions, device), `metrics.jsonl` (one line per log step) and `ckpt.pt`. The name comes
 from `run.name` and can be used once; pick another with `run.name=...`. `run.seed` seeds the run.
 
 `run.log_image` and `run.log_video` save a tensor as a PNG or an MP4 under `media/<kind>/` in the run directory and

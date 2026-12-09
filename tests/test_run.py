@@ -1,8 +1,10 @@
 """Tests for jepa_playground.run: the run directory, its metrics log and seeding."""
 
+import importlib.metadata
 import json
 import pathlib
 import random
+import subprocess
 from typing import Any
 
 import av
@@ -17,7 +19,8 @@ from jepa_playground.config import load_config
 from tests.test_train_smoke import IJEPA_CONFIG, VARIANTS
 
 CPU = torch.device("cpu")
-META = {"git_commit", "git_dirty", "argv", "python", "torch", "platform", "device", "device_name", "runtime", "time"}
+META = {"git_commit", "git_dirty", "argv", "jepa_playground", "python", "torch", "platform", "device", "device_name"}
+META |= {"runtime", "time"}
 
 
 def config_in(directory: pathlib.Path, *overrides: str) -> dict[str, Any]:
@@ -34,6 +37,7 @@ def test_start_run_writes_a_config_that_loads_back_equal_and_the_run_metadata(tm
     meta = json.loads((path / "meta.json").read_text())
     assert set(meta) == META
     assert meta["device"] == "cpu"
+    assert meta["jepa_playground"] == importlib.metadata.version("jepa-playground")
 
 
 def test_a_second_run_with_the_same_name_is_refused_and_leaves_the_first_untouched(tmp_path: pathlib.Path) -> None:
@@ -73,6 +77,25 @@ def test_seed_everything_repeats_torch_numpy_and_random_draws() -> None:
 
 def test_git_state_is_null_outside_a_repository(tmp_path: pathlib.Path) -> None:
     assert run.git_state(tmp_path) == (None, None)
+
+
+def test_git_state_is_that_of_a_checkout_and_null_for_a_copy_installed_inside_another_repository(
+    tmp_path: pathlib.Path,
+) -> None:
+    def git(*args: str) -> str:
+        command = ["git", "-c", "user.name=a", "-c", "user.email=a@b", "-c", "commit.gpgsign=false", *args]
+        return subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=True).stdout.strip()
+
+    checkout, installed = tmp_path / "jepa_playground", tmp_path / ".venv" / "site-packages" / "jepa_playground"
+    for package in (checkout, installed):
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text("")
+    git("init", "-q")
+    git("add", "jepa_playground")
+    git("commit", "-q", "-m", "first")
+
+    assert run.git_state(checkout) == (git("rev-parse", "HEAD"), True)
+    assert run.git_state(installed) == (None, None)
 
 
 class Crash(Exception):
