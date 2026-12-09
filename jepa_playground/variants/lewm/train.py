@@ -98,6 +98,7 @@ def build_model(config: dict[str, Any]) -> LeWM:
         model_config["predictor_dropout"],
         regularizer,
         loss_config["regularizer_weight"],
+        action_block=config["data"]["frameskip"],
     )
 
 

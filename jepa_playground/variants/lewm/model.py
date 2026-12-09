@@ -121,12 +121,15 @@ class LeWM(nn.Module):
         predictor_dropout: float = 0.1,
         regularizer: Callable[[torch.Tensor, int], torch.Tensor] | None = regularizers.sigreg,
         regularizer_weight: float = 0.09,
+        *,
+        action_block: int,
     ) -> None:
         """
         Args:
             encoder: maps images [B, C, H, W] to tokens [B, 1 + N, D], the class token first.
             embedding_dimension: D, the width of the encoder and of the latent.
-            action_dimension: A, the width of one step's action: the environment's action times the frameskip.
+            action_dimension: A, the width of one step's action: the environment's action times action_block.
+            action_block: how many environment actions one step holds, the frameskip of the training windows.
             history_size: how many of the latest steps the predictor sees.
             projector_hidden: width of the hidden layer of the two projectors.
             regularizer: scalar penalty on one time step's latents; see jepa_playground.regularizers.
@@ -135,6 +138,7 @@ class LeWM(nn.Module):
 
         super().__init__()
         self.history_size = history_size
+        self.action_block = action_block
         self.regularizer = regularizer
         self.regularizer_weight = regularizer_weight
         self.encoder = encoder

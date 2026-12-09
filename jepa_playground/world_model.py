@@ -11,7 +11,13 @@ class WorldModel(Protocol):
 
     B environments, S candidate action sequences, H actions per sequence, A action dimension. The trailing
     dimensions of a latent are the model's own, such as tokens and width [N, D].
+
+    Attributes:
+        action_block: How many environment actions one action of the model holds, side by side. A is the
+            environment's action width times this.
     """
+
+    action_block: int
 
     def encode(self, frames: Tensor) -> Tensor:
         """Encodes each frame on its own.

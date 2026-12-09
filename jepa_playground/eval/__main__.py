@@ -42,13 +42,12 @@ SETTINGS: dict[str, dict[str, Any]] = {
         "episodes": 50,
         "horizon": 5,
         "receding_horizon": 5,
-        "action_block": 5,
         "goal_offset_steps": 25,
         "eval_budget": 50,
         "seed": 42,
         "action_prior": "dataset",  # dataset | range: where the search for actions starts
     },
-    "rollout": {"horizon": 5, "action_block": 5, "windows": 500, "seed": 0},
+    "rollout": {"horizon": 5, "windows": 500, "seed": 0},
     "state_probe": {"windows": 2000, "test_fraction": 0.2, "ridge": 1.0, "seed": 0},
 }
 PROBES = ("knn", "linear")
@@ -109,7 +108,7 @@ def world_task(run_dir: pathlib.Path, task: str, overrides: list[str], device: t
         dataset = module.held_out_episodes(config, settings["goal_offset_steps"] + 1)
         metrics = world.plan_episodes(model, dataset, settings, planner_settings, device, run_dir)
     elif task == "rollout":
-        dataset = module.held_out_episodes(config, settings["horizon"] + 1, settings["action_block"])
+        dataset = module.held_out_episodes(config, settings["horizon"] + 1, model.action_block)
         metrics = world.rollout_error(model, dataset, settings, device)
     else:
         metrics = world.state_probe(model, module.held_out_episodes(config, 1), settings, device)

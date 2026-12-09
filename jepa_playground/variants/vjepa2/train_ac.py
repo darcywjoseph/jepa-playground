@@ -100,6 +100,8 @@ def ac_loss(
 class VJEPA2AC(nn.Module):
     """V-JEPA 2-AC: a frozen V-JEPA 2 encoder and the action-conditioned predictor trained on its embeddings."""
 
+    action_block = 1  # one environment action per step
+
     def __init__(
         self,
         vit: encoder.VisionTransformer,

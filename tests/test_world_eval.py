@@ -17,12 +17,14 @@ from jepa_playground.variants.vjepa2 import train_ac
 from tests.test_bench import tiny_config
 
 CPU = torch.device("cpu")
-PLAN = {"env": "toy", "planner": "cem", "episodes": 8, "horizon": 5, "receding_horizon": 5, "action_block": 1}
+PLAN = {"env": "toy", "planner": "cem", "episodes": 8, "horizon": 5, "receding_horizon": 5}
 PLAN = {**PLAN, "goal_offset_steps": 25, "eval_budget": 50, "seed": 42, "action_prior": "dataset"}
 
 
 class ExactToyModel:
     """A world model whose latent is the disc's position and whose rollout is the toy world's own step."""
+
+    action_block = 1
 
     def __init__(self, moves: bool = True) -> None:
         self.moves = moves  # False imagines that no action moves the disc
@@ -109,8 +111,8 @@ def test_the_eval_command_writes_results_the_table_can_read(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tiny_run(tmp_path)
-    plan = "plan env=toy action_block=1 episodes=2 horizon=1 receding_horizon=1 goal_offset_steps=2 eval_budget=2"
-    for task in (f"{plan} samples=4 topk=2 iterations=1", "rollout action_block=1 horizon=2 windows=4", "state_probe"):
+    plan = "plan env=toy episodes=2 horizon=1 receding_horizon=1 goal_offset_steps=2 eval_budget=2"
+    for task in (f"{plan} samples=4 topk=2 iterations=1", "rollout horizon=2 windows=4", "state_probe"):
         monkeypatch.setattr(sys, "argv", ["eval", str(path), *task.split(), "--device", "cpu"])
         eval_cli.main()
 
@@ -127,7 +129,7 @@ def test_the_eval_command_writes_results_the_table_can_read(
         ("plan env=toy planner=sgd", "planner is 'sgd'; choose from cem, icem, mppi, grad."),
         (
             "rollout samples=4",
-            "Unknown config key samples. Keys at the top level: action_block, horizon, seed, windows.",
+            "Unknown config key samples. Keys at the top level: horizon, seed, windows.",
         ),
     ],
 )

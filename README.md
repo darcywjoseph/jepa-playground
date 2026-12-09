@@ -278,15 +278,15 @@ the run directory, and each uses episodes the model did not train on.
 - `state_probe` fits a ridge regression from a frame's latent to the state and reports `r2` on other episodes.
 
 The defaults are the settings of the [LeWM](https://github.com/lucas-maes/le-wm) evaluation: 50 episodes, a goal 25
-steps ahead, a budget of 50 steps, a horizon of 5 plan steps of 5 actions each (`action_block=5`), and CEM with 300
+steps ahead, a budget of 50 steps, a horizon of 5 plan steps, and CEM with 300
 samples that start at the mean and spread of the data's actions (`action_prior=dataset`; `action_prior=range` starts
 in the middle of the environment's action range and stays inside it). Any of them, and any setting of the planner,
-can be replaced as `key=value`. V-JEPA 2-AC on the toy world
-takes one action per step, so it needs `action_block=1`:
+can be replaced as `key=value`. A plan step holds as many environment actions as a step of the model's training
+windows did (`data.frameskip`: 5 for LeWM on PushT, 1 for V-JEPA 2-AC on the toy world):
 
 ```bash
-uv run python -m jepa_playground.eval runs/vjepa2_ac_toy plan env=toy action_block=1 episodes=10 samples=100 topk=10
-uv run python -m jepa_playground.eval runs/vjepa2_ac_toy rollout action_block=1
+uv run python -m jepa_playground.eval runs/vjepa2_ac_toy plan env=toy episodes=10 samples=100 topk=10
+uv run python -m jepa_playground.eval runs/vjepa2_ac_toy rollout
 uv run python -m jepa_playground.eval runs/vjepa2_ac_toy state_probe
 ```
 

@@ -58,12 +58,12 @@ def plan_episodes(
 ) -> dict[str, float]:
     """Plans from dataset states to the frame goal_offset_steps later, as the LeWM evaluation does.
 
-    Every `receding_horizon * action_block` environment steps, all environments are planned for in one batch.
+    Every `receding_horizon * model.action_block` environment steps, all environments are planned for in one batch.
     An episode succeeds if the environment reports success at any step within eval_budget.
 
     Args:
         dataset: windows of goal_offset_steps + 1 steps at frameskip 1; the first step is the start, the last the goal.
-        settings: env, planner, episodes, horizon, receding_horizon, action_block, goal_offset_steps, eval_budget,
+        settings: env, planner, episodes, horizon, receding_horizon, goal_offset_steps, eval_budget,
             seed and action_prior. With action_prior "dataset" the search starts at the mean and spread of the
             data's actions and is not clamped, as in the LeWM evaluation; with "range" it starts in the middle of
             the environment's action range with half its width and stays inside it.
@@ -78,7 +78,7 @@ def plan_episodes(
         {"success_rate"}, a fraction of the episodes.
     """
 
-    episodes, block, receding = settings["episodes"], settings["action_block"], settings["receding_horizon"]
+    episodes, block, receding = settings["episodes"], model.action_block, settings["receding_horizon"]
     if len(dataset) <= episodes:
         raise ValueError(f"the data has {len(dataset)} starting points, too few for {episodes} episodes.")
     # the starting points are drawn as the LeWM evaluation draws them.
@@ -177,7 +177,7 @@ def rollout_error(
     """Rolls the model out along held-out actions from one true frame and compares with the true latents.
 
     Args:
-        dataset: windows of horizon + 1 steps at the model's frameskip.
+        dataset: windows of horizon + 1 steps, model.action_block rows apart.
         settings: windows (how many to use) and seed.
 
     Returns:
