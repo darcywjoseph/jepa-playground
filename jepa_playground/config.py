@@ -13,6 +13,16 @@ import yaml
 # a different data.num_workers would change the random streams, so it is not here.
 RESUME_MAY_CHANGE = {"run.resume", "run.dir", "data.data_dir", "logging.log_every"}
 
+# the type of each setting that may be null, by its last name, as a null in the config cannot show it.
+NULL_TYPES: dict[str, type] = {
+    "max_steps": int,
+    "media_every": int,
+    "knn_every": int,
+    "grad_clip": float,
+    "pretrain_checkpoint": str,
+    "encoder_checkpoint": str,
+}
+
 
 def experiment_settings(config: dict[str, Any]) -> dict[str, Any]:
     """Returns config without `run` and the rest of RESUME_MAY_CHANGE: what the seeds of one experiment share."""
@@ -31,7 +41,8 @@ def load_config(path: str, overrides: Sequence[str] = ()) -> dict[str, Any]:
 
     An override is `dotted.key=value`. The key must already be in the config and name a value, not a
     section. The value is read with `yaml.safe_load` and must have the existing value's type, except:
-    an existing null takes any value; null is accepted for any key; an int is accepted for a float;
+    an existing null takes a value of the type NULL_TYPES gives its last name, or any value if it gives
+    none; null is accepted for any key; an int is accepted for a float;
     `3e-4`, which YAML 1.1 reads as a string, is accepted for a number; a float with no fractional
     part is accepted for an int. A bool never stands in for a number, or a number for a bool.
 
@@ -103,8 +114,19 @@ def _parse(key: str, existing: Any, text: str) -> Any:
     except yaml.YAMLError as error:
         raise ValueError(f"The value of {key} ({text!r}) is not valid YAML: {' '.join(str(error).split())}") from None
 
-    if existing is None or value is None:
+    if value is None:
         return value
+    if existing is None:
+        declared = NULL_TYPES.get(key.rpartition(".")[2])
+        if declared is None:
+            return value
+        try:
+            return _parse(key, declared(), text)
+        except ValueError:
+            found = f"{value!r} ({type(value).__name__})"
+            raise ValueError(
+                f"{key} takes {declared.__name__} values or null, so it cannot be set to {found}."
+            ) from None
 
     # bool subclasses int, so it is tested first: true must never become 1, nor 1 become true.
     if isinstance(existing, bool) or isinstance(value, bool):

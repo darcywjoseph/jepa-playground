@@ -9,7 +9,7 @@ import pytest
 import torch
 
 import jepa_playground
-from jepa_playground.config import load_config
+from jepa_playground.config import NULL_TYPES, load_config
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 
@@ -131,6 +131,36 @@ def test_a_bool_key_takes_true_and_false(path: str, value: bool) -> None:
 @pytest.mark.parametrize(("text", "value"), [("5", 5), ("runs/a.pt", "runs/a.pt"), ("[1, 2]", [1, 2])])
 def test_a_null_key_takes_any_type(path: str, text: str, value: Any) -> None:
     assert load_config(path, [f"checkpoint={text}"]) == {**CONFIG, "checkpoint": value}
+
+
+@pytest.mark.parametrize(("text", "value"), [("100", 100), ("1e2", 100)])
+def test_a_null_key_with_a_declared_type_takes_that_type(path: str, text: str, value: int) -> None:
+    max_steps = load_config(path, [f"phases.pretrain.max_steps={text}"])["phases"]["pretrain"]["max_steps"]
+
+    assert isinstance(max_steps, int)
+    assert max_steps == value
+
+
+@pytest.mark.parametrize("text", ["abc", "true", "[1]", "1.5"])
+def test_a_null_key_with_a_declared_type_refuses_another_type(path: str, text: str) -> None:
+    with pytest.raises(
+        ValueError, match=r"phases\.pretrain\.max_steps takes int values or null, so it cannot be set to"
+    ):
+        load_config(path, [f"phases.pretrain.max_steps={text}"])
+
+
+@pytest.mark.parametrize("config_path", sorted(VARIANTS.glob("*/configs/*.yaml")), ids=lambda p: p.name)
+def test_every_null_in_a_shipped_config_has_a_declared_type(config_path: pathlib.Path) -> None:
+    def null_keys(section: dict[str, Any]) -> list[str]:
+        keys = []
+        for key, value in section.items():
+            if isinstance(value, dict):
+                keys += null_keys(value)
+            elif value is None:
+                keys.append(key)
+        return keys
+
+    assert set(null_keys(load_config(str(config_path)))) <= set(NULL_TYPES)
 
 
 @pytest.mark.parametrize("override", ["data.batch_size=null", "data.batch_size=", "data.path=null"])
