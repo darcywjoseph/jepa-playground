@@ -70,14 +70,15 @@ def test_run_features_extracts_the_target_encoder_features_then_reads_them_from_
     assert torch.equal(cached, found) and torch.equal(cached_labels, labels)
 
 
-def test_run_features_extracts_again_after_a_newer_checkpoint(run_dir: pathlib.Path) -> None:
+@pytest.mark.parametrize("steps_later", [1, 0], ids=["a_later_step", "the_same_step"])
+def test_run_features_extracts_again_after_another_checkpoint(run_dir: pathlib.Path, steps_later: int) -> None:
     first, _ = features.run_features(run_dir, "test", CPU)
     checkpoint = torch.load(run_dir / "ckpt.pt")
     model = ijepa_train.build_model(checkpoint["config"])
     model.load_state_dict(checkpoint["model"])
     with torch.no_grad():
         model.get_parameter("target_encoder.norm.bias").add_(1.0)
-    run.save_checkpoint(run_dir, {**checkpoint, "model": model.state_dict(), "step": checkpoint["step"] + 1})
+    run.save_checkpoint(run_dir, {**checkpoint, "model": model.state_dict(), "step": checkpoint["step"] + steps_later})
 
     second, _ = features.run_features(run_dir, "test", CPU)
 

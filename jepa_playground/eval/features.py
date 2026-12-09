@@ -96,7 +96,7 @@ def run_features(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Returns (features [N, D], labels [N]) of a run's target encoder on split, cached in the run directory.
 
-    The cache is reused until `ckpt.pt` has another epoch or step.
+    The cache is reused until `ckpt.pt` is written again.
 
     Args:
         device: where the encoder runs; None picks as runtime.device=auto does.
@@ -114,7 +114,14 @@ def run_features(
         raise FileNotFoundError(f"{checkpoint_file} does not exist; train the run first.")
 
     checkpoint = torch.load(checkpoint_file, map_location="cpu", mmap=True)
-    stamp = {"epoch": checkpoint["epoch"], "step": checkpoint["step"]}
+    # epoch and step alone would take another run's checkpoint, saved into this directory, for the cached one.
+    written = checkpoint_file.stat()
+    stamp = {
+        "epoch": checkpoint["epoch"],
+        "step": checkpoint["step"],
+        "written": written.st_mtime_ns,
+        "bytes": written.st_size,
+    }
     cache = cache_path(run_dir, split)
     if cache.is_file():
         cached = torch.load(cache)
