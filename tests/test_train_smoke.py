@@ -319,6 +319,9 @@ def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loa
     assert same_state(checkpoint["model"], model.state_dict())
     vjepa_train.build_model(config).load_state_dict(checkpoint["model"], strict=True)
     assert_trained_with_ema(model, start=built[0][1], end=checkpoint["model"])
+    # one zero-initialised mask token per mask type, each trained by its own type.
+    assert torch.equal(built[0][1]["predictor.mask_token"], torch.zeros_like(built[0][1]["predictor.mask_token"]))
+    assert len(checkpoint["model"]["predictor.mask_token"]) == len(config["mask"]["num_blocks"]) == 2
     steps = logged_steps(capsys.readouterr().out, r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+) " + DIAGNOSTICS)
     assert len(steps) == STEPS
     records = run_records(config)

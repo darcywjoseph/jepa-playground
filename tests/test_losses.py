@@ -37,7 +37,9 @@ class OffsetPredictor(nn.Module):
         super().__init__()
         self.offsets = offsets
 
-    def forward(self, context: torch.Tensor, context_idx: torch.Tensor, target_idx: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self, context: torch.Tensor, context_idx: torch.Tensor, target_idx: torch.Tensor, mask_index: int = 0
+    ) -> torch.Tensor:
         return PATTERN + self.offsets[target_idx][..., None]
 
 

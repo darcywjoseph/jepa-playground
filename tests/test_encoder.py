@@ -9,6 +9,7 @@ from torch import nn
 
 from jepa_playground.encoder import Block, PatchEmbedding, PatchEmbedding3D, VisionTransformer, gather_tokens
 from jepa_playground.predictor import Predictor
+from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
 
 # image 8, patch 2: a 4x4 grid of 16 patches.
@@ -338,3 +339,24 @@ def test_the_patch_embedding_starts_at_std_002_with_zero_bias(num_frames: int) -
 
     assert weights["patch_embedding.projection.weight"].std().item() == pytest.approx(0.02, rel=0.05)
     assert torch.equal(weights["patch_embedding.projection.bias"], torch.zeros(192))
+
+
+def test_vjepa_trains_one_mask_token_per_mask_type() -> None:
+    torch.manual_seed(0)
+    encoder = VisionTransformer(image_size=8, patch_size=4, embedding_dimension=24, depth=1, num_heads=2, num_frames=4)
+    predictor = Predictor(
+        encoder.grid_size, 24, 24, depth=1, num_heads=2, num_time_steps=2, num_mask_tokens=2, zero_init_mask_tokens=True
+    )
+    model = VJEPA(encoder, predictor)
+    videos = torch.randn(2, 3, 4, 8, 8)
+    first, second = torch.tensor([[0, 1, 2, 3]] * 2), torch.tensor([[4, 5, 6, 7]] * 2)
+    assert torch.equal(predictor.mask_token, torch.zeros(2, 1, 24))
+
+    model(videos, [first], [second])["loss"].backward()
+    token_grad = predictor.mask_token.grad
+    assert token_grad is not None and token_grad[0].abs().sum() > 0 and token_grad[1].abs().sum() == 0
+
+    model.zero_grad()
+    model(videos, [first, second], [second, first])["loss"].backward()
+    token_grad = predictor.mask_token.grad
+    assert token_grad is not None and token_grad[0].abs().sum() > 0 and token_grad[1].abs().sum() > 0

@@ -27,12 +27,21 @@ class Predictor(nn.Module):
         num_heads: int = 3,
         num_time_steps: int = 1,
         use_rope: bool = False,
+        num_mask_tokens: int = 1,
+        zero_init_mask_tokens: bool = False,
     ) -> None:
+        """
+        Args:
+            num_mask_tokens: learned mask tokens, one per mask type; forward's mask_index picks one. I-JEPA has one,
+                V-JEPA one per mask type.
+            zero_init_mask_tokens: start the mask tokens at zero, as V-JEPA does, rather than at std 0.02 as I-JEPA.
+        """
+
         super().__init__()
 
         self.use_rope = use_rope
         self.input_projection = nn.Linear(embedding_dimension, predictor_dimension)
-        self.mask_token = nn.Parameter(torch.zeros(1, 1, predictor_dimension))
+        self.mask_token = nn.Parameter(torch.zeros(num_mask_tokens, 1, predictor_dimension))
 
         if not use_rope:
             position_embedding = encoder.get_pos_embed(predictor_dimension, grid_size, num_time_steps)
@@ -46,7 +55,8 @@ class Predictor(nn.Module):
         self.output_projection = nn.Linear(predictor_dimension, embedding_dimension)
 
         self.apply(encoder.init_weights)
-        nn.init.trunc_normal_(self.mask_token, std=0.02)
+        if not zero_init_mask_tokens:
+            nn.init.trunc_normal_(self.mask_token, std=0.02)
         encoder.rescale_blocks(self.blocks)
 
     def forward(
@@ -54,6 +64,7 @@ class Predictor(nn.Module):
         context_tokens: torch.Tensor,
         context_idx: torch.Tensor,
         target_idx: torch.Tensor,
+        mask_index: int = 0,
     ) -> torch.Tensor:
         """
         Predict embeddings for a single target block.
@@ -62,6 +73,7 @@ class Predictor(nn.Module):
             context_tokens: encoder embedding of the context
             context_idx: patch index of context tokens
             target_idx: patch indeces to predict
+            mask_index: which mask type the targets come from, so which mask token stands in for them.
 
         Returns:
             predicted embeddings at the target positions.
@@ -71,7 +83,8 @@ class Predictor(nn.Module):
         num_targets = target_idx.size(1)
 
         x = self.input_projection(context_tokens)
-        queries = self.mask_token.expand(batch, num_targets, -1)
+        # as in the official code, mask types past the last token reuse tokens from the start.
+        queries = self.mask_token[mask_index % len(self.mask_token)].expand(batch, num_targets, -1)
 
         if not self.use_rope:
             # encoders adds positions but in encoder-space but we need it in predictor-space

@@ -65,6 +65,8 @@ def build_model(config: dict[str, Any]) -> VJEPA:
         depth=model_config["predictor_depth"],
         num_heads=model_config["num_heads"],
         num_time_steps=encoder.num_time_steps,
+        num_mask_tokens=len(config["mask"]["num_blocks"]),
+        zero_init_mask_tokens=True,
     )
     prediction_loss = components.lookup(components.PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction")
     target = components.lookup(targets.TARGETS, loss_config["target"], "loss.target")

@@ -26,7 +26,7 @@ class VJEPA(nn.Module):
         """
         Args:
             encoder: the context encoder.
-            predictor: predicts target tokens from context tokens.
+            predictor: predicts target tokens from context tokens, given the index of the mask type as well.
             prediction_loss: scalar loss between predictions and targets; see jepa_playground.losses.
             target: how targets are made; see jepa_playground.targets. The default is the paper's EMA copy.
             regularizer: scalar penalty on the context embeddings; see jepa_playground.regularizers.
@@ -75,9 +75,9 @@ class VJEPA(nn.Module):
 
         prediction_losses, penalties = [], []
         # masks may be different sizes so each gets its own context + predictor pass.
-        for context_idx, target_idx in zip(context_idxs, target_idxs, strict=True):
+        for mask_index, (context_idx, target_idx) in enumerate(zip(context_idxs, target_idxs, strict=True)):
             context_embeddings = self.context_encoder(videos, keep_idx=context_idx)  # [B, K, D]
-            prediction = self.predictor(context_embeddings, context_idx, target_idx)  # [B, M, D]
+            prediction = self.predictor(context_embeddings, context_idx, target_idx, mask_index)  # [B, M, D]
             target = gather_tokens(target_embeddings, target_idx)  # [B, M, D]
 
             prediction_losses.append(self.prediction_loss(prediction, target))
