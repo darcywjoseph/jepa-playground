@@ -248,7 +248,7 @@ uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/i
 ### Planners
 
 `jepa_playground.planners.PLANNERS` holds four planners by name: `cem`, `icem`, `mppi` and `grad` (AdamW on the
-actions). Each takes a cost function over candidate action sequences `[B, S, H, A]` and the action range, and returns
+actions, in units of their spread). Each takes a cost function over candidate action sequences `[B, S, H, A]` and the action range, and returns
 one sequence per environment `[B, H, A]`. A world model (`jepa_playground/world_model.py`) gives the cost: its
 `rollout` imagines each sequence and its `cost` scores the result against a goal. The `plan` task of the
 [world-model evaluation](#world-model-evaluation) uses them.
