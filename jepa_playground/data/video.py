@@ -139,7 +139,7 @@ def held_out(labels: torch.Tensor, test_fraction: float | None) -> torch.Tensor:
     """Returns a bool mask [N] that holds out test_fraction (floor or ceiling) of each class, fixed by labels alone.
 
     Returns:
-        True for a held-out video. A class of one video is never held out, so every test class is also trained on.
+        True for a held-out video. A class never holds out its last video, so every test class is also trained on.
     """
 
     # shuffle with a fixed seed, sort by class, then hold out every (1 / test_fraction)-th video of that order.
@@ -148,7 +148,11 @@ def held_out(labels: torch.Tensor, test_fraction: float | None) -> torch.Tensor:
     position = torch.arange(len(labels) + 1, dtype=torch.float64) * (test_fraction or 0)
     test = torch.zeros(len(labels), dtype=torch.bool)
     test[order] = position[1:].floor() > position[:-1].floor()
-    return test & (torch.bincount(labels)[labels] > 1)
+    # a class with every video held out trains on the first of them in that order.
+    first = torch.zeros(len(labels), dtype=torch.bool)
+    first[order] = labels[order].diff(prepend=torch.tensor([-1])) != 0
+    trained = torch.bincount(labels[~test], minlength=len(torch.bincount(labels)))
+    return test & ~(first & (trained[labels] == 0))
 
 
 @functools.lru_cache(maxsize=2)

@@ -48,6 +48,16 @@ def test_each_class_holds_out_its_share_rounded_down_or_up_and_never_its_only_vi
     assert not video.held_out(LABELS, 0).any() and not video.held_out(LABELS, None).any()
 
 
+@pytest.mark.parametrize("test_fraction", [0.6, 0.9])
+def test_every_class_keeps_a_video_to_train_on_however_large_the_share_held_out(test_fraction: float) -> None:
+    pairs = torch.arange(4).repeat_interleave(2)
+    for labels in (pairs, LABELS):
+        test = video.held_out(labels, test_fraction)
+        assert all((~test[labels == label]).any() for label in labels.unique())
+    # one of each pair, where the share alone would hold out both of some.
+    assert int(video.held_out(pairs, test_fraction).sum()) == 4
+
+
 def test_the_held_out_videos_depend_on_the_labels_alone() -> None:
     torch.manual_seed(0)
     first = video.held_out(LABELS, 0.25)
