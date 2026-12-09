@@ -1,3 +1,4 @@
+# Copied from stable-worldmodel 0.1.1 (MIT, see LICENSE-stable-worldmodel in this folder); only the imports differ.
 """
 TwoRoom Navigation Environment - Clean Torch-based Implementation (Refactored).
 

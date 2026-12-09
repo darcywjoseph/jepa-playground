@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "A toolkit for training and evaluating joint-embedding predictive architectures (JEPA)."
 readme = "README.md"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "jepa_playground/envs/LICENSE-stable-worldmodel"]
 authors = [{ name = "Darcy Joseph" }]
 classifiers = [
     "Development Status :: 3 - Alpha",
