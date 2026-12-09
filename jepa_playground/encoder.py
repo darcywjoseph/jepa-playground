@@ -369,7 +369,6 @@ class VisionTransformer(nn.Module):
         self.input_size = (image_size, image_size) if num_frames == 1 else (num_frames, image_size, image_size)
         self.grid_size = image_size // patch_size
         self.num_time_steps = num_frames // tubelet_size if num_frames > 1 else 1
-        self.tubelet_size = tubelet_size if num_frames > 1 else None
         self.num_patches = self.num_time_steps * self.grid_size**2
         self.use_rope = use_rope
         self.adds_positions = learned_positions or not use_rope

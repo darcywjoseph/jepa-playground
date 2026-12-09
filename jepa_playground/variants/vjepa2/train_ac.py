@@ -55,8 +55,8 @@ def encode_frames(vit: encoder.VisionTransformer, frames: torch.Tensor) -> torch
 
     batch, steps = frames.shape[:2]
     inputs = frames.flatten(0, 1)
-    if vit.tubelet_size is not None:
-        inputs = inputs.unsqueeze(2).repeat(1, 1, vit.tubelet_size, 1, 1)
+    if len(vit.input_size) == 3:
+        inputs = inputs.unsqueeze(2).repeat(1, 1, vit.input_size[0], 1, 1)
     z = vit(inputs)
     z = F.layer_norm(z, (z.size(-1),))
     return z.view(batch, steps, *z.shape[1:])
