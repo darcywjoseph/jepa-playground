@@ -36,6 +36,16 @@ def test_aggregate_keeps_apart_results_that_differ_in_more_than_the_run_section(
     assert all(row["std"] is None and row["half_width"] is None for row in rows)
 
 
+def test_aggregate_averages_each_metric_over_the_results_that_record_it() -> None:
+    first, second = result(0, 0.5), result(1, 0.7)
+    first["metrics"]["peak_memory_mb"] = 100.0
+
+    rows = {row["metric"]: row for row in results.aggregate([first, second])}
+
+    assert (rows["accuracy"]["n"], rows["accuracy"]["mean"]) == (2, pytest.approx(0.6))
+    assert (rows["peak_memory_mb"]["n"], rows["peak_memory_mb"]["mean"]) == (1, 100.0)
+
+
 def test_cli_prints_one_row_for_three_seeds(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

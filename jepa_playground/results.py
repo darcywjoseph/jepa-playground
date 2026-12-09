@@ -48,8 +48,9 @@ def aggregate(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Groups results that differ only in their config's `run` section and averages each metric.
 
     Returns:
-        One row per group and metric: {"name", "kind", "metric", "n", "mean", "std", "half_width"}. std is the
-        sample standard deviation and half_width the 95% confidence half-width; both are None for n = 1.
+        One row per group and metric: {"name", "kind", "metric", "n", "mean", "std", "half_width"}. n counts the
+        results that record the metric, std is their sample standard deviation and half_width the 95% confidence
+        half-width; both are None for n = 1.
     """
 
     groups: dict[str, list[dict[str, Any]]] = {}
@@ -60,8 +61,8 @@ def aggregate(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for group in groups.values():
         names = [result["config"].get("run", {}).get("name", "") for result in group]
         name = os.path.commonprefix(names).rstrip("_-.") or names[0]
-        for metric in group[0]["metrics"]:
-            values = [result["metrics"][metric] for result in group]
+        for metric in dict.fromkeys(metric for result in group for metric in result["metrics"]):
+            values = [result["metrics"][metric] for result in group if metric in result["metrics"]]
             n = len(values)
             std = statistics.stdev(values) if n > 1 else None
             critical = T_95[n - 2] if 1 < n <= len(T_95) + 1 else 1.96
