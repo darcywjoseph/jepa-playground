@@ -309,6 +309,12 @@ def main() -> None:
         video.check_dataset(config["data"]["dataset"])
         images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"], v2)
         components.check(config)
+        checkpoint = config["pretrain_checkpoint"]
+        if checkpoint is not None and not pathlib.Path(checkpoint).is_file():
+            raise ValueError(
+                f"pretrain_checkpoint is {checkpoint!r}, which is not a file. Set it to a run's ckpt-pretrain.pt, "
+                "or to null to run pretrain."
+            )
         if config["eval"]["knn_every"] is not None and not config["data"]["test_fraction"]:
             raise ValueError("eval.knn_every tests on held-out videos, but data.test_fraction is 0.")
         if config["phases"]["cooldown"]["warmup_fraction"]:

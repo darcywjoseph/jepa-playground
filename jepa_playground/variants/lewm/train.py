@@ -15,6 +15,7 @@ below optimization.lr. optimization.schedule_interval=step follows the schedule 
 
 import argparse
 import functools
+import pathlib
 from collections.abc import Sequence
 from typing import Any
 
@@ -180,10 +181,6 @@ def train(config: dict[str, Any]) -> LeWM:
     if optimiser_config["max_steps"] is not None:
         total_steps = min(total_steps, optimiser_config["max_steps"])
     warmup_steps = max(1, int(total_steps * optimiser_config["warmup_fraction"]))
-    if optimiser_config["schedule_interval"] not in ("epoch", "step"):
-        raise ValueError(
-            f"optimization.schedule_interval is {optimiser_config['schedule_interval']!r}; use epoch or step."
-        )
 
     print(f"device {device}, {len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps")
 
@@ -288,6 +285,11 @@ def main() -> None:
         config = load_config(args.config, args.overrides)
         components.check(config)
         runtime.check(config["runtime"])
+        interval, data_path = config["optimization"]["schedule_interval"], config["data"]["path"]
+        if interval not in ("epoch", "step"):
+            raise ValueError(f"optimization.schedule_interval is {interval!r}; use epoch or step.")
+        if not config["data"]["fake_data"] and not pathlib.Path(data_path).is_file():
+            raise ValueError(f"data.path is {data_path!r}, which is not a file. Give an HDF5 episode file.")
         run.check_resume(config)
     except ValueError as error:
         parser.error(str(error))

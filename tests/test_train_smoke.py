@@ -577,3 +577,33 @@ def test_a_taken_run_name_exits_with_one_line_naming_the_run_directory(
     assert usage.startswith("usage: main")
     assert error.startswith(f"main: error: {taken} already holds a run")
     assert "run.name=" in error and "run.resume=true" in error
+
+
+@pytest.mark.parametrize(
+    ("main", "relative_path", "overrides", "error"),
+    [
+        (lewm_train.main, LEWM_CONFIG, ["optimization.schedule_interval=hourly"], "optimization.schedule_interval"),
+        (lewm_train.main, LEWM_CONFIG, ["data.fake_data=false", "data.path={tmp}/missing.h5"], "data.path"),
+        (train_ac.main, AC_CONFIG, ["encoder_checkpoint={tmp}/missing.pt"], "encoder_checkpoint"),
+        (vjepa2_train.main, VJEPA2_CONFIG, ["pretrain_checkpoint={tmp}/missing.pt"], "pretrain_checkpoint"),
+    ],
+)
+def test_a_setting_that_cannot_work_exits_before_the_run_directory_is_made(
+    main: Callable[[], None],
+    relative_path: str,
+    overrides: list[str],
+    error: str,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    common = [f"run.dir={tmp_path}/runs", "runtime.device=cpu"]
+
+    with pytest.raises(SystemExit) as exit_info:
+        run_main(
+            monkeypatch, main, relative_path, [*common, *(override.format(tmp=tmp_path) for override in overrides)]
+        )
+
+    assert exit_info.value.code == 2
+    assert capsys.readouterr().err.splitlines()[-1].startswith(f"main: error: {error} is")
+    assert not (tmp_path / "runs").exists()
