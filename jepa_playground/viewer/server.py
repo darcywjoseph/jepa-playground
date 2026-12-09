@@ -185,7 +185,11 @@ class Viewer(ThreadingHTTPServer):
         with self.lock:
             metrics = self.metrics.setdefault(name, Metrics(path / "metrics.jsonl"))
             metrics.refresh()
-            series = metrics.series(metrics.columns if keys is None else keys, points)
+            # the run list shows the series of a run's latest phase under their plain keys.
+            logged = [phase for phase in config.get("phases") or {} if f"{phase}/epoch" in metrics.columns]
+            prefix = f"{logged[-1]}/" if logged and keys is not None else ""
+            listed = metrics.columns if keys is None else [prefix + key for key in keys]
+            series = {key.removeprefix(prefix): value for key, value in metrics.series(listed, points).items()}
             step, epoch = max((steps[-1] for steps, _ in metrics.columns.values()), default=None), metrics.last("epoch")
             offset, modified = metrics.offset, metrics.modified
         started = (file.stat().st_mtime for file in path.glob("*") if file.name in ("meta.json", "config.yaml"))

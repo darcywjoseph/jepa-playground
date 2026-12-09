@@ -77,6 +77,18 @@ def test_a_run_with_no_metrics_is_listed_with_nothing_to_draw(viewer: server.Vie
     assert get(viewer, "/api/runs/first")["offset"] == 0
 
 
+def test_a_run_with_phases_lists_the_series_of_its_latest_phase_and_its_page_every_phase(
+    viewer: server.Viewer,
+) -> None:
+    (viewer.root / "first" / "config.yaml").write_text("variant: vjepa2\nphases: {pretrain: {}, cooldown: {}}\n")
+    log(viewer, '{"phase": "pretrain", "step": 0, "epoch": 0, "loss": 2.0}\n')
+    assert viewer.summary("first")["series"]["loss"] == [[0.0], [2.0]]
+
+    log(viewer, '{"phase": "cooldown", "step": 0, "epoch": 0, "loss": 1.0}\n')
+    assert viewer.summary("first")["series"]["loss"] == [[0.0], [1.0]]
+    assert set(viewer.summary("first", keys=None)["series"]) >= {"pretrain/loss", "cooldown/loss"}
+
+
 def test_a_half_written_last_line_waits_and_values_that_are_not_finite_numbers_are_left_out(
     viewer: server.Viewer,
 ) -> None:
