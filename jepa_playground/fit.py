@@ -71,8 +71,12 @@ def main(
 
 
 def start(config: dict[str, Any]) -> tuple[torch.device, runtime.Settings, pathlib.Path]:
-    """Returns the device, the runtime settings in effect and the run directory, started or resumed."""
+    """Returns the device, the runtime settings in effect and the run directory, started or resumed.
 
+    Also shows the run's progress lines, as `configure_logging` does, for a train called from Python.
+    """
+
+    configure_logging()
     device = training_utils.pick_device(config["runtime"]["device"])
     settings = runtime.setup(device, config["runtime"])
     return device, settings, run.start_run(config, device, settings)

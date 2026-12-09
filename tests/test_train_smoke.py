@@ -556,6 +556,32 @@ def train_tiny_ijepa(tmp_path: pathlib.Path, name: str, seed: int) -> State:
     return clone_state(ijepa_train.train(config))
 
 
+def test_a_train_called_from_python_logs_its_progress_without_a_logging_setup(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    config = shipped_config(
+        IJEPA_CONFIG,
+        as_overrides(
+            {
+                "runtime": {"device": "cpu"},
+                "data": {"batch_size": 4, "num_workers": 0, "fake_data": True},
+                "model": TINY_IMAGE_MODEL,
+                "optimization": {"max_steps": 1},
+                "run": {"dir": str(tmp_path / "runs")},
+            }
+        ),
+    )
+    package = logging.getLogger("jepa_playground")
+    original = package.level
+    package.setLevel(logging.NOTSET)
+    try:
+        ijepa_train.train(config)
+    finally:
+        package.setLevel(original)
+
+    assert any(message.startswith("epoch 0 step 0 loss") for message in caplog.messages)
+
+
 def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathlib.Path) -> None:
     first = train_tiny_ijepa(tmp_path, "first", seed=0)
 
