@@ -2,6 +2,7 @@
 
 import pathlib
 
+import pytest
 import torch
 from torch.nn import functional as F
 
@@ -75,3 +76,17 @@ def test_the_cost_of_a_rollout_has_a_gradient_for_every_action(tmp_path: pathlib
     model.cost(model.rollout(latents, actions, states), torch.zeros_like(latents[:, 0])).sum().backward()
 
     assert actions.grad is not None and (actions.grad.abs().sum(dim=-1) > 0).all()
+
+
+@pytest.mark.parametrize("tubelet_size", [1, 2, 4])
+def test_vjepa2_ac_encodes_single_frames_whatever_the_encoders_tubelet(
+    tubelet_size: int, tmp_path: pathlib.Path
+) -> None:
+    config = tiny_config("vjepa2_ac", tmp_path)
+    config["model"]["tubelet_size"] = tubelet_size
+    model = train_ac.build(config, CPU)[0]
+    frames = toy_env.render(torch.full((2, 3, 2), 0.5), toy_env.random_background(torch.Generator().manual_seed(0)))
+
+    latents = model.encode(frames)
+
+    assert latents.shape[:2] == (2, 3) and latents.ndim == 4

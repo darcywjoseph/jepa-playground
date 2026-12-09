@@ -51,8 +51,11 @@ def encode_frames(vit: encoder.VisionTransformer, frames: torch.Tensor) -> torch
     """frames [B, T, 3, H, W] -> layer-normed embeddings [B, T, N, D], each frame encoded on its own."""
 
     batch, steps = frames.shape[:2]
-    tubelets = frames.flatten(0, 1).unsqueeze(2).repeat(1, 1, 2, 1, 1)  # [B*T, 3, 2, H, W], frame twice
-    z = vit(tubelets)  # [B*T, N, D]
+    inputs = frames.flatten(0, 1)  # [B*T, 3, H, W]
+    if vit.tubelet_size is not None:
+        # a video encoder reads whole tubelets, so each frame is repeated to fill one: [B*T, 3, tubelet, H, W]
+        inputs = inputs.unsqueeze(2).repeat(1, 1, vit.tubelet_size, 1, 1)
+    z = vit(inputs)  # [B*T, N, D]
     z = F.layer_norm(z, (z.size(-1),))
     return z.view(batch, steps, *z.shape[1:])
 
