@@ -328,8 +328,8 @@ def train(config: dict[str, Any]) -> ACPredictor:
 
             frames, states, actions = frames.to(device), states.to(device), actions.to(device)
             with runtime.autocast(device, settings):
-                losses = training_step(model, (frames, states, actions), step)
-            loss, teacher_loss, rollout_loss = losses["loss"], losses["teacher_loss"], losses["rollout_loss"]
+                terms = training_step(model, (frames, states, actions), step)
+            loss, teacher_loss, rollout_loss = terms["loss"], terms["teacher_loss"], terms["rollout_loss"]
 
             optimizer.zero_grad()
             loss.backward()
