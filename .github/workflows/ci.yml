@@ -40,9 +40,21 @@ jobs:
       - run: uv venv && uv pip install --torch-backend cpu --editable . -r "$RUNNER_TEMP/requirements.txt"
       - run: .venv/bin/mypy jepa_playground tests
       - run: .venv/bin/pytest -q --cov --cov-report=term
-      - name: Build the wheel and import it from a clean environment
+      - name: Build the wheel, find every method and the package data from a clean environment without extras
         run: |
           uv build
           uv venv "$RUNNER_TEMP/wheel"
           uv pip install --python "$RUNNER_TEMP/wheel" --torch-backend cpu dist/*.whl
-          cd "$RUNNER_TEMP" && wheel/bin/python -c "import jepa_playground.variants.lejepa.train"
+          cd "$RUNNER_TEMP" && wheel/bin/python -c "$WHEEL_CHECK"
+        env:
+          WHEEL_CHECK: |
+            from importlib.resources import files
+            from jepa_playground import variants
+            for name in ("ijepa", "lejepa", "lewm", "vjepa", "vjepa2", "vjepa2_ac"):
+                variants.method({"variant": name})
+            for package, data in [
+                ("jepa_playground", "py.typed"),
+                ("jepa_playground.viewer", "static/index.html"),
+                ("jepa_playground.variants.ijepa", "configs/cifar10_IJEPA.yaml"),
+            ]:
+                assert files(package).joinpath(data).is_file(), f"the wheel has no {package}/{data}"
