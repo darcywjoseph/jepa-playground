@@ -5,6 +5,7 @@ Usage:
 """
 
 import argparse
+import logging
 from collections.abc import Sequence
 from typing import Any
 
@@ -17,6 +18,8 @@ from jepa_playground.data import Labelled, images
 from jepa_playground.eval import diagnostics, online, visualize
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.lejepa.model import LeJEPA
+
+logger = logging.getLogger(__name__)
 
 
 class Views(Dataset):
@@ -175,7 +178,7 @@ def train(config: dict[str, Any]) -> LeJEPA:
 
     warmup_steps = max(1, round(total_steps * optimiser_config["warmup_fraction"]))
 
-    print(f"device {device}, {len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps")
+    logger.info(f"device {device}, {len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps")
 
     state = run.load_checkpoint(path)
     if state is not None:
@@ -186,7 +189,7 @@ def train(config: dict[str, Any]) -> LeJEPA:
     runtime.compile_modules(settings, *model.children())
     first_epoch, step = (0, 0) if state is None else (state["epoch"] + 1, state["step"])
     if step >= total_steps or first_epoch >= optimiser_config["epochs"]:
-        print("already finished, nothing to run")
+        logger.info("already finished, nothing to run")
 
     for epoch in range(first_epoch, optimiser_config["epochs"]):
         if step >= total_steps:
@@ -231,7 +234,7 @@ def train(config: dict[str, Any]) -> LeJEPA:
                     probed |= {"probe_loss": probe_loss.item(), "probe_acc": probe_acc.item()}
 
                 loss_value = loss.item()
-                print(
+                logger.info(
                     f"epoch {epoch} step {step} loss {loss_value:.2f} lr {learning_rate:.2e} "
                     f"wd {weight_decay:.3f} emb_std {emb['emb_std']:.4f} emb_std_min {emb['emb_std_min']:.4f} "
                     f"emb_rank {emb['emb_rank']:.1f}"
@@ -260,7 +263,7 @@ def train(config: dict[str, Any]) -> LeJEPA:
         if knn_every is not None and (epoch + 1) % knn_every == 0:
             train_data, test_data = (load_split(config, split).dataset for split in ("train", "test"))
             knn_acc = online.knn_check(model, train_data, test_data, config["data"]["batch_size"], device)
-            print(f"epoch {epoch} knn_acc {knn_acc:.4f}")
+            logger.info(f"epoch {epoch} knn_acc {knn_acc:.4f}")
             # logged as the last step trained and before the checkpoint, so a resume keeps it only if that was saved.
             run.log(path, {"step": step - 1, "epoch": epoch, "knn_acc": knn_acc})
 

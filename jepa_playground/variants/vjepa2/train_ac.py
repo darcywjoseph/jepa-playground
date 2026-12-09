@@ -7,6 +7,7 @@ as per official implementation, the encoder is frozen and the predictor is train
 """
 
 import argparse
+import logging
 import pathlib
 from collections.abc import Callable, Sequence, Sized
 from typing import Any, cast
@@ -24,6 +25,8 @@ from jepa_playground.envs import toy_env
 from jepa_playground.eval import visualize
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
+
+logger = logging.getLogger(__name__)
 
 HELD_OUT_SEED = 1  # draws the toy episodes the evaluation starts from; training never draws with it
 
@@ -302,7 +305,7 @@ def train(config: dict[str, Any]) -> ACPredictor:
         total_steps = min(total_steps, optimiser_config["max_steps"])
     warmup_steps = round(total_steps * optimiser_config["warmup_fraction"])
 
-    print(f"device {device}, {len(cast(Sized, loader.dataset))} episodes, {total_steps} steps")
+    logger.info(f"device {device}, {len(cast(Sized, loader.dataset))} episodes, {total_steps} steps")
 
     state = run.load_checkpoint(path)
     if state is not None:
@@ -312,7 +315,7 @@ def train(config: dict[str, Any]) -> ACPredictor:
     runtime.compile_modules(settings, vit, predictor)
     first_epoch, step = (0, 0) if state is None else (state["epoch"] + 1, state["step"])
     if step >= total_steps or first_epoch >= optimiser_config["epochs"]:
-        print("already finished, nothing to run")
+        logger.info("already finished, nothing to run")
 
     for epoch in range(first_epoch, optimiser_config["epochs"]):
         if step >= total_steps:
@@ -343,7 +346,7 @@ def train(config: dict[str, Any]) -> ACPredictor:
 
             if step % logs_config["log_every"] == 0:
                 loss_value, teacher_value, rollout_value = loss.item(), teacher_loss.item(), rollout_loss.item()
-                print(
+                logger.info(
                     f"epoch {epoch} step {step} loss {loss_value:.2f} (teacher {teacher_value:.2f}, "
                     f"rollout {rollout_value:.2f}) lr {learning_rate:.2e}"
                 )

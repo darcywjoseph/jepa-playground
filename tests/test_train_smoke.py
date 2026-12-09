@@ -3,11 +3,13 @@
 import contextlib
 import io
 import json
+import logging
 import math
 import pathlib
 import re
+import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any, NamedTuple
 
 import pytest
@@ -123,6 +125,23 @@ def record_builds(monkeypatch: pytest.MonkeyPatch, module: object, name: str) ->
     return built
 
 
+@contextlib.contextmanager
+def logged() -> Iterator[io.StringIO]:
+    """Collects what is logged at INFO and above while open, one message a line, as a command shows it."""
+
+    output = io.StringIO()
+    handler = logging.StreamHandler(output)
+    root = logging.getLogger()
+    level = root.level
+    root.addHandler(handler)
+    root.setLevel(logging.INFO)
+    try:
+        yield output
+    finally:
+        root.removeHandler(handler)
+        root.setLevel(level)
+
+
 def run_main(
     monkeypatch: pytest.MonkeyPatch, main: Callable[[], None], relative_path: str, overrides: list[str]
 ) -> None:
@@ -210,7 +229,7 @@ def assert_trained_with_ema(model: nn.Module, start: State, end: State) -> None:
 
 
 def test_ijepa_trains_max_steps_and_saves_a_checkpoint_that_loads(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     no_data = tmp_path / "no-data"
     config = shipped_config(
@@ -228,6 +247,8 @@ def test_ijepa_trains_max_steps_and_saves_a_checkpoint_that_loads(
     )
     built = record_builds(monkeypatch, ijepa_train, "IJEPA")
 
+    caplog.set_level(logging.INFO)
+
     model = ijepa_train.train(config)
 
     assert isinstance(model, IJEPA)
@@ -238,7 +259,8 @@ def test_ijepa_trains_max_steps_and_saves_a_checkpoint_that_loads(
     assert same_state(checkpoint["model"], model.state_dict())
     ijepa_train.build_model(config).load_state_dict(checkpoint["model"], strict=True)
     assert_trained_with_ema(model, start=built[0][1], end=checkpoint["model"])
-    steps = logged_steps(capsys.readouterr().out, r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+) " + DIAGNOSTICS)
+    pattern = r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+) " + DIAGNOSTICS
+    steps = logged_steps("\n".join(caplog.messages), pattern)
     assert len(steps) == STEPS
     records = run_records(config)
     assert [record["step"] for record in records] == list(range(STEPS))
@@ -299,7 +321,7 @@ def test_a_run_with_media_every_logs_its_images_at_those_steps(variant: str, tmp
 
 
 def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loads(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     no_data = tmp_path / "no-data"
     config = shipped_config(
@@ -317,6 +339,8 @@ def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loa
     )
     built = record_builds(monkeypatch, vjepa_train, "build_model")
 
+    caplog.set_level(logging.INFO)
+
     model = vjepa_train.train(config)
 
     assert isinstance(model, VJEPA)
@@ -330,7 +354,8 @@ def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loa
     # one zero-initialised mask token per mask type, each trained by its own type.
     assert torch.equal(built[0][1]["predictor.mask_token"], torch.zeros_like(built[0][1]["predictor.mask_token"]))
     assert len(checkpoint["model"]["predictor.mask_token"]) == len(config["mask"]["num_blocks"]) == 2
-    steps = logged_steps(capsys.readouterr().out, r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+) " + DIAGNOSTICS)
+    pattern = r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+) " + DIAGNOSTICS
+    steps = logged_steps("\n".join(caplog.messages), pattern)
     assert len(steps) == STEPS
     records = run_records(config)
     assert [record["step"] for record in records] == list(range(STEPS))
@@ -362,8 +387,7 @@ def vjepa2_run(tmp_path_factory: pytest.TempPathFactory) -> VJEPA2Run:
             "logging": {"log_every": 1, "media_every": 4},
         }
     )
-    output = io.StringIO()
-    with pytest.MonkeyPatch.context() as monkeypatch, contextlib.redirect_stdout(output):
+    with pytest.MonkeyPatch.context() as monkeypatch, logged() as output:
         built = record_builds(monkeypatch, vjepa2_train, "build_model")
         run_main(monkeypatch, vjepa2_train.main, VJEPA2_CONFIG, overrides)
     return VJEPA2Run(shipped_config(VJEPA2_CONFIG, overrides), built, output.getvalue())
@@ -446,8 +470,7 @@ def ac_overrides(tmp_path: pathlib.Path, encoder_checkpoint: str | None) -> list
 
 def train_ac_recorded(overrides: list[str]) -> ACRun:
     config = shipped_config(AC_CONFIG, overrides)
-    output = io.StringIO()
-    with pytest.MonkeyPatch.context() as monkeypatch, contextlib.redirect_stdout(output):
+    with pytest.MonkeyPatch.context() as monkeypatch, logged() as output:
         encoders = record_builds(monkeypatch, train_ac, "load_frozen_encoder")
         predictors = record_builds(monkeypatch, train_ac, "ACPredictor")
         predictor = train_ac.train(config)
@@ -613,3 +636,22 @@ def test_a_setting_that_cannot_work_exits_before_the_run_directory_is_made(
     assert exit_info.value.code == 2
     assert capsys.readouterr().err.splitlines()[-1].startswith(f"main: error: {error} is")
     assert not (tmp_path / "runs").exists()
+
+
+def test_a_train_command_prints_its_progress_and_last_line_on_stdout(tmp_path: pathlib.Path) -> None:
+    overrides = as_overrides(
+        {
+            "runtime": {"device": "cpu", "amp": "none"},
+            "data": {"data_dir": str(tmp_path / "no-data"), "batch_size": 4, "num_workers": 0, "fake_data": True},
+            "model": TINY_IMAGE_MODEL,
+            "optimization": {"max_steps": 1},
+            "run": {"dir": str(tmp_path / "runs")},
+        }
+    )
+    command = [sys.executable, "-m", "jepa_playground.variants.ijepa.train", str(VARIANTS / IJEPA_CONFIG), *overrides]
+
+    result = subprocess.run(command, capture_output=True, text=True, check=True)
+
+    lines = result.stdout.splitlines()
+    assert lines[0].startswith("device cpu, ") and lines[1].startswith("epoch 0 step 0 loss ")
+    assert lines[-1] == f"saved {tmp_path / 'runs' / 'ijepa_cifar10' / 'ckpt.pt'}"

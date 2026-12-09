@@ -1,6 +1,7 @@
 """The image loader on each dataset and split, the augmentations a config lists, and runs on other datasets."""
 
 import json
+import logging
 import pathlib
 import re
 import shutil
@@ -262,7 +263,10 @@ def test_an_override_changes_one_augmentation_of_the_shipped_config() -> None:
 
 
 def test_lejepa_trains_and_evaluates_on_a_folder_of_images_with_the_imagenette_config(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     root = image_folder(tmp_path / "mine", ("train", "val"), classes=3, per_class=8)
     config = shipped_config(
@@ -279,12 +283,13 @@ def test_lejepa_trains_and_evaluates_on_a_folder_of_images_with_the_imagenette_c
             }
         ),
     )
+    caplog.set_level(logging.INFO)
 
     lejepa_train.train(config)
 
     checkpoint = torch.load(run.run_dir(config) / "ckpt.pt")
     assert checkpoint["step"] == 3 and checkpoint["probe"]["head"]["1.weight"].shape[0] == 3
-    assert re.search(r"^epoch 0 knn_acc \S+$", capsys.readouterr().out, re.MULTILINE)
+    assert re.search(r"^epoch 0 knn_acc \S+$", "\n".join(caplog.messages), re.MULTILINE)
     monkeypatch.setattr(sys, "argv", ["eval", str(run.run_dir(config)), "probe=knn", "--device", "cpu"])
     eval_cli.main()
     assert (run.run_dir(config) / "result-knn.json").is_file()

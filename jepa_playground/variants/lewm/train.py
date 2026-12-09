@@ -15,6 +15,7 @@ below optimization.lr. optimization.schedule_interval=step follows the schedule 
 
 import argparse
 import functools
+import logging
 import pathlib
 from collections.abc import Sequence
 from typing import Any
@@ -29,6 +30,8 @@ from jepa_playground.data.episodes import Episodes, EpisodeSubset, load_episodes
 from jepa_playground.eval import diagnostics, online, visualize
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.lewm.model import LeWM
+
+logger = logging.getLogger(__name__)
 
 FAKE_EPISODES, FAKE_LENGTH = 6, 40
 
@@ -182,7 +185,7 @@ def train(config: dict[str, Any]) -> LeWM:
         total_steps = min(total_steps, optimiser_config["max_steps"])
     warmup_steps = max(1, int(total_steps * optimiser_config["warmup_fraction"]))
 
-    print(f"device {device}, {len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps")
+    logger.info(f"device {device}, {len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps")
 
     state = run.load_checkpoint(path)
     if state is not None:
@@ -198,7 +201,7 @@ def train(config: dict[str, Any]) -> LeWM:
         hooks.append(watching)
     first_epoch, step = (0, 0) if state is None else (state["epoch"] + 1, state["step"])
     if step >= total_steps or first_epoch >= optimiser_config["epochs"]:
-        print("already finished, nothing to run")
+        logger.info("already finished, nothing to run")
 
     for epoch in range(first_epoch, optimiser_config["epochs"]):
         if step >= total_steps:
@@ -238,7 +241,7 @@ def train(config: dict[str, Any]) -> LeWM:
                 parts = {name: value.item() for name, value in terms.items()}
 
                 loss_value = loss.item()
-                print(
+                logger.info(
                     f"epoch {epoch} step {step} loss {loss_value:.4f} lr {learning_rate:.2e} "
                     f"emb_std {emb['emb_std']:.4f} emb_std_min {emb['emb_std_min']:.4f} emb_rank {emb['emb_rank']:.1f}"
                     + "".join(f" {name} {value:.4f}" for name, value in parts.items())

@@ -1,8 +1,6 @@
 """Resuming a run with run.resume=true: it must end exactly where a run that was never interrupted ends."""
 
-import contextlib
 import functools
-import io
 import json
 import math
 import pathlib
@@ -37,6 +35,7 @@ from tests.test_train_smoke import (
     VJEPA_CONFIG,
     ac_overrides,
     as_overrides,
+    logged,
     run_main,
     shipped_config,
 )
@@ -179,8 +178,7 @@ def run_script(script: str, tmp_path: pathlib.Path, name: str, *extra: str, cras
             raise Crash
         log(path, record)
 
-    output = io.StringIO()
-    with pytest.MonkeyPatch.context() as monkeypatch, contextlib.redirect_stdout(output):
+    with pytest.MonkeyPatch.context() as monkeypatch, logged() as output:
         monkeypatch.setattr(run, "log", crashing_log)
         run_main(monkeypatch, module.main, relative_path, [*overrides(tmp_path), f"run.name={name}", *extra])
     return output.getvalue()
