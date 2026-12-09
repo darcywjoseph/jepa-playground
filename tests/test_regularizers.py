@@ -81,6 +81,11 @@ def test_the_vicreg_terms_are_zero_for_whitened_features_and_positive_for_collap
     assert regularizers.covariance_term(one_signal).item() == pytest.approx(31, rel=1e-4)
 
 
+def test_vicreg_refuses_a_batch_of_one_whose_spread_it_cannot_measure() -> None:
+    with pytest.raises(ValueError, match="at least two"):
+        regularizers.vicreg(torch.randn(1, 8), 0)
+
+
 @pytest.mark.parametrize("name", ["sigreg", "vicreg"])
 def test_a_regulariser_is_float32_under_bf16_and_its_gradient_reaches_the_embeddings(name: str) -> None:
     embeddings = (0.1 * samples("normal")).requires_grad_()
