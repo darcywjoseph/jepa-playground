@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from jepa_playground.encoder import rotate, rotate_3d
+from jepa_playground.encoder import VisionTransformer, rotate, rotate_3d
 
 SIN_1, COS_1 = 0.8414709848078965, 0.5403023058681398
 SIN_3, COS_3 = 0.1411200080598672, -0.9899924966004454
@@ -108,3 +108,15 @@ def test_rotate_3d_scores_are_unchanged_when_every_token_moves_together(shift: i
     torch.testing.assert_close(scores_3d(q, k, token_idx + shift, 3), base, rtol=1e-4, atol=1e-4)
     rotated_q = rotate_3d(q, token_idx, 3)
     assert (rotated_q @ rotate_3d(k, token_idx + shift, 3).transpose(-2, -1) - base).abs().max() > 0.1
+
+
+def test_a_rope_encoder_runs_in_bfloat16_and_matches_float32() -> None:
+    torch.manual_seed(0)
+    vit = VisionTransformer(image_size=8, patch_size=2, embedding_dimension=24, depth=1, num_heads=2, use_rope=True)
+    images = torch.randn(2, 3, 8, 8)
+
+    expected = vit(images)
+    tokens = vit.to(torch.bfloat16)(images.to(torch.bfloat16))
+
+    assert tokens.dtype == torch.bfloat16
+    torch.testing.assert_close(tokens.float(), expected, atol=0.1, rtol=0.05)

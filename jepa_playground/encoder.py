@@ -122,7 +122,7 @@ def rotate(x: torch.Tensor, positions: torch.Tensor) -> torch.Tensor:
         positions: position of each token along the axis, shape [B, N].
 
     Return:
-        Rotated x, same shape.
+        Rotated x, same shape and dtype.
     """
 
     half = x.size(-1) // 2
@@ -136,7 +136,8 @@ def rotate(x: torch.Tensor, positions: torch.Tensor) -> torch.Tensor:
 
     a, b = x[..., 0::2], x[..., 1::2]
     swapped = torch.stack([-b, a], dim=-1).flatten(-2)
-    return x * cos + swapped * sin
+    # the angles stay float32, as bfloat16 would round those of far positions; the result keeps x's dtype.
+    return (x * cos + swapped * sin).to(x.dtype)
 
 
 def rotate_3d(x: torch.Tensor, token_idx: torch.Tensor, grid_size: int) -> torch.Tensor:
