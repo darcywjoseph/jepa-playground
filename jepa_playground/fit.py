@@ -131,12 +131,15 @@ def steps(
 
 
 def to_device(batch: Any, device: torch.device) -> Any:
-    """Returns batch with every tensor in it, however nested in lists and tuples, moved to device."""
+    """Returns batch with every tensor in it, however nested in lists, tuples and dicts, moved to device."""
 
     if isinstance(batch, torch.Tensor):
         return batch.to(device)
+    if isinstance(batch, Mapping):
+        return {key: to_device(value, device) for key, value in batch.items()}
     if isinstance(batch, list | tuple):
-        return type(batch)(to_device(item, device) for item in batch)
+        items = [to_device(item, device) for item in batch]
+        return type(batch)(*items) if hasattr(batch, "_fields") else type(batch)(items)
     return batch
 
 
