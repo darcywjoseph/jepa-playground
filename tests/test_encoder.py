@@ -7,6 +7,7 @@ import pytest
 import torch
 from torch import nn
 
+from jepa_playground import losses
 from jepa_playground.encoder import Block, PatchEmbedding, PatchEmbedding3D, VisionTransformer, gather_tokens
 from jepa_playground.predictor import Predictor
 from jepa_playground.variants.vjepa.model import VJEPA
@@ -363,7 +364,7 @@ def test_vjepa_trains_one_mask_token_per_mask_type() -> None:
     predictor = Predictor(
         encoder.grid_size, 24, 24, depth=1, num_heads=2, num_time_steps=2, num_mask_tokens=2, zero_init_mask_tokens=True
     )
-    model = VJEPA(encoder, predictor)
+    model = VJEPA(encoder, predictor, losses.l1)
     videos = torch.randn(2, 3, 4, 8, 8)
     first, second = torch.tensor([[0, 1, 2, 3]] * 2), torch.tensor([[4, 5, 6, 7]] * 2)
     assert torch.equal(predictor.mask_token, torch.zeros(2, 1, 24))

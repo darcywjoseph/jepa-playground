@@ -1,4 +1,4 @@
-"""I-JEPA (Image-JEPA): context encoder, target encoder + predictor."""
+"""I-JEPA (Image-JEPA), and the encoders and predictor it shares with V-JEPA."""
 
 import copy
 from collections.abc import Callable
@@ -7,18 +7,18 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from jepa_playground import ema, losses, targets
+from jepa_playground import ema, targets
 from jepa_playground.encoder import gather_tokens
 
 
-class IJEPA(nn.Module):
-    """I-JEPA comprised of cotext encoder, target encoder and predictor."""
+class JEPA(nn.Module):
+    """A context encoder, an optional target encoder copied from it and a predictor; I-JEPA and V-JEPA add a forward."""
 
     def __init__(
         self,
         encoder: nn.Module,
         predictor: nn.Module,
-        prediction_loss: Callable[[torch.Tensor, torch.Tensor], torch.Tensor] = losses.smooth_l1,
+        prediction_loss: Callable[[torch.Tensor, torch.Tensor], torch.Tensor],
         target: targets.Target = targets.EMA,
         regularizer: Callable[[torch.Tensor, int], torch.Tensor] | None = None,
         regularizer_weight: float = 0.0,
@@ -41,7 +41,7 @@ class IJEPA(nn.Module):
         # targets are gathered by patch index and the sin-cos predictor adds one position per context token.
         if getattr(encoder, "class_token", None) is not None:
             raise ValueError(
-                "I-JEPA predicts patch tokens and has no place for a class token. "
+                f"{type(self).__name__} predicts patch tokens and has no place for a class token. "
                 "Build the encoder with class_token=False."
             )
 
@@ -57,6 +57,27 @@ class IJEPA(nn.Module):
             self.target_encoder.requires_grad_(False)
 
         self.predictor = predictor
+
+    @property
+    def evaluation_encoder(self) -> nn.Module:
+        """The encoder that makes targets and evaluation features: the EMA copy if there is one, else the encoder."""
+
+        return self.target_encoder if self.target.copies else self.context_encoder
+
+    def encode(self, inputs: torch.Tensor) -> torch.Tensor:
+        """Returns the evaluation encoder's tokens [B, N, D] of unmasked inputs, the features evaluation uses."""
+
+        return self.evaluation_encoder(inputs)
+
+    def update_target_encoder(self, momentum: float) -> None:
+        """Moves the target encoder via EMA to the context encoder; does nothing without an EMA copy."""
+
+        if self.target.copies:
+            ema.ema_update(self.target_encoder, self.context_encoder, momentum)
+
+
+class IJEPA(JEPA):
+    """I-JEPA: one context block per image, from which the predictor predicts every target block."""
 
     def forward(
         self,
@@ -75,8 +96,8 @@ class IJEPA(nn.Module):
 
         Returns:
             {"loss": scalar to backpropagate}: the prediction loss between predictions and layer-normed targets. The
-            default, smooth L1, follows the official code. The paper (equation 1) states a squared L2 distance, which
-            is mse. With a regulariser, "loss" also holds its weighted penalty, and "prediction_loss" and
+            shipped config's smooth L1 follows the official code. The paper (equation 1) states a squared L2 distance,
+            which is mse. With a regulariser, "loss" also holds its weighted penalty, and "prediction_loss" and
             "regularizer_loss" (unweighted) hold the two parts.
         """
 
@@ -109,20 +130,3 @@ class IJEPA(nn.Module):
             "prediction_loss": prediction_loss,
             "regularizer_loss": regularizer_loss,
         }
-
-    @property
-    def evaluation_encoder(self) -> nn.Module:
-        """The encoder that makes targets and evaluation features: the EMA copy if there is one, else the encoder."""
-
-        return self.target_encoder if self.target.copies else self.context_encoder
-
-    def encode(self, images: torch.Tensor) -> torch.Tensor:
-        """Returns the evaluation encoder's tokens [B, N, D] of unmasked images, the features evaluation uses."""
-
-        return self.evaluation_encoder(images)
-
-    def update_target_encoder(self, momentum: float) -> None:
-        """Moves the target encoder via EMA to the context encoder; does nothing without an EMA copy."""
-
-        if self.target.copies:
-            ema.ema_update(self.target_encoder, self.context_encoder, momentum)

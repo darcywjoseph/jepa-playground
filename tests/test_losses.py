@@ -90,7 +90,7 @@ def tiny_vjepa(
         num_heads=num_heads,
         num_time_steps=vit.num_time_steps,
     )
-    return VJEPA(vit, predictor, target=target)
+    return VJEPA(vit, predictor, losses.l1, target)
 
 
 def test_ijepa_loss_is_smooth_l1_averaged_over_every_element() -> None:
@@ -290,4 +290,4 @@ def test_an_encoder_with_a_class_token_is_refused(model: type[IJEPA] | type[VJEP
     )
 
     with pytest.raises(ValueError, match="class_token=False"):
-        model(vit, predictor)
+        model(vit, predictor, losses.l1)
