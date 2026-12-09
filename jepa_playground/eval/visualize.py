@@ -10,6 +10,7 @@ from torch.utils.data import Dataset
 from torchvision.utils import make_grid
 
 from jepa_playground import run
+from jepa_playground.data import to_pixels
 from jepa_playground.encoder import gather_tokens
 from jepa_playground.eval.features import eval_mode
 
@@ -163,6 +164,26 @@ def tsne(features: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
     return _scatter(torch.from_numpy(layout), labels[keep])
 
 
+def neighbours(queries: torch.Tensor, found: torch.Tensor, same: torch.Tensor, across: int = 2) -> torch.Tensor:
+    """Returns one image of each query followed by its neighbours, `across` queries to a row.
+
+    A query has a light frame. A neighbour's frame is blue if it has the query's class and orange if not.
+
+    Args:
+        queries: [Q, 3, H, W] from 0 to 1.
+        found: [Q, K, 3, H, W], each query's neighbours, the nearest first.
+        same: [Q, K] bool, whether a neighbour has its query's class.
+    """
+
+    tiles = torch.cat([queries.unsqueeze(1), found], dim=1).cpu()  # [Q, 1 + K, 3, H, W]
+    frames = torch.where(same.cpu().unsqueeze(-1), torch.tensor(TARGET), torch.tensor(ERROR))
+    frames = torch.cat([torch.full((len(tiles), 1, 3), INK), frames], dim=1)  # [Q, 1 + K, 3]
+    edge = max(1, tiles.size(-1) // 16)
+    framed = frames[..., None, None].repeat(1, 1, 1, tiles.size(-2) + 2 * edge, tiles.size(-1) + 2 * edge)
+    framed[..., edge:-edge, edge:-edge] = tiles
+    return make_grid(framed.flatten(0, 1), nrow=across * tiles.size(1), padding=edge, pad_value=GROUND)
+
+
 def _bars(heights: torch.Tensor) -> torch.Tensor:
     """Returns [TILE, TILE], heights [K] from 0 to 1 as bars left to right, spread or thinned to fill the width."""
 
@@ -221,6 +242,43 @@ def log_held_out_features(
     # a class token, if there is one, comes first and belongs to no patch.
     side = math.isqrt(tokens.size(1))
     run.log_image(path, "patch_features", step, patch_features(pictures, tokens[:, -side * side :]))
+
+
+def log_neighbours(
+    path: pathlib.Path,
+    step: int,
+    train: tuple[torch.Tensor, torch.Tensor],
+    test: tuple[torch.Tensor, torch.Tensor],
+    train_data: Dataset,
+    test_data: Dataset,
+    stats: tuple[tuple[float, ...], ...] = (),
+    queries: int = 4,
+    k: int = 5,
+) -> None:
+    """Logs `neighbours` of test inputs spread evenly over the split and the k train inputs most like each.
+
+    Likeness is the cosine similarity the kNN probe votes with. Logs nothing for inputs that are not pictures.
+
+    Args:
+        train, test: (features [N, D], labels [N]) of each split, in the order of its dataset.
+        train_data, test_data: datasets of (input, label); an input is an image [3, H, W] or a clip [3, T, H, W],
+            which is drawn as its first frame.
+        stats: the (mean, std) the inputs were normalised with; ImageNet's if left out.
+    """
+
+    def pictures(dataset: Dataset, indices: torch.Tensor) -> torch.Tensor:
+        inputs = torch.stack([dataset[index][0] for index in indices.tolist()])
+        return to_pixels(inputs[:, :, 0] if inputs.dim() == 5 else inputs, *stats)
+
+    first = test_data[0][0]
+    if first.dim() not in (3, 4) or first.size(0) != 3:
+        return
+    asked = spread(len(test[0]), min(queries, len(test[0])))
+    similarity = F.normalize(test[0][asked].float(), dim=1) @ F.normalize(train[0].float(), dim=1).T
+    nearest = similarity.topk(min(k, len(train[0])), dim=1).indices  # [Q, K]
+    found = pictures(train_data, nearest.flatten()).unflatten(0, nearest.shape)
+    same = train[1][nearest] == test[1][asked].unsqueeze(1)
+    run.log_image(path, "neighbours", step, neighbours(pictures(test_data, asked), found, same))
 
 
 def log_spectrum(path: pathlib.Path, step: int, features: torch.Tensor, kind: str = "spectrum") -> None:

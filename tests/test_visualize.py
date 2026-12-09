@@ -1,5 +1,6 @@
 """Each image a model's tensors are drawn as, on inputs small enough to check by hand."""
 
+import json
 import pathlib
 
 import pytest
@@ -108,6 +109,50 @@ def test_tsne_draws_two_distant_classes_as_two_groups_and_the_same_way_each_time
     other = drawn & ~first
     # no row or column of the tile holds both classes on one of the two axes.
     assert any(not (first.any(dim=axis) & other.any(dim=axis)).any() for axis in (0, 1))
+
+
+def test_neighbours_frames_a_query_light_a_match_blue_and_a_miss_orange() -> None:
+    queries = torch.zeros(1, 3, 16, 16)
+    found = torch.zeros(1, 2, 3, 16, 16)
+
+    image = visualize.neighbours(queries, found, torch.tensor([[True, False]]))
+
+    # an edge of one pixel around each 16 pixel tile, and one more between tiles and around the grid.
+    assert image.shape == (3, 20, 58)
+    corners = [image[:, 1, 1 + 19 * tile].tolist() for tile in range(3)]
+    assert corners[0] == pytest.approx([visualize.INK] * 3)
+    assert corners[1] == pytest.approx(visualize.TARGET) and corners[2] == pytest.approx(visualize.ERROR)
+    assert image[:, 2:18, 2:18].sum() == 0
+
+
+def test_log_neighbours_puts_the_most_similar_train_inputs_first_and_marks_their_class(
+    tmp_path: pathlib.Path,
+) -> None:
+    # train inputs are flat greys 0.0, 0.5 and 1.0; the test input's features point along the brightest's.
+    train_data = TensorDataset(torch.tensor([0.0, 0.5, 1.0]).view(3, 1, 1, 1).expand(3, 3, 16, 16), torch.arange(3))
+    test_data = TensorDataset(torch.full((1, 3, 16, 16), 0.25), torch.tensor([2]))
+    train = (torch.tensor([[1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]), torch.arange(3))
+    test = (torch.tensor([[0.0, 2.0]]), torch.tensor([2]))
+    plain = ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
+
+    visualize.log_neighbours(tmp_path, 7, train, test, train_data, test_data, plain, k=2)
+
+    record = json.loads((tmp_path / "media.jsonl").read_text())
+    assert (record["kind"], record["step"]) == ("neighbours", 7)
+    image = read_image(str(tmp_path / record["path"])) / 255
+    middles = [image[0, 10, 10 + 19 * tile].item() for tile in range(3)]
+    assert middles == pytest.approx([0.25, 1.0, 0.5], abs=0.01)
+    assert image[:, 1, 20].tolist() == pytest.approx(visualize.TARGET, abs=0.01)
+    assert image[:, 1, 39].tolist() == pytest.approx(visualize.ERROR, abs=0.01)
+
+
+def test_log_neighbours_logs_nothing_for_inputs_that_are_not_pictures(tmp_path: pathlib.Path) -> None:
+    data = TensorDataset(torch.randn(4, 6), torch.zeros(4, dtype=torch.long))
+    split = (torch.randn(4, 2), torch.zeros(4, dtype=torch.long))
+
+    visualize.log_neighbours(tmp_path, 0, split, split, data, data)
+
+    assert not (tmp_path / "media.jsonl").exists()
 
 
 class Patches(nn.Module):

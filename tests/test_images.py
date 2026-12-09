@@ -277,9 +277,18 @@ def test_lejepa_trains_and_evaluates_on_a_folder_of_images_with_the_imagenette_c
         (2, "spectrum"),
         (3, "projection"),
         (3, "tsne"),
+        (3, "neighbours"),
         (3, "test_spectrum"),
     ]
     assert all((run.run_dir(config) / record["path"]).is_file() for record in media)
+
+    # the features are cached, so the probe still runs once the images are gone; only their picture is left out.
+    root.rename(tmp_path / "moved")
+    (run.run_dir(config) / "result-knn.json").unlink()
+    capsys.readouterr()
+    eval_cli.main()
+    assert "no neighbours image, the run's data could not be read" in capsys.readouterr().out
+    assert (run.run_dir(config) / "result-knn.json").is_file()
 
 
 @pytest.mark.parametrize(("split", "size"), [("train", 9469), ("test", 3925)])

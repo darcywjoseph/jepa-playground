@@ -20,6 +20,7 @@ import torch
 
 from jepa_playground import run, variants
 from jepa_playground.config import apply_override, load_config
+from jepa_playground.data import images
 from jepa_playground.eval import features, probes, visualize, world
 from jepa_playground.planners import PLANNERS
 from jepa_playground.utils import training_utils
@@ -185,6 +186,16 @@ def main() -> None:
         run.log_image(args.run_dir, "tsne", step, visualize.tsne(*test))
     except ImportError:
         print("no t-SNE image without scikit-learn; install the tsne extra for one")
+    module, phase = variants.train_module(config), variants.final_phase(config)
+    source = images.IMAGE_DATASETS.get(config["data"].get("dataset"))
+    stats = (source.mean, source.std) if source else ()
+    try:
+        train_data, test_data = (module.load_split(config, split, phase).dataset for split in ("train", "test"))
+    except (OSError, RuntimeError, ValueError) as error:
+        # the features are cached, so a run copied from another machine is still probed without its data.
+        print(f"no neighbours image, the run's data could not be read: {error}")
+    else:
+        visualize.log_neighbours(args.run_dir, step, train, test, train_data, test_data, stats)
     visualize.log_spectrum(args.run_dir, step, test[0], "test_spectrum")
     for name in names:
         metrics = probe(name, train, test, num_classes, device)
