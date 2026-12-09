@@ -46,9 +46,10 @@ loss:
 optimization:
   epochs: 10 # paper: 10; the official config says 100
   warmup_fraction: 0.01 # of all steps
-  # epoch | step: when the schedule moves. official: epoch, although the schedule is as long as the run is in steps,
-  # so the learning rate is 0 in the first epoch and stays far below lr. step = the schedule as it reads.
-  schedule_interval: epoch
+  # step | epoch: when the schedule moves. step follows the schedule as it reads. epoch reproduces the official
+  # code, which counts epochs along a schedule as long as the run is in steps, so the learning rate is 0 in the
+  # first epoch and stays far below lr.
+  schedule_interval: step
   start_lr: 0.0
   lr: 5.0e-5
   final_lr: 0.0

@@ -95,11 +95,9 @@ def test_the_predictor_does_not_let_a_step_see_later_steps_and_starts_blind_to_a
     torch.testing.assert_close(predictor(latents, torch.randn(2, 3, 16)), out)
 
 
-@pytest.fixture(scope="module")
-def lewm_run(tmp_path_factory: pytest.TempPathFactory) -> pathlib.Path:
-    """A tiny run trained for two epochs on fake episodes through the train command."""
+def train_tiny_run(tmp_path: pathlib.Path, *overrides: str) -> pathlib.Path:
+    """Trains a tiny run for two epochs on fake episodes through the train command and returns its directory."""
 
-    tmp_path = tmp_path_factory.mktemp("lewm")
     values = {
         "data": {"batch_size": 4, "num_workers": 0, "fake_data": True, "test_fraction": 0.5},
         "model": TINY_LEWM_MODEL,
@@ -109,8 +107,13 @@ def lewm_run(tmp_path_factory: pytest.TempPathFactory) -> pathlib.Path:
         "logging": {"log_every": 1},
     }
     with pytest.MonkeyPatch.context() as monkeypatch:
-        run_main(monkeypatch, lewm_train.main, LEWM_CONFIG, as_overrides(values))
+        run_main(monkeypatch, lewm_train.main, LEWM_CONFIG, [*as_overrides(values), *overrides])
     return tmp_path / "runs" / "lewm_pusht"
+
+
+@pytest.fixture(scope="module")
+def lewm_run(tmp_path_factory: pytest.TempPathFactory) -> pathlib.Path:
+    return train_tiny_run(tmp_path_factory.mktemp("lewm"))
 
 
 def test_training_logs_finite_losses_and_saves_a_checkpoint(lewm_run: pathlib.Path) -> None:
@@ -119,9 +122,24 @@ def test_training_logs_finite_losses_and_saves_a_checkpoint(lewm_run: pathlib.Pa
     assert all(torch.isfinite(torch.tensor(record["loss"])) for record in records)
     assert {"prediction_loss", "regularizer_loss", "emb_rank"} <= set(records[0])
     # the schedule moves once an epoch, as in the official code.
+    assert torch.load(lewm_run / "ckpt.pt")["epoch"] == 1
+
+
+def test_the_shipped_schedule_moves_the_learning_rate_every_step(lewm_run: pathlib.Path) -> None:
+    records = run_records({"run": {"dir": str(lewm_run.parent), "name": lewm_run.name}})
+    last_epoch = [record["lr"] for record in records if record["epoch"] == 1]
+
+    assert len(last_epoch) > 1 and len(set(last_epoch)) == len(last_epoch)
+
+
+def test_the_epoch_schedule_holds_the_learning_rate_through_each_epoch_as_the_official_code_does(
+    tmp_path: pathlib.Path,
+) -> None:
+    path = train_tiny_run(tmp_path, "optimization.schedule_interval=epoch")
+    records = run_records({"run": {"dir": str(path.parent), "name": path.name}})
+
     assert {record["lr"] for record in records if record["epoch"] == 0} == {0.0}
     assert len({record["lr"] for record in records if record["epoch"] == 1}) == 1
-    assert torch.load(lewm_run / "ckpt.pt")["epoch"] == 1
 
 
 def test_the_eval_command_scores_rollouts_and_the_state_probe_of_a_lewm_run(
