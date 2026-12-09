@@ -8,7 +8,7 @@ from typing import Any
 
 import yaml
 
-RESUME_MAY_CHANGE = {"run.resume", "run.dir", "data.data_dir", "logging.log_every"}
+RESUME_MAY_CHANGE = {"run.resume", "run.dir", "data.data_dir", "data.path", "logging.log_every"}
 
 NULL_TYPES: dict[str, type] = {
     "max_steps": int,

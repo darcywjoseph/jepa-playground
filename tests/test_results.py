@@ -52,8 +52,8 @@ def test_a_row_is_named_by_the_whole_words_its_run_names_share(names: list[str],
 
 def test_aggregate_averages_seeds_that_read_their_data_from_elsewhere_or_log_at_another_interval() -> None:
     first, second = result(0, 0.5), result(1, 0.7)
-    first["config"] |= {"data": {"data_dir": "/data"}, "logging": {"log_every": 10}}
-    second["config"] |= {"data": {"data_dir": "/mnt/data"}, "logging": {"log_every": 50}}
+    first["config"] |= {"data": {"data_dir": "/data", "path": "/data/pusht.h5"}, "logging": {"log_every": 10}}
+    second["config"] |= {"data": {"data_dir": "/mnt/data", "path": "/mnt/pusht.h5"}, "logging": {"log_every": 50}}
 
     (row,) = results.aggregate([first, second])
 
