@@ -38,7 +38,6 @@ model:
   predictor: transformer_rope # a key of PREDICTORS
   image_size: 64
   patch_size: 8
-  num_frames: 16 # replaced per phase
   tubelet_size: 2
   embedding_dimension: 192
   depth: 6
