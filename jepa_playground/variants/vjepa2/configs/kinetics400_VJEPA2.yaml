@@ -75,6 +75,7 @@ phases:
 
 logging:
   log_every: 20
+  media_every: null # log images of the masks, prediction error and features for the viewer every this many steps
 
 eval: # watch the target encoder while it trains
   online_probe: false

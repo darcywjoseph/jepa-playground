@@ -48,3 +48,4 @@ optimization:
 
 logging:
   log_every: 50
+  media_every: null # log an image of the prediction error by patch for the viewer every this many steps

@@ -1,10 +1,12 @@
 """World-model evaluation, on a model that knows the toy world exactly and through the command on a tiny run."""
 
+import json
 import pathlib
 import sys
 
 import pytest
 import torch
+from torchvision.io import read_image
 
 from jepa_playground import results, run
 from jepa_playground.data.episodes import Episodes
@@ -53,6 +55,27 @@ def test_planning_with_an_exact_model_reaches_goals_that_a_model_blind_to_action
     assert exact["success_rate"] == 1.0
     # a disc moved at random for 50 steps still passes within reach of many goals.
     assert blind["success_rate"] < 1.0
+
+
+def test_planning_logs_each_step_of_every_episode_for_the_viewer_without_changing_the_result(
+    tmp_path: pathlib.Path,
+) -> None:
+    plan = {**PLAN, "episodes": 12, "horizon": 3, "receding_horizon": 3, "eval_budget": 7}
+    settings = {"samples": 16, "topk": 4, "iterations": 5}
+    logged = world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU, tmp_path)
+    lines = [json.loads(line) for line in (tmp_path / "media.jsonl").read_text().splitlines()]
+    goal, steps = lines[0], lines[1:]
+
+    assert logged == world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU)
+    assert (goal["kind"], goal["meta"]["episodes"], goal["meta"]["columns"]) == ("plan_goal", 12, world.SHEET_COLUMNS)
+    assert [(line["kind"], line["step"]) for line in steps] == [("plan", step) for step in range(8)]
+    # two rows of toy frames, the second with two episodes
+    assert read_image(str(tmp_path / steps[0]["path"])).shape == (3, 2 * toy_env.SIZE, 10 * toy_env.SIZE)
+    # plans are made every three steps, with one cost per iteration for each episode
+    assert [step for step, line in enumerate(steps) if "cost" in line["meta"]] == [0, 3, 6]
+    assert torch.tensor(steps[3]["meta"]["cost"]).shape == (12, 5)
+    assert sum(steps[-1]["meta"]["success"]) == round(logged["success_rate"] * 12)
+    assert all(len(line["meta"]["distance"]) == 12 for line in steps)
 
 
 def test_planning_refuses_data_with_too_few_starting_points() -> None:

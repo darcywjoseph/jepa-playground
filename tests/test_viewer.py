@@ -1,0 +1,190 @@
+"""Tests for jepa_playground.viewer.server: the run list, one run's data, the live stream and what it refuses."""
+
+import json
+import pathlib
+import threading
+import urllib.error
+import urllib.request
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+
+from jepa_playground.viewer import server
+
+
+@pytest.fixture
+def viewer(tmp_path: pathlib.Path) -> Iterator[server.Viewer]:
+    (tmp_path / "runs" / "first").mkdir(parents=True)
+    (tmp_path / "runs" / "first" / "config.yaml").write_text(
+        "variant: lejepa\nrun: {seed: 3}\noptimization: {epochs: 2}\n"
+    )
+    (tmp_path / "secret.txt").write_text("outside the runs directory")
+    viewer = server.Viewer(("127.0.0.1", 0), tmp_path / "runs")
+    viewer.poll = 0.02
+    threading.Thread(target=viewer.serve_forever, daemon=True).start()
+    yield viewer
+    viewer.shutdown()
+    viewer.server_close()
+
+
+def get(viewer: server.Viewer, path: str) -> Any:
+    with urllib.request.urlopen(f"http://127.0.0.1:{viewer.server_port}{path}", timeout=5) as response:
+        return json.loads(response.read())
+
+
+def log(viewer: server.Viewer, text: str) -> None:
+    with open(viewer.root / "first" / "metrics.jsonl", "a") as file:
+        file.write(text)
+
+
+def events(viewer: server.Viewer, path: str) -> Iterator[tuple[str, Any]]:
+    """Yields (event name, data) from a stream; the default event is named "message"."""
+
+    with urllib.request.urlopen(f"http://127.0.0.1:{viewer.server_port}{path}", timeout=5) as response:
+        name = "message"
+        for line in response:
+            text = line.decode().rstrip("\n")
+            if text.startswith("event: "):
+                name = text.removeprefix("event: ")
+            elif text.startswith("data: "):
+                yield name, json.loads(text.removeprefix("data: "))
+                name = "message"
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/api/runs/..", "/api/runs/%2e%2e", "/api/runs/..%2fsecret.txt", "/../secret.txt", "/secret.txt"]
+    + ["/api/runs/first/file"],
+)
+def test_a_path_outside_the_runs_directory_is_refused(viewer: server.Viewer, path: str) -> None:
+    with pytest.raises(urllib.error.HTTPError) as error:
+        get(viewer, path)
+
+    assert error.value.code == 404
+
+
+def test_a_run_deleted_while_it_is_watched_is_still_summarised(viewer: server.Viewer) -> None:
+    (viewer.root / "first" / "config.yaml").unlink()
+
+    assert viewer.summary("first")["step"] is None
+
+
+def test_a_run_with_no_metrics_is_listed_with_nothing_to_draw(viewer: server.Viewer) -> None:
+    (run,) = get(viewer, "/api/runs")["runs"]
+
+    assert (run["name"], run["kind"], run["seed"], run["step"], run["series"]) == ("first", "image", 3, None, {})
+    assert get(viewer, "/api/runs/first")["offset"] == 0
+
+
+def test_a_half_written_last_line_waits_and_values_that_are_not_finite_numbers_are_left_out(
+    viewer: server.Viewer,
+) -> None:
+    log(
+        viewer,
+        '{"step": 0, "epoch": 0, "loss": 2.0, "phase": null}\n{"step": 1, "loss": NaN, "lr": 0.1}\n{"step": 2, "lo',
+    )
+
+    run = get(viewer, "/api/runs/first")
+
+    assert run["series"] == {"epoch": [[0], [0]], "loss": [[0], [2.0]], "lr": [[1], [0.1]]}
+    assert (run["step"], run["status"]) == (1, "running")
+
+    log(viewer, 'ss": 1.0, "epoch": 1}\n')
+
+    run = get(viewer, "/api/runs/first")
+    assert run["series"]["loss"] == [[0, 2], [2.0, 1.0]]
+    assert run["status"] == "finished"  # the last of its 2 epochs has logged
+
+
+def test_a_long_series_is_thinned_and_keeps_its_latest_point(viewer: server.Viewer) -> None:
+    log(viewer, "".join(json.dumps({"step": step, "loss": float(step)}) + "\n" for step in range(1001)))
+
+    steps, values = get(viewer, "/api/runs")["runs"][0]["series"]["loss"]
+
+    assert len(steps) <= 120
+    assert (steps[-1], values[-1]) == (1000, 1000.0)
+
+
+def test_appended_lines_arrive_on_the_stream_after_the_offset_it_was_opened_at(viewer: server.Viewer) -> None:
+    log(viewer, '{"step": 0, "loss": 2.0}\n')
+    stream = events(viewer, f"/api/runs/first/stream?offset={get(viewer, '/api/runs/first')['offset']}")
+
+    assert next(stream) == ("status", {"status": "running", "epoch": None, "epochs": 2})
+    log(viewer, '{"step": 1, "loss": 1.5}\n{"step": 2, "lo')
+    assert next(stream) == ("message", [{"step": 1, "loss": 1.5}])
+    log(viewer, 'ss": 1.0}\n')
+    assert next(stream) == ("message", [{"step": 2, "loss": 1.0}])
+
+
+def test_the_stream_says_to_start_again_when_the_metrics_file_is_replaced(viewer: server.Viewer) -> None:
+    log(viewer, '{"step": 0, "loss": 2.0}\n{"step": 1, "loss": 1.5}\n')
+    stream = events(viewer, "/api/runs/first/stream?offset=0")
+    assert next(stream)[0] == "message"
+
+    (viewer.root / "first" / "metrics.jsonl").write_text('{"step": 0, "loss": 9.0}\n')
+
+    assert "reset" in [name for name, _ in stream]
+    assert get(viewer, "/api/runs/first")["series"]["loss"] == [[0], [9.0]]
+
+
+def test_the_latest_media_of_each_kind_is_listed_streamed_and_served_and_nothing_else_is(viewer: server.Viewer) -> None:
+    run = viewer.root / "first"
+    (run / "media" / "masks").mkdir(parents=True)
+    (run / "media" / "masks" / "00000001.png").write_bytes(b"0123456789")
+    record = {"step": 1, "kind": "masks", "path": "media/masks/00000001.png", "caption": "targets", "meta": {}}
+    (run / "media.jsonl").write_text(
+        json.dumps({**record, "step": 0}) + "\n" + json.dumps(record) + "\n" + '{"step": 2, "ki'
+    )
+    shown = {key: record[key] for key in ("kind", "step", "path", "caption")}
+
+    assert get(viewer, "/api/runs/first")["media"] == [shown]
+    assert ("media", [shown]) in [
+        next(stream) for stream in [events(viewer, "/api/runs/first/stream")] for _ in range(2)
+    ]
+
+    url = f"http://127.0.0.1:{viewer.server_port}/api/runs/first/file/"
+    with urllib.request.urlopen(url + "media/masks/00000001.png", timeout=5) as response:
+        assert (response.read(), response.headers["Content-Type"]) == (b"0123456789", "image/png")
+    part = urllib.request.Request(url + "media/masks/00000001.png", headers={"Range": "bytes=2-4"})
+    with urllib.request.urlopen(part, timeout=5) as response:
+        assert (response.status, response.read(), response.headers["Content-Range"]) == (206, b"234", "bytes 2-4/10")
+    for outside in ("config.yaml", "media/../config.yaml", "media/%2e%2e/%2e%2e/%2e%2e/secret.txt", "media/masks"):
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url + outside, timeout=5)
+        assert error.value.code == 404
+
+
+def test_runs_that_differ_only_by_seed_share_a_group_and_their_results_are_averaged(viewer: server.Viewer) -> None:
+    for name, seed, lr, accuracy in (("second", 4, 0.1, 0.5), ("third", 5, 0.1, 0.7), ("other", 4, 0.2, 0.9)):
+        config = {"variant": "lejepa", "run": {"name": name, "seed": seed}, "optimization": {"lr": lr}}
+        (viewer.root / name).mkdir()
+        (viewer.root / name / "config.yaml").write_text(json.dumps(config))
+        result = {"schema": "jepa.result/v1", "kind": "knn", "metrics": {"accuracy": accuracy}, "config": config}
+        (viewer.root / name / "result-knn.json").write_text(json.dumps(result | {"data": {}}))
+    (viewer.root / "other" / "result-linear.json").write_text('{"schema": "jepa.result/v1", "kind": "lin')
+
+    groups = {run["name"]: run["group"] for run in get(viewer, "/api/runs")["runs"]}
+    rows = {row["name"]: row for row in get(viewer, "/api/results")}
+
+    assert groups["second"] == groups["third"] != groups["other"]
+    assert (rows["second"]["n"], rows["second"]["mean"], rows["second"]["model"]) == (2, pytest.approx(0.6), "image")
+    assert (rows["other"]["n"], rows["other"]["half_width"]) == (1, None)
+
+
+def test_the_last_planning_evaluation_is_served_apart_from_the_other_media(viewer: server.Viewer) -> None:
+    def line(kind: str, step: int, meta: dict[str, Any]) -> str:
+        path = f"media/{kind}/{step:08d}.png"
+        return json.dumps({"step": step, "kind": kind, "path": path, "caption": "", "meta": meta}) + "\n"
+
+    old = line("plan_goal", 0, {"episodes": 1}) + line("plan", 0, {"success": [True], "distance": [0.5]})
+    new = line("plan_goal", 0, {"episodes": 2}) + line("plan", 0, {"success": [False, True], "distance": [1, 2]})
+    (viewer.root / "first" / "media" / "plan_goal").mkdir(parents=True)
+    (viewer.root / "first" / "media.jsonl").write_text(old + new + '{"step": 1, "kind": "pl')
+
+    assert get(viewer, "/api/runs/first/rollouts") == {
+        "goal": "media/plan_goal/00000000.png",
+        "settings": {"episodes": 2},
+        "steps": [{"path": "media/plan/00000000.png", "success": [False, True], "distance": [1, 2]}],
+    }
+    assert (get(viewer, "/api/runs")["runs"][0]["rollouts"], get(viewer, "/api/runs/first")["media"]) == (True, [])

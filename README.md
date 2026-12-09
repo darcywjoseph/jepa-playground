@@ -120,6 +120,27 @@ Each training run writes to `runs/<name>/`: `config.yaml` (the config as run), `
 command line, versions, device), `metrics.jsonl` (one line per log step) and `ckpt.pt`. The name comes
 from `run.name` and can be used once; pick another with `run.name=...`. `run.seed` seeds the run.
 
+`run.log_image` and `run.log_video` save a tensor as a PNG or an MP4 under `media/<kind>/` in the run directory and
+add a line to `media.jsonl`. The viewer shows the latest of each kind on the run's page.
+
+`logging.media_every` makes a training run log images every that many steps. It is off by default.
+
+| Variant | Images |
+| --- | --- |
+| I-JEPA, V-JEPA, V-JEPA 2 | masks over the inputs, prediction error of each target patch, patch tokens as colour, spectrum |
+| LeJEPA, LeWM | patch tokens as colour, spectrum |
+| V-JEPA 2-AC | prediction error of each patch of the next frames |
+
+Patch tokens are coloured by their first three principal components. I-JEPA and LeJEPA draw them on eight test
+images, the same ones at every step, so two steps or two runs can be compared image by image. The spectrum is the
+singular values and the per-dimension standard deviation of the batch's embeddings. A clip is drawn as one frame per tubelet, and V-JEPA shows
+the last of its mask types. V-JEPA 2 keeps each phase's images apart, as `<phase>/<kind>`. The spectrum of a
+batch smaller than the embedding has one singular value per input. The probe evaluation logs three images of the test embeddings. `projection` is their first two principal components
+coloured by class, where collapse shows as a line or a dot. `tsne` lays them out with t-SNE, which shows whether
+classes sit apart; it needs scikit-learn, installed by the `tsne` extra, and is left out without it. `neighbours`
+shows four test inputs, each followed by the five training inputs the kNN probe finds closest, framed blue when the
+class matches and orange when it does not. The functions that draw them are in `jepa_playground.eval.visualize`.
+
 ```bash
 uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml run.name=ijepa_lr3e-4 optimization.lr=3e-4
 ```
@@ -250,7 +271,8 @@ the run directory, and each uses episodes the model did not train on.
 
 - `plan` starts each environment from a state in the data and plans towards the frame `goal_offset_steps` later. All
   environments are planned for in one batch. `success_rate` is the share of episodes in which the environment reports
-  success within `eval_budget` steps.
+  success within `eval_budget` steps. Each step is also logged to the run directory as one image of every episode's
+  frame, with its distance to the goal and the planner's costs, which the viewer's Rollouts screen plays back.
 - `rollout` imagines the latents that follow the recorded actions and reports the squared error against the true
   latents at each horizon (`mse_h1`, ...), beside the error of predicting no change (`copy_mse_h1`, ...).
 - `state_probe` fits a ridge regression from a frame's latent to the state and reports `r2` on other episodes.
@@ -279,6 +301,20 @@ half-width of each metric.
 
 ```bash
 uv run python -m jepa_playground.results runs/*
+```
+
+### Viewer
+
+`jepa_playground.view` serves a web page for a directory of runs: the list of runs with their curves, and a page for
+each run that follows `metrics.jsonl` and `media.jsonl` while the run trains. Rollouts plays back a run's last `plan`
+evaluation, every episode at once or one with its distance to the goal and the planner's cost, also while the
+evaluation is still running. Compare overlays one metric for the runs
+you tick, lists the config keys they differ on, and shows the results table with its 95% intervals. Runs whose configs
+differ only in their `run` section count as seeds of one experiment and can be drawn as a mean with a band of one
+standard deviation. It only reads, listens on this machine only, and needs nothing installed beyond the package. On a remote machine, forward the port over SSH and open the address it prints.
+
+```bash
+uv run python -m jepa_playground.view runs/
 ```
 
 ## Add a method

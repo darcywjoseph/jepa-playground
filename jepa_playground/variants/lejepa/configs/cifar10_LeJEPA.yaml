@@ -57,6 +57,7 @@ optimization:
 
 logging:
   log_every: 50
+  media_every: null # log images of the patch features and the spectrum for the viewer every this many steps
 
 eval: # watch the encoder while it trains
   online_probe: false

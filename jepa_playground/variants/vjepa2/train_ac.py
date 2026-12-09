@@ -7,18 +7,21 @@ as per official implementation, the encoder is frozen and the predictor is train
 """
 
 import argparse
+import pathlib
 from collections.abc import Callable, Sequence, Sized
 from typing import Any, cast
 
 import torch
 from torch import nn
 from torch.nn import functional as F
+from torchvision.utils import make_grid
 
 from jepa_playground import components, encoder, losses, run, runtime
 from jepa_playground.config import load_config
-from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD
+from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD, to_pixels
 from jepa_playground.data.episodes import Episodes
 from jepa_playground.envs import toy_env
+from jepa_playground.eval import visualize
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
 
@@ -236,6 +239,30 @@ def training_step(model: VJEPA2AC, batch: Sequence[Any], step: int) -> dict[str,
     return {"loss": teacher_loss + rollout_loss, "teacher_loss": teacher_loss, "rollout_loss": rollout_loss}
 
 
+@torch.no_grad()
+def log_media(
+    path: pathlib.Path, step: int, model: VJEPA2AC, frames: torch.Tensor, states: torch.Tensor, actions: torch.Tensor
+) -> None:
+    """Logs for the viewer how far each patch of the next frame was from its teacher-forced prediction.
+
+    The first two episodes of the batch are run again. Their frames after the first are drawn one episode per row,
+    and under them the same frames coloured by error, since every patch is predicted and the colour hides the frame.
+
+    Args:
+        frames, states, actions: a batch as `training_step` takes it.
+    """
+
+    shown = 2
+    z = encode_frames(model.encoder, frames[:shown])  # [S, T, N, D]
+    prediction = model.predictor(z[:, :-1], actions[:shown], states[:shown, :-1])
+    prediction = F.layer_norm(prediction, (prediction.size(-1),))
+    error = (prediction - z[:, 1:]).abs().mean(dim=-1).flatten(0, 1).float().cpu()  # [S * (T - 1), N]
+    pictures = to_pixels(frames[:shown, 1:].flatten(0, 1)).cpu()
+    steps = frames.size(1) - 1
+    image = torch.cat([make_grid(pictures, nrow=steps), visualize.error_overlay(pictures, error, nrow=steps)], dim=1)
+    run.log_image(path, "prediction_error", step, image)
+
+
 def train(config: dict[str, Any]) -> ACPredictor:
     """Train the predictor in a new run directory and save it after each epoch."""
 
@@ -308,6 +335,9 @@ def train(config: dict[str, Any]) -> ACPredictor:
                         "rollout_loss": rollout_value,
                     },
                 )
+            if logs_config.get("media_every") and step % logs_config["media_every"] == 0:
+                with runtime.autocast(device, settings):
+                    log_media(path, step, model, frames, states, actions)
             step += 1
 
         # save the frozen encoder. planning must use the encoder the predictor was trained with.

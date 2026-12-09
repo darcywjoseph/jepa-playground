@@ -5,6 +5,7 @@ Usage:
 """
 
 import argparse
+import pathlib
 from collections.abc import Sequence, Sized
 from typing import Any, cast
 
@@ -14,8 +15,8 @@ from torchvision.transforms import v2
 
 from jepa_playground import components, ema, run, runtime, targets
 from jepa_playground.config import load_config
-from jepa_playground.data import SPLITS, Labelled, images, video
-from jepa_playground.eval import diagnostics, online
+from jepa_playground.data import SPLITS, Labelled, images, to_pixels, video
+from jepa_playground.eval import diagnostics, online, visualize
 from jepa_playground.masking import tube
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.vjepa.model import VJEPA
@@ -134,6 +135,32 @@ def training_step(model: VJEPA, batch: Sequence[Any], step: int) -> dict[str, to
     return terms
 
 
+def log_media(
+    path: pathlib.Path,
+    step: int,
+    videos: torch.Tensor,
+    context_idx: torch.Tensor,
+    target_idx: torch.Tensor,
+    tokens: torch.Tensor,
+    prediction: torch.Tensor,
+    tubelet_size: int,
+    prefix: str = "",
+) -> None:
+    """Logs images of a training step for the viewer, drawn on the first frame of each tubelet of the first two clips.
+
+    Args:
+        videos: the batch, [B, 3, T, H, W].
+        context_idx, target_idx: one mask type's visible and predicted token indices, [B, K] and [B, M].
+        tokens: the target encoder's tokens of the batch, [B, N, D].
+        prediction: the predictor's output for that mask type, [B, M, D].
+        prefix: goes before each kind of image; V-JEPA 2 gives its phase, whose steps start again.
+    """
+
+    frames = videos[:2, :, ::tubelet_size].transpose(1, 2)  # [2, T / tubelet, 3, H, W]
+    pictures = to_pixels(frames.flatten(0, 1))
+    visualize.log_masked(path, step, pictures, context_idx, [target_idx], tokens, prediction, frames.size(1), prefix)
+
+
 def train(config: dict[str, Any]) -> VJEPA:
     """Train V-JEPA in a new run directory and save a checkpoint after each epoch.
 
@@ -151,11 +178,16 @@ def train(config: dict[str, Any]) -> VJEPA:
     path = run.start_run(config, device, settings)
     model, optimizer, loader, num_classes = build(config, device)
 
+    # the probe and the media read the training forward pass rather than running the model again.
+    target_output = online.watch_target_tokens(model.evaluation_encoder)
     probe = None
     if eval_config["online_probe"]:
         probe = online.OnlineProbe(config["model"]["embedding_dimension"], num_classes, eval_config["probe_lr"], device)
-        # read the target tokens from the training forward pass rather than encoding again.
-        target_output = online.watch_target_tokens(model.evaluation_encoder)
+    media_every = logs_config.get("media_every")
+    predicted: dict[str, torch.Tensor] = {}
+    if media_every:
+        # the predictor runs once per mask type, so this holds the last type's output.
+        model.predictor.register_forward_hook(lambda module, args, output: predicted.update(tokens=output))
 
     total_steps = optimiser_config["epochs"] * len(loader)
     if optimiser_config["max_steps"] is not None:
@@ -250,6 +282,18 @@ def train(config: dict[str, Any]) -> VJEPA:
                         **emb,
                         **probed,
                     },
+                )
+
+            if media_every and step % media_every == 0:
+                log_media(
+                    path,
+                    step,
+                    videos,
+                    context_idxs[-1],
+                    target_idxs[-1],
+                    target_output["tokens"],
+                    predicted["tokens"],
+                    config["model"]["tubelet_size"],
                 )
 
             step += 1

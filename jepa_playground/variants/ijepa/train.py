@@ -20,7 +20,7 @@ import torch
 from jepa_playground import components, ema, run, runtime, targets
 from jepa_playground.config import load_config
 from jepa_playground.data import Labelled, images
-from jepa_playground.eval import diagnostics, online
+from jepa_playground.eval import diagnostics, online, visualize
 from jepa_playground.masking import block
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.ijepa.model import IJEPA
@@ -148,11 +148,17 @@ def train(config: dict[str, Any]) -> IJEPA:
     path = run.start_run(config, device, settings)
     model, optimizer, loader, num_classes = build(config, device)
 
+    # the probe and the media read the training forward pass instead of running the model again.
+    target_output = online.watch_target_tokens(model.evaluation_encoder)
     probe = None
     if eval_config["online_probe"]:
         probe = online.OnlineProbe(config["model"]["embedding_dimension"], num_classes, eval_config["probe_lr"], device)
-        # the probe reads the target tokens from the training forward pass instead of encoding again.
-        target_output = online.watch_target_tokens(model.evaluation_encoder)
+    media_every = logs_config.get("media_every")
+    predicted: dict[str, torch.Tensor] = {}
+    if media_every:
+        model.predictor.register_forward_hook(lambda module, args, output: predicted.update(tokens=output))
+        held_out = visualize.held_out(load_split(config, "test").dataset).to(device)
+        held_out_pictures = images.unnormalize(held_out, config["data"]["dataset"])
 
     total_steps = optimiser_config["epochs"] * len(loader)
 
@@ -242,6 +248,21 @@ def train(config: dict[str, Any]) -> IJEPA:
                         **probed,
                     },
                 )
+
+            if media_every and step % media_every == 0:
+                pictures = images.unnormalize(image_batch[: visualize.SHOWN], config["data"]["dataset"])
+                visualize.log_masked(
+                    path,
+                    step,
+                    pictures,
+                    context_idx,
+                    target_idxs,
+                    target_output["tokens"],
+                    predicted["tokens"],
+                    patch_features=False,
+                )
+                # last in the step: this pass replaces the tokens the probe read from the training pass.
+                visualize.log_held_out_features(path, step, model.evaluation_encoder, held_out, held_out_pictures)
 
             step += 1
 

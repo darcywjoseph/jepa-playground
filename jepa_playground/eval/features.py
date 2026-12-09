@@ -4,7 +4,9 @@ Usage: python -m jepa_playground.eval.features <run_dir> | --checkpoint <file> -
 """
 
 import argparse
+import contextlib
 import pathlib
+from collections.abc import Iterator
 from typing import Any
 
 import torch
@@ -16,6 +18,19 @@ from jepa_playground.config import load_config
 from jepa_playground.data import SPLITS
 from jepa_playground.eval import diagnostics
 from jepa_playground.utils import training_utils
+
+
+@contextlib.contextmanager
+def eval_mode(model: nn.Module) -> Iterator[None]:
+    """Puts a model in eval mode and, at the end, gives each of its modules the mode it had."""
+
+    modes = [(module, module.training) for module in model.modules()]
+    model.eval()
+    try:
+        yield
+    finally:
+        for module, mode in modes:
+            module.training = mode
 
 
 @torch.no_grad()
@@ -30,16 +45,11 @@ def extract_features(model: nn.Module, loader: DataLoader, device: torch.device)
     """
 
     encode = getattr(model, "encode", model)
-    modes = [(module, module.training) for module in model.modules()]
-    model.eval()
     features, labels = [], []
-    try:
+    with eval_mode(model):
         for inputs, batch_labels in loader:
             features.append(encode(inputs.to(device)).mean(dim=1).float().cpu())  # [B, N, D] -> [B, D]
             labels.append(batch_labels)
-    finally:
-        for module, mode in modes:
-            module.training = mode
     return torch.cat(features), torch.cat(labels)
 
 

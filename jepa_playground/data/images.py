@@ -1,24 +1,25 @@
-"""Labelled image datasets by name, and the training augmentations a config lists."""
+"""Labelled image datasets."""
 
 import pathlib
 from collections.abc import Callable, Mapping, Sequence
 from types import ModuleType
 from typing import Any, NamedTuple
 
+import torch
 from torch import nn
 from torch.utils.data import Dataset
 from torchvision import datasets, transforms
 
-from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD, SPLITS, Labelled
+from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD, SPLITS, Labelled, to_pixels
 
 Channels = tuple[float, float, float]
 
 
 class Source(NamedTuple):
-    """Where a dataset's images come from and what is known about them before any is read."""
+    """Defines the source of a dataset and other known facts."""
 
     load: Callable[[str, bool, Callable[..., Any]], Dataset]  # (data_dir, train, transform)
-    num_classes: int | None  # None = counted from the class folders
+    num_classes: int | None  # None = will be counted from the class folders
     side: int | None  # None = the images vary in size
     mean: Channels
     std: Channels
@@ -78,12 +79,18 @@ AUGMENTATIONS: dict[str, Callable[..., nn.Module]] = {
     "random_solarize": transforms.RandomSolarize,
     "random_horizontal_flip": transforms.RandomHorizontalFlip,
 }
-# these have no chance of their own in torchvision, so their p is applied around them.
 WITHOUT_P = ("color_jitter", "gaussian_blur")
 
 
+def unnormalize(batch: torch.Tensor, name: str) -> torch.Tensor:
+    """Returns images [B, 3, H, W] of dataset name as `load_images` makes them, back in the range 0 to 1."""
+
+    source = IMAGE_DATASETS[name]
+    return to_pixels(batch, source.mean, source.std)
+
+
 def check_dataset(name: str) -> None:
-    """Raises ValueError, in one line, unless name is in IMAGE_DATASETS."""
+    """Raise ValueError unless name is in IMAGE_DATASETS."""
 
     if name not in IMAGE_DATASETS:
         raise ValueError(f"data.dataset is {name!r}; use one of: {', '.join(IMAGE_DATASETS)}.")
@@ -92,7 +99,7 @@ def check_dataset(name: str) -> None:
 def build_augmentations(
     spec: Mapping[str, Mapping[str, Any]], image_size: int, library: ModuleType = transforms
 ) -> list[nn.Module]:
-    """Builds the random transforms a config lists under data.augmentations, in the order listed.
+    """Build transforms a config lists under data.augmentations.
 
     Args:
         spec: a key of AUGMENTATIONS mapped to that torchvision transform's arguments, and p for its chance.
@@ -127,7 +134,9 @@ def load_images(
     augmentations: Sequence[nn.Module] = (),
     fake: bool = False,
 ) -> Labelled:
-    """Returns split of the image dataset name; CIFAR and Imagenette download to data_dir if they are not there.
+    """
+    Returns split of the image dataset name.
+    If known dataset (CIFAR or IMAGENET) is not downloaded, it will be downloaded.
 
     Args:
         name: a key of IMAGE_DATASETS, e.g. "cifar10".

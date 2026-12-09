@@ -20,6 +20,7 @@ from jepa_playground import run
 from jepa_playground.config import load_config
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.ijepa.model import IJEPA
+from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
@@ -238,6 +239,57 @@ def test_ijepa_trains_max_steps_and_saves_a_checkpoint_that_loads(
     assert not no_data.exists()
 
 
+MASKED_MEDIA = ["masks", "prediction_error", "patch_features", "spectrum"]
+FAKE_DATA = {"batch_size": 4, "num_workers": 0, "fake_data": True}
+MEDIA_RUNS: dict[str, tuple[Any, str, dict[str, Any], list[str]]] = {
+    "ijepa": (
+        ijepa_train,
+        IJEPA_CONFIG,
+        {"data": FAKE_DATA, "model": TINY_IMAGE_MODEL},
+        ["masks", "prediction_error", "spectrum", "patch_features"],
+    ),
+    "vjepa": (
+        vjepa_train,
+        VJEPA_CONFIG,
+        {"data": FAKE_DATA, "model": {"num_frames": 4, **TINY_VIDEO_MODEL}},
+        MASKED_MEDIA,
+    ),
+    "lewm": (lewm_train, LEWM_CONFIG, {"data": FAKE_DATA, "model": TINY_LEWM_MODEL}, ["patch_features", "spectrum"]),
+    "vjepa2_ac": (
+        train_ac,
+        AC_CONFIG,
+        {
+            "encoder_checkpoint": None,
+            "data": {"num_episodes": 6, "num_frames": 4, "batch_size": 2},
+            "model": TINY_VIDEO_MODEL,
+        },
+        ["prediction_error"],
+    ),
+}
+
+
+@pytest.mark.parametrize("variant", MEDIA_RUNS)
+def test_a_run_with_media_every_logs_its_images_at_those_steps(variant: str, tmp_path: pathlib.Path) -> None:
+    module, config_path, values, kinds = MEDIA_RUNS[variant]
+    values = {
+        **values,
+        "runtime": {"device": "cpu"},
+        "optimization": {"max_steps": 3},
+        "run": {"dir": str(tmp_path / "runs")},
+        "logging": {"media_every": 2},
+    }
+    config = shipped_config(config_path, as_overrides(values))
+    if "data_dir" in config["data"]:
+        config["data"]["data_dir"] = str(tmp_path / "no-data")
+
+    module.train(config)
+
+    path = run.run_dir(config)
+    media = [json.loads(line) for line in (path / "media.jsonl").read_text().splitlines()]
+    assert [(record["step"], record["kind"]) for record in media] == [(step, kind) for step in (0, 2) for kind in kinds]
+    assert all((path / record["path"]).is_file() for record in media)
+
+
 def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loads(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -294,7 +346,7 @@ def vjepa2_run(tmp_path_factory: pytest.TempPathFactory) -> VJEPA2Run:
             "model": TINY_VIDEO_MODEL,
             "phases": {"pretrain": {"num_frames": 4, **phase}, "cooldown": {"num_frames": 8, **phase}},
             "run": {"dir": str(tmp_path / "runs")},
-            "logging": {"log_every": 1},
+            "logging": {"log_every": 1, "media_every": 4},
         }
     )
     output = io.StringIO()
@@ -302,6 +354,17 @@ def vjepa2_run(tmp_path_factory: pytest.TempPathFactory) -> VJEPA2Run:
         built = record_builds(monkeypatch, vjepa2_train, "build_model")
         run_main(monkeypatch, vjepa2_train.main, VJEPA2_CONFIG, overrides)
     return VJEPA2Run(shipped_config(VJEPA2_CONFIG, overrides), built, output.getvalue())
+
+
+def test_vjepa2_keeps_the_media_of_each_phase_apart_because_their_steps_start_again(vjepa2_run: VJEPA2Run) -> None:
+    path = run.run_dir(vjepa2_run.config)
+    media = [json.loads(line) for line in (path / "media.jsonl").read_text().splitlines()]
+
+    assert [(record["step"], record["kind"]) for record in media] == [
+        (step, f"{phase}/{kind}") for phase in PHASES for step in (0, 4) for kind in MASKED_MEDIA
+    ]
+    assert len({record["path"] for record in media}) == len(media)
+    assert all((path / record["path"]).is_file() for record in media)
 
 
 def test_vjepa2_trains_both_phases_and_the_cooldown_starts_from_the_pretrained_weights(vjepa2_run: VJEPA2Run) -> None:
@@ -325,7 +388,7 @@ def test_vjepa2_trains_both_phases_and_the_cooldown_starts_from_the_pretrained_w
         assert len(logged_steps(vjepa2_run.output, pattern)) == STEPS
         checkpoints[phase] = checkpoint["model"]
 
-    records = run_records(config, RUN_FILES | {"ckpt-pretrain.pt"})
+    records = run_records(config, RUN_FILES | {"ckpt-pretrain.pt", "media", "media.jsonl"})
     assert [(record["phase"], record["step"]) for record in records] == [
         (phase, step) for phase in PHASES for step in range(STEPS)
     ]

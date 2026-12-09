@@ -14,7 +14,7 @@ from torch.utils.data import DataLoader, Dataset, default_collate
 from jepa_playground import components, run, runtime
 from jepa_playground.config import load_config
 from jepa_playground.data import Labelled, images
-from jepa_playground.eval import diagnostics, online
+from jepa_playground.eval import diagnostics, online, visualize
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.lejepa.model import LeJEPA
 
@@ -159,6 +159,10 @@ def train(config: dict[str, Any]) -> LeJEPA:
 
     # the probe and the diagnostics read the embeddings of the training forward pass instead of encoding again.
     head_output = online.watch_target_tokens(model.head)
+    media_every = logs_config.get("media_every")
+    if media_every:
+        held_out = visualize.held_out(load_split(config, "test").dataset).to(device)
+        held_out_pictures = images.unnormalize(held_out, config["data"]["dataset"])
     probe = None
     if eval_config["online_probe"]:
         probe = online.OnlineProbe(config["model"]["head_dimension"], num_classes, eval_config["probe_lr"], device)
@@ -244,6 +248,10 @@ def train(config: dict[str, Any]) -> LeJEPA:
                         **probed,
                     },
                 )
+
+            if media_every and step % media_every == 0:
+                visualize.log_held_out_features(path, step, model.encoder, held_out, held_out_pictures)
+                visualize.log_spectrum(path, step, head_output["tokens"])
 
             step += 1
 

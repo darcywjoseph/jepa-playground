@@ -27,7 +27,7 @@ from jepa_playground.eval import diagnostics, online
 from jepa_playground.masking import tube
 from jepa_playground.utils import training_utils
 from jepa_playground.variants.vjepa.model import VJEPA
-from jepa_playground.variants.vjepa.train import build_model
+from jepa_playground.variants.vjepa.train import build_model, log_media
 
 
 def load_clips(config: dict[str, Any], phase: str, split: str, augmentations: Sequence[nn.Module] = ()) -> Labelled:
@@ -151,13 +151,15 @@ def train_phase(
     if init is not None:
         model.load_state_dict(init)
 
-    if eval_config["online_probe"]:
-        if probe is None:
-            probe = online.OnlineProbe(
-                config["model"]["embedding_dimension"], num_classes, eval_config["probe_lr"], device
-            )
-        # read the target tokens from the training forward pass rather than encoding again.
-        target_output = online.watch_target_tokens(model.evaluation_encoder)
+    # the probe and the media read the training forward pass rather than running the model again.
+    target_output = online.watch_target_tokens(model.evaluation_encoder)
+    if eval_config["online_probe"] and probe is None:
+        probe = online.OnlineProbe(config["model"]["embedding_dimension"], num_classes, eval_config["probe_lr"], device)
+    media_every = logs_config.get("media_every")
+    predicted: dict[str, torch.Tensor] = {}
+    if media_every:
+        # the predictor runs once per mask type, so this holds the last type's output.
+        model.predictor.register_forward_hook(lambda module, args, output: predicted.update(tokens=output))
 
     total_steps = phase_config["epochs"] * len(loader)
     if phase_config["max_steps"] is not None:
@@ -249,6 +251,19 @@ def train_phase(
                         **emb,
                         **probed,
                     },
+                )
+
+            if media_every and step % media_every == 0:
+                log_media(
+                    path,
+                    step,
+                    videos,
+                    context_idxs[-1],
+                    target_idxs[-1],
+                    target_output["tokens"],
+                    predicted["tokens"],
+                    config["model"]["tubelet_size"],
+                    f"{phase}/",
                 )
 
             step += 1

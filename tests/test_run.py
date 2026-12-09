@@ -5,10 +5,12 @@ import pathlib
 import random
 from typing import Any
 
+import av
 import numpy as np
 import pytest
 import torch
 from torch import nn
+from torchvision.io import decode_image
 
 from jepa_playground import run
 from jepa_playground.config import load_config
@@ -123,3 +125,52 @@ def test_a_hand_written_loop_crashed_in_epoch_1_and_resumed_ends_as_an_uninterru
     assert [json.loads(line)["step"] for line in metrics[1].splitlines()] == list(range(6))
     with pytest.raises(ValueError, match="width"):
         toy_loop(config("crashed", resume=True, width=5))
+
+
+def media_index(path: pathlib.Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in (path / "media.jsonl").read_text().splitlines()]
+
+
+def test_log_image_writes_a_png_that_decodes_to_the_image_and_an_index_line(tmp_path: pathlib.Path) -> None:
+    image = torch.rand(3, 9, 12)
+
+    run.log_image(tmp_path, "masks", 50, image, caption="context and targets", meta={"index": 4})
+    run.log_image(tmp_path, "masks", 100, (image[:1] * 255).to(torch.uint8))
+
+    first, second = media_index(tmp_path)
+    assert first == {
+        "step": 50,
+        "kind": "masks",
+        "path": "media/masks/00000050.png",
+        "caption": "context and targets",
+        "meta": {"index": 4},
+    }
+    assert (second["step"], second["path"], second["caption"], second["meta"]) == (
+        100,
+        "media/masks/00000100.png",
+        "",
+        {},
+    )
+    decoded = decode_image(str(tmp_path / first["path"]))
+    assert torch.equal(decoded, (image * 255).round().to(torch.uint8))
+    assert decode_image(str(tmp_path / second["path"])).shape == (3, 9, 12)  # one channel is written as grey RGB
+
+
+def test_log_video_writes_an_h264_file_with_every_frame_and_even_sides(tmp_path: pathlib.Path) -> None:
+    run.log_video(tmp_path, "rollout", 7, torch.rand(6, 3, 17, 32), fps=5)
+
+    (record,) = media_index(tmp_path)
+    assert record["path"] == "media/rollout/00000007.mp4"
+    with av.open(str(tmp_path / record["path"])) as container:
+        stream = container.streams.video[0]
+        frames = list(container.decode(stream))
+        codec, rate = stream.codec_context.name, stream.average_rate
+    assert (codec, rate, len(frames)) == ("h264", 5, 6)
+    assert (frames[0].height, frames[0].width) == (16, 32)
+
+
+def test_media_with_another_channel_count_is_refused_before_anything_is_indexed(tmp_path: pathlib.Path) -> None:
+    with pytest.raises(ValueError, match="1 or 3 channels"):
+        run.log_image(tmp_path, "masks", 0, torch.rand(4, 8, 8))
+
+    assert not (tmp_path / "media.jsonl").exists()
