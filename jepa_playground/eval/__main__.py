@@ -79,7 +79,8 @@ def world_task(run_dir: pathlib.Path, task: str, overrides: list[str], device: t
     settings = dict(SETTINGS[task])
     planner_settings: dict[str, Any] = {}
     if task == "plan":
-        name = next((text.removeprefix("planner=") for text in overrides if text.startswith("planner=")), "cem")
+        default = SETTINGS["plan"]["planner"]
+        name = next((text.removeprefix("planner=") for text in overrides if text.startswith("planner=")), default)
         if name not in PLANNERS:
             raise ValueError(f"planner is {name!r}; choose from {', '.join(PLANNERS)}.")
         parameters = inspect.signature(PLANNERS[name]).parameters.values()
