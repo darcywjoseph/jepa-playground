@@ -188,6 +188,13 @@ def assert_embedding_diagnostics(records: list[dict[str, Any]], batch_size: int,
         assert 1 <= record["emb_rank"] <= most + 1e-9
 
 
+def cosine_weight_decay(config: dict[str, Any], total_steps: int) -> list[float]:
+    """The weight decay of each of the first STEPS steps: a cosine from weight_decay to final_weight_decay."""
+
+    start, end = config["optimization"]["weight_decay"], config["optimization"]["final_weight_decay"]
+    return [end + (start - end) * 0.5 * (1 + math.cos(math.pi * step / total_steps)) for step in range(STEPS)]
+
+
 def assert_trained_with_ema(model: nn.Module, start: State, end: State) -> None:
     """Checks every trained weight moved from start, and the EMA target moved too but trails the context encoder."""
 
@@ -235,6 +242,7 @@ def test_ijepa_trains_max_steps_and_saves_a_checkpoint_that_loads(
     assert len(steps) == STEPS
     records = run_records(config)
     assert [record["step"] for record in records] == list(range(STEPS))
+    assert [record["wd"] for record in records] == pytest.approx(cosine_weight_decay(config, STEPS))
     assert_embedding_diagnostics(records, config["data"]["batch_size"], config["model"]["embedding_dimension"])
     assert not no_data.exists()
 
@@ -326,6 +334,8 @@ def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loa
     assert len(steps) == STEPS
     records = run_records(config)
     assert [record["step"] for record in records] == list(range(STEPS))
+    schedule_steps = round(STEPS * config["optimization"]["schedule_scale"])
+    assert [record["wd"] for record in records] == pytest.approx(cosine_weight_decay(config, schedule_steps))
     assert_embedding_diagnostics(records, config["data"]["batch_size"], config["model"]["embedding_dimension"])
     assert not no_data.exists()
 

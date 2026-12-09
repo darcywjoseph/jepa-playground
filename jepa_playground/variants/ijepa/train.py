@@ -197,8 +197,13 @@ def train(config: dict[str, Any]) -> IJEPA:
                 optimiser_config["final_lr"],
             )
 
-            weight_decay = training_utils.linear_schedule(
-                step, total_steps, optimiser_config["weight_decay"], optimiser_config["final_weight_decay"]
+            weight_decay = training_utils.warmup_cosine_schedule(
+                step,
+                total_steps,
+                warmup_steps=0,
+                start=optimiser_config["weight_decay"],
+                peak=optimiser_config["weight_decay"],
+                end=optimiser_config["final_weight_decay"],
             )
 
             training_utils.set_lr_and_weight_decay(optimizer, learning_rate, weight_decay)
