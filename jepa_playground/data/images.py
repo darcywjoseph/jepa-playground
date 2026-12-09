@@ -25,6 +25,25 @@ class Source(NamedTuple):
     std: Channels
 
 
+class FakeImages(Dataset):
+    """Random images with random labels, the same for an index each time it is read."""
+
+    def __init__(self, shape: tuple[int, int, int], num_classes: int, transform: Callable[..., Any]) -> None:
+        self.shape = shape
+        self.num_classes = num_classes
+        self.transform = transform
+
+    def __len__(self) -> int:
+        return 512
+
+    def __getitem__(self, index: int) -> tuple[Any, int]:
+
+        generator = torch.Generator().manual_seed(index)
+        image = transforms.functional.to_pil_image(torch.randn(self.shape, generator=generator))
+        label = torch.randint(0, self.num_classes, (1,), generator=generator)
+        return self.transform(image), int(label)
+
+
 def load_imagenette(data_dir: str, train: bool, transform: Callable[..., Any]) -> Dataset:
     """Returns the 160-pixel Imagenette, downloading it to data_dir if it is not there."""
 
@@ -184,6 +203,6 @@ def load_images(
     if fake:
         # a folder's classes are unknown until it is read, so its fake stand-in has 10.
         num_classes = source.num_classes or 10
-        return Labelled(datasets.FakeData(512, (3, side, side), num_classes, transform=transform), num_classes)
+        return Labelled(FakeImages((3, side, side), num_classes, transform), num_classes)
     dataset = source.load(data_dir, split == "train", transform)
     return Labelled(dataset, source.num_classes or len(dataset.classes))  # type: ignore[attr-defined]
