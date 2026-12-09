@@ -52,6 +52,11 @@ class ACPredictor(nn.Module):
         """
 
         batch, steps, tokens, _ = frames.shape
+        if tokens != self.tokens_per_frame:
+            raise ValueError(
+                f"each frame has {tokens} tokens, but the predictor was built for {self.tokens_per_frame}: the "
+                "positions of its attention are those of that grid."
+            )
         group = tokens + 2  # action + state + frame tokens for each step
 
         x = self.input_projection(frames)  # [B, T, N, P]

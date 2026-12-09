@@ -8,6 +8,7 @@ from torch.nn import functional as F
 
 from jepa_playground.envs import toy_env
 from jepa_playground.variants.vjepa2 import train_ac
+from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
 from jepa_playground.world_model import WorldModel
 from tests.test_bench import tiny_config
 
@@ -90,3 +91,12 @@ def test_vjepa2_ac_encodes_single_frames_whatever_the_encoders_tubelet(
     latents = model.encode(frames)
 
     assert latents.shape[:2] == (2, 3) and latents.ndim == 4
+
+
+def test_the_action_conditioned_predictor_refuses_frames_of_another_grid() -> None:
+    predictor = ACPredictor(grid_size=2, embedding_dimension=12, predictor_dimension=18, depth=1, num_heads=3)
+    actions, states = torch.zeros(1, 3, 2), torch.zeros(1, 3, 2)
+
+    assert predictor(torch.zeros(1, 3, 4, 12), actions, states).shape == (1, 3, 4, 12)
+    with pytest.raises(ValueError, match="9 tokens"):
+        predictor(torch.zeros(1, 3, 9, 12), actions, states)
