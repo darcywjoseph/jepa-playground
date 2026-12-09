@@ -21,7 +21,7 @@ import torch
 from torch import nn
 from torchvision.transforms import v2
 
-from jepa_playground import fit, runtime
+from jepa_playground import fit, runtime, variants
 from jepa_playground.data import Labelled, images, video
 from jepa_playground.eval import diagnostics, online
 from jepa_playground.masking import tube
@@ -59,7 +59,7 @@ def load_split(config: dict[str, Any], split: str, phase: str | None) -> Labelle
 
 
 def build(
-    config: dict[str, Any], device: torch.device, phase: str
+    config: dict[str, Any], device: torch.device, phase: str | None
 ) -> tuple[VJEPA, torch.optim.Optimizer, torch.utils.data.DataLoader, int]:
     """Builds a fresh model, its optimiser and the training loader of data.dataset for one phase.
 
@@ -266,6 +266,9 @@ def train(config: dict[str, Any]) -> None:
         init = torch.load(config["pretrain_checkpoint"], map_location="cpu")["model"]
 
     train_phase(config, "cooldown", init, path, settings, probe)
+
+
+variants.register("vjepa2", variants.Method(build, training_step, load_split))
 
 
 def main() -> None:

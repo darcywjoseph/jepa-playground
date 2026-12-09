@@ -12,10 +12,12 @@ import pytest
 import torch
 import yaml
 
-from jepa_playground import bench, run, runtime, variants
+from jepa_playground import bench, run, runtime
 from jepa_playground.data import images, video
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.ijepa.model import IJEPA
+from jepa_playground.variants.lejepa import train as lejepa_train
+from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
@@ -112,7 +114,7 @@ def trainable_count(config: dict[str, Any], phase: str | None) -> int:
         return sum(p.numel() for p in predictor.parameters())
 
     if config["variant"] in ("lejepa", "lewm"):
-        whole = variants.train_module(config).build_model(config)
+        whole = {"lejepa": lejepa_train, "lewm": lewm_train}[config["variant"]].build_model(config)
         return sum(p.numel() for p in whole.parameters())
 
     model: IJEPA | VJEPA
@@ -332,7 +334,7 @@ def without_variant(config: dict[str, Any]) -> dict[str, Any]:
             IJEPA_CONFIG,
             lambda config: {**config, "variant": "mystery"},
             None,
-            "ijepa, lejepa, lewm, vjepa, vjepa2",
+            "not known. Set it to one of: ijepa, lejepa, lewm",
         ),
         (VJEPA2_CONFIG, lambda config: config, None, "--phase with one of: pretrain, cooldown"),
         (IJEPA_CONFIG, lambda config: config, "pretrain", "no phases"),

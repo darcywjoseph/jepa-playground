@@ -1,6 +1,6 @@
 # The smallest config the shared tools accept: a linear autoencoder on random vectors.
 
-variant: toy # picks the train module in jepa_playground.variants
+variant: tests.toy_method.train # the train module that registers the method
 
 runtime:
   device: cpu

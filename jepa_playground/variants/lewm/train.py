@@ -22,7 +22,7 @@ from typing import Any
 import torch
 from torch.utils.data import DataLoader, default_collate
 
-from jepa_playground import components, fit, regularizers, run, runtime
+from jepa_playground import components, fit, regularizers, run, runtime, variants
 from jepa_playground.data import to_pixels
 from jepa_playground.data.episodes import Episodes, EpisodeSubset, load_episodes, split_episodes
 from jepa_playground.eval import diagnostics, online, visualize
@@ -239,6 +239,12 @@ def check(config: dict[str, Any]) -> None:
         raise ValueError(f"optimization.schedule_interval is {interval!r}; use epoch or step.")
     if not config["data"]["fake_data"] and not pathlib.Path(data_path).is_file():
         raise ValueError(f"data.path is {data_path!r}, which is not a file. Give an HDF5 episode file.")
+
+
+variants.register(
+    "lewm",
+    variants.Method(build, training_step, load_world_model=load_world_model, held_out_episodes=held_out_episodes),
+)
 
 
 def main() -> None:

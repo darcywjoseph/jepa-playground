@@ -1,4 +1,4 @@
-"""A method that lives outside the package goes through every shared tool once it is named in VARIANTS."""
+"""A method outside the package goes through every shared tool, found by the train module its config names."""
 
 import json
 import pathlib
@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 import torch
 
-from jepa_playground import bench, results, run, variants
+from jepa_playground import bench, results, run
 from jepa_playground.config import load_config
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.eval import features
@@ -24,9 +24,6 @@ class Crash(Exception):
 def test_a_method_in_its_own_folder_trains_resumes_and_is_benchmarked_probed_and_tabled(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # the one line a new method adds to the package.
-    monkeypatch.setitem(variants.VARIANTS, "toy", "tests.toy_method.train")
-
     def train(name: str, *overrides: str) -> dict[str, Any]:
         monkeypatch.setattr(sys, "argv", ["train", CONFIG, f"run.dir={tmp_path}", f"run.name={name}", *overrides])
         toy.main()
@@ -51,7 +48,7 @@ def test_a_method_in_its_own_folder_trains_resumes_and_is_benchmarked_probed_and
 
     config = load_config(str(tmp_path / "straight/config.yaml"))
     timed = bench.run_bench(config, None, warmup=1, steps=2, data_batches=2)
-    assert timed["meta"]["variant"] == "toy" and timed["metrics"]["parameters_trainable"] == 76
+    assert timed["meta"]["variant"] == "tests.toy_method.train" and timed["metrics"]["parameters_trainable"] == 76
     assert timed["metrics"]["data_samples_per_second"] > 0
 
     test_features, test_labels = features.run_features(tmp_path / "straight", "test")
@@ -63,7 +60,7 @@ def test_a_method_in_its_own_folder_trains_resumes_and_is_benchmarked_probed_and
         monkeypatch.setattr(sys, "argv", ["eval", str(tmp_path / seed), "--device", "cpu"])
         eval_cli.main()
         result = json.loads((tmp_path / seed / "result-knn.json").read_text())
-        assert result["config"]["variant"] == "toy" and 0 <= result["metrics"]["accuracy"] <= 1
+        assert result["config"]["variant"] == "tests.toy_method.train" and 0 <= result["metrics"]["accuracy"] <= 1
 
     rows = results.aggregate(results.load_results([tmp_path / "straight", tmp_path / "seed1"]))
     assert {(row["kind"], row["n"]) for row in rows} == {("knn", 2), ("linear", 2)}

@@ -49,7 +49,7 @@ def _check_source(config: dict[str, Any], split: str) -> None:
 
     if split not in SPLITS:
         raise ValueError(f"split is {split!r}; use one of: {', '.join(SPLITS)}.")
-    if not hasattr(variants.train_module(config), "load_split"):
+    if variants.method(config).load_split is None:
         raise ValueError(f"variant {config['variant']!r} has no feature extraction: its data has no labelled splits.")
 
 
@@ -67,11 +67,12 @@ def checkpoint_features(
     """
 
     _check_source(config, split)
-    module, phase = variants.train_module(config), variants.final_phase(config)
+    method, phase = variants.method(config), variants.final_phase(config)
+    assert method.load_split is not None  # _check_source has refused a method without it
     device = device or training_utils.pick_device("auto")
-    model, _, train_loader, *_ = module.build(config, device, phase)
+    model, _, train_loader, *_ = method.build(config, device, phase)
     model.load_state_dict(checkpoint["model"])
-    dataset = module.load_split(config, split, phase).dataset
+    dataset = method.load_split(config, split, phase).dataset
     loader = DataLoader(dataset, batch_size=train_loader.batch_size, num_workers=config["data"]["num_workers"])
     return extract_features(model, loader, device)
 

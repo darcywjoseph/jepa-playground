@@ -10,7 +10,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from jepa_playground import fit, run
+from jepa_playground import fit, run, variants
 from jepa_playground.data import Labelled
 from jepa_playground.utils import training_utils
 
@@ -67,6 +67,9 @@ def train(config: dict[str, Any]) -> Toy:
         loss, _ = fit.optimize(model, optimizer, training_step, batch, step, device, settings)
         run.log(path, {"step": step, "epoch": epoch, "loss": loss.item()})
     return model
+
+
+variants.register("tests.toy_method.train", variants.Method(build, training_step, load_split))
 
 
 def main() -> None:

@@ -18,7 +18,7 @@ from typing import Any, cast
 
 import torch
 
-from jepa_playground import components, ema, fit, runtime, targets
+from jepa_playground import components, ema, fit, runtime, targets, variants
 from jepa_playground.data import Labelled, images
 from jepa_playground.eval import diagnostics, online, visualize
 from jepa_playground.masking import block
@@ -229,6 +229,9 @@ def check(config: dict[str, Any]) -> None:
 
     images.check_dataset(config["data"]["dataset"])
     images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"])
+
+
+variants.register("ijepa", variants.Method(build, training_step, load_split))
 
 
 def main() -> None:

@@ -12,7 +12,7 @@ from typing import Any
 import torch
 from torch.utils.data import DataLoader, Dataset, default_collate
 
-from jepa_playground import components, fit, runtime
+from jepa_playground import components, fit, runtime, variants
 from jepa_playground.data import Labelled, images
 from jepa_playground.eval import diagnostics, online, visualize
 from jepa_playground.utils import training_utils
@@ -216,6 +216,9 @@ def check(config: dict[str, Any]) -> None:
 
     images.check_dataset(config["data"]["dataset"])
     images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"])
+
+
+variants.register("lejepa", variants.Method(build, training_step, load_split))
 
 
 def main() -> None:

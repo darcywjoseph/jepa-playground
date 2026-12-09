@@ -44,7 +44,7 @@ def bf16_losses(device: torch.device, tmp_path: pathlib.Path) -> dict[str, torch
         ("vjepa2_ac", None),
     ):
         config = tiny_config(variant, tmp_path)
-        module = variants.train_module(config)
+        module = variants.method(config)
         model, _, loader, *_ = module.build(config, device, phase)
         batch, _ = bench.fixed_batch(loader)
         with runtime.autocast(device, BF16):

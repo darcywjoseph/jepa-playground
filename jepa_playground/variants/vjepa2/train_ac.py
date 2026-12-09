@@ -16,7 +16,7 @@ from torch import nn
 from torch.nn import functional as F
 from torchvision.utils import make_grid
 
-from jepa_playground import components, encoder, fit, losses, run, runtime
+from jepa_playground import components, encoder, fit, losses, run, runtime, variants
 from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD, to_pixels
 from jepa_playground.data.episodes import Episodes
 from jepa_playground.envs import toy_env
@@ -352,6 +352,12 @@ def check(config: dict[str, Any]) -> None:
             f"encoder_checkpoint is {checkpoint!r}, which is not a file. Train V-JEPA 2 first, or set "
             "encoder_checkpoint=null for a random frozen encoder."
         )
+
+
+variants.register(
+    "vjepa2_ac",
+    variants.Method(build, training_step, load_world_model=load_world_model, held_out_episodes=held_out_episodes),
+)
 
 
 def main() -> None:

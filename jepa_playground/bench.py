@@ -79,7 +79,7 @@ def fixed_batch(loader: DataLoader) -> tuple[Any, int]:
 def make_setup(config: dict[str, Any], phase: str | None, device: torch.device, settings: runtime.Settings) -> Setup:
     """Builds the config's variant on fake data and returns its training step on one fixed batch."""
 
-    module = variants.train_module(config)
+    module = variants.method(config)
     model, optimizer, loader, *_ = module.build(with_fake_data(config), device, phase)
     batch, batch_size = fixed_batch(loader)
     batch = fit.to_device(batch, device)
@@ -107,13 +107,13 @@ def resolve_variant(config: dict[str, Any], phase: str | None) -> str:
         phase: the phase to measure. Required for a config with `phases` (V-JEPA 2), refused for any other.
 
     Returns:
-        The variant name, a key of variants.VARIANTS.
+        The variant name, one variants.method knows.
 
     Raises:
         ValueError: if the variant key is missing or unknown, or phase is missing, unwanted or unknown.
     """
 
-    variants.train_module(config)
+    variants.method(config)
     variant = config["variant"]
 
     phases = config.get("phases")

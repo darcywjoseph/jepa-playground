@@ -8,15 +8,15 @@ import torch
 
 import jepa_playground
 from jepa_playground import bench, variants
-from tests.test_bench import tiny_config
+from tests.test_bench import TINY, tiny_config
 
 CPU = torch.device("cpu")
 
 
-@pytest.mark.parametrize("variant", list(variants.VARIANTS))
-def test_a_registered_variant_builds_steps_and_encodes(variant: str, tmp_path: pathlib.Path) -> None:
+@pytest.mark.parametrize("variant", list(TINY))
+def test_a_shipped_variant_builds_steps_and_encodes(variant: str, tmp_path: pathlib.Path) -> None:
     config = tiny_config(variant, tmp_path)
-    module = variants.train_module(config)
+    module = variants.method(config)
     model, optimizer, loader, *_ = module.build(config, CPU, variants.final_phase(config))
     batch, batch_size = bench.fixed_batch(loader)
 

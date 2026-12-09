@@ -296,8 +296,8 @@ uv run python -m jepa_playground.eval runs/vjepa2_ac_toy rollout
 uv run python -m jepa_playground.eval runs/vjepa2_ac_toy state_probe env=toy
 ```
 
-A variant can be evaluated this way when its train module has `load_world_model(config, checkpoint, device)` and
-`held_out_episodes(config, num_steps, frameskip)`.
+A variant can be evaluated this way when the method it registers has `load_world_model(config, checkpoint, device)`
+and `held_out_episodes(config, num_steps, frameskip)`.
 
 ### Results
 
@@ -326,7 +326,7 @@ uv run python -m jepa_playground.view runs/
 
 ## Add a method
 
-A method is one folder with a train module and a config. `tests/toy_method/` is a complete one in about 90 lines, and
+A method is one folder with a train module and a config. `tests/toy_method/` is a complete one in about 80 lines, and
 `tests/test_toy_method.py` runs it through every tool below.
 
 1. Write a train module with three functions:
@@ -334,6 +334,10 @@ A method is one folder with a train module and a config. `tests/toy_method/` is 
    - `training_step(model, batch, step)` returns a dict of scalars. `"loss"` is the one to backpropagate.
    - `load_split(config, split, phase=None)` returns the `train` or `test` data with labels and no augmentation.
      Leave it out if the data has no labels; the method then trains and benchmarks but cannot be probed.
+
+   Register them under the variant name at the end of the module, as every shipped method does:
+   `variants.register(name, variants.Method(build, training_step, load_split))`. mypy checks each function against
+   what the shared tools call.
 2. Give the model an `encode(inputs)` method that returns tokens of shape `[B, N, D]` for unmasked inputs.
 3. Write the training loop in the same module with the helpers in `jepa_playground/fit.py`. `start` starts the run
    directory, and `steps(config, path, loader, parts, device)` yields `(epoch, step, batch)` with the batch on the
@@ -343,8 +347,9 @@ A method is one folder with a train module and a config. `tests/toy_method/` is 
    the config and overrides, refuses a setting that cannot work in one line and trains; a method with settings of its
    own to refuse passes a `check(config)` as well.
 4. Write a config with a top-level `variant` key and the `runtime`, `run`, `data` and `optimization` sections the toy
-   config has.
-5. Add one line to `VARIANTS` in `jepa_playground/variants/__init__.py` that maps the variant name to the train module.
+   config has. A method inside `jepa_playground/variants/` is found by its name. One outside it, like the toy, is
+   registered under the import path of its train module and its config's `variant` is that path, so the shared tools
+   can import it.
 
 The method then works with the shared tools, with no other file edited:
 
@@ -354,8 +359,6 @@ uv run python -m jepa_playground.bench tests/toy_method/config.yaml
 uv run python -m jepa_playground.eval runs/toy
 uv run python -m jepa_playground.results runs/toy
 ```
-
-These four commands need the `VARIANTS` line `"toy": "tests.toy_method.train"`, which the test adds for itself.
 
 ## Add a component
 

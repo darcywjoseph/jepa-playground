@@ -14,7 +14,7 @@ import torch
 from torch import nn
 from torchvision.transforms import v2
 
-from jepa_playground import components, ema, fit, runtime, targets
+from jepa_playground import components, ema, fit, runtime, targets, variants
 from jepa_playground.data import Labelled, images, to_pixels, video
 from jepa_playground.eval import diagnostics, online, visualize
 from jepa_playground.masking import tube
@@ -264,6 +264,9 @@ def check(config: dict[str, Any]) -> None:
     images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"], v2)
     if config["eval"]["knn_every"] is not None and not config["data"]["test_fraction"]:
         raise ValueError("eval.knn_every tests on held-out videos, but data.test_fraction is 0.")
+
+
+variants.register("vjepa", variants.Method(build, training_step, load_split))
 
 
 def main() -> None:
