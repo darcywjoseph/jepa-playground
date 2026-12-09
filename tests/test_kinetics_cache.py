@@ -6,6 +6,8 @@ import tarfile
 
 import av
 import numpy as np
+import pytest
+import torch
 
 from jepa_playground.data import video
 
@@ -71,3 +73,19 @@ def test_clips_of_any_length_hold_out_the_same_videos(tmp_path: pathlib.Path) ->
 
     assert long_test and long_train
     assert not long_test & short_train and not short_test & long_train
+
+
+def test_a_cache_left_half_written_is_built_again(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_kinetics(tmp_path, [[("a", 10), ("b", 20)]])
+    save = torch.save
+
+    def interrupted(state: object, file: str | pathlib.Path) -> None:
+        pathlib.Path(file).write_bytes(b"half a cache")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(torch, "save", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        shades(tmp_path, "train", 8)
+    monkeypatch.setattr(torch, "save", save)
+
+    assert shades(tmp_path, "train", 8) == {0, 8}

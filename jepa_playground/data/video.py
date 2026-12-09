@@ -3,6 +3,7 @@
 import csv
 import functools
 import multiprocessing
+import os
 import pathlib
 import tarfile
 from collections.abc import Sequence
@@ -115,14 +116,16 @@ def build_kinetics_cache(data_dir: str, frame_stride: int, size: int) -> pathlib
 
     print(f"kept {len(kept)} of {len(paths)} videos")
 
+    partial = cache.with_suffix(".pt.partial")
     torch.save(
         {
             "frames": [frames for frames, _ in kept],
             "labels": torch.tensor([label for _, label in kept]),
             "classes": classes,
         },
-        cache,
+        partial,
     )
+    os.replace(partial, cache)  # a run stopped mid-save leaves no cache to be taken for a whole one
 
     return cache
 
