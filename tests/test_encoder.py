@@ -1,6 +1,7 @@
 """Tests for token gathering, patch embedding, the Vision Transformer encoder and the predictor."""
 
 import math
+import re
 from typing import Any, cast
 
 import pytest
@@ -214,14 +215,14 @@ def test_image_of_the_wrong_size_is_refused(use_rope: bool) -> None:
     model = VisionTransformer(
         image_size=8, patch_size=4, embedding_dimension=12, depth=1, num_heads=2, use_rope=use_rope
     )
-    with pytest.raises(ValueError, match="built for"):
+    with pytest.raises(ValueError, match=re.escape("input is (16, 16) but the model was built for (8, 8)")):
         model(torch.zeros(1, 3, 16, 16))
 
 
 @pytest.mark.parametrize("size", [(9, 9), (8, 9)], ids=["cropped", "non-square"])
 def test_an_image_the_patch_embedding_would_crop_to_the_right_size_is_refused(size: tuple[int, int]) -> None:
     model = VisionTransformer(image_size=8, patch_size=4, embedding_dimension=12, depth=1, num_heads=2)
-    with pytest.raises(ValueError, match="built for"):
+    with pytest.raises(ValueError, match=re.escape(f"input is {size} but the model was built for (8, 8)")):
         model(torch.zeros(1, 3, *size))
 
 
@@ -238,7 +239,7 @@ def test_clip_with_the_wrong_number_of_frames_is_refused() -> None:
     model = VisionTransformer(
         image_size=8, patch_size=4, embedding_dimension=12, depth=1, num_heads=2, num_frames=4, use_rope=True
     )
-    with pytest.raises(ValueError, match="built for"):
+    with pytest.raises(ValueError, match=re.escape("input is (8, 8, 8) but the model was built for (4, 8, 8)")):
         model(torch.zeros(1, 3, 8, 8, 8))
 
 
