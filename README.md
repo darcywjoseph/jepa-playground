@@ -368,6 +368,11 @@ and `jepa_playground/targets.py`.
 uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml loss.target=stopgrad loss.regularizer=sigreg
 ```
 
+An override of a setting that only a part the config did not choose uses is refused, because it would change
+nothing: `optimization.ema` only with `loss.target=ema`, `loss.regularizer_weight` only with a regulariser, and
+`loss.sigreg_projections` only with `sigreg`. A part with settings of its own adds them to `USED_ONLY_BY` in
+`jepa_playground/components.py`.
+
 ---
 
 ## Other Resources
