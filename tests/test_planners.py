@@ -8,6 +8,8 @@ from torch import Tensor
 
 from jepa_playground.planners import PLANNERS, common, icem
 
+SEARCHES = [name for name in PLANNERS if name != "random"]
+
 LOW, HIGH = torch.tensor([-1.0, -1.0]), torch.tensor([1.0, 1.0])
 # three environments, each with its own best plan of three actions; the last wants an action outside the range.
 TARGETS = torch.tensor(
@@ -31,7 +33,7 @@ def seeded() -> torch.Generator:
     return torch.Generator().manual_seed(0)
 
 
-@pytest.mark.parametrize("name", list(PLANNERS))
+@pytest.mark.parametrize("name", SEARCHES)
 def test_a_planner_finds_the_minimum_of_a_quadratic_cost_inside_the_action_range(name: str) -> None:
     plan = PLANNERS[name](quadratic, 3, LOW, HIGH, generator=seeded(), num_envs=3, **QUADRATIC_SETTINGS[name])
 
@@ -39,7 +41,7 @@ def test_a_planner_finds_the_minimum_of_a_quadratic_cost_inside_the_action_range
     torch.testing.assert_close(plan, TARGETS.clamp(-1, 1), atol=0.05, rtol=0)
 
 
-@pytest.mark.parametrize("name", list(PLANNERS))
+@pytest.mark.parametrize("name", SEARCHES)
 def test_a_planner_moves_point_masses_to_their_goals(name: str) -> None:
     generator = seeded()
     positions = torch.rand(4, 2, generator=generator)
@@ -65,7 +67,7 @@ def test_a_planner_moves_point_masses_to_their_goals(name: str) -> None:
     assert ((positions - goals).norm(dim=-1) < 0.02).all()
 
 
-@pytest.mark.parametrize("name", list(PLANNERS))
+@pytest.mark.parametrize("name", SEARCHES)
 def test_a_planner_takes_the_shared_arguments_and_repeats_itself_from_the_same_seed(name: str) -> None:
     shared = ["cost_fn", "horizon", "action_low", "action_high", "init", "generator", "num_envs"]
     assert list(inspect.signature(PLANNERS[name]).parameters)[: len(shared)] == shared
@@ -87,6 +89,30 @@ def test_a_sampling_planner_never_does_worse_than_the_plan_it_starts_from(name: 
 
     # the starting plan is one of the candidates and already the best there is.
     torch.testing.assert_close(plan, init, atol=1e-6, rtol=0)
+
+
+def test_the_random_policy_never_calls_the_cost_and_draws_inside_the_range_from_the_seed() -> None:
+    def refuse(plans: Tensor) -> Tensor:
+        raise AssertionError("the random policy called the cost")
+
+    shared = ["cost_fn", "horizon", "action_low", "action_high", "init", "generator", "num_envs"]
+    assert list(inspect.signature(PLANNERS["random"]).parameters)[: len(shared)] == shared
+    first = PLANNERS["random"](refuse, 3, LOW, HIGH, generator=seeded(), num_envs=3)
+    other = PLANNERS["random"](refuse, 3, LOW, HIGH, generator=torch.Generator().manual_seed(1), num_envs=3)
+
+    assert first.shape == (3, 3, 2) and first.abs().max() <= 1
+    assert torch.equal(first, PLANNERS["random"](refuse, 3, LOW, HIGH, generator=seeded(), num_envs=3))
+    assert not torch.equal(first, other)
+
+
+def test_the_random_policy_draws_around_init_with_the_spread_it_is_given() -> None:
+    unbounded = torch.full((2,), torch.inf)
+    init = torch.tensor([3.0, -2.0]).expand(1, 4000, 2)
+
+    plan = PLANNERS["random"](quadratic, 4000, -unbounded, unbounded, init, seeded(), std=torch.tensor([0.5, 2.0]))
+
+    torch.testing.assert_close(plan.mean(dim=(0, 1)), torch.tensor([3.0, -2.0]), atol=0.1, rtol=0)
+    torch.testing.assert_close(plan.std(dim=(0, 1)), torch.tensor([0.5, 2.0]), atol=0.1, rtol=0)
 
 
 def test_the_gradient_planner_finds_the_same_plan_whatever_the_units_and_origin_of_the_actions() -> None:

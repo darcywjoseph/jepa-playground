@@ -143,7 +143,8 @@ def plan_episodes(
                 searched.append(costs.detach().min(dim=1).values)
                 return costs
 
-            start = first_plan if plans is None else torch.cat([plans[:, receding:], first_plan], dim=1)
+            fresh = plans is None or settings["planner"] == "random"
+            start = first_plan if fresh else torch.cat([plans[:, receding:], first_plan], dim=1)
             plans = PLANNERS[settings["planner"]](
                 cost,
                 settings["horizon"],
