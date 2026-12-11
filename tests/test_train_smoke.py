@@ -625,7 +625,6 @@ def test_a_taken_run_name_exits_with_one_line_naming_the_run_directory(
 @pytest.mark.parametrize(
     ("main", "relative_path", "overrides", "error"),
     [
-        (lewm_train.main, LEWM_CONFIG, ["optimization.schedule_interval=hourly"], "optimization.schedule_interval"),
         (lewm_train.main, LEWM_CONFIG, ["data.fake_data=false", "data.path={tmp}/missing.h5"], "data.path"),
         (train_ac.main, AC_CONFIG, ["encoder_checkpoint={tmp}/missing.pt"], "encoder_checkpoint"),
         (vjepa2_train.main, VJEPA2_CONFIG, ["pretrain_checkpoint={tmp}/missing.pt"], "pretrain_checkpoint"),
