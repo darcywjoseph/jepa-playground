@@ -8,17 +8,23 @@ if TYPE_CHECKING:
 
 
 class Env(NamedTuple):
-    """Where an environment's class lives, and the dataset column that holds its state."""
+    """An environment's module, class, state column and state entry names."""
 
     module: str
     cls: str
     state_column: str
+    state_names: tuple[str, ...] = ()
 
 
 ENVS = {
-    "pusht": Env("jepa_playground.envs.pusht", "PushT", "state"),
-    "toy": Env("jepa_playground.envs.toy", "ToyEnv", "state"),
-    "tworoom": Env("jepa_playground.envs.two_room", "TwoRoomEnv", "proprio"),
+    "pusht": Env(
+        "jepa_playground.envs.pusht",
+        "PushT",
+        "state",
+        ("agent_x", "agent_y", "block_x", "block_y", "block_angle", "agent_vx", "agent_vy"),
+    ),
+    "toy": Env("jepa_playground.envs.toy", "ToyEnv", "state", ("x", "y")),
+    "tworoom": Env("jepa_playground.envs.two_room", "TwoRoomEnv", "proprio", ("agent_x", "agent_y")),
 }
 EXTRA_MODULES = ("cv2", "gymnasium", "pygame", "pymunk", "shapely")
 

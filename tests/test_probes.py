@@ -133,7 +133,7 @@ def test_cli_exits_with_one_line_for_an_unknown_probe(
     assert exit_info.value.code == 2
     assert capsys.readouterr().err.endswith(
         "\nmain: error: task is 'probe=knn,svm'; use probe= with one or more of knn, linear, "
-        "or one of: plan, rollout, state_probe.\n"
+        "or one of: plan, rollout, state_probe, analysis.\n"
     )
     assert not list(run_dir.glob("result-*.json"))
 

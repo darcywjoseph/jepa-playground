@@ -1,0 +1,107 @@
+"""Tests for the latent analysis."""
+
+import json
+import pathlib
+import sys
+
+import pytest
+import torch
+
+from jepa_playground import results
+from jepa_playground.eval import __main__ as eval_cli
+from jepa_playground.eval import analysis
+from tests.test_world_eval import tiny_run
+
+
+def test_the_probe_recovers_a_linear_map_on_rows_it_was_not_fitted_on() -> None:
+    features = torch.randn(200, 6, generator=torch.Generator().manual_seed(0))
+    weights, bias = torch.randn(6, 3, generator=torch.Generator().manual_seed(1)), torch.tensor([5.0, -2.0, 100.0])
+    targets = features @ weights + bias
+    fit = torch.arange(200) < 150
+
+    predicted = analysis.fit_probe(features, targets, fit, ridge=1e-9)
+    assert torch.allclose(predicted[~fit], targets[~fit], atol=1e-3)
+
+
+def test_r_squared_is_one_for_the_truth_zero_for_the_mean_and_nan_for_a_constant() -> None:
+    true = torch.tensor([[1.0, 3.0, 7.0], [2.0, 5.0, 7.0], [3.0, 7.0, 7.0]])
+    assert torch.allclose(analysis.r_squared(true, true)[:2], torch.ones(2, dtype=torch.float64))
+    mean = true.mean(dim=0).expand(3, -1)
+    assert torch.allclose(analysis.r_squared(mean, true)[:2], torch.zeros(2, dtype=torch.float64))
+    assert analysis.r_squared(true, true)[2].isnan()
+
+
+def test_points_along_one_direction_have_one_component_and_sit_at_their_distance_along_it() -> None:
+    along = torch.linspace(-1, 1, 21)
+    direction = torch.tensor([1.0, 1.0, 0.0, 0.0]) / 2**0.5
+    projected, shares = analysis.principal_components(along[:, None] * direction, 3)
+
+    assert shares.shape == (4,) and shares[0] == pytest.approx(1.0) and shares.sum() == pytest.approx(1.0)
+    assert torch.allclose(projected[:, 0].abs(), along.abs(), atol=1e-6)
+    assert torch.allclose(projected[:, 1:], torch.zeros(21, 2), atol=1e-6)
+
+
+def test_fewer_dimensions_than_components_are_padded_with_zeros() -> None:
+    projected, shares = analysis.principal_components(torch.randn(10, 2), 3)
+    assert projected.shape == (10, 3) and shares.shape == (2,) and (projected[:, 2] == 0).all()
+
+
+def columns(state: torch.Tensor) -> dict[str, torch.Tensor]:
+    """10 episodes of 20 frames, latents equal to the state, last 4 episodes marked test."""
+
+    episode = torch.arange(10).repeat_interleave(20)
+    return {
+        "latents": state.clone(),
+        "state": state,
+        "episode": episode,
+        "step": torch.arange(20).repeat(10),
+        "test": episode >= 6,
+    }
+
+
+def test_a_latent_that_is_the_state_scores_one_and_the_kept_frames_are_test_frames_in_order() -> None:
+    state = torch.rand(200, 2, generator=torch.Generator().manual_seed(0))
+    found = analysis.analyse(columns(state), "state", ("x", "y"), ridge=1e-6, frames=40)
+
+    assert found["names"] == ["x", "y"] and found["r2"]["x"] == pytest.approx(1.0)
+    assert found["metrics"]["r2"] == pytest.approx(1.0) and found["metrics"]["top3_variance"] == pytest.approx(1.0)
+    kept = found["frames"]
+    assert kept["episode"][:11] == [6] * 10 + [7] and kept["step"][:3] == [0, 2, 4]
+    assert len(kept["state"]) == len(kept["predicted"]) == len(kept["components"]) == 40
+    assert len(kept["components"][0]) == 3 and len(found["variance"]) == 2
+
+
+def test_names_that_do_not_fit_the_state_are_replaced_and_a_constant_entry_has_no_score() -> None:
+    state = torch.cat([torch.rand(200, 1), torch.full((200, 1), 3.0)], dim=1)
+    found = analysis.analyse(columns(state), "state", ("a", "b", "c"), ridge=1.0, frames=1000)
+    assert found["names"] == ["state_0", "state_1"] and found["r2"]["state_1"] is None
+    assert "r2_state_1" not in found["metrics"]
+
+
+def test_a_state_that_never_varies_is_refused() -> None:
+    with pytest.raises(ValueError, match="is constant"):
+        analysis.analyse(columns(torch.ones(200, 2)), "state", ("x", "y"), ridge=1.0, frames=10)
+
+
+def test_the_eval_command_writes_the_analysis_and_a_result(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tiny_run(tmp_path / "data")  # the run lands in tmp_path / "runs"
+    task = "analysis env=toy episodes=3 test_fraction=0.34 frames=10"
+    monkeypatch.setattr(sys, "argv", ["eval", str(path), *task.split(), "--device", "cpu"])
+    eval_cli.main()
+
+    written = json.loads((path / analysis.FILE).read_text())
+    assert written["env"] == "toy" and written["names"] == ["x", "y"]
+    assert 0 < len(written["frames"]["episode"]) <= 10
+    assert {row["kind"] for row in results.aggregate(results.load_results([path]))} == {"analysis"}
+
+
+def test_the_eval_command_asks_for_an_environment(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tiny_run(tmp_path / "data")  # the run lands in tmp_path / "runs"
+    monkeypatch.setattr(sys, "argv", ["eval", str(path), "analysis", "--device", "cpu"])
+    with pytest.raises(SystemExit):
+        eval_cli.main()
+    assert "give env= one of" in capsys.readouterr().err
