@@ -295,6 +295,15 @@ rank:
 uv run python -m jepa_playground.eval.latents runs/vjepa2_ac_toy episodes=200
 ```
 
+The `analysis` task uses those latents (extracting them if needed) and writes `runs/<name>/analysis.json` for the
+viewer. It fits a ridge regression per state entry on the train episodes and stores the predicted and true state of
+up to `frames=2000` test frames, their first three principal components and the variance ratio of every component.
+`result-analysis.json` holds `r2` per entry and averaged, the effective rank and `top3_variance`:
+
+```bash
+uv run python -m jepa_playground.eval runs/vjepa2_ac_toy analysis env=toy
+```
+
 ### Results
 
 `jepa_playground.results` prints a table of the result files in the run directories you give it. Runs that differ

@@ -5,10 +5,12 @@ Usage:
     python -m jepa_playground.eval <run_dir> plan env=pusht [planner=cem episodes=50 samples=300 ...]
     python -m jepa_playground.eval <run_dir> rollout [horizon=5 ...]
     python -m jepa_playground.eval <run_dir> state_probe env=pusht [ridge=1.0 ...]
+    python -m jepa_playground.eval <run_dir> analysis env=pusht [episodes=200 frames=2000 ...]
 
 The first runs kNN and linear probes on frozen features. The others need a world model: plan measures how often
 planning reaches a goal taken from held-out episodes, rollout the error of imagined latents by horizon, and state_probe
-how well a linear map reads the state from a latent. Any setting of the task or of its planner can be replaced.
+how well a linear map reads the state from a latent. analysis writes state probes and PCA of the latents for the
+viewer. Any setting of the task or of its planner can be replaced.
 """
 
 import argparse
@@ -22,7 +24,7 @@ import torch
 from jepa_playground import configure_logging, envs, run, variants
 from jepa_playground.config import apply_override, load_config
 from jepa_playground.data import images
-from jepa_playground.eval import features, probes, visualize, world
+from jepa_playground.eval import analysis, features, probes, visualize, world
 from jepa_playground.planners import PLANNERS
 from jepa_playground.utils import training_utils
 
@@ -52,10 +54,11 @@ SETTINGS: dict[str, dict[str, Any]] = {
     },
     "rollout": {"horizon": 5, "windows": 500, "seed": 0},
     "state_probe": {"env": None, "windows": 2000, "test_fraction": 0.2, "ridge": 1.0, "seed": 0},
+    "analysis": analysis.SETTINGS,
 }
 
 PROBES = ("knn", "linear")
-WORLD_TASKS = ("plan", "rollout", "state_probe")
+WORLD_TASKS = ("plan", "rollout", "state_probe", "analysis")
 
 
 def probe(
@@ -129,8 +132,20 @@ def world_task(run_dir: pathlib.Path, task: str, overrides: list[str], device: t
         raise ValueError(f"variant {config['variant']} is not a world model, so it has no {task} evaluation.")
     held_out_episodes = method.held_out_episodes
     checkpoint = torch.load(run_dir / "ckpt.pt", map_location="cpu")
-    model = method.load_world_model(config, checkpoint, device)
 
+    def result(metrics: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "schema": run.SCHEMA,
+            "kind": task,
+            "metrics": metrics,
+            "config": config,
+            "data": {**merged, "checkpoint_epoch": checkpoint["epoch"], "checkpoint_step": checkpoint["step"]},
+            "meta": run.run_metadata(device),
+        }
+
+    if task == "analysis":
+        return result(analysis.run_analysis(run_dir, settings, device)["metrics"])
+    model = method.load_world_model(config, checkpoint, device)
     if task == "plan":
         dataset = held_out_episodes(config, settings["goal_offset_steps"] + 1, 1)
         metrics = world.plan_episodes(model, dataset, settings, planner_settings, device, run_dir)
@@ -139,14 +154,7 @@ def world_task(run_dir: pathlib.Path, task: str, overrides: list[str], device: t
         metrics = world.rollout_error(model, dataset, settings, device)
     else:
         metrics = world.state_probe(model, held_out_episodes(config, 1, 1), settings, device)
-    return {
-        "schema": run.SCHEMA,
-        "kind": task,
-        "metrics": metrics,
-        "config": config,
-        "data": {**merged, "checkpoint_epoch": checkpoint["epoch"], "checkpoint_step": checkpoint["step"]},
-        "meta": run.run_metadata(device),
-    }
+    return result(metrics)
 
 
 def main() -> None:
@@ -159,7 +167,7 @@ def main() -> None:
         "task",
         nargs="*",
         default=["probe=knn,linear"],
-        help="probe=knn,linear (default), or plan, rollout or state_probe followed by settings as key=value",
+        help="probe=knn,linear (default), or plan, rollout, state_probe or analysis followed by settings as key=value",
     )
     parser.add_argument(
         "--device", choices=("auto", "cuda", "mps", "cpu"), default="auto", help="where the probes run (default auto)"
