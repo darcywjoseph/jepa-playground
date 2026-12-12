@@ -1,7 +1,7 @@
 """The parts a method is built from, each chosen by name in the config."""
 
 import functools
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, TypeVar
 
 from jepa_playground import encoder, losses, predictor, regularizers, targets
@@ -27,6 +27,11 @@ REGISTRIES: dict[str, Mapping[str, Any]] = {
     "loss.target": targets.TARGETS,
     "loss.regularizer": REGULARIZERS,
 }
+USED_ONLY_BY: dict[str, tuple[str, tuple[str, ...]]] = {
+    "optimization.ema": ("loss.target", ("ema",)),
+    "loss.regularizer_weight": ("loss.regularizer", ("sigreg", "vicreg")),
+    "loss.sigreg_projections": ("loss.regularizer", ("sigreg",)),
+}
 
 
 def lookup(registry: Mapping[str, Part], name: str, key: str) -> Part:
@@ -44,13 +49,26 @@ def lookup(registry: Mapping[str, Part], name: str, key: str) -> Part:
     return registry[name]
 
 
-def check(config: dict[str, Any]) -> None:
-    """Raises ValueError unless every part the config names is in its registry.
+def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
+    """Raises ValueError unless every part the config names is in its registry and every override is used.
 
     A key the config does not have is skipped: V-JEPA 2-AC has no predictor, target or regulariser to choose.
+
+    Args:
+        overrides: the section.key=value settings given on the command line. One that only a part the config
+            did not choose uses would change nothing, so it is refused.
     """
 
     for key, registry in REGISTRIES.items():
         section, name = key.split(".")
         if name in config.get(section, {}):
             lookup(registry, config[section][name], key)
+    for override in overrides:
+        key = override.split("=", 1)[0]
+        if key not in USED_ONLY_BY:
+            continue
+        chooser, choices = USED_ONLY_BY[key]
+        section, name = chooser.split(".")
+        chosen = config.get(section, {}).get(name)
+        if chosen is not None and chosen not in choices:
+            raise ValueError(f"{key} is only used when {chooser} is {' or '.join(choices)}, and it is {chosen!r}.")

@@ -112,6 +112,52 @@ def test_the_train_cli_refuses_an_unknown_part_before_starting_a_run(
     assert not any(tmp_path.iterdir())
 
 
+@pytest.mark.parametrize(
+    ("overrides", "error"),
+    [
+        (
+            ["loss.target=stopgrad", "optimization.ema=[0.99,1.0]"],
+            "optimization.ema is only used when loss.target is ema",
+        ),
+        (
+            ["loss.regularizer_weight=0.1"],
+            "loss.regularizer_weight is only used when loss.regularizer is sigreg or vicreg",
+        ),
+        (["loss.regularizer=vicreg", "loss.sigreg_projections=64"], "loss.sigreg_projections is only used when"),
+    ],
+)
+def test_check_refuses_an_override_that_only_a_part_not_chosen_uses(overrides: list[str], error: str) -> None:
+    config = {"loss": {"target": "ema", "regularizer": "none"}, "optimization": {}}
+    for override in overrides:
+        if override.startswith(("loss.target=", "loss.regularizer=")):
+            key, value = override.split("=")
+            config["loss"][key.split(".")[1]] = value
+
+    with pytest.raises(ValueError, match=re.escape(error)):
+        components.check(config, overrides)
+
+
+def test_check_takes_an_override_the_chosen_part_uses_or_a_config_without_the_choice() -> None:
+    config = {"loss": {"target": "ema", "regularizer": "sigreg"}}
+    components.check(config, ["optimization.ema=[0.99,1.0]", "loss.regularizer_weight=0.1", "optimization.lr=1e-3"])
+    components.check({"loss": {}}, ["optimization.ema=0.99"])
+
+
+def test_the_train_cli_refuses_an_unused_setting_before_starting_a_run(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    overrides = [*tiny_overrides(tmp_path, "smooth_l1"), "loss.regularizer_weight=0.1"]
+    with pytest.raises(SystemExit) as exit_info:
+        run_main(monkeypatch, ijepa_train.main, IJEPA_CONFIG, overrides)
+
+    assert exit_info.value.code == 2
+    assert (
+        "main: error: loss.regularizer_weight is only used when loss.regularizer is sigreg or vicreg, and it is 'none'."
+        in capsys.readouterr().err
+    )
+    assert not any(tmp_path.iterdir())
+
+
 def test_vjepa2_ac_takes_its_encoder_and_prediction_loss_from_the_registries(tmp_path: pathlib.Path) -> None:
     config = tiny_config("vjepa2_ac", tmp_path)
     assert train_ac.build(config, CPU)[0].prediction_loss is losses.l1
