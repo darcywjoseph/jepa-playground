@@ -71,7 +71,7 @@ jepa-playground/
 │   ├── masking/                   block masks (I-JEPA) and tube masks (V-JEPA)
 │   ├── envs/                      pusht, tworoom and toy environments
 │   ├── planners/                  cem, icem, mppi, grad and a random policy
-│   ├── eval/                      features, probes, diagnostics, images, world-model evaluation
+│   ├── eval/                      features, probes, diagnostics, images, world-model evaluation, latents
 │   ├── viewer/                    the web viewer's server and page
 │   ├── utils/
 │   └── variants/                  Method and register, the registry of methods
@@ -285,6 +285,15 @@ uv run python -m jepa_playground.eval runs/vjepa2_ac_toy state_probe env=toy
 
 A variant can be evaluated this way when the method it registers has `load_world_model(config, checkpoint, device)`
 and `held_out_episodes(config, num_steps, frameskip)`.
+
+`jepa_playground.eval.latents` encodes every frame of some held-out episodes and caches the latents, averaged over
+tokens, as `runs/<name>/latents.pt`, each beside the state, action, episode and step of its frame. A fifth of the
+episodes are marked for testing whatever is later fitted on the others. It prints the latents' spread and effective
+rank:
+
+```bash
+uv run python -m jepa_playground.eval.latents runs/vjepa2_ac_toy episodes=200
+```
 
 ### Results
 

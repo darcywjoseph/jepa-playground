@@ -44,6 +44,18 @@ def cache_path(run_dir: pathlib.Path, split: str) -> pathlib.Path:
     return run_dir / f"features-{split}.pt"
 
 
+def checkpoint_stamp(checkpoint_file: pathlib.Path, checkpoint: dict[str, Any]) -> dict[str, int]:
+    """Returns a fingerprint of a checkpoint file. A cache stores it and is rebuilt when the checkpoint changes."""
+
+    written = checkpoint_file.stat()
+    return {
+        "epoch": checkpoint["epoch"],
+        "step": checkpoint["step"],
+        "written": written.st_mtime_ns,
+        "bytes": written.st_size,
+    }
+
+
 def _check_source(config: dict[str, Any], split: str) -> None:
     """Raises ValueError unless split is known and the config's variant has feature extraction."""
 
@@ -100,13 +112,7 @@ def run_features(
         raise FileNotFoundError(f"{checkpoint_file} does not exist; train the run first.")
 
     checkpoint = torch.load(checkpoint_file, map_location="cpu", mmap=True)
-    written = checkpoint_file.stat()
-    stamp = {
-        "epoch": checkpoint["epoch"],
-        "step": checkpoint["step"],
-        "written": written.st_mtime_ns,
-        "bytes": written.st_size,
-    }
+    stamp = checkpoint_stamp(checkpoint_file, checkpoint)
     cache = cache_path(run_dir, split)
     if cache.is_file():
         cached = torch.load(cache)
