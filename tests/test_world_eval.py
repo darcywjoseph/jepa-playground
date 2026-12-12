@@ -89,6 +89,30 @@ def test_planning_repeats_itself_and_leaves_the_global_random_state_alone() -> N
     assert world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU) == first
 
 
+def test_a_random_policy_reaches_fewer_goals_than_planning_with_an_exact_model() -> None:
+    plan, settings = {**PLAN, "episodes": 16}, {"samples": 64, "topk": 8, "iterations": 5}
+    exact = world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU)
+    chance = world.plan_episodes(ExactToyModel(), episodes(26), {**plan, "planner": "random"}, {"std": None}, CPU)
+    assert exact["success_rate"] == 1.0 and chance["success_rate"] < 1.0
+
+
+def test_each_random_draw_is_centred_on_the_mean_of_the_data_actions(monkeypatch: pytest.MonkeyPatch) -> None:
+    starts = []
+    draw = world.PLANNERS["random"]
+
+    def recorded(cost_fn, horizon, low, high, init=None, generator=None, **settings):  # type: ignore[no-untyped-def]
+        starts.append(init)
+        return draw(cost_fn, horizon, low, high, init, generator, **settings)
+
+    monkeypatch.setitem(world.PLANNERS, "random", recorded)
+    data = episodes(26)
+    plan = {**PLAN, "planner": "random", "episodes": 2, "horizon": 3, "receding_horizon": 1, "eval_budget": 3}
+    world.plan_episodes(ExactToyModel(), data, plan, {"std": None}, CPU)
+
+    assert len(starts) == 3
+    assert all(torch.equal(start, data.action_mean.expand(2, 3, -1)) for start in starts)
+
+
 def test_planning_refuses_data_with_too_few_starting_points() -> None:
     with pytest.raises(ValueError, match="too few"):
         world.plan_episodes(ExactToyModel(), episodes(32), {**PLAN, "episodes": 50}, {}, CPU)
@@ -181,7 +205,7 @@ def test_the_eval_command_writes_results_the_table_can_read(
     [
         ("plan", "env is None; give env= one of: pusht, toy, tworoom."),
         ("state_probe", "env is None; give env= one of: pusht, toy, tworoom."),
-        ("plan env=toy planner=sgd", "planner is 'sgd'; choose from cem, icem, mppi, grad."),
+        ("plan env=toy planner=sgd", "planner is 'sgd'; choose from cem, icem, mppi, grad, random."),
         (
             "rollout samples=4",
             "Unknown config key samples. Keys at the top level: horizon, seed, windows.",

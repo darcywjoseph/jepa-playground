@@ -70,7 +70,7 @@ jepa-playground/
 │   ├── data/                      image, video and episode datasets
 │   ├── masking/                   block masks (I-JEPA) and tube masks (V-JEPA)
 │   ├── envs/                      pusht, tworoom and toy environments
-│   ├── planners/                  cem, icem, mppi and grad
+│   ├── planners/                  cem, icem, mppi, grad and a random policy
 │   ├── eval/                      features, probes, diagnostics, images, world-model evaluation, latents
 │   ├── viewer/                    the web viewer's server and page
 │   ├── utils/
@@ -242,11 +242,12 @@ uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/i
 
 ### Planners
 
-`jepa_playground.planners.PLANNERS` holds four planners by name: `cem`, `icem`, `mppi` and `grad` (AdamW on the
+`jepa_playground.planners.PLANNERS` holds four planners and a baseline by name: `cem`, `icem`, `mppi` and `grad` (AdamW on the
 actions, in units of their spread). Each takes a cost function over candidate action sequences `[B, S, H, A]` and the action range, and returns
 one sequence per environment `[B, H, A]`. A world model (`jepa_playground/world_model.py`) gives the cost: its
 `rollout` imagines each sequence and its `cost` scores the result against a goal. The `plan` task of the
-[world-model evaluation](#world-model-evaluation) uses them.
+[world-model evaluation](#world-model-evaluation) uses them. `random` is a baseline, not a search: it never calls
+the cost and draws each plan around the action prior, so `planner=random` gives the success rate of chance.
 
 ### Environments
 
@@ -375,6 +376,11 @@ and `jepa_playground/targets.py`.
 ```bash
 uv run python -m jepa_playground.variants.ijepa.train jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml loss.target=stopgrad loss.regularizer=sigreg
 ```
+
+An override of a setting that only a part the config did not choose uses is refused, because it would change
+nothing: `optimization.ema` only with `loss.target=ema`, `loss.regularizer_weight` only with a regulariser, and
+`loss.sigreg_projections` only with `sigreg`. A part with settings of its own adds them to `USED_ONLY_BY` in
+`jepa_playground/components.py`.
 
 ---
 

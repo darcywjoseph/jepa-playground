@@ -56,7 +56,7 @@ def main(
 
     try:
         config = load_config(args.config, args.overrides)
-        components.check(config)
+        components.check(config, args.overrides)
         runtime.check(config["runtime"])
         run.check_resume(config)
         check(config)

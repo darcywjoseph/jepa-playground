@@ -9,8 +9,7 @@ Differences from the official code (github.com/lucas-maes/le-wm):
       out a tenth of the windows, for a validation loss, and evaluates from states of the whole file.
     - Actions are normalised inside the model, which stores their mean and spread, not in the data pipeline.
 
-The learning rate moves once an epoch along a schedule measured in steps, as in the official code, so it stays far
-below optimization.lr. optimization.schedule_interval=step follows the schedule step by step instead.
+The learning rate moves every step, as in the official code.
 """
 
 import contextlib
@@ -195,7 +194,7 @@ def train(config: dict[str, Any]) -> LeWM:
             hooks.enter_context(watching)
         for epoch, step, batch in fit.steps(config, path, loader, {"model": model, "optimizer": optimizer}, device):
             learning_rate = training_utils.warmup_cosine_schedule(
-                epoch if optimiser_config["schedule_interval"] == "epoch" else step,
+                step,
                 total_steps,
                 warmup_steps,
                 optimiser_config["start_lr"],
@@ -224,11 +223,9 @@ def train(config: dict[str, Any]) -> LeWM:
 
 
 def check(config: dict[str, Any]) -> None:
-    """Raises ValueError, in one line, unless optimization.schedule_interval is known and data.path is a file."""
+    """Raises ValueError, in one line, unless data.path is a file."""
 
-    interval, data_path = config["optimization"]["schedule_interval"], config["data"]["path"]
-    if interval not in ("epoch", "step"):
-        raise ValueError(f"optimization.schedule_interval is {interval!r}; use epoch or step.")
+    data_path = config["data"]["path"]
     if not config["data"]["fake_data"] and not pathlib.Path(data_path).is_file():
         raise ValueError(f"data.path is {data_path!r}, which is not a file. Give an HDF5 episode file.")
 
