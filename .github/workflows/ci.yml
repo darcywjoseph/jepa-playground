@@ -54,3 +54,9 @@ jobs:
                 ("jepa_playground.variants.ijepa", "configs/cifar10_IJEPA.yaml"),
             ]:
                 assert files(package).joinpath(data).is_file(), f"the wheel has no {package}/{data}"
+      - name: Run the command and the smoke tests against the installed wheel
+        run: |
+          uv pip install --python "$RUNNER_TEMP/wheel" --torch-backend cpu "jepa-playground[envs] @ file://$(realpath dist/*.whl)" pytest
+          cp -R tests "$RUNNER_TEMP/tests"
+          cd "$RUNNER_TEMP" && wheel/bin/jepa-playground --version
+          wheel/bin/python -m pytest -q -p no:cacheprovider tests/test_train_smoke.py tests/test_cli.py
