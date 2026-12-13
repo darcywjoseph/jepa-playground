@@ -296,7 +296,7 @@ uv run python -m jepa_playground.eval.latents runs/vjepa2_ac_toy episodes=200
 ```
 
 The `analysis` task uses those latents (extracting them if needed) and writes `runs/<name>/analysis.json` for the
-viewer. It fits a ridge regression per state entry on the train episodes and stores the predicted and true state of
+viewer's Latent analysis screen. It fits a ridge regression per state entry on the train episodes and stores the predicted and true state of
 up to `frames=2000` test frames, their first three principal components and the variance ratio of every component.
 `result-analysis.json` holds `r2` per entry and averaged, the effective rank and `top3_variance`:
 
@@ -320,7 +320,9 @@ uv run python -m jepa_playground.results runs/*
 `jepa_playground.view` serves a web page for a directory of runs: the list of runs with their curves, and a page for
 each run that follows `metrics.jsonl` and `media.jsonl` while the run trains. Rollouts plays back a run's last `plan`
 evaluation, every episode at once or one with its distance to the goal and the planner's cost, also while the
-evaluation is still running. Compare overlays one metric for the runs
+evaluation is still running. Latent analysis shows a world model's `analysis` output: held-out frames placed by the
+state probe or on the first three principal components, the variance spectrum and a table of numbers, with up to five
+other models of the same environment beside it. Compare overlays one metric for the runs
 you tick, lists the config keys they differ on, and shows the results table with its 95% intervals. Runs whose configs
 differ only in their `run` section or in `data.data_dir` and `logging.log_every` count as seeds of one experiment and can be drawn as a mean with a band of one
 standard deviation. It only reads, listens on this machine only, and needs nothing installed beyond the package. On a remote machine, forward the port over SSH and open the address it prints.

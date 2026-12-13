@@ -211,3 +211,14 @@ def test_the_last_planning_evaluation_is_served_apart_from_the_other_media(viewe
         "steps": [{"path": "media/plan/00000000.png", "success": [False, True], "distance": [1, 2]}],
     }
     assert (get(viewer, "/api/runs")["runs"][0]["rollouts"], get(viewer, "/api/runs/first")["media"]) == (True, [])
+
+
+def test_an_analysis_is_served_and_its_env_listed_once_its_result_is_written(viewer: server.Viewer) -> None:
+    assert get(viewer, "/api/runs/first/analysis") is None
+    assert get(viewer, "/api/runs")["runs"][0]["analysis"] is None
+
+    (viewer.root / "first" / "analysis.json").write_text(json.dumps({"env": "toy", "names": ["x", "y"]}))
+    result = {"kind": "analysis", "metrics": {"r2": 0.5}, "data": {"env": "toy"}}
+    (viewer.root / "first" / "result-analysis.json").write_text(json.dumps(result))
+    assert get(viewer, "/api/runs/first/analysis") == {"env": "toy", "names": ["x", "y"]}
+    assert get(viewer, "/api/runs")["runs"][0]["analysis"] == "toy"

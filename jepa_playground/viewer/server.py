@@ -29,6 +29,7 @@ WORLD_VARIANTS = {"lewm", "vjepa2_ac"}
 LIST_KEYS = ("loss", "prediction_loss", "probe_acc", "knn_acc", "emb_std", "emb_rank")
 MEDIA_TYPES = {".png": "image/png", ".mp4": "video/mp4"}
 ROLLOUT_KINDS = ("plan_goal", "plan")
+ANALYSIS = "analysis.json"
 RUNNING_SECONDS = 300
 
 
@@ -177,10 +178,13 @@ class Viewer(ThreadingHTTPServer):
         path = self.root / name
         config = _read(path / "config.yaml", yaml.safe_load) or {}
         meta = _read(path / "meta.json", json.loads) or {}
-        results = {}
+        results, analysis_env = {}, None
         for file in sorted(path.glob("result-*.json")):
             result = _read(file, json.loads) or {}
-            results[result.get("kind", file.stem.removeprefix("result-"))] = result.get("metrics", {})
+            kind = result.get("kind", file.stem.removeprefix("result-"))
+            results[kind] = result.get("metrics", {})
+            if kind == "analysis" and (path / ANALYSIS).is_file():
+                analysis_env = (result.get("data") or {}).get("env")
 
         with self.lock:
             metrics = self.metrics.setdefault(name, Metrics(path / "metrics.jsonl"))
@@ -219,6 +223,7 @@ class Viewer(ThreadingHTTPServer):
             "epochs": epochs,
             "results": results,
             "rollouts": (path / "media" / "plan_goal").is_dir(),
+            "analysis": analysis_env,
             "series": series,
         }
         if keys is None:
@@ -284,6 +289,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_media(parts[2], url.path.split("/file/", 1)[1])
             elif parts[3:] == ["rollouts"]:
                 self.send_json(rollouts(self.server.root / parts[2]))
+            elif parts[3:] == ["analysis"]:
+                file = self.server.root / parts[2] / ANALYSIS
+                self.send(200, file.read_bytes() if file.is_file() else b"null", "application/json")
             elif parts[3] == "stream" and len(parts) == 4:
                 query = urllib.parse.parse_qs(url.query)
                 start = self.headers.get("Last-Event-ID") or query.get("offset", ["0"])[0]
