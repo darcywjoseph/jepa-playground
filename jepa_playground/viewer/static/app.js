@@ -394,11 +394,236 @@ function renderRun(el, r) {
   return () => es.close();
 }
 
+const A = { compare: [], slots: {}, axes: [], mode: 'state', paths: true, rot: { yaw: -0.6, pitch: 0.35 }, hover: null, held: false };
+const SERIES = ['--s2', '--s3', '--s4', '--s5', '--s6'];
+const ENVS = ['pusht', 'tworoom', 'toy'];
+const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const words = n => n.replaceAll('_', ' ');
+const method = r => [r.variant, r.config.loss?.regularizer].filter(Boolean).join(', ');
+const analyses = new Map();
+
+// Jacobi eigendecomposition of a symmetric 3x3 matrix. Eigenvectors are the columns.
+function eig3(S) {
+  const a = S.map(r => [...r]), V = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  for (let sweep = 0; sweep < 20; sweep++) for (const [p, q] of [[0, 1], [0, 2], [1, 2]]) {
+    if (Math.abs(a[p][q]) < 1e-15) continue;
+    const tau = (a[q][q] - a[p][p]) / (2 * a[p][q]), t = (tau >= 0 ? 1 : -1) / (Math.abs(tau) + Math.sqrt(tau * tau + 1)), c = 1 / Math.sqrt(t * t + 1), s = t * c;
+    const turn = (get, put) => { for (let k = 0; k < 3; k++) { const x = get(k, p), y = get(k, q); put(k, p, c * x - s * y); put(k, q, s * x + c * y); } };
+    turn((k, j) => a[k][j], (k, j, v) => a[k][j] = v);
+    turn((k, j) => a[j][k], (k, j, v) => a[j][k] = v);
+    turn((k, j) => V[k][j], (k, j, v) => V[k][j] = v);
+  }
+  return [[a[0][0], a[1][1], a[2][2]], V];
+}
+
+// orthogonal Procrustes: the rotation R that minimises |B R - A|.
+function rotation(A_, B) {
+  const M = [0, 1, 2].map(i => [0, 1, 2].map(j => B.reduce((s, b, n) => s + b[i] * A_[n][j], 0)));
+  const [vals, V] = eig3([0, 1, 2].map(i => [0, 1, 2].map(j => M.reduce((s, row) => s + row[i] * row[j], 0))));
+  const v = [0, 1, 2].sort((x, y) => vals[y] - vals[x]).map(i => [V[0][i], V[1][i], V[2][i]]);
+  const dot = (x, y) => x[0] * y[0] + x[1] * y[1] + x[2] * y[2], norm = x => Math.sqrt(dot(x, x)), u = [];
+  const rest = w => u.reduce((w, e) => w.map((x, i) => x - dot(w, e) * e[i]), w);
+  for (const k of [0, 1, 2]) {
+    let w = rest(M.map(row => dot(row, v[k])));
+    // fill a missing direction with any orthogonal unit vector.
+    if (norm(w) < 1e-9) w = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(rest).reduce((x, y) => norm(y) > norm(x) ? y : x);
+    u.push(w.map(x => x / norm(w)));
+  }
+  return [0, 1, 2].map(i => [0, 1, 2].map(j => u.reduce((s, uk, k) => s + uk[i] * v[k][j], 0)));
+}
+
+// match each model's frames to the chosen model's and scale them to about [-1, 1].
+function prepare(base, models) {
+  const F = base.frames, K = base.names.length, n = F.episode.length;
+  const lo = base.names.map((_, k) => Math.min(...F.state.map(s => s[k]))), hi = base.names.map((_, k) => Math.max(...F.state.map(s => s[k])));
+  const unit = row => row.map((v, k) => hi[k] > lo[k] ? (v - lo[k]) / (hi[k] - lo[k]) * 2 - 1 : 0);
+  const key = (f, i) => f.episode[i] + ':' + f.step[i];
+  const scaled = rows => { const rms = Math.sqrt(rows.reduce((s, c) => s + c[0] ** 2 + c[1] ** 2 + c[2] ** 2, 0) / rows.length) || 1; return rows.map(c => c.map(x => x / rms * .9)); };
+  const truth = { name: 'ground truth', truth: true, state: F.state.map(unit) };
+  const ours = scaled(F.components);
+  const out = models.map(m => {
+    const at = new Map(m.data.frames.episode.map((_, j) => [key(m.data.frames, j), j])), rows = F.episode.map((_, i) => at.get(key(F, i)));
+    const comps = scaled(m.data.frames.components), both = rows.flatMap((j, i) => j == null ? [] : [[ours[i], comps[j]]]);
+    const R = m === models[0] || both.length < 3 ? [[1, 0, 0], [0, 1, 0], [0, 0, 1]] : rotation(both.map(p => p[0]), both.map(p => p[1]));
+    const turn = c => [0, 1, 2].map(j => c[0] * R[0][j] + c[1] * R[1][j] + c[2] * R[2][j]);
+    return { ...m, state: rows.map(j => j == null ? null : unit(m.data.frames.predicted[j])), pca: rows.map(j => j == null ? null : turn(comps[j])) };
+  });
+  const episodes = [...new Set(F.episode)], picked = [...new Set([0, episodes.length >> 1, episodes.length - 1])].map(i => episodes[i]);
+  return { K, n, truth, models: out, paths: picked.map(e => F.episode.flatMap((x, i) => x === e ? [i] : [])) };
+}
+
+function renderAnalysis(el, data, chosen) {
+  el.onclick = el.onchange = null;
+  const world = data.runs.filter(r => r.kind === 'world'), run = name => world.find(r => r.name === name), me = run(chosen.name);
+  const env = me.analysis, same = world.filter(r => r.name !== me.name && (r.analysis === env || !r.analysis));
+  A.compare = A.compare.filter(n => run(n)?.analysis === env && n !== me.name && analyses.has(n));
+  const colour = name => {
+    if (name === me.name) return cssVar('--s1');
+    if (!(name in A.slots)) A.slots[name] = SERIES.find(c => !Object.entries(A.slots).some(([n, used]) => used === c && A.compare.includes(n)));
+    return cssVar(A.slots[name]);
+  };
+  const full = A.compare.length >= SERIES.length;
+  el.innerHTML = `<div class="title"><h1>Latent analysis</h1></div>
+    <div class="models">
+      <div class="grp"><span class="caps">Model</span><select id="model" aria-label="Model to analyse">${world.map(r => `<option${r.name === me.name ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select><span class="muted">${esc([env, method(me)].filter(Boolean).join(', '))}</span></div>
+      ${chosen.data ? `<div class="grp"><span class="caps">Compare with</span><details class="many" id="pickmany"><summary>${A.compare.length ? A.compare.map(n => `<i class="key" style="background:${colour(n)}"></i>`).join('') + `${A.compare.length} model${A.compare.length === 1 ? '' : 's'}` : 'none'}</summary>
+        <div class="menu">${same.length ? same.map(r => { const on = A.compare.includes(r.name), off = !r.analysis || (full && !on);
+          return `<label class="${off ? 'off' : ''}"><input type="checkbox" value="${esc(r.name)}"${on ? ' checked' : ''}${off ? ' disabled' : ''}>${esc(r.name)}${r.analysis ? '' : ', no analysis yet'}${on ? `<i class="key" style="background:${colour(r.name)}"></i>` : ''}</label>`; }).join('') : `<label class="off">no other model on ${esc(env)}</label>`}</div></details></div>` : ''}
+    </div><div id="body"></div>`;
+  $('#model', el).onchange = e => location.hash = '#analysis/' + encodeURIComponent(e.target.value);
+  $('.menu', el)?.addEventListener('change', e => {
+    const name = e.target.value;
+    A.compare = e.target.checked ? [...A.compare, name] : A.compare.filter(n => n !== name);
+    if (!e.target.checked) delete A.slots[name];
+    renderAnalysis(el, data, chosen);
+    $('#pickmany', el).open = true;
+  });
+  const body = $('#body', el);
+  if (!chosen.data) {
+    const guess = ENVS.find(e => JSON.stringify(me.config.data ?? {}).includes(e)) ?? '<env>';
+    body.innerHTML = `<section class="empty"><p>No analysis for ${esc(me.name)} yet. To make it, run</p><code>uv run python -m jepa_playground.eval runs/${esc(me.name)} analysis env=${esc(guess)}</code></section>`;
+    return () => {};
+  }
+
+  const base = chosen.data, shown = [{ name: me.name, run: me, data: base }, ...A.compare.map(n => ({ name: n, run: run(n), data: analyses.get(n) }))];
+  const P = prepare(base, shown), names = base.names;
+  if (A.axes.length !== 3 || !A.axes.every(a => a === '' || names.includes(a))) A.axes = [names[0], names[1], names[2] ?? ''];
+  const flat = () => A.mode === 'state' && !A.axes[2];
+  if (flat()) A.rot = { yaw: 0, pitch: 0 };
+  body.innerHTML = `<section class="tool"><div class="th"><h2>Latent space</h2><div class="seg" id="mode" role="group" aria-label="Axes"><button data-m="state" aria-pressed="${A.mode === 'state'}">mapped to state</button><button data-m="pca" aria-pressed="${A.mode === 'pca'}">principal components</button></div></div>
+      <div class="ctl">${A.mode === 'state' ? `<span class="caps">Axes</span>${['across', 'up', 'depth'].map((role, i) => `<select class="axis" data-i="${i}" aria-label="${role}">${i === 2 ? `<option value=""${A.axes[2] ? '' : ' selected'}>none</option>` : ''}${names.map(k => `<option value="${esc(k)}"${A.axes[i] === k ? ' selected' : ''}>${esc(words(k))}</option>`).join('')}</select>`).join('')}` : ''}
+        <span class="grow"></span><label class="muted"><input type="checkbox" id="paths"${A.paths ? ' checked' : ''}> episode paths</label></div>
+      <div class="panels">${[P.truth, ...P.models].map((m, i) => `<div class="panel${i === 1 ? ' primary' : ''}"><div class="lab"><i class="key" style="background:${m.truth ? 'transparent' : colour(m.name)}"></i><span class="name">${esc(m.name)}</span><span class="st">${m.truth ? 'true state' : esc(method(m.run))}</span></div>
+        <div class="cloud"><canvas data-i="${i}" tabindex="0" role="img" aria-label="${esc(m.name)}, held-out frames. Drag or use the arrow keys to turn every panel."></canvas></div>
+        ${m.truth ? '<div class="frame" hidden></div>' : A.mode === 'state' ? `<dl class="r2">${A.axes.filter(Boolean).map(k => `<div><dt>R² ${esc(words(k))}</dt><dd class="num">${m.data.r2[k] == null ? 'none' : m.data.r2[k].toFixed(2)}</dd></div>`).join('')}</dl>` : ''}</div>`).join('')}</div></section>
+    <section class="tool"><h2>Spectrum</h2><div class="spec"></div></section>
+    <section class="tool"><h2>Numbers</h2><table class="nums"><thead><tr><th></th>${P.models.map(m => `<th class="n"><i class="key" style="background:${colour(m.name)}"></i> ${esc(m.name)}</th>`).join('')}</tr></thead>
+      <tbody>${[['planning success', m => m.run.results.plan?.success_rate, pct], ['state probe R²', m => m.data.metrics.r2, v => v.toFixed(2)], ['effective rank', m => m.data.metrics.effective_rank, fmt], ['variance in first 3 components', m => m.data.metrics.top3_variance, pct]]
+        .map(([name, get, f]) => `<tr><td>${name}</td>${P.models.map(m => { const v = get(m); return v == null ? '<td class="n miss">none</td>' : `<td class="n">${f(v)}</td>`; }).join('')}</tr>`).join('')}</tbody></table></section>`;
+
+  const index = k => names.indexOf(k), pick = row => row && A.axes.map(k => k ? row[index(k)] : 0);
+  const points = m => m.truth || A.mode === 'state' ? m.state.map(pick) : m.pca;
+  const project = (p, size) => {
+    const { yaw, pitch } = A.rot, cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const x = p[0] * cy + p[2] * sy, z = -p[0] * sy + p[2] * cy, y = p[1] * cp - z * sp, scale = size * .32;
+    return [size / 2 + x * scale, size / 2 - y * scale, p[1] * sp + z * cp];
+  };
+  const panels = [...el.querySelectorAll('.cloud canvas')].map(canvas => ({ canvas, m: [P.truth, ...P.models][canvas.dataset.i], placed: [] }));
+  const draw = panel => {
+    const { canvas, m } = panel, ratio = devicePixelRatio || 1, size = canvas.clientWidth, g = canvas.getContext('2d');
+    if (canvas.width !== Math.round(size * ratio)) canvas.width = canvas.height = Math.round(size * ratio);
+    g.setTransform(ratio, 0, 0, ratio, 0, 0); g.clearRect(0, 0, size, size);
+    g.font = `10px ${cssVar('--font')}`; g.lineWidth = 1;
+    const onState = m.truth || A.mode === 'state';
+    // draw the axes in the top-left corner.
+    const arms = [0, 1, 2].filter(a => !onState || A.axes[a]).map(a => {
+      const end = [0, 0, 0]; end[a] = 1;
+      const b = project(end, 40), dx = b[0] - 20, dy = b[1] - 20, name = onState ? words(A.axes[a]) : 'pc' + (a + 1), w = g.measureText(name).width;
+      return { dx, dy, name, lx: dx >= 0 ? dx + 3 : dx - 3 - w, ly: dy >= 0 ? dy + 9 : dy - 3 };
+    });
+    const ox = 2 - Math.min(0, ...arms.flatMap(a => [a.dx, a.lx])), oy = 2 - Math.min(0, ...arms.flatMap(a => [a.dy, a.ly - 8]));
+    g.strokeStyle = g.fillStyle = cssVar('--ink-3'); g.globalAlpha = .75;
+    for (const a of arms) { g.beginPath(); g.moveTo(ox, oy); g.lineTo(ox + a.dx, oy + a.dy); g.stroke(); g.fillText(a.name, ox + a.lx, oy + a.ly); }
+    const pts = points(m);
+    panel.placed = pts.flatMap((p, i) => p ? [[project(p, size), i]] : []).sort((a, b) => a[0][2] - b[0][2]);
+    g.globalAlpha = .4; g.fillStyle = m.truth ? cssVar('--ink-3') : colour(m.name);
+    for (const [[x, y]] of panel.placed) { g.beginPath(); g.arc(x, y, 1.6, 0, 6.3); g.fill(); }
+    if (A.paths) {
+      g.strokeStyle = cssVar('--ink'); g.lineJoin = 'round';
+      for (const path of P.paths) {
+        const steps = path.flatMap(i => pts[i] ? [project(pts[i], size)] : []);
+        if (steps.length < 2) continue;
+        const smooth = steps.map((_, i) => { const w = steps.slice(Math.max(0, i - 2), i + 3); return [w.reduce((s, q) => s + q[0], 0) / w.length, w.reduce((s, q) => s + q[1], 0) / w.length]; });
+        g.globalAlpha = .75; g.beginPath(); smooth.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke();
+        g.globalAlpha = 1;
+        const [sx, sy] = smooth[0], [ex, ey] = last(smooth);
+        g.fillStyle = cssVar('--bg'); g.beginPath(); g.arc(sx, sy, 2.5, 0, 6.3); g.fill(); g.stroke();
+        g.fillStyle = cssVar('--ink'); g.beginPath(); g.arc(ex, ey, 2.5, 0, 6.3); g.fill();
+      }
+    }
+    g.globalAlpha = 1;
+    const tip = canvas.closest('.panel').querySelector('.frame');
+    if (tip) {
+      tip.hidden = A.hover == null;
+      if (A.hover != null) tip.innerHTML = `<div><span>episode</span><b>${base.frames.episode[A.hover]}</b><span>step</span><b>${base.frames.step[A.hover]}</b></div>`;
+    }
+  };
+  const drawAll = () => panels.forEach(draw);
+  for (const panel of panels) {
+    const c = panel.canvas;
+    let drag = null;
+    const turn = (yaw, pitch) => { A.rot.yaw += yaw; A.rot.pitch = Math.max(-1.5, Math.min(1.5, A.rot.pitch + pitch)); drawAll(); };
+    c.onpointerdown = e => { drag = [e.clientX, e.clientY]; A.held = true; c.setPointerCapture(e.pointerId); };
+    c.onpointerup = c.onpointercancel = () => { drag = null; A.held = false; };
+    c.onpointermove = e => {
+      if (drag) { turn((e.clientX - drag[0]) * .01, (e.clientY - drag[1]) * .01); drag = [e.clientX, e.clientY]; return; }
+      const b = c.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top;
+      let best = null, bd = 14 * 14;
+      for (const [[px, py], i] of panel.placed) { const d = (px - x) ** 2 + (py - y) ** 2; if (d <= bd) { bd = d; best = i; } }
+      if (best !== A.hover) { A.hover = best; drawAll(); }
+    };
+    c.onpointerleave = () => { if (A.hover != null) { A.hover = null; drawAll(); } };
+    c.onkeydown = e => { const t = { ArrowLeft: [-.1, 0], ArrowRight: [.1, 0], ArrowUp: [0, -.1], ArrowDown: [0, .1] }[e.key]; if (t) { e.preventDefault(); turn(...t); } };
+  }
+  $('#paths', el).onchange = e => { A.paths = e.target.checked; drawAll(); };
+  $('#mode', el).onclick = e => { if (e.target.dataset.m) { A.mode = e.target.dataset.m; if (!flat() && !A.rot.yaw && !A.rot.pitch) A.rot = { yaw: -.6, pitch: .35 }; renderAnalysis(el, data, chosen); } };
+  for (const s of el.querySelectorAll('select.axis')) s.onchange = () => {
+    A.axes[+s.dataset.i] = s.value;
+    if (!flat() && !A.rot.yaw && !A.rot.pitch) A.rot = { yaw: -.6, pitch: .35 };
+    renderAnalysis(el, data, chosen);
+  };
+  spectrum($('.spec', el), P.models, colour);
+  drawAll();
+
+  // rotate the clouds slowly. Pause while dragging.
+  let frame = null, then = null;
+  const still = matchMedia('(prefers-reduced-motion: reduce)');
+  const spin = now => {
+    if (then != null && !A.held && !still.matches && !flat()) { A.rot.yaw += (now - then) * .00025; drawAll(); }
+    then = now; frame = requestAnimationFrame(spin);
+  };
+  frame = requestAnimationFrame(spin);
+  addEventListener('resize', drawAll);
+  return () => { cancelAnimationFrame(frame); removeEventListener('resize', drawAll); };
+}
+
+function spectrum(host, models, colour) {
+  const N = Math.max(...models.map(m => m.data.variance.length)), W = 680, H = 290, L = 44, R = 150, T = 20, B = 40, FLOOR = 1e-4;
+  const X = i => L + i / Math.max(1, N - 1) * (W - L - R), Y = v => T + (-Math.log10(Math.max(v, FLOOR)) / 4) * (H - T - B);
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Share of variance per principal component, ${models.map(m => m.name).join(', ')}">`;
+  for (const v of [1, .1, .01, .001, FLOOR]) svg += `<line class="gl${v === FLOOR ? ' base' : ''}" x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${+(v * 100).toPrecision(1)}%</text>`;
+  for (const i of [...new Set([0, 1, 2, 3, 4].map(q => Math.round(q / 4 * (N - 1))))]) svg += `<text x="${X(i)}" y="${H - B + 16}" text-anchor="middle">${i + 1}</text>`;
+  svg += `<text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">principal component</text><text x="${L - 8}" y="${T - 10}" text-anchor="end">variance</text>`;
+  const ends = [];
+  for (const m of models) {
+    // cut each line where it reaches the floor.
+    const v = m.data.variance, stop = v.findIndex(x => x < FLOOR), kept = v.slice(0, stop < 0 ? v.length : stop + 1);
+    svg += `<polyline class="ln" style="stroke:${colour(m.name)}" points="${kept.map((x, i) => `${X(i)},${Y(x)}`).join(' ')}"/>`;
+    ends.push([Y(last(kept)), m.name, kept.length - 1]);
+  }
+  // space the labels 15px apart, above the axis numbers.
+  ends.sort((a, b) => a[0] - b[0]);
+  for (let i = 1; i < ends.length; i++) ends[i][0] = Math.max(ends[i][0], ends[i - 1][0] + 15);
+  for (let i = ends.length - 1; i >= 0; i--) ends[i][0] = Math.min(ends[i][0], i === ends.length - 1 ? Y(FLOOR) - 8 : ends[i + 1][0] - 15);
+  for (const [y, name, at] of ends) svg += `<text class="end" x="${X(at) + 8}" y="${y + 4}">${esc(name)}</text>`;
+  host.innerHTML = svg + `<line class="gl xh" x1="0" x2="0" y1="${T}" y2="${H - B}" visibility="hidden"/></svg><div class="tip" hidden></div>`;
+  const s = $('svg', host), tip = $('.tip', host), xh = $('.xh', host);
+  s.onpointermove = e => {
+    const b = s.getBoundingClientRect(), i = Math.max(0, Math.min(N - 1, Math.round(((e.clientX - b.left) / b.width * W - L) / (W - L - R) * (N - 1))));
+    xh.setAttribute('x1', X(i)); xh.setAttribute('x2', X(i)); xh.setAttribute('visibility', 'visible');
+    tip.hidden = false; tip.style.left = X(i) / W * b.width + 12 + 'px';
+    tip.innerHTML = `<div><span>component ${i + 1}</span></div>` + models.map(m => { const v = m.data.variance[i]; return `<div><i class="key" style="background:${colour(m.name)}"></i><span>${esc(m.name)}</span><b>${v == null ? 'none' : v < FLOOR ? 'under 0.01%' : (v * 100).toFixed(2) + '%'}</b></div>`; }).join('');
+  };
+  s.onpointerleave = () => { tip.hidden = true; xh.setAttribute('visibility', 'hidden'); };
+}
+
+document.addEventListener('click', e => { const d = $('#pickmany'); if (d?.open && !d.contains(e.target)) d.open = false; });
+
 let leave = null;
 async function route() {
   leave?.(); leave = null;
   const [page, arg] = (location.hash.slice(1) || 'runs').split('/'), el = $('#main'), here = location.hash;
-  for (const a of document.querySelectorAll('nav a')) a.toggleAttribute('aria-current', a.hash === (['compare', 'rollouts'].includes(page) ? '#' + page : '#runs'));
+  for (const a of document.querySelectorAll('nav a')) a.toggleAttribute('aria-current', a.hash === (['compare', 'rollouts', 'analysis'].includes(page) ? '#' + page : '#runs'));
   const get = async url => { const res = await fetch(url); return res.ok ? res.text() : null; };
   if (page === 'run' && arg) {
     const name = decodeURIComponent(arg), text = await get(`/api/runs/${encodeURIComponent(name)}`);
@@ -426,6 +651,33 @@ async function route() {
       else if (next.steps.length > d.steps.length) update(d = next);
     }, 2000);
     leave = () => { clearInterval(timer); clearInterval(R.timer); clearInterval(R.etimer); R.timer = R.etimer = null; };
+    return;
+  }
+  if (page === 'analysis') {
+    document.title = 'Latent analysis, jepa-playground';
+    let shown = null;
+    const load = async () => {
+      const text = await get('/api/runs').catch(() => null);
+      if (location.hash !== here || !text) return;
+      const data = JSON.parse(text), world = data.runs.filter(r => r.kind === 'world');
+      if (!world.length) { el.innerHTML = `<div class="title"><h1>Latent analysis</h1></div><p class="muted">No world models in ${esc(data.root)}</p>`; return; }
+      const name = arg ? decodeURIComponent(arg) : (world.find(r => r.analysis) ?? world[0]).name, me = world.find(r => r.name === name);
+      if (!me) { el.innerHTML = `<div class="title"><h1>Latent analysis</h1></div><p class="muted">No world model named ${esc(name)}</p>`; return; }
+      // refetch an analysis only when its result changes.
+      const stamp = r => JSON.stringify([r.analysis, r.results.analysis]), key = JSON.stringify(world.map(r => [r.name, stamp(r), r.results.plan]));
+      if (key === shown) return;
+      await Promise.all(world.filter(r => r.analysis && analyses.get(r.name)?.stamp !== stamp(r)).map(async r => {
+        const d = JSON.parse(await get(`/api/runs/${encodeURIComponent(r.name)}/analysis`).catch(() => null) || 'null');
+        if (d) analyses.set(r.name, Object.assign(d, { stamp: stamp(r) }));
+      }));
+      if (location.hash !== here) return;
+      shown = key; stop?.();
+      stop = renderAnalysis(el, data, { name, data: me.analysis ? analyses.get(name) : null });
+    };
+    let stop = null;
+    const timer = setInterval(load, 5000);
+    leave = () => { clearInterval(timer); stop?.(); };
+    await load();
     return;
   }
   const cmp = page === 'compare', col = cmp && KINDS[S.kind].cols.find(c => c.k === arg && !c.scalar);
