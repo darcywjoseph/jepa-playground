@@ -1,12 +1,14 @@
-"""The jepa-playground command: train, eval, bench, results and view."""
+"""The jepa-playground command: config, train, eval, bench, results and view."""
 
 import argparse
 import importlib
 import importlib.metadata
+import pathlib
 import sys
 from collections.abc import Callable
 
 COMMANDS = {
+    "config": "list the shipped configs, or print one",
     "train": "train the method the config's variant key names",
     "eval": "evaluate a run: probes, planning, rollouts, latent analysis",
     "bench": "time the model step and the data loader",
@@ -19,6 +21,29 @@ MODULES = {
     "results": "jepa_playground.results",
     "view": "jepa_playground.viewer.server",
 }
+
+CONFIGS = pathlib.Path(__file__).parent / "variants"
+
+
+def shipped_configs() -> dict[str, pathlib.Path]:
+    """Returns each shipped config by its short name, e.g. ijepa/cifar10_IJEPA."""
+
+    return {f"{path.parts[-3]}/{path.stem}": path for path in sorted(CONFIGS.glob("*/configs/*.yaml"))}
+
+
+def config_main(prog: str, args: list[str]) -> None:
+    """Prints the names of the shipped configs, or the YAML of the one named."""
+
+    configs = shipped_configs()
+    parser = argparse.ArgumentParser(prog=prog, description="Lists the shipped configs, or prints the one named.")
+    parser.add_argument("name", nargs="?", help="a config name from the list, e.g. ijepa/cifar10_IJEPA")
+    parsed = parser.parse_args(args)
+    if parsed.name is None:
+        print("\n".join(configs))
+    elif parsed.name in configs:
+        print(configs[parsed.name].read_text(), end="")
+    else:
+        parser.error(f"no shipped config named {parsed.name!r}. Choose one of: {', '.join(configs)}.")
 
 
 def train_main(prog: str, args: list[str]) -> Callable[[], None]:
@@ -57,6 +82,9 @@ def main(argv: list[str] | None = None) -> None:
     parsed = parser.parse_args(argv)
 
     prog = f"jepa-playground {parsed.command}"
+    if parsed.command == "config":
+        config_main(prog, parsed.args)
+        return
     if parsed.command == "train":
         run = train_main(prog, parsed.args)
     else:

@@ -28,11 +28,26 @@ def test_train_runs_the_train_module_of_the_configs_variant(
     assert capsys.readouterr().out.splitlines()[-1] == f"saved {tmp_path / 'runs' / 'ijepa_cifar10' / 'ckpt.pt'}"
 
 
+def test_config_lists_every_shipped_config_and_prints_the_one_named(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["jepa-playground"])
+
+    cli.main(["config"])
+    names = capsys.readouterr().out.split()
+    cli.main(["config", "ijepa/cifar10_IJEPA"])
+
+    assert names == sorted(f"{path.parts[-3]}/{path.stem}" for path in VARIANTS.glob("*/configs/*.yaml"))
+    assert "ijepa/cifar10_IJEPA" in names and "vjepa2/toy_VJEPA2_AC" in names
+    assert capsys.readouterr().out == (VARIANTS / IJEPA_CONFIG).read_text()
+
+
 @pytest.mark.parametrize(
     ("args", "error"),
     [
         (["train", "missing.yaml"], "jepa-playground train: error: [Errno 2] No such file or directory"),
         (["results", "missing"], "jepa-playground results: error: [Errno 2] No such file or directory"),
+        (["config", "nope"], "jepa-playground config: error: no shipped config named 'nope'. Choose one of: ijepa/"),
         (["frob"], "jepa-playground: error: argument command: invalid choice: 'frob'"),
     ],
 )
