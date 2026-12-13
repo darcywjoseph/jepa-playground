@@ -29,6 +29,9 @@ dependencies = [
     "av>=18.1.1,!=19.0.1",
 ]
 
+[project.scripts]
+jepa-playground = "jepa_playground.cli:main"
+
 [project.urls]
 Repository = "https://github.com/darcywjoseph/jepa-playground"
 Issues = "https://github.com/darcywjoseph/jepa-playground/issues"

@@ -1,0 +1,48 @@
+"""Tests of the jepa-playground command."""
+
+import pathlib
+import sys
+
+import pytest
+
+from jepa_playground import cli
+from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, VARIANTS, as_overrides
+
+
+def test_train_runs_the_train_module_of_the_configs_variant(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["jepa-playground"])
+    overrides = as_overrides(
+        {
+            "runtime": {"device": "cpu", "amp": "none"},
+            "data": {"data_dir": str(tmp_path / "no-data"), "batch_size": 4, "num_workers": 0, "fake_data": True},
+            "model": TINY_IMAGE_MODEL,
+            "optimization": {"max_steps": 1},
+            "run": {"dir": str(tmp_path / "runs")},
+        }
+    )
+
+    cli.main(["train", str(VARIANTS / IJEPA_CONFIG), *overrides])
+
+    assert capsys.readouterr().out.splitlines()[-1] == f"saved {tmp_path / 'runs' / 'ijepa_cifar10' / 'ckpt.pt'}"
+
+
+@pytest.mark.parametrize(
+    ("args", "error"),
+    [
+        (["train", "missing.yaml"], "jepa-playground train: error: [Errno 2] No such file or directory"),
+        (["results", "missing"], "jepa-playground results: error: [Errno 2] No such file or directory"),
+        (["frob"], "jepa-playground: error: argument command: invalid choice: 'frob'"),
+    ],
+)
+def test_a_bad_command_line_stops_with_one_line_naming_the_subcommand(
+    args: list[str], error: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["jepa-playground"])
+
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(args)
+
+    assert exit_info.value.code == 2
+    assert capsys.readouterr().err.splitlines()[-1].startswith(error)
