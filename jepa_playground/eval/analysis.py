@@ -1,6 +1,7 @@
-"""State probes and PCA of a world model's latents, written to analysis.json for the viewer."""
+"""State probes, dynamics metrics and PCA of a world model's latents, written to analysis.json for the viewer."""
 
 import json
+import logging
 import math
 import pathlib
 from typing import Any
@@ -9,44 +10,28 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor
 
-from jepa_playground import envs
-from jepa_playground.eval import diagnostics, latents
+from jepa_playground import envs, variants
+from jepa_playground.config import load_config
+from jepa_playground.data.episodes import EpisodeDataset, EpisodeSubset
+from jepa_playground.eval import diagnostics, dynamics, latents, world
+from jepa_playground.eval.dynamics import fit_probe, r_squared
+from jepa_playground.utils import training_utils
+from jepa_playground.world_model import WorldModel
 
-SETTINGS: dict[str, Any] = {"env": None, "ridge": 1.0, "frames": 2000, **latents.SETTINGS}
+logger = logging.getLogger(__name__)
+
+SETTINGS: dict[str, Any] = {
+    "env": None,
+    "ridge": 1.0,
+    "frames": 2000,
+    "stride": None,
+    "goal_offset": 25,
+    "horizons": (1, 16, 32),
+    "windows": 500,
+    **latents.SETTINGS,
+}
 COMPONENTS = 3
 FILE = "analysis.json"
-
-
-def fit_probe(features: Tensor, targets: Tensor, fit: Tensor, ridge: float) -> Tensor:
-    """Fits ridge regression on the rows where fit is true and returns predictions for all rows.
-
-    Args:
-        features: [F, D], standardised using the fitted rows.
-        targets: [F, K].
-        fit: [F] bool, at least two true.
-        ridge: weight penalty. The bias is not penalised.
-
-    Returns:
-        [F, K] float32.
-    """
-
-    x = features.double()
-    mean, std = x[fit].mean(dim=0), x[fit].std(dim=0).clamp(min=1e-8)
-    x = torch.cat([(x - mean) / std, torch.ones(len(x), 1, dtype=torch.float64)], dim=1)
-    penalty = ridge * torch.eye(x.size(1), dtype=torch.float64)
-    penalty[-1, -1] = 0
-    weights = torch.linalg.solve(x[fit].T @ x[fit] + penalty, x[fit].T @ targets[fit].double())
-    return (x @ weights).float()
-
-
-def r_squared(predicted: Tensor, true: Tensor) -> Tensor:
-    """Returns R² per column of true [N, K], NaN for constant columns."""
-
-    true, predicted = true.double(), predicted.double()
-    residual = (predicted - true).square().sum(dim=0)
-    total = (true - true.mean(dim=0)).square().sum(dim=0)
-    varies = (true != true[0]).any(dim=0)
-    return torch.where(varies, 1 - residual / total, torch.nan)
 
 
 def principal_components(features: Tensor, count: int) -> tuple[Tensor, Tensor]:
@@ -73,20 +58,30 @@ def _rounded(values: Tensor) -> list[Any]:
 
 
 def analyse(
-    columns: dict[str, Tensor], column: str, names: tuple[str, ...], ridge: float, frames: int
+    columns: dict[str, Tensor],
+    column: str,
+    names: tuple[str, ...],
+    ridge: float,
+    frames: int,
+    stride: int,
+    goal_offset: int,
 ) -> dict[str, Any]:
-    """Fits state probes on train frames, scores them on test frames and runs PCA on all frames.
+    """Fits state probes on train frames, scores them and the dynamics metrics on test frames and runs PCA on all.
 
     Args:
         columns: output of `latents.run_latents`.
         column: the state column.
         names: one per state entry. Falls back to "<column>_<i>" if the count is wrong.
         frames: max test frames to return, taken at a fixed stride so episodes stay in order.
+        stride: rows per model step, for the dynamics metrics.
+        goal_offset: how many rows before a goal `dynamics.distance_alignment` looks.
 
     Returns:
         "column", "names", "r2" (per name, None if constant), "metrics" ("r2" mean, "r2_<name>",
-        "effective_rank", "top3_variance"), "variance" (ratio per component) and "frames" ("episode", "step",
-        "state", "predicted", "components" per returned frame).
+        "effective_rank", "top3_variance", "distance_alignment", "linear_dynamics_r2", "inverse_dynamics_r2",
+        "straightness", "smoothness"; a dynamics metric is left out where it cannot be computed, the action ones
+        without an "action" column), "variance" (ratio per component) and "frames" ("episode", "step", "state",
+        "predicted", "components" per returned frame).
 
     Raises:
         ValueError: if every state entry is constant on the test frames.
@@ -113,6 +108,14 @@ def analyse(
         "effective_rank": diagnostics.effective_rank(features),
         "top3_variance": float(shares[:3].sum()),
     }
+    episode, action = columns["episode"], columns.get("action")
+    found = {"distance_alignment": dynamics.distance_alignment(features, state, episode, test, goal_offset)}
+    if action is not None:
+        found["linear_dynamics_r2"] = dynamics.linear_dynamics(features, action, episode, test, stride, ridge)
+        found["inverse_dynamics_r2"] = dynamics.inverse_dynamics(features, action, episode, test, stride, ridge)
+    found["straightness"] = dynamics.straightness(features, episode, test, stride)
+    found["smoothness"] = dynamics.smoothness(features, episode, test, stride)
+    metrics |= {key: value for key, value in found.items() if not math.isnan(value)}
     return {
         "column": column,
         "names": list(names),
@@ -129,22 +132,71 @@ def analyse(
     }
 
 
+@torch.no_grad()
+def probe_by_horizon(
+    model: WorldModel,
+    windows: EpisodeDataset,
+    columns: dict[str, Tensor],
+    column: str,
+    horizons: tuple[int, ...],
+    ridge: float,
+    count: int,
+    seed: int,
+    device: torch.device,
+) -> dict[int, float]:
+    """Fits the state probe on the train frames' latents and scores it on latents the model rolled out.
+
+    Args:
+        windows: windows of max(horizons) + 1 steps, model.action_block rows apart, from test episodes.
+        columns: output of `latents.run_latents`; the probe is fitted on its rows not marked "test".
+        column: the state column.
+        horizons: how many actions to roll out from a window's first frame before reading the state.
+        count: max windows to draw, by seed.
+
+    Returns:
+        Per horizon, the R² of the state after that many actions, averaged over the state entries that vary there.
+        A horizon where none varies is left out.
+    """
+
+    data = world._windows(windows, count, seed, pixel_steps=1)
+    first = world._encode(model, data["pixels"], device)
+    predicted = world._rollout(model, data, first, device)  # [N, H, ...]
+    rolled = predicted[:, [h - 1 for h in horizons]].flatten(0, 1)  # [N * len(horizons), ...]
+    rolled = rolled.reshape(len(rolled), -1, rolled.size(-1)).mean(dim=1).float().cpu()
+    train = ~columns["test"]
+    state = columns[column][train].float()
+    features = torch.cat([columns["latents"][train], rolled])
+    targets = torch.cat([state, state.new_zeros(len(rolled), state.size(1))])
+    read = fit_probe(features, targets, torch.arange(len(features)) < len(state), ridge)[len(state) :]
+    read = read.unflatten(0, (-1, len(horizons)))  # [N, len(horizons), K]
+    scores = {}
+    for index, horizon in enumerate(horizons):
+        score = r_squared(read[:, index], data[column][:, horizon])
+        if not score.isnan().all():
+            scores[horizon] = float(score[~score.isnan()].mean())
+    return scores
+
+
 def run_analysis(
     run_dir: pathlib.Path, settings: dict[str, Any] | None = None, device: torch.device | None = None
 ) -> dict[str, Any]:
-    """Runs `analyse` on a run's cached latents and writes FILE to run_dir.
+    """Runs `analyse` and `probe_by_horizon` on a run's cached latents and writes FILE to run_dir.
 
     Args:
         settings: overrides SETTINGS. env picks the state column and names; episodes, test_fraction and seed go
-            to `latents.run_latents`.
-        device: for encoding, if the latents are not cached.
+            to `latents.run_latents`; stride None is the world model's action_block, and the file holds the number.
+            horizons and windows go to `probe_by_horizon`, on the test episodes; a horizon longer than every one
+            of them is left out with a warning.
+        device: for encoding, if the latents are not cached, and for the world model.
 
     Returns:
-        The output of `analyse`.
+        What FILE holds: "env", "settings" as resolved, and the output of `analyse`, whose metrics gain
+        "rollout_r2_h<h>" per horizon kept.
 
     Raises:
         FileNotFoundError: if run_dir has no config.yaml or ckpt.pt.
-        ValueError: for an unknown env, a run that is not a world model, or data without the state column.
+        ValueError: for an unknown env, a run that is not a world model, data without the state column, a stride
+            or goal_offset below 1, or a horizon below 1.
     """
 
     settings = {**SETTINGS, **(settings or {})}
@@ -154,6 +206,51 @@ def run_analysis(
     columns = latents.run_latents(run_dir, {key: settings[key] for key in latents.SETTINGS}, device)
     if env.state_column not in columns:
         raise ValueError(f"the run's data has no {env.state_column} column, which {settings['env']} needs.")
-    document = analyse(columns, env.state_column, env.state_names, settings["ridge"], settings["frames"])
-    (run_dir / FILE).write_text(json.dumps({"env": settings["env"], "settings": settings, **document}))
-    return document
+    horizons = settings["horizons"]
+    settings["horizons"] = horizons = (horizons,) if isinstance(horizons, int) else tuple(horizons)
+    if not all(isinstance(horizon, int) and horizon >= 1 for horizon in horizons):
+        raise ValueError(f"horizons is {horizons!r}; give whole numbers of model steps from 1, such as horizons=1,16.")
+    config = load_config(str(run_dir / "config.yaml"), check_shipped=False)
+    method = variants.method(config)
+    assert method.load_world_model is not None and method.held_out_episodes is not None
+    device = device or training_utils.pick_device("auto")
+    model = method.load_world_model(config, torch.load(run_dir / "ckpt.pt", map_location="cpu"), device)
+    if settings["stride"] is None:
+        settings["stride"] = model.action_block
+    if not isinstance(settings["stride"], int):
+        raise ValueError(f"stride is {settings['stride']!r}; give a whole number of rows, such as stride=5.")
+    document = analyse(
+        columns,
+        env.state_column,
+        env.state_names,
+        settings["ridge"],
+        settings["frames"],
+        settings["stride"],
+        settings["goal_offset"],
+    )
+
+    kept, test_episodes = sorted(set(horizons)), columns["episode"][columns["test"]].unique()
+    while kept:
+        windows = EpisodeSubset(method.held_out_episodes(config, kept[-1] + 1, model.action_block), test_episodes)
+        if len(windows):
+            break
+        kept.pop()
+    if dropped := sorted(set(horizons) - set(kept)):
+        left_out = ", ".join(map(str, dropped))
+        logger.warning(f"leaving out horizons {left_out}: no test episode is long enough to roll out that many steps")
+    if kept:
+        found = probe_by_horizon(
+            model,
+            windows,
+            columns,
+            env.state_column,
+            tuple(kept),
+            settings["ridge"],
+            settings["windows"],
+            settings["seed"],
+            device,
+        )
+        document["metrics"] |= {f"rollout_r2_h{h}": score for h, score in found.items() if not math.isnan(score)}
+    written = {"env": settings["env"], "settings": settings, **document}
+    (run_dir / FILE).write_text(json.dumps(written))
+    return written

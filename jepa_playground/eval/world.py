@@ -23,13 +23,22 @@ def _frames(pixels: Any) -> Tensor:
     return torch.as_tensor(np.asarray(pixels)).movedim(-1, -3)
 
 
-def _windows(dataset: EpisodeDataset, count: int, seed: int) -> dict[str, Tensor]:
-    """Returns up to count windows drawn from dataset without repeats, stacked by column."""
+def _windows(dataset: EpisodeDataset, count: int, seed: int, pixel_steps: int | None = None) -> dict[str, Tensor]:
+    """Returns up to count windows drawn from dataset without repeats, stacked by column.
+
+    Only the first pixel_steps steps of the pixels are kept, which saves memory on long windows; None keeps all.
+    """
 
     if not len(dataset):
         raise ValueError("the held-out episodes hold no window this long; hold more out or ask for shorter windows.")
     order = torch.randperm(len(dataset), generator=torch.Generator().manual_seed(seed))[:count]
-    windows = [dataset[int(index)] for index in order]
+    windows = []
+    for index in order:
+        window = dataset[int(index)]
+        if pixel_steps is not None:
+            # copy the kept steps, so the rest of the window's frames are freed before the next is read.
+            window = {**window, "pixels": window["pixels"][:pixel_steps].clone()}
+        windows.append(window)
     return {key: torch.stack([window[key] for window in windows]) for key in windows[0]}
 
 
@@ -176,6 +185,26 @@ def plan_episodes(
 
 
 @torch.no_grad()
+def _rollout(model: WorldModel, data: dict[str, Tensor], first: Tensor, device: torch.device) -> Tensor:
+    """Rolls the model out from the first frame of each window along the window's actions but the last.
+
+    Args:
+        data: windows of H + 1 steps stacked by column, as `_windows` returns them.
+        first: the latents of each window's first frame, [N, 1, ...].
+
+    Returns:
+        The predicted latent after each action, [N, H, ...].
+    """
+
+    predicted = []
+    for index in torch.arange(len(first)).split(BATCH_SIZE):
+        state = data["proprio"][index, :1].to(device) if "proprio" in data else None
+        actions = data["action"][index, None, :-1].to(device)  # [n, 1, H, A]
+        predicted.append(model.rollout(first[index], actions, state)[:, 0])
+    return torch.cat(predicted)
+
+
+@torch.no_grad()
 def rollout_error(
     model: WorldModel, dataset: EpisodeDataset, settings: dict[str, Any], device: torch.device
 ) -> dict[str, float]:
@@ -192,14 +221,9 @@ def rollout_error(
 
     data = _windows(dataset, settings["windows"], settings["seed"])
     latents = _encode(model, data["pixels"], device)  # [N, H + 1, ...]
-    predicted = []
-    for index in torch.arange(len(latents)).split(BATCH_SIZE):
-        state = data["proprio"][index, :1].to(device) if "proprio" in data else None
-        actions = data["action"][index, None, :-1].to(device)  # [n, 1, H, A]
-        predicted.append(model.rollout(latents[index, :1], actions, state)[:, 0])
     true = latents[:, 1:]
     dimensions = [0, *range(2, true.ndim)]
-    error = (torch.cat(predicted) - true).square().mean(dim=dimensions)  # [H]
+    error = (_rollout(model, data, latents[:, :1], device) - true).square().mean(dim=dimensions)  # [H]
     copy = (latents[:, :1] - true).square().mean(dim=dimensions)
     metrics = {f"mse_h{h + 1}": float(value) for h, value in enumerate(error)}
     return {**metrics, **{f"copy_mse_h{h + 1}": float(value) for h, value in enumerate(copy)}}

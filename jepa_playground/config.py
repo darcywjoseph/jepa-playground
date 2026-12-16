@@ -56,7 +56,9 @@ def load_config(path: str, overrides: Sequence[str] = (), check_shipped: bool = 
     an existing null takes a value of the type NULL_TYPES gives its last name, or any value if it gives
     none; null is accepted for any key; an int is accepted for a float; a float with no fractional
     part is accepted for an int. A bool never stands in for a number, or a number for a bool. A list
-    keeps its length, unless its last name is in ANY_LENGTH, and each item is checked the same way.
+    keeps its length, unless its last name is in ANY_LENGTH, and each item is checked the same way. A tuple,
+    which only a setting given in code has, takes one value, a list or values separated by commas, each
+    checked against its first item.
 
     For example, the override `optimization.lr=3e-4` sets the learning rate to the float 0.0003.
 
@@ -188,6 +190,12 @@ def _convert(key: str, existing: Any, value: Any, text: str | None) -> Any:
             raise ValueError(
                 f"{key} takes {declared.__name__} values or null, so it cannot be set to {found}."
             ) from None
+
+    if isinstance(existing, tuple) and existing:
+        if isinstance(value, str) and "," in value:
+            return tuple(_parse(key, existing[0], item) for item in value.split(","))
+        items = value if isinstance(value, list) else [value]
+        return tuple(_convert(f"{key}[{index}]", existing[0], item, None) for index, item in enumerate(items))
 
     # bool subclasses int, so it is tested first: true must never become 1, nor 1 become true.
     if isinstance(existing, bool) or isinstance(value, bool):
