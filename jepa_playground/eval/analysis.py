@@ -1,4 +1,4 @@
-"""State probes, dynamics metrics and PCA of a world model's latents, written to analysis.json for the viewer."""
+"""State probes, dynamics, surprise and PCA of a world model's latents, written to analysis.json for the viewer."""
 
 import json
 import logging
@@ -31,6 +31,7 @@ SETTINGS: dict[str, Any] = {
     **latents.SETTINGS,
 }
 COMPONENTS = 3
+WRONG_ACTIONS = 8
 FILE = "analysis.json"
 
 
@@ -177,21 +178,59 @@ def probe_by_horizon(
     return scores
 
 
+@torch.no_grad()
+def surprise(model: WorldModel, windows: EpisodeDataset, count: int, seed: int, device: torch.device) -> float:
+    """Measures how often the model is more surprised by a wrong action than by the one taken.
+
+    Surprise is the cost of the model's prediction one step on from a window's first frame against the latent of the
+    frame that followed. A wrong action keeps both frames and comes from another drawn window, so a model that ignores
+    the action is as surprised by it as by the true one.
+
+    Args:
+        windows: windows of 2 steps, model.action_block rows apart, from test episodes.
+        count: max windows to draw, by seed. seed also draws the wrong actions.
+
+    Returns:
+        The ROC AUC of surprise, taken within each window and averaged over windows: the share of the window's
+        wrong actions more surprising than the true one, a tie counting half. Each window gets WRONG_ACTIONS of
+        them, or one fewer than the windows if that is less. 0.5 is a model that cannot tell them apart. NaN with
+        fewer than 2 windows.
+    """
+
+    data = world._windows(windows, count, seed)
+    total = len(data["action"])
+    wrong = min(WRONG_ACTIONS, total - 1)
+    if wrong < 1:
+        return math.nan
+    latents = world._encode(model, data["pixels"], device)  # [N, 2, ...]
+    # shift each window by 1 to N - 1 places, so it never draws its own action.
+    shift = torch.randint(1, total, (total, wrong), generator=torch.Generator().manual_seed(seed))
+    drawn = torch.cat([torch.arange(total)[:, None], (torch.arange(total)[:, None] + shift) % total], dim=1)
+    scores = []
+    for index in torch.arange(total).split(max(1, world.BATCH_SIZE // (1 + wrong))):
+        state = data["proprio"][index, :1].to(device) if "proprio" in data else None
+        actions = data["action"][drawn[index], :1].to(device)  # [n, 1 + wrong, 1, A], the true action first
+        cost = model.cost(model.rollout(latents[index, :1], actions, state), latents[index, 1])  # [n, 1 + wrong]
+        true, fake = cost[:, :1], cost[:, 1:]
+        scores.append((fake > true).float().mean(dim=1) + (fake == true).float().mean(dim=1) / 2)
+    return float(torch.cat(scores).mean())
+
+
 def run_analysis(
     run_dir: pathlib.Path, settings: dict[str, Any] | None = None, device: torch.device | None = None
 ) -> dict[str, Any]:
-    """Runs `analyse` and `probe_by_horizon` on a run's cached latents and writes FILE to run_dir.
+    """Runs `analyse`, `probe_by_horizon` and `surprise` on a run's cached latents and writes FILE to run_dir.
 
     Args:
         settings: overrides SETTINGS. env picks the state column and names; episodes, test_fraction and seed go
             to `latents.run_latents`; stride None is the world model's action_block, and the file holds the number.
             horizons and windows go to `probe_by_horizon`, on the test episodes; a horizon longer than every one
-            of them is left out with a warning.
+            of them is left out with a warning. windows and seed also go to `surprise`, on the test episodes.
         device: for encoding, if the latents are not cached, and for the world model.
 
     Returns:
         What FILE holds: "env", "settings" as resolved, and the output of `analyse`, whose metrics gain
-        "rollout_r2_h<h>" per horizon kept.
+        "rollout_r2_h<h>" per horizon kept and "surprise_auc" if the test episodes give 2 or more windows of 2 steps.
 
     Raises:
         FileNotFoundError: if run_dir has no config.yaml or ckpt.pt.
@@ -251,6 +290,11 @@ def run_analysis(
             device,
         )
         document["metrics"] |= {f"rollout_r2_h{h}": score for h, score in found.items() if not math.isnan(score)}
+    pairs = EpisodeSubset(method.held_out_episodes(config, 2, model.action_block), test_episodes)
+    if len(pairs):
+        auc = surprise(model, pairs, settings["windows"], settings["seed"], device)
+        if not math.isnan(auc):
+            document["metrics"]["surprise_auc"] = auc
     written = {"env": settings["env"], "settings": settings, **document}
     (run_dir / FILE).write_text(json.dumps(written))
     return written
