@@ -1,4 +1,4 @@
-"""State probes and PCA of a world model's latents, written to analysis.json for the viewer."""
+"""State probes, dynamics metrics and PCA of a world model's latents, written to analysis.json for the viewer."""
 
 import json
 import math
@@ -9,44 +9,22 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor
 
-from jepa_playground import envs
-from jepa_playground.eval import diagnostics, latents
+from jepa_playground import envs, variants
+from jepa_playground.config import load_config
+from jepa_playground.eval import diagnostics, dynamics, latents
+from jepa_playground.eval.dynamics import fit_probe, r_squared
+from jepa_playground.utils import training_utils
 
-SETTINGS: dict[str, Any] = {"env": None, "ridge": 1.0, "frames": 2000, **latents.SETTINGS}
+SETTINGS: dict[str, Any] = {
+    "env": None,
+    "ridge": 1.0,
+    "frames": 2000,
+    "stride": None,
+    "goal_offset": 25,
+    **latents.SETTINGS,
+}
 COMPONENTS = 3
 FILE = "analysis.json"
-
-
-def fit_probe(features: Tensor, targets: Tensor, fit: Tensor, ridge: float) -> Tensor:
-    """Fits ridge regression on the rows where fit is true and returns predictions for all rows.
-
-    Args:
-        features: [F, D], standardised using the fitted rows.
-        targets: [F, K].
-        fit: [F] bool, at least two true.
-        ridge: weight penalty. The bias is not penalised.
-
-    Returns:
-        [F, K] float32.
-    """
-
-    x = features.double()
-    mean, std = x[fit].mean(dim=0), x[fit].std(dim=0).clamp(min=1e-8)
-    x = torch.cat([(x - mean) / std, torch.ones(len(x), 1, dtype=torch.float64)], dim=1)
-    penalty = ridge * torch.eye(x.size(1), dtype=torch.float64)
-    penalty[-1, -1] = 0
-    weights = torch.linalg.solve(x[fit].T @ x[fit] + penalty, x[fit].T @ targets[fit].double())
-    return (x @ weights).float()
-
-
-def r_squared(predicted: Tensor, true: Tensor) -> Tensor:
-    """Returns R² per column of true [N, K], NaN for constant columns."""
-
-    true, predicted = true.double(), predicted.double()
-    residual = (predicted - true).square().sum(dim=0)
-    total = (true - true.mean(dim=0)).square().sum(dim=0)
-    varies = (true != true[0]).any(dim=0)
-    return torch.where(varies, 1 - residual / total, torch.nan)
 
 
 def principal_components(features: Tensor, count: int) -> tuple[Tensor, Tensor]:
@@ -73,20 +51,30 @@ def _rounded(values: Tensor) -> list[Any]:
 
 
 def analyse(
-    columns: dict[str, Tensor], column: str, names: tuple[str, ...], ridge: float, frames: int
+    columns: dict[str, Tensor],
+    column: str,
+    names: tuple[str, ...],
+    ridge: float,
+    frames: int,
+    stride: int,
+    goal_offset: int,
 ) -> dict[str, Any]:
-    """Fits state probes on train frames, scores them on test frames and runs PCA on all frames.
+    """Fits state probes on train frames, scores them and the dynamics metrics on test frames and runs PCA on all.
 
     Args:
         columns: output of `latents.run_latents`.
         column: the state column.
         names: one per state entry. Falls back to "<column>_<i>" if the count is wrong.
         frames: max test frames to return, taken at a fixed stride so episodes stay in order.
+        stride: rows per model step, for the dynamics metrics.
+        goal_offset: how many rows before a goal `dynamics.distance_alignment` looks.
 
     Returns:
         "column", "names", "r2" (per name, None if constant), "metrics" ("r2" mean, "r2_<name>",
-        "effective_rank", "top3_variance"), "variance" (ratio per component) and "frames" ("episode", "step",
-        "state", "predicted", "components" per returned frame).
+        "effective_rank", "top3_variance", "distance_alignment", "linear_dynamics_r2", "inverse_dynamics_r2",
+        "straightness", "smoothness"; a dynamics metric is left out where it cannot be computed, the action ones
+        without an "action" column), "variance" (ratio per component) and "frames" ("episode", "step", "state",
+        "predicted", "components" per returned frame).
 
     Raises:
         ValueError: if every state entry is constant on the test frames.
@@ -113,6 +101,14 @@ def analyse(
         "effective_rank": diagnostics.effective_rank(features),
         "top3_variance": float(shares[:3].sum()),
     }
+    episode, action = columns["episode"], columns.get("action")
+    found = {"distance_alignment": dynamics.distance_alignment(features, state, episode, test, goal_offset)}
+    if action is not None:
+        found["linear_dynamics_r2"] = dynamics.linear_dynamics(features, action, episode, test, stride, ridge)
+        found["inverse_dynamics_r2"] = dynamics.inverse_dynamics(features, action, episode, test, stride, ridge)
+    found["straightness"] = dynamics.straightness(features, episode, test, stride)
+    found["smoothness"] = dynamics.smoothness(features, episode, test, stride)
+    metrics |= {key: value for key, value in found.items() if not math.isnan(value)}
     return {
         "column": column,
         "names": list(names),
@@ -136,15 +132,16 @@ def run_analysis(
 
     Args:
         settings: overrides SETTINGS. env picks the state column and names; episodes, test_fraction and seed go
-            to `latents.run_latents`.
-        device: for encoding, if the latents are not cached.
+            to `latents.run_latents`; stride None is the world model's action_block, and the file holds the number.
+        device: for encoding, if the latents are not cached, and for the world model.
 
     Returns:
         The output of `analyse`.
 
     Raises:
         FileNotFoundError: if run_dir has no config.yaml or ckpt.pt.
-        ValueError: for an unknown env, a run that is not a world model, or data without the state column.
+        ValueError: for an unknown env, a run that is not a world model, data without the state column, or a stride
+            or goal_offset below 1.
     """
 
     settings = {**SETTINGS, **(settings or {})}
@@ -154,6 +151,23 @@ def run_analysis(
     columns = latents.run_latents(run_dir, {key: settings[key] for key in latents.SETTINGS}, device)
     if env.state_column not in columns:
         raise ValueError(f"the run's data has no {env.state_column} column, which {settings['env']} needs.")
-    document = analyse(columns, env.state_column, env.state_names, settings["ridge"], settings["frames"])
+    if settings["stride"] is None:
+        config = load_config(str(run_dir / "config.yaml"), check_shipped=False)
+        load_world_model = variants.method(config).load_world_model
+        assert load_world_model is not None
+        checkpoint = torch.load(run_dir / "ckpt.pt", map_location="cpu")
+        model = load_world_model(config, checkpoint, device or training_utils.pick_device("auto"))
+        settings["stride"] = model.action_block
+    if not isinstance(settings["stride"], int):
+        raise ValueError(f"stride is {settings['stride']!r}; give a whole number of rows, such as stride=5.")
+    document = analyse(
+        columns,
+        env.state_column,
+        env.state_names,
+        settings["ridge"],
+        settings["frames"],
+        settings["stride"],
+        settings["goal_offset"],
+    )
     (run_dir / FILE).write_text(json.dumps({"env": settings["env"], "settings": settings, **document}))
     return document

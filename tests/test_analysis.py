@@ -61,7 +61,7 @@ def columns(state: torch.Tensor) -> dict[str, torch.Tensor]:
 
 def test_a_latent_that_is_the_state_scores_one_and_the_kept_frames_are_test_frames_in_order() -> None:
     state = torch.rand(200, 2, generator=torch.Generator().manual_seed(0))
-    found = analysis.analyse(columns(state), "state", ("x", "y"), ridge=1e-6, frames=40)
+    found = analysis.analyse(columns(state), "state", ("x", "y"), ridge=1e-6, frames=40, stride=1, goal_offset=5)
 
     assert found["names"] == ["x", "y"] and found["r2"]["x"] == pytest.approx(1.0)
     assert found["metrics"]["r2"] == pytest.approx(1.0) and found["metrics"]["top3_variance"] == pytest.approx(1.0)
@@ -69,18 +69,24 @@ def test_a_latent_that_is_the_state_scores_one_and_the_kept_frames_are_test_fram
     assert kept["episode"][:11] == [6] * 10 + [7] and kept["step"][:3] == [0, 2, 4]
     assert len(kept["state"]) == len(kept["predicted"]) == len(kept["components"]) == 40
     assert len(kept["components"][0]) == 3 and len(found["variance"]) == 2
+    assert found["metrics"]["distance_alignment"] > 0.99
+    assert {"straightness", "smoothness"} <= found["metrics"].keys()
+    # expect no action metrics, as the columns have no action.
+    assert not {"linear_dynamics_r2", "inverse_dynamics_r2"} & found["metrics"].keys()
 
 
 def test_names_that_do_not_fit_the_state_are_replaced_and_a_constant_entry_has_no_score() -> None:
     state = torch.cat([torch.rand(200, 1), torch.full((200, 1), 3.0)], dim=1)
-    found = analysis.analyse(columns(state), "state", ("a", "b", "c"), ridge=1.0, frames=1000)
+    found = analysis.analyse(columns(state), "state", ("a", "b", "c"), ridge=1.0, frames=1000, stride=1, goal_offset=5)
     assert found["names"] == ["state_0", "state_1"] and found["r2"]["state_1"] is None
     assert "r2_state_1" not in found["metrics"]
 
 
 def test_a_state_that_never_varies_is_refused() -> None:
     with pytest.raises(ValueError, match="is constant"):
-        analysis.analyse(columns(torch.ones(200, 2)), "state", ("x", "y"), ridge=1.0, frames=10)
+        analysis.analyse(
+            columns(torch.ones(200, 2)), "state", ("x", "y"), ridge=1.0, frames=10, stride=1, goal_offset=5
+        )
 
 
 def test_the_eval_command_writes_the_analysis_and_a_result(
@@ -94,6 +100,8 @@ def test_the_eval_command_writes_the_analysis_and_a_result(
     written = json.loads((path / analysis.FILE).read_text())
     assert written["env"] == "toy" and written["names"] == ["x", "y"]
     assert 0 < len(written["frames"]["episode"]) <= 10
+    assert written["settings"]["stride"] == 1  # read from the toy world model's action_block
+    assert {"distance_alignment", "linear_dynamics_r2", "smoothness"} <= written["metrics"].keys()
     assert {row["kind"] for row in results.aggregate(results.load_results([path]))} == {"analysis"}
 
 
