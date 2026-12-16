@@ -1,0 +1,36 @@
+# Contributing
+
+## Setup
+
+```
+uv sync
+uvx pre-commit install
+```
+
+## Checks
+
+CI runs these on every pull request:
+
+```
+uvx pre-commit run --all-files
+uv run mypy
+uv run pytest -q
+```
+
+Add a line under `## [Unreleased]` in `CHANGELOG.md` for any change a user would notice.
+
+## Release
+
+1. CI is green on `main`.
+2. Set the new version in `pyproject.toml` with `uv version <version>`.
+3. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [<version>]`, add a new empty `## [Unreleased]` above it, and
+   update the links at the bottom.
+4. Commit that on `main`, then tag and push:
+
+   ```
+   git tag v<version>
+   git push origin v<version>
+   ```
+
+The Release workflow checks that the tag matches `pyproject.toml` and that the changelog has a section for it,
+publishes to PyPI through trusted publishing, and creates the GitHub release with that section as its notes.
