@@ -155,26 +155,39 @@ def probe_by_horizon(
         count: max windows to draw, by seed.
 
     Returns:
-        Per horizon, the R² of the state after that many actions, averaged over the state entries that vary there.
-        A horizon where none varies is left out.
+        Per horizon, the R² of the state after that many actions, averaged over the state entries. The error is set
+        against the spread of each entry over all test frames, as for the probe of true frames, and not over the
+        windows drawn, where it can be far smaller. Empty if no entry varies on the test frames. Every horizon is
+        scored on the same windows, so a warning is logged if under half of the test episodes are long enough to
+        hold one.
     """
+
+    test = columns["test"]
+    long_enough, held_out = len(windows.episode_ids.unique()), len(columns["episode"][test].unique())
+    if 2 * long_enough < held_out:
+        logger.warning(
+            f"the horizons are scored on windows from {long_enough} of {held_out} test episodes, the ones long "
+            f"enough to roll out {max(horizons)} steps; give shorter horizons= to score more of them"
+        )
 
     data = world._windows(windows, count, seed, pixel_steps=1)
     first = world._encode(model, data["pixels"], device)
     predicted = world._rollout(model, data, first, device)  # [N, H, ...]
     rolled = predicted[:, [h - 1 for h in horizons]].flatten(0, 1)  # [N * len(horizons), ...]
     rolled = rolled.reshape(len(rolled), -1, rolled.size(-1)).mean(dim=1).float().cpu()
-    train = ~columns["test"]
+    train = ~test
     state = columns[column][train].float()
     features = torch.cat([columns["latents"][train], rolled])
     targets = torch.cat([state, state.new_zeros(len(rolled), state.size(1))])
     read = fit_probe(features, targets, torch.arange(len(features)) < len(state), ridge)[len(state) :]
-    read = read.unflatten(0, (-1, len(horizons)))  # [N, len(horizons), K]
+    read = read.unflatten(0, (-1, len(horizons))).double()  # [N, len(horizons), K]
+    spread = columns[column][test].double().var(dim=0, correction=0)  # [K]
+    if not (spread > 0).any():
+        return {}
     scores = {}
     for index, horizon in enumerate(horizons):
-        score = r_squared(read[:, index], data[column][:, horizon])
-        if not score.isnan().all():
-            scores[horizon] = float(score[~score.isnan()].mean())
+        error = (read[:, index] - data[column][:, horizon]).square().mean(dim=0)
+        scores[horizon] = float((1 - error / spread)[spread > 0].mean())
     return scores
 
 
