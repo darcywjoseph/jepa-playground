@@ -8,9 +8,13 @@ import pytest
 import torch
 
 from jepa_playground import results
+from jepa_playground.data.episodes import Episodes, EpisodeSubset
+from jepa_playground.envs import toy_env
 from jepa_playground.eval import __main__ as eval_cli
-from jepa_playground.eval import analysis
-from tests.test_world_eval import tiny_run
+from jepa_playground.eval import analysis, latents
+from tests.test_world_eval import ExactToyModel, tiny_run
+
+CPU = torch.device("cpu")
 
 
 def test_the_probe_recovers_a_linear_map_on_rows_it_was_not_fitted_on() -> None:
@@ -89,11 +93,33 @@ def test_a_state_that_never_varies_is_refused() -> None:
         )
 
 
+def probe_by_horizon(model: ExactToyModel, horizons: tuple[int, ...]) -> dict[int, float]:
+    """Fits on 30 toy episodes of 40 frames and rolls out from the other 10."""
+
+    made = toy_env.episodes(40, 40, seed=1)
+    columns = latents.extract_latents(model, Episodes.from_episodes(made, 1), CPU)
+    columns["test"] = columns["episode"] >= 30
+    windows = EpisodeSubset(Episodes.from_episodes(made, max(horizons) + 1), torch.arange(30, 40))
+    return analysis.probe_by_horizon(model, windows, columns, "state", horizons, 1e-6, 500, 0, CPU)
+
+
+def test_the_state_probe_reads_the_state_from_every_rollout_of_an_exact_model() -> None:
+    scores = probe_by_horizon(ExactToyModel(), (1, 16, 32))
+    assert scores.keys() == {1, 16, 32}
+    assert all(score > 0.99 for score in scores.values())
+
+
+def test_the_state_probe_reads_less_the_further_a_model_blind_to_actions_rolls_out() -> None:
+    blind = probe_by_horizon(ExactToyModel(moves=False), (1, 16, 32))
+    exact = probe_by_horizon(ExactToyModel(), (1, 16, 32))
+    assert blind[1] > blind[16] > blind[32] and blind[32] < exact[32]
+
+
 def test_the_eval_command_writes_the_analysis_and_a_result(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     path = tiny_run(tmp_path / "data")  # the run lands in tmp_path / "runs"
-    task = "analysis env=toy episodes=3 test_fraction=0.34 frames=10"
+    task = "analysis env=toy episodes=3 test_fraction=0.34 frames=10 horizons=1,1000"
     monkeypatch.setattr(sys, "argv", ["eval", str(path), *task.split(), "--device", "cpu"])
     eval_cli.main()
 
@@ -102,7 +128,12 @@ def test_the_eval_command_writes_the_analysis_and_a_result(
     assert 0 < len(written["frames"]["episode"]) <= 10
     assert written["settings"]["stride"] == 1  # read from the toy world model's action_block
     assert {"distance_alignment", "linear_dynamics_r2", "smoothness"} <= written["metrics"].keys()
+    # no held-out toy episode is long enough to roll out 1000 steps.
+    assert "rollout_r2_h1" in written["metrics"] and "rollout_r2_h1000" not in written["metrics"]
+    assert "leaving out horizons 1000" in caplog.text
     assert {row["kind"] for row in results.aggregate(results.load_results([path]))} == {"analysis"}
+    result = json.loads((path / "result-analysis.json").read_text())
+    assert result["data"]["stride"] == 1 and result["metrics"] == written["metrics"]
 
 
 def test_the_eval_command_asks_for_an_environment(

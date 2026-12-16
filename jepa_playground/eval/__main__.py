@@ -133,18 +133,19 @@ def world_task(run_dir: pathlib.Path, task: str, overrides: list[str], device: t
     held_out_episodes = method.held_out_episodes
     checkpoint = torch.load(run_dir / "ckpt.pt", map_location="cpu")
 
-    def result(metrics: dict[str, Any]) -> dict[str, Any]:
+    def result(metrics: dict[str, Any], data: dict[str, Any] = merged) -> dict[str, Any]:
         return {
             "schema": run.SCHEMA,
             "kind": task,
             "metrics": metrics,
             "config": config,
-            "data": {**merged, "checkpoint_epoch": checkpoint["epoch"], "checkpoint_step": checkpoint["step"]},
+            "data": {**data, "checkpoint_epoch": checkpoint["epoch"], "checkpoint_step": checkpoint["step"]},
             "meta": run.run_metadata(device),
         }
 
     if task == "analysis":
-        return result(analysis.run_analysis(run_dir, settings, device)["metrics"])
+        written = analysis.run_analysis(run_dir, settings, device)
+        return result(written["metrics"], written["settings"])
     model = method.load_world_model(config, checkpoint, device)
     if task == "plan":
         dataset = held_out_episodes(config, settings["goal_offset_steps"] + 1, 1)

@@ -9,7 +9,7 @@ import pytest
 import torch
 
 import jepa_playground
-from jepa_playground.config import NULL_TYPES, load_config
+from jepa_playground.config import NULL_TYPES, apply_override, load_config
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 
@@ -168,6 +168,23 @@ def test_every_null_in_a_shipped_config_has_a_declared_type(config_path: pathlib
         return keys
 
     assert set(null_keys(load_config(str(config_path)))) <= set(NULL_TYPES)
+
+
+@pytest.mark.parametrize(
+    ("override", "expected"),
+    [("horizons=1,4", (1, 4)), ("horizons=1, 4.0", (1, 4)), ("horizons=[2, 3]", (2, 3)), ("horizons=4", (4,))],
+)
+def test_a_tuple_setting_takes_values_separated_by_commas_a_list_or_one_value(
+    override: str, expected: tuple[int, ...]
+) -> None:
+    settings: dict[str, Any] = {"horizons": (1, 16, 32)}
+    apply_override(settings, override)
+    assert settings["horizons"] == expected and all(type(value) is int for value in settings["horizons"])
+
+
+def test_each_value_of_a_tuple_setting_is_checked_against_its_type() -> None:
+    with pytest.raises(ValueError, match="horizons"):
+        apply_override({"horizons": (1, 16, 32)}, "horizons=1,2.5")
 
 
 @pytest.mark.parametrize("override", ["data.batch_size=null", "data.batch_size=", "data.path=null"])
