@@ -72,7 +72,7 @@ def build_kinetics_cache(data_dir: str, frame_stride: int, size: int) -> pathlib
     """Extract Kinetics-400 parts and decode every video into a cache.
 
     Expects data_dir/train.csv and data_dir/targz/*.tar.gz (from the CVDF mirror).
-    skips if cache exists.
+    Skips a part that is already extracted. Skips the decoding if the cache exists and no part was extracted.
 
     The cache keeps every video however short, so clips of any length share it and hold out the same videos.
 
@@ -89,24 +89,26 @@ def build_kinetics_cache(data_dir: str, frame_stride: int, size: int) -> pathlib
 
     root = pathlib.Path(data_dir)
     cache = root / f"cache_{size}px_stride{frame_stride}_{CACHE_VERSION}.pt"
+    video_dir = root / "videos"
+
+    # extract each part into its own folder, so a part downloaded later is seen as not yet extracted.
+    for part in sorted((root / "targz").glob("*.tar.gz")):
+        extracted = video_dir / part.name.removesuffix(".tar.gz")
+        if extracted.exists():
+            continue
+        logger.info(f"extracting {part.name}")
+        cache.unlink(missing_ok=True)  # it lacks this part's videos.
+        partial = root / "videos.partial"
+        shutil.rmtree(partial, ignore_errors=True)
+        with tarfile.open(part) as tar:
+            tar.extractall(partial, filter="data")
+        video_dir.mkdir(exist_ok=True)
+        partial.rename(extracted)
 
     if cache.exists():
         return cache
-
-    video_dir = root / "videos"
     if not video_dir.exists():
-        parts = sorted((root / "targz").glob("*.tar.gz"))
-        if not parts:
-            raise FileNotFoundError(f"{root / 'targz'} holds no Kinetics-400 .tar.gz parts. Download them there first.")
-        partial = root / "videos.partial"
-        shutil.rmtree(partial, ignore_errors=True)
-        partial.mkdir()
-
-        for part in parts:
-            logger.info(f"extracting {part.name}")
-            with tarfile.open(part) as tar:
-                tar.extractall(partial, filter="data")
-        partial.rename(video_dir)
+        raise FileNotFoundError(f"{root / 'targz'} holds no Kinetics-400 .tar.gz parts. Download them there first.")
 
     # video files are named <youtube_id>_<start:06d>_<end:06d>.mp4
     labels = {}
@@ -117,7 +119,8 @@ def build_kinetics_cache(data_dir: str, frame_stride: int, size: int) -> pathlib
 
     classes = sorted(set(labels.values()))
 
-    paths = sorted(p for p in video_dir.rglob("*.mp4") if p.stem in labels)
+    # by name, as videos extracted by an older version sit beside the parts' folders.
+    paths = sorted({p.stem: p for p in video_dir.rglob("*.mp4") if p.stem in labels}.values())
     logger.info(f"decoding {len(paths)} videos")
 
     with multiprocessing.Pool() as pool:
