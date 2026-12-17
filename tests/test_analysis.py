@@ -1,6 +1,7 @@
 """Tests for the latent analysis."""
 
 import json
+import math
 import pathlib
 import sys
 
@@ -115,6 +116,27 @@ def test_the_state_probe_reads_less_the_further_a_model_blind_to_actions_rolls_o
     assert blind[1] > blind[16] > blind[32] and blind[32] < exact[32]
 
 
+def surprise(model: ExactToyModel, count: int = 500) -> float:
+    """Scores the model on windows of 2 steps from 10 toy episodes of 40 frames."""
+
+    windows = Episodes.from_episodes(toy_env.episodes(10, 40, seed=1), 2)
+    return analysis.surprise(model, windows, count, 0, CPU)
+
+
+def test_an_exact_model_is_almost_always_more_surprised_by_a_wrong_action() -> None:
+    # expect a little short of 1, as a wall can give a wrong action the true outcome and the disc is drawn in whole
+    # pixels, so the encoder cannot order outcomes closer than a fraction of a pixel.
+    assert surprise(ExactToyModel()) > 0.99
+
+
+def test_a_model_blind_to_actions_cannot_tell_a_wrong_action_from_the_true_one() -> None:
+    assert surprise(ExactToyModel(moves=False)) == 0.5
+
+
+def test_surprise_needs_two_windows() -> None:
+    assert math.isnan(surprise(ExactToyModel(), count=1))
+
+
 def test_the_eval_command_writes_the_analysis_and_a_result(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -131,6 +153,7 @@ def test_the_eval_command_writes_the_analysis_and_a_result(
     # no held-out toy episode is long enough to roll out 1000 steps.
     assert "rollout_r2_h1" in written["metrics"] and "rollout_r2_h1000" not in written["metrics"]
     assert "leaving out horizons 1000" in caplog.text
+    assert 0 <= written["metrics"]["surprise_auc"] <= 1
     assert {row["kind"] for row in results.aggregate(results.load_results([path]))} == {"analysis"}
     result = json.loads((path / "result-analysis.json").read_text())
     assert result["data"]["stride"] == 1 and result["metrics"] == written["metrics"]
