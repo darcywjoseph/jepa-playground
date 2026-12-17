@@ -143,7 +143,7 @@ def start_run(config: dict[str, Any], device: torch.device, settings: runtime.Se
     """
 
     path = run_dir(config)
-    if not config["run"]["resume"] and (path / "config.yaml").exists():
+    if not config["run"]["resume"] and ((path / "config.yaml").exists() or any(path.glob("ckpt*.pt"))):
         raise FileExistsError(
             f"{path} already holds a run. Pick another name, e.g. run.name=<other>, or resume it with run.resume=true."
         )
