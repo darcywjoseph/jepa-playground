@@ -316,7 +316,7 @@ def train(config: dict[str, Any]) -> ACPredictor:
 
         if step % logs_config["log_every"] == 0:
             fit.log_step(path, epoch, step, loss, learning_rate, {}, terms)
-        if logs_config.get("media_every") and step % logs_config["media_every"] == 0:
+        if logs_config["media_every"] and step % logs_config["media_every"] == 0:
             with runtime.autocast(device, settings):
                 log_media(path, step, model, *batch)
 

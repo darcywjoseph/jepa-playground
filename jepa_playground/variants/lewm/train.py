@@ -188,7 +188,7 @@ def train(config: dict[str, Any]) -> LeWM:
         hooks.enter_context(
             model.projector.register_forward_hook(lambda _module, _inputs, output: latents.update(tokens=output))
         )
-        media_every = logs_config.get("media_every")
+        media_every = logs_config["media_every"]
         if media_every:
             encoder_output, watching = online.watch_target_tokens(model.encoder)
             hooks.enter_context(watching)
