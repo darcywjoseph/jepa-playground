@@ -10,6 +10,8 @@ import math
 import torch
 from torch.utils.data import default_collate
 
+from jepa_playground.masking.common import stack_indices
+
 
 class MultiBlockMaskCollator:
     """Batches image and label pairs with multi-block masks.
@@ -120,9 +122,7 @@ class MultiBlockMaskCollator:
             for i, target in enumerate(targets):
                 target_masks[i].append(target.flatten())
 
-        # Context differ in size per image. Ensure they are kept at the smallest size in the batch.
-        min_context_size = min(mask.sum().item() for mask in context_masks)
-        context_idx = torch.stack([mask.nonzero().squeeze(-1)[:min_context_size] for mask in context_masks])
-        target_idxs = [torch.stack([m.nonzero().squeeze(-1) for m in masks]) for masks in target_masks]
+        context_idx = stack_indices(context_masks)
+        target_idxs = [stack_indices(masks) for masks in target_masks]
 
         return images, labels, context_idx, target_idxs

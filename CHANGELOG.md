@@ -7,6 +7,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- I-JEPA and V-JEPA masks cut to the smallest in the batch keep a random subset of their tokens. They used to keep
+  the first ones, so the context came mostly from the top rows and the first frames. Runs train on different masks
+  than before.
 - A new run is refused in a directory that holds a checkpoint but no `config.yaml`, where it used to continue from that
   checkpoint.
 

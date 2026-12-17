@@ -72,6 +72,24 @@ def test_same_seed_gives_same_indices(collator: str) -> None:
         assert torch.equal(target_a, target_b)
 
 
+def test_block_context_cut_to_the_batch_minimum_keeps_the_lower_half_as_often_as_the_upper() -> None:
+    torch.manual_seed(0)
+    _, _, context, _ = BLOCK([(torch.zeros(3, 4, 4), 0)] * 256)
+
+    lower = int((context // GRID >= GRID // 2).sum())
+    assert lower > 0.7 * (context.numel() - lower)
+
+
+def test_tube_masks_cut_to_the_batch_minimum_keep_the_last_time_step_as_often_as_the_first() -> None:
+    torch.manual_seed(0)
+    collator = TubeMaskCollator(GRID, 8, num_blocks=(8, 2), spatial_scales=(0.15, 0.7))
+    _, _, contexts, targets = collator([(torch.zeros(3, 8, 4, 4), 0)] * 32)
+
+    for idx in (*contexts, *targets):
+        per_step = (idx // (GRID * GRID)).flatten().bincount(minlength=8)
+        assert per_step[-1] > 0.7 * per_step[0]
+
+
 def test_block_returns_one_target_per_block_and_batched_images() -> None:
     torch.manual_seed(0)
     images, labels, context, targets = BLOCK(image_batch())
