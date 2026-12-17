@@ -52,6 +52,18 @@ def test_a_second_run_with_the_same_name_is_refused_and_leaves_the_first_untouch
     assert {child.name: child.read_bytes() for child in path.iterdir()} == before
 
 
+def test_a_new_run_is_refused_in_a_directory_that_holds_only_a_checkpoint(tmp_path: pathlib.Path) -> None:
+    config = config_in(tmp_path)
+    path = run.run_dir(config)
+    path.mkdir()
+    (path / "ckpt.pt").write_bytes(b"left by an earlier run")
+
+    with pytest.raises(FileExistsError, match="already holds a run"):
+        run.start_run(config, CPU)
+
+    assert [child.name for child in path.iterdir()] == ["ckpt.pt"]
+
+
 def test_log_appends_one_json_line_per_call(tmp_path: pathlib.Path) -> None:
     records = [{"step": 0, "loss": 1.5}, {"step": 1, "loss": 1.25}]
 
