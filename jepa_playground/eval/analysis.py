@@ -15,7 +15,7 @@ from jepa_playground.config import load_config
 from jepa_playground.data.episodes import EpisodeDataset, EpisodeSubset
 from jepa_playground.eval import diagnostics, dynamics, latents, world
 from jepa_playground.eval.dynamics import fit_probe, r_squared
-from jepa_playground.utils import training_utils
+from jepa_playground.utils import general_utils
 from jepa_playground.world_model import WorldModel
 
 logger = logging.getLogger(__name__)
@@ -48,14 +48,6 @@ def principal_components(features: Tensor, count: int) -> tuple[Tensor, Tensor]:
     shares = variance / variance.sum() if variance.sum() > 0 else variance
     projected = centred @ directions[:count].T
     return F.pad(projected, (0, count - projected.size(1))).float(), shares.float()
-
-
-def _rounded(values: Tensor) -> list[Any]:
-    """Returns values as nested lists rounded to 4 significant digits."""
-
-    if values.ndim > 1:
-        return [_rounded(row) for row in values]
-    return [float(f"{value:.4g}") for value in values.tolist()]
 
 
 def analyse(
@@ -122,13 +114,13 @@ def analyse(
         "names": list(names),
         "r2": scores,
         "metrics": metrics,
-        "variance": _rounded(shares),
+        "variance": general_utils.rounded(shares),
         "frames": {
             "episode": columns["episode"][rows].tolist(),
             "step": columns["step"][rows].tolist(),
-            "state": _rounded(state[rows]),
-            "predicted": _rounded(predicted[rows]),
-            "components": _rounded(components[rows]),
+            "state": general_utils.rounded(state[rows]),
+            "predicted": general_utils.rounded(predicted[rows]),
+            "components": general_utils.rounded(components[rows]),
         },
     }
 
@@ -265,7 +257,7 @@ def run_analysis(
     config = load_config(str(run_dir / "config.yaml"), check_shipped=False)
     method = variants.method(config)
     assert method.load_world_model is not None and method.held_out_episodes is not None
-    device = device or training_utils.pick_device("auto")
+    device = device or general_utils.pick_device("auto")
     model = method.load_world_model(config, torch.load(run_dir / "ckpt.pt", map_location="cpu"), device)
     if settings["stride"] is None:
         settings["stride"] = model.action_block

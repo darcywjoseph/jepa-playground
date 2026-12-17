@@ -26,7 +26,7 @@ from jepa_playground.config import apply_override, load_config
 from jepa_playground.data import images
 from jepa_playground.eval import analysis, features, probes, visualize, world
 from jepa_playground.planners import PLANNERS
-from jepa_playground.utils import training_utils
+from jepa_playground.utils import general_utils
 
 logger = logging.getLogger(__name__)
 
@@ -176,7 +176,7 @@ def main() -> None:
     args = parser.parse_args()
 
     try:
-        device = training_utils.pick_device(args.device)
+        device = general_utils.pick_device(args.device)
     except RuntimeError as error:
         parser.error(str(error))
 

@@ -12,7 +12,7 @@ from jepa_playground import configure_logging, variants
 from jepa_playground.config import apply_override, load_config
 from jepa_playground.data.episodes import EpisodeDataset, EpisodeSubset, split_episodes
 from jepa_playground.eval import diagnostics, features
-from jepa_playground.utils import training_utils
+from jepa_playground.utils import general_utils
 from jepa_playground.world_model import WorldModel
 
 BATCH_SIZE = 64
@@ -103,7 +103,7 @@ def run_latents(
             columns: dict[str, Tensor] = cached["columns"]
             return columns
 
-    device = device or training_utils.pick_device("auto")
+    device = device or general_utils.pick_device("auto")
     model = method.load_world_model(config, checkpoint, device)
     dataset = choose_episodes(method.held_out_episodes(config, 1, 1), settings["episodes"], settings["seed"])
     test_episodes = split_episodes(dataset, settings["test_fraction"], settings["seed"])[1].episodes
@@ -127,7 +127,7 @@ def main() -> None:
 
     settings = dict(SETTINGS)
     try:
-        device = training_utils.pick_device(args.device)
+        device = general_utils.pick_device(args.device)
         for override in args.settings:
             apply_override(settings, override)
         cache = args.run_dir / CACHE

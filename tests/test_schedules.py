@@ -42,6 +42,11 @@ def test_linear_known_values(step: int, expected: float) -> None:
     assert linear_schedule(step, 100, start=0.04, end=0.4) == pytest.approx(expected)
 
 
+def test_linear_with_zero_total_steps_does_not_divide_by_zero() -> None:
+    assert linear_schedule(0, 0, start=0.9, end=1.0) == pytest.approx(0.9)
+    assert linear_schedule(3, 0, start=0.9, end=1.0) == pytest.approx(1.0)
+
+
 def test_set_lr_and_weight_decay_leaves_the_no_decay_group_at_zero() -> None:
     optimizer = torch.optim.AdamW(training_utils.sort_parameter_groups(nn.Linear(2, 2)))
 

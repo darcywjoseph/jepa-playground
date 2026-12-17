@@ -15,7 +15,7 @@ from jepa_playground import configure_logging, variants
 from jepa_playground.config import load_config
 from jepa_playground.data import SPLITS
 from jepa_playground.eval import diagnostics
-from jepa_playground.utils import training_utils
+from jepa_playground.utils import general_utils
 
 
 @torch.no_grad()
@@ -31,7 +31,7 @@ def extract_features(model: nn.Module, loader: DataLoader, device: torch.device)
 
     encode = getattr(model, "encode", model)
     features, labels = [], []
-    with training_utils.eval_mode(model):
+    with general_utils.eval_mode(model):
         for inputs, batch_labels in loader:
             features.append(encode(inputs.to(device)).mean(dim=1).float().cpu())  # [B, N, D] -> [B, D]
             labels.append(batch_labels)
@@ -81,7 +81,7 @@ def checkpoint_features(
     _check_source(config, split)
     method, phase = variants.method(config), variants.final_phase(config)
     assert method.load_split is not None
-    device = device or training_utils.pick_device("auto")
+    device = device or general_utils.pick_device("auto")
     model, _, train_loader, *_ = method.build(config, device, phase)
     model.load_state_dict(checkpoint["model"])
     dataset, num_classes = method.load_split(config, split, phase)
@@ -147,7 +147,7 @@ def main() -> None:
         parser.error("give a run directory, or --checkpoint with --config.")
 
     try:
-        device = training_utils.pick_device(args.device)
+        device = general_utils.pick_device(args.device)
     except RuntimeError as error:
         parser.error(str(error))
 

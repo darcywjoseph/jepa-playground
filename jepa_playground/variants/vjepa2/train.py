@@ -26,7 +26,7 @@ from jepa_playground import fit, runtime, variants
 from jepa_playground.data import Labelled, images, video
 from jepa_playground.eval import diagnostics, online
 from jepa_playground.masking import tube
-from jepa_playground.utils import training_utils
+from jepa_playground.utils import general_utils, training_utils
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa.train import build_model, log_media
@@ -152,7 +152,7 @@ def train_phase(
     optimiser_config, logs_config, eval_config = config["optimization"], config["logging"], config["eval"]
     phase_config = config["phases"][phase]
 
-    device = training_utils.pick_device(config["runtime"]["device"])
+    device = general_utils.pick_device(config["runtime"]["device"])
     model, optimizer, loader, num_classes = build(config, device, phase)
     if init is not None:
         model.load_state_dict(init)

@@ -13,19 +13,19 @@ The bottleneck is whichever half delivers fewer samples per second.
 """
 
 import argparse
-import math
 import pathlib
 import time
-from collections.abc import Callable, Sequence, Sized
+from collections.abc import Callable, Sized
 from typing import Any, NamedTuple, cast
 
+import numpy as np
 import torch
 from torch import nn
 from torch.utils.data import DataLoader
 
 from jepa_playground import configure_logging, fit, run, runtime, variants
 from jepa_playground.config import load_config
-from jepa_playground.utils import training_utils
+from jepa_playground.utils import general_utils, training_utils
 
 SKIPPED_BATCHES = 2  # worker start-up and first touch of the data
 EMA_MOMENTUM = 0.996  # the target update costs the same at any momentum
@@ -126,37 +126,6 @@ def resolve_variant(config: dict[str, Any], phase: str | None) -> str:
     return variant
 
 
-def percentile(values: Sequence[float], q: float) -> float:
-    """Returns the q-th percentile of values, interpolating linearly between the two nearest ranks.
-
-    This is numpy.percentile's default method: with the values sorted, the percentile sits at position
-    (len - 1) * q / 100.
-
-    For example, the 50th percentile of 1, 2, 3 and 4 is 2.5.
-
-    Args:
-        values: at least one number, in any order.
-        q: the percentile, from 0 to 100.
-
-    Returns:
-        The percentile.
-
-    Raises:
-        ValueError: if values is empty or q is outside [0, 100].
-    """
-
-    if not values:
-        raise ValueError("percentile needs at least one value.")
-    if not 0 <= q <= 100:
-        raise ValueError(f"q is {q}; it must be between 0 and 100.")
-
-    ordered = sorted(values)
-    position = (len(ordered) - 1) * q / 100
-    lower = math.floor(position)
-    upper = min(lower + 1, len(ordered) - 1)
-    return ordered[lower] + (ordered[upper] - ordered[lower]) * (position - lower)
-
-
 def bottleneck(model_samples_per_second: float, data_samples_per_second: float) -> str:
     """Returns "data" if the data pipeline delivers fewer samples per second than the model step uses, else "model"."""
 
@@ -253,20 +222,20 @@ def run_bench(
     """
 
     variant = resolve_variant(config, phase)
-    device = training_utils.pick_device(config["runtime"]["device"])
+    device = general_utils.pick_device(config["runtime"]["device"])
     settings = runtime.setup(device, config["runtime"])
     meta = run.run_metadata(device, settings)
     setup = make_setup(config, phase, device, settings)
 
     seconds, memory = time_model_steps(setup.step, warmup, steps, device)
     milliseconds = [1000 * s for s in seconds]
-    median = percentile(milliseconds, 50)
+    p10, median, p90 = (float(value) for value in np.percentile(milliseconds, [10, 50, 90]))
     model_rate = setup.batch_size / (median / 1000)
 
     metrics: dict[str, float | int] = {
         "model_step_ms_median": median,
-        "model_step_ms_p10": percentile(milliseconds, 10),
-        "model_step_ms_p90": percentile(milliseconds, 90),
+        "model_step_ms_p10": p10,
+        "model_step_ms_p90": p90,
         "model_samples_per_second": model_rate,
     }
     if memory is not None:
@@ -361,7 +330,7 @@ def main() -> None:
     try:
         config = load_config(args.config, args.overrides)
         resolve_variant(config, args.phase)
-        training_utils.pick_device(config["runtime"]["device"])
+        general_utils.pick_device(config["runtime"]["device"])
     except (OSError, ValueError, RuntimeError) as error:
         parser.error(str(error))
 

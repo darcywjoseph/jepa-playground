@@ -125,32 +125,6 @@ def trainable_count(config: dict[str, Any], phase: str | None) -> int:
 
 
 @pytest.mark.parametrize(
-    ("values", "q", "expected"),
-    [
-        ([5.0], 50, 5.0),
-        ([5.0], 90, 5.0),
-        ([4.0, 1.0, 3.0, 2.0], 50, 2.5),
-        ([1.0, 2.0, 3.0, 4.0, 100.0], 50, 3.0),
-        ([1.0, 2.0, 3.0, 4.0, 100.0], 10, 1.4),
-        ([1.0, 2.0, 3.0, 4.0, 100.0], 90, 61.6),
-        ([1.0, 2.0, 3.0, 4.0, 100.0], 0, 1.0),
-        ([1.0, 2.0, 3.0, 4.0, 100.0], 100, 100.0),
-    ],
-)
-def test_percentile_interpolates_linearly_between_ranks(values: list[float], q: float, expected: float) -> None:
-    assert bench.percentile(values, q) == pytest.approx(expected)
-
-
-@pytest.mark.parametrize(
-    ("values", "q", "message"),
-    [([], 50, "needs at least one value"), ([1.0], -1, "q is -1; it must be"), ([1.0], 101, "q is 101; it must be")],
-)
-def test_percentile_refuses_no_values_or_a_q_outside_0_to_100(values: list[float], q: float, message: str) -> None:
-    with pytest.raises(ValueError, match=message):
-        bench.percentile(values, q)
-
-
-@pytest.mark.parametrize(
     ("model", "data", "expected"), [(100.0, 50.0, "data"), (100.0, 200.0, "model"), (100.0, 100.0, "model")]
 )
 def test_the_slower_half_is_the_bottleneck(model: float, data: float, expected: str) -> None:

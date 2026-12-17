@@ -1,10 +1,10 @@
-"""Tests for the EMA momentum schedule and target-encoder update."""
+"""Tests for the target-encoder EMA update."""
 
 import pytest
 import torch
 from torch import nn
 
-from jepa_playground.ema import ema_update, momentum_at
+from jepa_playground.ema import ema_update
 
 
 def scalar_module(value: float) -> nn.Linear:
@@ -12,16 +12,6 @@ def scalar_module(value: float) -> nn.Linear:
     with torch.no_grad():
         module.weight.fill_(value)
     return module
-
-
-@pytest.mark.parametrize(("step", "expected"), [(0, 0.9), (50, 0.95), (100, 1.0), (150, 1.0)])
-def test_momentum_moves_linearly_from_start_to_end_then_holds(step: int, expected: float) -> None:
-    assert momentum_at(step, 100, start=0.9, end=1.0) == pytest.approx(expected)
-
-
-def test_momentum_with_zero_total_steps_does_not_divide_by_zero() -> None:
-    assert momentum_at(0, 0, start=0.9, end=1.0) == pytest.approx(0.9)
-    assert momentum_at(3, 0, start=0.9, end=1.0) == pytest.approx(1.0)
 
 
 def test_one_update_mixes_target_and_source_by_momentum() -> None:

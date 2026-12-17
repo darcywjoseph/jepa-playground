@@ -12,7 +12,7 @@ from torchvision.utils import make_grid
 from jepa_playground import run
 from jepa_playground.data import to_pixels
 from jepa_playground.encoder import gather_tokens
-from jepa_playground.utils.training_utils import eval_mode
+from jepa_playground.utils.general_utils import eval_mode
 
 SHOWN = 8
 TSNE_POINTS = 5000
