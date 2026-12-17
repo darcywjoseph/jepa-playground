@@ -37,7 +37,12 @@ def lowest(plans: Tensor, costs: Tensor, topk: int) -> tuple[Tensor, Tensor]:
 
     Returns:
         (plans [B, topk, H, A], costs [B, topk]).
+
+    Raises:
+        ValueError: if topk is above S.
     """
 
+    if topk > costs.size(1):
+        raise ValueError(f"topk is {topk}, but samples is {costs.size(1)}. Set topk to at most samples.")
     values, indices = costs.topk(topk, dim=1, largest=False)
     return plans.gather(1, indices[:, :, None, None].expand(-1, -1, *plans.shape[2:])), values

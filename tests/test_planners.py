@@ -91,6 +91,17 @@ def test_a_sampling_planner_never_does_worse_than_the_plan_it_starts_from(name: 
     torch.testing.assert_close(plan, init, atol=1e-6, rtol=0)
 
 
+@pytest.mark.parametrize("name", ["cem", "icem", "mppi"])
+def test_a_sampling_planner_refuses_a_topk_above_its_samples(name: str) -> None:
+    with pytest.raises(ValueError, match="topk is 30, but samples is 16"):
+        PLANNERS[name](quadratic, 3, LOW, HIGH, generator=seeded(), num_envs=3, samples=16)
+
+
+def test_icem_refuses_to_keep_as_many_plans_as_it_samples() -> None:
+    with pytest.raises(ValueError, match="keep is 8, but samples is 8"):
+        icem.plan(quadratic, 3, LOW, HIGH, generator=seeded(), num_envs=3, samples=8, topk=8, keep=8)
+
+
 def test_the_random_policy_never_calls_the_cost_and_draws_inside_the_range_from_the_seed() -> None:
     def refuse(plans: Tensor) -> Tensor:
         raise AssertionError("the random policy called the cost")

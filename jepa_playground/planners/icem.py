@@ -70,8 +70,13 @@ def plan(
 
     Returns:
         The mean of the final Gaussian, [B, H, A].
+
+    Raises:
+        ValueError: if keep is not below samples, or topk is above samples.
     """
 
+    if keep >= samples:
+        raise ValueError(f"keep is {keep}, but samples is {samples}. Set keep below samples.")
     mean = common.initial_plan(horizon, action_low, action_high, init, num_envs)
     spread = common.initial_std(action_low, action_high, std).expand_as(mean)
     best = mean[:, None, :0].transpose(1, 2)  # no plans yet: [B, 0, H, A]
