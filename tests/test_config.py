@@ -188,10 +188,18 @@ def test_each_value_of_a_tuple_setting_is_checked_against_its_type() -> None:
 
 
 @pytest.mark.parametrize("override", ["data.batch_size=null", "data.batch_size=", "data.path=null"])
-def test_null_switches_off_any_key(path: str, override: str) -> None:
-    key = override.split("=")[0].split(".")[1]
+def test_null_is_refused_for_a_key_that_holds_a_value(path: str, override: str) -> None:
+    key = override.split("=")[0]
 
-    assert load_config(path, [override]) == changed("data", key, None)
+    with pytest.raises(ValueError, match=rf"{re.escape(key)} is .* in the config, so it cannot be set to null"):
+        load_config(path, [override])
+
+
+def test_null_switches_off_a_key_with_a_declared_type_that_holds_a_value() -> None:
+    settings = {"optimization": {"grad_clip": 1.0}}
+    apply_override(settings, "optimization.grad_clip=null")
+
+    assert settings == {"optimization": {"grad_clip": None}}
 
 
 @pytest.mark.parametrize(
