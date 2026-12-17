@@ -26,7 +26,7 @@ SETTINGS: dict[str, Any] = {
     "frames": 2000,
     "stride": None,
     "goal_offset": 25,
-    "horizons": (1, 16, 32),
+    "horizons": (1, 8, 16),
     "windows": 500,
     **latents.SETTINGS,
 }
