@@ -189,7 +189,7 @@ def train(config: dict[str, Any]) -> VJEPA:
             probe = online.OnlineProbe(
                 config["model"]["embedding_dimension"], num_classes, eval_config["probe_lr"], device
             )
-        media_every = logs_config.get("media_every")
+        media_every = logs_config["media_every"]
         predicted: dict[str, torch.Tensor] = {}
         if media_every:
             hooks.enter_context(

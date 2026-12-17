@@ -64,7 +64,7 @@ def load_config(path: str, overrides: Sequence[str] = (), check_shipped: bool = 
 
     With check_shipped, a file whose `variant` is one the toolkit ships a config for is checked against
     that config the same way, as if each of its values were an override of it: a key the shipped config
-    does not have is refused.
+    does not have is refused, and so is a key it has that the file leaves out.
 
     Args:
         path: Path to a .yaml file whose top level is a mapping.
@@ -130,6 +130,9 @@ def _fit(config: dict[str, Any], shipped: dict[str, Any], prefix: str = "") -> N
             _fit(value, shipped[name], f"{key}.")
         else:
             config[name] = _convert(key, shipped[name], value, None)
+    missing = [f"{prefix}{name}" for name in shipped if name not in config]
+    if missing:
+        raise ValueError(f"Missing config key{'s' * (len(missing) > 1)} {', '.join(missing)}.")
 
 
 def apply_override(config: dict[str, Any], override: str) -> None:

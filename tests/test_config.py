@@ -315,6 +315,25 @@ def test_a_key_the_shipped_config_lacks_is_an_error_naming_the_file_and_the_key(
         load_config(config_path)
 
 
+def test_a_key_the_file_leaves_out_is_an_error_naming_the_file_and_the_key(tmp_path: pathlib.Path) -> None:
+    config_path = edited_ijepa_config(tmp_path, "  knn_every: null", "  # knn_every: null")
+
+    with pytest.raises(
+        ValueError,
+        match=rf"{re.escape(config_path)} does not fit .*cifar10_IJEPA\.yaml.*Missing config key eval\.knn_every\.",
+    ):
+        load_config(config_path)
+
+
+def test_every_key_left_out_of_a_section_is_named(tmp_path: pathlib.Path) -> None:
+    config_path = edited_ijepa_config(tmp_path, "  knn_every: null", "  # knn_every: null")
+    text = pathlib.Path(config_path).read_text()
+    pathlib.Path(config_path).write_text(text.replace("  probe_lr:", "  # probe_lr:"))
+
+    with pytest.raises(ValueError, match=r"Missing config keys eval\.probe_lr, eval\.knn_every\."):
+        load_config(config_path)
+
+
 def test_a_value_of_another_type_than_the_shipped_config_is_an_error(tmp_path: pathlib.Path) -> None:
     config_path = edited_ijepa_config(tmp_path, "  lr: 1.0e-3\n", "  lr: '1.0e-3'\n")
 

@@ -163,7 +163,7 @@ def train(config: dict[str, Any]) -> LeJEPA:
         # the probe and the diagnostics read the embeddings of the training forward pass instead of encoding again.
         head_output, watching = online.watch_target_tokens(model.head)
         hooks.enter_context(watching)
-        media_every = logs_config.get("media_every")
+        media_every = logs_config["media_every"]
         if media_every:
             held_out = visualize.held_out(load_split(config, "test").dataset).to(device)
             held_out_pictures = images.unnormalize(held_out, config["data"]["dataset"])
