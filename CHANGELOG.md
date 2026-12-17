@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+
+- A new run is refused in a directory that holds a checkpoint but no `config.yaml`, where it used to continue from that
+  checkpoint.
+
 ## [0.1.0]
 
 ### Added
