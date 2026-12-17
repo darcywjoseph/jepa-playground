@@ -5,7 +5,7 @@ from unittest import mock
 import pytest
 import torch
 
-from jepa_playground.utils.training_utils import pick_device
+from jepa_playground.utils.general_utils import pick_device
 
 
 @pytest.mark.parametrize(

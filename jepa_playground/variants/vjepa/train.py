@@ -15,7 +15,7 @@ import torch
 from torch import nn
 from torchvision.transforms import v2
 
-from jepa_playground import components, ema, fit, runtime, targets, variants
+from jepa_playground import components, fit, runtime, targets, variants
 from jepa_playground.data import Labelled, images, to_pixels, video
 from jepa_playground.eval import diagnostics, online, visualize
 from jepa_playground.masking import tube
@@ -238,7 +238,7 @@ def train(config: dict[str, Any]) -> VJEPA:
             loss, terms = fit.optimize(model, optimizer, training_step, batch, step, device, settings)
             tokens = target_output["tokens"]
 
-            model.update_target_encoder(ema.momentum_at(step, schedule_steps, *optimiser_config["ema"]))
+            model.update_target_encoder(training_utils.linear_schedule(step, schedule_steps, *optimiser_config["ema"]))
 
             if probe is not None:
                 terms["probe_loss"], terms["probe_acc"] = probe.step(tokens.mean(dim=1), labels)

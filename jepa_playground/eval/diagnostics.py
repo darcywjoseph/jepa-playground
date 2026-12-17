@@ -3,7 +3,7 @@
 import torch
 from torch import nn
 
-from jepa_playground.utils import training_utils
+from jepa_playground.utils import general_utils
 
 
 def feature_std(features: torch.Tensor) -> tuple[float, float]:
@@ -35,7 +35,7 @@ def embedding_diagnostics(encoder: nn.Module, inputs: torch.Tensor) -> dict[str,
     The encoder runs in eval mode and is given back in the mode it had.
     """
 
-    with training_utils.eval_mode(encoder):
+    with general_utils.eval_mode(encoder):
         embeddings = encoder(inputs).mean(dim=1)
     std, std_min = feature_std(embeddings)
     return {"emb_std": std, "emb_std_min": std_min, "emb_rank": effective_rank(embeddings)}

@@ -11,6 +11,7 @@ from torchvision.utils import make_grid
 from jepa_playground import envs, run
 from jepa_playground.data.episodes import EpisodeDataset, split_episodes
 from jepa_playground.planners import PLANNERS
+from jepa_playground.utils import general_utils
 from jepa_playground.world_model import WorldModel
 
 BATCH_SIZE = 64
@@ -47,14 +48,6 @@ def _encode(model: WorldModel, pixels: Tensor, device: torch.device) -> Tensor:
     """pixels uint8 [N, T, H, W, C] -> latents [N, T, ...], a batch at a time."""
 
     return torch.cat([model.encode(_frames(batch).to(device)) for batch in pixels.split(BATCH_SIZE)])
-
-
-def _rounded(values: Tensor) -> Any:
-    """Returns values as nested lists of floats with four significant digits, which keeps a logged line short."""
-
-    if values.ndim > 1:
-        return [_rounded(row) for row in values]
-    return [float(f"{value:.4g}") for value in values.tolist()]
 
 
 def plan_episodes(
@@ -131,9 +124,9 @@ def plan_episodes(
             return
         with torch.no_grad():
             distance = model.cost(latents[:, None], goal)[:, 0]
-        meta = {"success": success.tolist(), "distance": _rounded(distance)}
+        meta = {"success": success.tolist(), "distance": general_utils.rounded(distance)}
         if searched:
-            meta["cost"] = _rounded(torch.stack(searched, dim=1))
+            meta["cost"] = general_utils.rounded(torch.stack(searched, dim=1))
         run.log_image(run_dir, "plan", step, sheet(frames[:, 0]), meta=meta)
 
     if run_dir is not None:

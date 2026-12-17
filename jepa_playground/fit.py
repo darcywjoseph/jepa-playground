@@ -14,7 +14,7 @@ from jepa_playground import components, configure_logging, run, runtime, variant
 from jepa_playground.config import load_config
 from jepa_playground.data import SPLITS, Labelled
 from jepa_playground.eval import online
-from jepa_playground.utils import training_utils
+from jepa_playground.utils import general_utils
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +77,7 @@ def start(config: dict[str, Any]) -> tuple[torch.device, runtime.Settings, pathl
     """
 
     configure_logging()
-    device = training_utils.pick_device(config["runtime"]["device"])
+    device = general_utils.pick_device(config["runtime"]["device"])
     settings = runtime.setup(device, config["runtime"])
     return device, settings, run.start_run(config, device, settings)
 
