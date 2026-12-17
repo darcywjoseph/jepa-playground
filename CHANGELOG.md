@@ -7,6 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- A config file that leaves out a key of its variant's shipped config is refused when it is read. It used to fail
+  when training first needed the key, which could be after an epoch.
 - I-JEPA and V-JEPA masks cut to the smallest in the batch keep a random subset of their tokens. They used to keep
   the first ones, so the context came mostly from the top rows and the first frames. Runs train on different masks
   than before.
