@@ -5,6 +5,8 @@ import math
 import torch
 from torch.utils.data import default_collate
 
+from jepa_playground.masking.common import stack_indices
+
 
 class TubeMaskCollator:
     """batch video, label paris with 3D masks."""
@@ -86,14 +88,7 @@ class TubeMaskCollator:
             context_masks.append(~target.flatten())
             target_masks.append(target.flatten())
 
-        # keep the smallest mask size in the batch so they stack.
-        min_context = min(int(mask.sum()) for mask in context_masks)
-        min_target = min(int(mask.sum()) for mask in target_masks)
-
-        context_idx = torch.stack([mask.nonzero().squeeze(-1)[:min_context] for mask in context_masks])
-        target_idx = torch.stack([mask.nonzero().squeeze(-1)[:min_target] for mask in target_masks])
-
-        return context_idx, target_idx
+        return stack_indices(context_masks), stack_indices(target_masks)
 
     def __call__(self, batch: list) -> tuple:
         """Collate a batch of videos + labels, attach a mask per mask type.
