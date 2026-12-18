@@ -16,6 +16,7 @@
   <a href="#methods"><b>Methods</b></a> ·
   <a href="#components"><b>Components</b></a> ·
   <a href="#evaluation"><b>Evaluation</b></a> ·
+  <a href="#viewer"><b>Viewer</b></a> ·
   <a href="#environments"><b>Environments</b></a> ·
   <a href="#data"><b>Data</b></a>
 </p>
@@ -114,14 +115,33 @@ jepa-playground results runs/*      # one table, averaged over runs that differ 
 jepa-playground bench ijepa.yaml    # time the training step and the data loader separately
 ```
 
+## Viewer
+
+```bash
+jepa-playground view runs/
+```
+
+<p align="center">
+  <img src="docs/assets/viewer-compare.png" alt="The viewer's Compare screen with two I-JEPA experiments averaged over three seeds" width="100%">
+</p>
+
+```view``` command launches an html page for the run directory. It also follows a run while it trains.
+
+| Screen | Shows |
+| --- | --- |
+| Runs | all runs with loss curves + a page per run with relevant metrics |
+| Compare | compare metrics for the chosen runs. Seeds of one experiment can be combined as a mean of seeds |
+| Rollouts | planning evaluation played back |
+| Latent analysis | analyse a world model's latent space on held-out frames |
+
 ## Environments
 
 <div align="center">
 <table>
 <tr>
-<td align="center"><img src="assets/pusht.gif" width="200"/><br><code>pusht</code></td>
-<td align="center"><img src="assets/tworoom.gif" width="200"/><br><code>tworoom</code></td>
-<td align="center"><img src="assets/toy.gif" width="200"/><br><code>toy</code></td>
+<td align="center"><img src="docs/assets/pusht.gif" width="200"/><br><code>pusht</code></td>
+<td align="center"><img src="docs/assets/tworoom.gif" width="200"/><br><code>tworoom</code></td>
+<td align="center"><img src="docs/assets/toy.gif" width="200"/><br><code>toy</code></td>
 </tr>
 </table>
 </div>
