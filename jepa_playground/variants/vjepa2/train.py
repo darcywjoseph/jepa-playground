@@ -14,116 +14,45 @@ Differences per the paper:
 import functools
 import logging
 import pathlib
-from collections.abc import Sequence, Sized
+from collections.abc import Sized
 from typing import Any, cast
 
 import torch
-from torch import nn
-from torchvision.transforms import v2
 
 from jepa_playground import fit, runtime, variants
-from jepa_playground.data import Labelled, images, video
+from jepa_playground.data import Labelled
 from jepa_playground.eval import online
-from jepa_playground.masking import tube
 from jepa_playground.utils import general_utils, training_utils
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa.model import VJEPA
-from jepa_playground.variants.vjepa.train import build_model, log_media
+from jepa_playground.variants.vjepa.train import log_media
 
 logger = logging.getLogger(__name__)
 
 
-def load_clips(
-    config: dict[str, Any], phase: str | None, split: str, augmentations: Sequence[nn.Module] = ()
-) -> Labelled:
-    """Returns split of data.dataset as clips of the phase's num_frames frames; centre clips without augmentations."""
+def as_vjepa(config: dict[str, Any], phase: str | None) -> dict[str, Any]:
+    """Returns config as V-JEPA reads it for one phase: the phase's clip length and batch size."""
 
-    data_config = config["data"]
-    return video.load_videos(
-        data_config["dataset"],
-        data_config["data_dir"],
-        split,
-        config["phases"][phase]["num_frames"],
-        data_config["frame_stride"],
-        config["model"]["image_size"],
-        data_config["test_fraction"],
-        augmentations,
-        fake=data_config["fake_data"],
-    )
+    phase_config = config["phases"][phase]
+    return {
+        **config,
+        "model": {**config["model"], "num_frames": phase_config["num_frames"]},
+        "data": {**config["data"], "batch_size": phase_config["batch_size"]},
+    }
 
 
 def load_split(config: dict[str, Any], split: str, phase: str | None) -> Labelled:
     """Returns split of data.dataset as the phase's centre clips without augmentation, for evaluation."""
 
-    return load_clips(config, phase, split)
+    return vjepa_train.load_split(as_vjepa(config, phase), split)
 
 
 def build(
     config: dict[str, Any], device: torch.device, phase: str | None
 ) -> tuple[VJEPA, torch.optim.Optimizer, torch.utils.data.DataLoader, int]:
-    """Builds a fresh model, its optimiser and the training loader of data.dataset for one phase.
+    """Builds a fresh model, its optimiser and the training loader for one phase, as V-JEPA's `build` does."""
 
-    Args:
-        config: config dict via yaml file
-        device: where the model lives.
-        phase: key into config["phases"]; sets the clip length and the batch size.
-
-    Returns:
-        (model, optimizer, loader, num_classes). The optimiser's param groups have no learning rate or weight decay
-        set yet; the training loop sets both every step. The loader yields
-        (videos [B, 3, T, H, W], labels [B], context_idxs list of [B, N_context], target_idxs list of [B, N_target]).
-    """
-
-    data_config, mask_config = config["data"], config["mask"]
-
-    phase_config = config["phases"][phase]
-    # phase must override certain config values
-    model_config = {**config["model"], "num_frames": phase_config["num_frames"]}
-
-    model = build_model({**config, "model": model_config}).to(device)
-
-    collator = tube.TubeMaskCollator(
-        cast(int, model.context_encoder.grid_size),
-        cast(int, model.context_encoder.num_time_steps),
-        num_blocks=tuple(mask_config["num_blocks"]),
-        spatial_scales=tuple(mask_config["spatial_scales"]),
-        aspect_ratio=tuple(mask_config["aspect_ratio"]),
-        min_keep=mask_config["min_keep"],
-    )
-
-    augmentations = images.build_augmentations(data_config["augmentations"], model_config["image_size"], v2)
-
-    train_set = load_clips(config, phase, "train", augmentations)
-
-    loader = torch.utils.data.DataLoader(
-        train_set.dataset,
-        batch_size=phase_config["batch_size"],
-        shuffle=True,
-        drop_last=True,
-        collate_fn=collator,
-        num_workers=data_config["num_workers"],
-    )
-
-    # each phase uses a new optimiser.
-    optimizer = torch.optim.AdamW(
-        training_utils.sort_parameter_groups(model.context_encoder, model.predictor), **runtime.adamw_options(device)
-    )
-
-    return model, optimizer, loader, train_set.num_classes
-
-
-def training_step(model: VJEPA, batch: Sequence[Any], step: int) -> dict[str, torch.Tensor]:
-    """Returns {"loss": the loss to backpropagate, and its parts if regularised} for a batch on the model's device.
-
-    Args:
-        batch: (videos [B, 3, T, H, W], labels [B], context_idxs list of [B, N_context], target_idxs list of
-            [B, N_target]).
-        step: the optimiser step, which seeds the regulariser.
-    """
-
-    videos, _, context_idxs, target_idxs = batch
-    terms: dict[str, torch.Tensor] = model(videos, context_idxs, target_idxs, step)
-    return terms
+    return vjepa_train.build(as_vjepa(config, phase), device)
 
 
 def train_phase(
@@ -182,7 +111,7 @@ def train_phase(
         optimizer,
         loader,
         num_classes,
-        training_step,
+        vjepa_train.training_step,
         load_split,
         schedule,
         functools.partial(log_media, path, config["model"]["tubelet_size"], prefix=f"{phase}/"),
@@ -231,7 +160,7 @@ def train(config: dict[str, Any]) -> None:
     train_phase(config, "cooldown", init, path, settings, probe)
 
 
-variants.register("vjepa2", variants.Method(build, training_step, load_split))
+variants.register("vjepa2", variants.Method(build, vjepa_train.training_step, load_split))
 
 
 def main() -> None:
