@@ -376,7 +376,7 @@ def vjepa2_run(tmp_path_factory: pytest.TempPathFactory) -> VJEPA2Run:
         }
     )
     with pytest.MonkeyPatch.context() as monkeypatch, logged() as output:
-        built = record_builds(monkeypatch, vjepa2_train, "build_model")
+        built = record_builds(monkeypatch, vjepa_train, "build_model")
         run_main(monkeypatch, vjepa2_train.main, VJEPA2_CONFIG, overrides)
     return VJEPA2Run(shipped_config(VJEPA2_CONFIG, overrides), built, output.getvalue())
 
