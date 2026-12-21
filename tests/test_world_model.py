@@ -116,3 +116,18 @@ def test_the_action_conditioned_predictor_refuses_frames_of_another_grid() -> No
     assert predictor(torch.zeros(1, 3, 4, 12), actions, states).shape == (1, 3, 4, 12)
     with pytest.raises(ValueError, match="9 tokens"):
         predictor(torch.zeros(1, 3, 9, 12), actions, states)
+
+
+def test_a_step_of_the_action_conditioned_predictor_sees_its_own_inputs_and_none_of_a_later_step() -> None:
+    torch.manual_seed(0)
+    predictor = ACPredictor(grid_size=2, embedding_dimension=12, predictor_dimension=18, depth=2, num_heads=3).eval()
+    inputs = [torch.randn(2, 4, 4, 12), torch.randn(2, 4, 2), torch.randn(2, 4, 2)]
+    predicted = predictor(*inputs)
+
+    for which in range(3):
+        for step in range(4):
+            changed = [value.clone() for value in inputs]
+            changed[which][:, step] += 5
+            moved = (predictor(*changed) - predicted).abs().flatten(2).amax(dim=(0, 2)) > 1e-5  # [T]
+
+            assert moved.tolist() == [at >= step for at in range(4)]
