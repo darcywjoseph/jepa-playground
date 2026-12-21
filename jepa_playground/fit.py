@@ -5,7 +5,7 @@ import contextlib
 import functools
 import logging
 import pathlib
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence, Sized
 from typing import Any, Protocol, cast
 
 import torch
@@ -27,6 +27,10 @@ class Stateful(Protocol):
     def state_dict(self) -> dict[str, Any]: ...
 
     def load_state_dict(self, state: dict[str, Any], /) -> Any: ...
+
+
+class TooLittleData(ValueError):
+    """The training data does not fill one batch."""
 
 
 def check(config: dict[str, Any], overrides: Sequence[str] = (), resume: bool = False) -> None:
@@ -52,7 +56,7 @@ def check(config: dict[str, Any], overrides: Sequence[str] = (), resume: bool = 
 def main(
     description: str | None,
     train: Callable[[dict[str, Any]], object],
-    errors: tuple[type[Exception], ...] = (FileExistsError, FileNotFoundError),
+    errors: tuple[type[Exception], ...] = (FileExistsError, FileNotFoundError, TooLittleData),
 ) -> None:
     """Reads a config and its overrides from the command line, checks them, trains and prints where it saved.
 
@@ -100,9 +104,18 @@ def start(config: dict[str, Any]) -> tuple[torch.device, runtime.Settings, pathl
 
 
 def total_steps(config: dict[str, Any], loader: DataLoader, phase: str | None = None) -> int:
-    """Returns the epochs of the loader that optimization, or the phase, trains for, capped at its max_steps."""
+    """Returns the epochs of the loader that optimization, or the phase, trains for, capped at its max_steps.
+
+    Raises:
+        TooLittleData: if the loader has no batch, as when it drops a last batch that is its only one.
+    """
 
     section = config["optimization"] if phase is None else config["phases"][phase]
+    if len(loader) == 0:
+        raise TooLittleData(
+            f"The training data has {len(cast(Sized, loader.dataset))} samples, which is less than one batch of "
+            f"{loader.batch_size}, so there is nothing to train on. Lower the batch size or add data."
+        )
     steps = section["epochs"] * len(loader)
     return steps if section["max_steps"] is None else min(steps, section["max_steps"])
 
