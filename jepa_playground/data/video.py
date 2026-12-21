@@ -26,12 +26,12 @@ logger = logging.getLogger(__name__)
 CACHE_VERSION = "all"  # change it when the cache's contents change, so an old cache is rebuilt, not read
 
 
-def decode_video(path: str, frame_stride: int, size: int) -> torch.Tensor | None:
-    """Decode every frame_stride-th frame + resize & crop to size.
+def decode_video(path: str, frameskip: int, size: int) -> torch.Tensor | None:
+    """Decode every frameskip-th frame + resize & crop to size.
 
     Args:
         path: path to a video file.
-        frame_stride: which n-th frames to keep.
+        frameskip: which n-th frames to keep.
         size: output height and width in pixels.
 
     Returns:
@@ -44,7 +44,7 @@ def decode_video(path: str, frame_stride: int, size: int) -> torch.Tensor | None
             frames = []
 
             for i, frame in enumerate(container.decode(stream)):
-                if i % frame_stride:
+                if i % frameskip:
                     continue
 
                 # resize the short side to `size`, then crop the centre square.
@@ -65,11 +65,11 @@ def decode_video(path: str, frame_stride: int, size: int) -> torch.Tensor | None
 
 
 def _decode_job(job: tuple[str, int, int]) -> torch.Tensor | None:
-    """Unpacks a (path, frame_stride, size) for decoding."""
+    """Unpacks a (path, frameskip, size) for decoding."""
     return decode_video(*job)
 
 
-def build_kinetics_cache(data_dir: str, frame_stride: int, size: int) -> pathlib.Path:
+def build_kinetics_cache(data_dir: str, frameskip: int, size: int) -> pathlib.Path:
     """Extract Kinetics-400 parts and decode every video into a cache.
 
     Expects data_dir/train.csv and data_dir/targz/*.tar.gz (from the CVDF mirror).
@@ -79,7 +79,7 @@ def build_kinetics_cache(data_dir: str, frame_stride: int, size: int) -> pathlib
 
     Args:
         data_dir: folder with Kinetics-400.
-        frame_stride: which n-th frames to keep.
+        frameskip: which n-th frames to keep.
         size: frame height and width in pixels.
 
     Returns:
@@ -89,7 +89,7 @@ def build_kinetics_cache(data_dir: str, frame_stride: int, size: int) -> pathlib
     """
 
     root = pathlib.Path(data_dir)
-    cache = root / f"cache_{size}px_stride{frame_stride}_{CACHE_VERSION}.pt"
+    cache = root / f"cache_{size}px_stride{frameskip}_{CACHE_VERSION}.pt"
     video_dir = root / "videos"
 
     # extract each part into its own folder, so a part downloaded later is seen as not yet extracted.
@@ -129,7 +129,7 @@ def build_kinetics_cache(data_dir: str, frame_stride: int, size: int) -> pathlib
     logger.info(f"decoding {len(paths)} videos")
 
     with multiprocessing.Pool() as pool:
-        decoded = pool.map(_decode_job, [(str(p), frame_stride, size) for p in paths], chunksize=8)
+        decoded = pool.map(_decode_job, [(str(p), frameskip, size) for p in paths], chunksize=8)
 
     kept = [
         (frames, classes.index(labels[p.stem])) for p, frames in zip(paths, decoded, strict=True) if frames is not None
@@ -295,7 +295,7 @@ def load_videos(
     data_dir: str,
     split: str,
     num_frames: int,
-    frame_stride: int,
+    frameskip: int,
     size: int,
     test_fraction: float | None,
     augmentations: Sequence[nn.Module] = (),
@@ -328,6 +328,6 @@ def load_videos(
     if fake:
         dataset: VideoClips = FakeVideoClips(num_frames, size, split, test_fraction, augmentations, random_start)
     else:
-        cache = VIDEO_DATASETS[name](data_dir, frame_stride, size)
+        cache = VIDEO_DATASETS[name](data_dir, frameskip, size)
         dataset = VideoClips(cache, num_frames, split, test_fraction, augmentations, random_start)
     return Labelled(dataset, len(dataset.classes))

@@ -11,7 +11,7 @@ from torchvision.transforms import v2
 
 from jepa_playground.data import SPLITS, video
 
-# (num_frames, size, frame_stride, augmentations, output size): bare clips, and a crop and flip as in training.
+# (num_frames, size, frameskip, augmentations, output size): bare clips, and a crop and flip as in training.
 SETTINGS = [
     pytest.param(4, 16, 4, lambda: [], 16, id="bare"),
     pytest.param(
@@ -26,35 +26,33 @@ def items_under_seed(dataset: video.VideoClips, seed: int) -> list[tuple[torch.T
 
 
 def load(
-    data_dir: pathlib.Path, split: str, num_frames: int, frame_stride: int, size: int, *args: Any, **kwargs: Any
+    data_dir: pathlib.Path, split: str, num_frames: int, frameskip: int, size: int, *args: Any, **kwargs: Any
 ) -> video.VideoClips:
     """The shipped dataset and held-out fraction; the rest as load_videos takes it."""
 
-    labelled = video.load_videos(
-        "kinetics400", str(data_dir), split, num_frames, frame_stride, size, 0.1, *args, **kwargs
-    )
+    labelled = video.load_videos("kinetics400", str(data_dir), split, num_frames, frameskip, size, 0.1, *args, **kwargs)
     return cast(video.VideoClips, labelled.dataset)
 
 
 @pytest.mark.parametrize("split", SPLITS)
-@pytest.mark.parametrize(("num_frames", "size", "frame_stride", "augmentations", "output_size"), SETTINGS)
+@pytest.mark.parametrize(("num_frames", "size", "frameskip", "augmentations", "output_size"), SETTINGS)
 def test_fake_clips_are_served_exactly_as_the_real_loader_serves_the_same_videos(
     tmp_path: pathlib.Path,
     split: str,
     num_frames: int,
     size: int,
-    frame_stride: int,
+    frameskip: int,
     augmentations: Callable[[], list[nn.Module]],
     output_size: int,
 ) -> None:
     every = video.FakeVideoClips(num_frames, size, "train", test_fraction=None)  # holds nothing out
-    fake = load(tmp_path / "missing", split, num_frames, frame_stride, size, augmentations(), fake=True)
+    fake = load(tmp_path / "missing", split, num_frames, frameskip, size, augmentations(), fake=True)
     # The real loader reads a cache named after size and stride, so it never decodes anything here.
     torch.save(
         {"frames": every.frames, "labels": every.labels, "classes": every.classes},
-        tmp_path / f"cache_{size}px_stride{frame_stride}_all.pt",
+        tmp_path / f"cache_{size}px_stride{frameskip}_all.pt",
     )
-    real = load(tmp_path, split, num_frames, frame_stride, size, augmentations())
+    real = load(tmp_path, split, num_frames, frameskip, size, augmentations())
 
     assert len(fake) == len(real) == {"train": 18, "test": 2}[split]
     for (fake_clip, fake_label), (real_clip, real_label) in zip(
@@ -64,16 +62,16 @@ def test_fake_clips_are_served_exactly_as_the_real_loader_serves_the_same_videos
         assert fake_label == real_label
 
 
-@pytest.mark.parametrize(("num_frames", "size", "frame_stride", "augmentations", "output_size"), SETTINGS)
+@pytest.mark.parametrize(("num_frames", "size", "frameskip", "augmentations", "output_size"), SETTINGS)
 def test_fake_clips_have_the_promised_shape_dtype_label_and_normalised_range(
     tmp_path: pathlib.Path,
     num_frames: int,
     size: int,
-    frame_stride: int,
+    frameskip: int,
     augmentations: Callable[[], list[nn.Module]],
     output_size: int,
 ) -> None:
-    dataset = load(tmp_path / "missing", "train", num_frames, frame_stride, size, augmentations(), fake=True)
+    dataset = load(tmp_path / "missing", "train", num_frames, frameskip, size, augmentations(), fake=True)
     mean, std = torch.tensor(video.IMAGENET_MEAN), torch.tensor(video.IMAGENET_STD)
     low, high = (-mean / std)[:, None, None, None], ((1 - mean) / std)[:, None, None, None]
 
@@ -88,13 +86,13 @@ def test_fake_clips_have_the_promised_shape_dtype_label_and_normalised_range(
 
 def test_fake_kinetics_reads_and_creates_no_files(tmp_path: pathlib.Path) -> None:
     missing = tmp_path / "missing"
-    load(missing, "train", num_frames=4, frame_stride=4, size=16, fake=True)
+    load(missing, "train", num_frames=4, frameskip=4, size=16, fake=True)
     assert not missing.exists()
     assert list(tmp_path.iterdir()) == []
 
 
 def test_two_fake_kinetics_datasets_hold_identical_videos(tmp_path: pathlib.Path) -> None:
-    first, second = (load(tmp_path, "train", num_frames=4, frame_stride=4, size=16, fake=True) for _ in range(2))
+    first, second = (load(tmp_path, "train", num_frames=4, frameskip=4, size=16, fake=True) for _ in range(2))
 
     assert all(torch.equal(a, b) for a, b in zip(first.frames, second.frames, strict=True))
     assert torch.equal(first.labels, second.labels)
