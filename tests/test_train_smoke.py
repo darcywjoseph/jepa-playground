@@ -617,6 +617,21 @@ def test_a_setting_that_cannot_work_exits_with_one_line_before_the_run_directory
     assert not (tmp_path / "runs").exists()
 
 
+def test_data_smaller_than_one_batch_exits_with_one_line_and_no_checkpoint(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # fake Kinetics trains on 18 clips, and the loader drops a batch that is not full.
+    overrides = [f"run.dir={tmp_path}", "runtime.device=cpu", "data.fake_data=true", "data.num_workers=0"]
+
+    with pytest.raises(SystemExit) as exit_info:
+        run_main(monkeypatch, vjepa_train.main, VJEPA_CONFIG, [*overrides, "data.batch_size=19"])
+
+    assert exit_info.value.code == 2
+    error = capsys.readouterr().err.splitlines()[-1]
+    assert error.startswith("main: error: The training data has 18 samples, which is less than one batch of 19")
+    assert not list(tmp_path.rglob("ckpt*.pt"))
+
+
 def test_a_file_train_cannot_find_exits_with_one_line(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
