@@ -8,8 +8,8 @@ import torch
 from torch import Tensor
 from torch.utils.data import DataLoader
 
-from jepa_playground import configure_logging, variants
-from jepa_playground.config import apply_override, load_config
+from jepa_playground import configure_logging, run, variants
+from jepa_playground.config import apply_override
 from jepa_playground.data.episodes import EpisodeDataset, EpisodeSubset, split_episodes
 from jepa_playground.eval import diagnostics, features
 from jepa_playground.utils import general_utils
@@ -86,15 +86,11 @@ def run_latents(
     """
 
     settings = {**SETTINGS, **(settings or {})}
-    for file in ("config.yaml", "ckpt.pt"):
-        if not (run_dir / file).is_file():
-            raise FileNotFoundError(f"{run_dir / file} does not exist; give a run directory that has been trained.")
-    config = load_config(str(run_dir / "config.yaml"), check_shipped=False)
+    config, checkpoint = run.load_trained(run_dir)
     method = variants.method(config)
     if method.load_world_model is None or method.held_out_episodes is None:
         raise ValueError(f"variant {config['variant']} is not a world model, so it has no latents of episodes.")
 
-    checkpoint = torch.load(run_dir / "ckpt.pt", map_location="cpu")
     stamp = features.checkpoint_stamp(run_dir / "ckpt.pt", checkpoint)
     cache = run_dir / CACHE
     if cache.is_file():

@@ -22,7 +22,7 @@ from typing import Any
 import torch
 
 from jepa_playground import configure_logging, envs, run, variants
-from jepa_playground.config import apply_override, load_config
+from jepa_playground.config import apply_override
 from jepa_playground.data import images
 from jepa_playground.eval import analysis, features, probes, visualize, world
 from jepa_playground.planners import PLANNERS
@@ -123,15 +123,11 @@ def world_task(run_dir: pathlib.Path, task: str, overrides: list[str], device: t
     if "env" in settings and settings["env"] not in envs.ENVS:
         raise ValueError(f"env is {settings['env']!r}; give env= one of: {', '.join(envs.ENVS)}.")
 
-    for file in ("config.yaml", "ckpt.pt"):
-        if not (run_dir / file).is_file():
-            raise FileNotFoundError(f"{run_dir / file} does not exist; give a run directory that has been trained.")
-    config = load_config(str(run_dir / "config.yaml"), check_shipped=False)
+    config, checkpoint = run.load_trained(run_dir)
     method = variants.method(config)
     if method.load_world_model is None or method.held_out_episodes is None:
         raise ValueError(f"variant {config['variant']} is not a world model, so it has no {task} evaluation.")
     held_out_episodes = method.held_out_episodes
-    checkpoint = torch.load(run_dir / "ckpt.pt", map_location="cpu")
 
     def result(metrics: dict[str, Any], data: dict[str, Any] = merged) -> dict[str, Any]:
         return {
@@ -205,8 +201,7 @@ def main() -> None:
     except (FileNotFoundError, ValueError) as error:
         parser.error(str(error))
 
-    config = load_config(str(args.run_dir / "config.yaml"), check_shipped=False)
-    checkpoint = torch.load(args.run_dir / "ckpt.pt", map_location="cpu", mmap=True)
+    config, checkpoint = run.load_trained(args.run_dir)
     num_classes = features.run_num_classes(args.run_dir)
     data = {
         "train_size": len(train[0]),

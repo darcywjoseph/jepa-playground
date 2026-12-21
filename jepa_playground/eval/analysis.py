@@ -11,7 +11,6 @@ import torch.nn.functional as F
 from torch import Tensor
 
 from jepa_playground import envs, run, variants
-from jepa_playground.config import load_config
 from jepa_playground.data.episodes import EpisodeDataset, EpisodeSubset
 from jepa_playground.eval import diagnostics, dynamics, latents, world
 from jepa_playground.eval.dynamics import fit_probe, r_squared
@@ -254,11 +253,11 @@ def run_analysis(
     settings["horizons"] = horizons = (horizons,) if isinstance(horizons, int) else tuple(horizons)
     if not all(isinstance(horizon, int) and horizon >= 1 for horizon in horizons):
         raise ValueError(f"horizons is {horizons!r}; give whole numbers of model steps from 1, such as horizons=1,16.")
-    config = load_config(str(run_dir / "config.yaml"), check_shipped=False)
+    config, checkpoint = run.load_trained(run_dir)
     method = variants.method(config)
     assert method.load_world_model is not None and method.held_out_episodes is not None
     device = device or general_utils.pick_device("auto")
-    model = method.load_world_model(config, torch.load(run_dir / "ckpt.pt", map_location="cpu"), device)
+    model = method.load_world_model(config, checkpoint, device)
     if settings["stride"] is None:
         settings["stride"] = model.action_block
     if not isinstance(settings["stride"], int):

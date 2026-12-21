@@ -11,7 +11,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader
 
-from jepa_playground import configure_logging, variants
+from jepa_playground import configure_logging, run, variants
 from jepa_playground.config import load_config
 from jepa_playground.data import SPLITS
 from jepa_playground.eval import diagnostics
@@ -103,16 +103,9 @@ def run_features(
         ValueError: if split is not train or test, the run's variant has no feature extraction or split is empty.
     """
 
-    if not (run_dir / "config.yaml").is_file():
-        raise FileNotFoundError(f"{run_dir} is not a run directory: it has no config.yaml.")
-    config = load_config(str(run_dir / "config.yaml"), check_shipped=False)
+    config, checkpoint = run.load_trained(run_dir)
     _check_source(config, split)
-    checkpoint_file = run_dir / "ckpt.pt"
-    if not checkpoint_file.is_file():
-        raise FileNotFoundError(f"{checkpoint_file} does not exist; train the run first.")
-
-    checkpoint = torch.load(checkpoint_file, map_location="cpu", mmap=True)
-    stamp = checkpoint_stamp(checkpoint_file, checkpoint)
+    stamp = checkpoint_stamp(run_dir / "ckpt.pt", checkpoint)
     cache = cache_path(run_dir, split)
     if cache.is_file():
         cached = torch.load(cache)

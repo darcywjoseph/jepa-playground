@@ -145,8 +145,9 @@ def test_cli_exits_with_one_line_for_a_missing_run_directory(
         run_cli(monkeypatch, eval_cli.main, str(tmp_path / "missing"), "--device", "cpu")
 
     assert exit_info.value.code == 2
+    missing = tmp_path / "missing" / "config.yaml"
     assert capsys.readouterr().err.endswith(
-        f"\nmain: error: {tmp_path / 'missing'} is not a run directory: it has no config.yaml.\n"
+        f"\nmain: error: {missing} does not exist; give a run directory that has been trained.\n"
     )
 
 
