@@ -1,7 +1,7 @@
 """Time a config's training step and its data pipeline separately.
 
 Usage:
-    python -m jepa_playground.bench <config.yaml> [section.key=value ...] [--phase NAME] [--out file.json]
+    jepa-playground bench <config.yaml> [section.key=value ...] [--phase NAME] [--out file.json]
 
 Model step:
     One fixed batch of fake data, reused for every step, so no data loading is timed.

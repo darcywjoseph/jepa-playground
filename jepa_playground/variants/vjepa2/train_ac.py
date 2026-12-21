@@ -1,7 +1,7 @@
 """Train V-JEPA 2-AC as an action-conditioned predictor on top of a frozen V-JEPA 2 encoder.
 
 Usage:
-    python -m jepa_playground.variants.vjepa2.train_ac <config.yaml> encoder_checkpoint=null optimization.epochs=5
+    jepa-playground train vjepa2/toy_VJEPA2_AC encoder_checkpoint=null optimization.epochs=5
 
 as per official implementation, the encoder is frozen and the predictor is trained.
 """

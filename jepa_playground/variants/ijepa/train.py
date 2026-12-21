@@ -1,7 +1,7 @@
 """Train I-JEPA on the image dataset the config names, CIFAR-10 by default.
 
 Usage:
-    python -m jepa_playground.variants.ijepa.train <config.yaml> optimization.lr=3e-4 data.fake_data=true
+    jepa-playground train ijepa/cifar10_IJEPA optimization.lr=3e-4 data.fake_data=true
 
 Note:
     - warmup 5% of training run rather than fixed at 15 epochs.

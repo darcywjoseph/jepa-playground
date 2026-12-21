@@ -1,6 +1,6 @@
 """A table of result files, averaged over the runs that differ only by seed.
 
-Usage: python -m jepa_playground.results runs/*
+Usage: jepa-playground results runs/*
 """
 
 import argparse
