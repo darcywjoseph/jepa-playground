@@ -53,7 +53,7 @@ def train_main(prog: str, args: list[str]) -> Callable[[], None]:
     from jepa_playground.config import load_config
 
     parser = argparse.ArgumentParser(prog=prog, description="Trains the method the config's variant key names.")
-    parser.add_argument("config", help="Path to a YAML config, e.g. one in jepa_playground/variants/*/configs/")
+    parser.add_argument("config", help="a YAML config file, or the name of a shipped config, e.g. ijepa/cifar10_IJEPA")
     parser.add_argument(
         "overrides", nargs="*", help="config values to replace, as section.key=value, e.g. optimization.lr=3e-4"
     )

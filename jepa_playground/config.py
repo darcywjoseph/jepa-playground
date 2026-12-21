@@ -67,7 +67,8 @@ def load_config(path: str, overrides: Sequence[str] = (), check_shipped: bool = 
     does not have is refused, and so is a key it has that the file leaves out.
 
     Args:
-        path: Path to a .yaml file whose top level is a mapping.
+        path: Path to a .yaml file whose top level is a mapping, or the name of a shipped config as
+            `jepa-playground config` lists it, e.g. ijepa/cifar10_IJEPA. A file at the path comes first.
         overrides: Strings of the form `section.key=value`, e.g. `phases.pretrain.max_steps=100`. A later
             override of the same key wins.
         check_shipped: False for the config a run was trained with, which is read as it is, even if a key
@@ -77,13 +78,13 @@ def load_config(path: str, overrides: Sequence[str] = (), check_shipped: bool = 
         The config as nested dicts, e.g. config["optimization"]["lr"]. Each call returns a new dict.
 
     Raises:
-        FileNotFoundError: if path does not exist.
+        FileNotFoundError: if path is neither a file nor the name of a shipped config.
         ValueError: if the file's top level is not a mapping, the file does not fit its variant's shipped
             config, or an override is malformed, names a key the config does not have, names a whole section,
             or gives a value of the wrong type.
     """
 
-    with open(path) as file:
+    with open(_file(path)) as file:
         config = yaml.load(file, Loader)
 
     if not isinstance(config, dict):
@@ -101,6 +102,20 @@ def load_config(path: str, overrides: Sequence[str] = (), check_shipped: bool = 
         apply_override(config, override)
 
     return config
+
+
+def _file(path: str) -> pathlib.Path:
+    """Returns the file at path, or the shipped config path names when there is no such file."""
+
+    variant, _, name = path.partition("/")
+    shipped = pathlib.Path(__file__).parent / "variants" / variant / "configs" / f"{name}.yaml"
+    if pathlib.Path(path).is_file():
+        return pathlib.Path(path)
+    if not shipped.is_file():
+        raise FileNotFoundError(
+            f"{path} is neither a file nor the name of a shipped config. `jepa-playground config` lists the names."
+        )
+    return shipped
 
 
 @functools.cache

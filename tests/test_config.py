@@ -58,6 +58,24 @@ def test_no_overrides_returns_the_file_content(path: str) -> None:
     assert load_config(path) == CONFIG
 
 
+def test_a_shipped_config_is_read_by_its_name_unless_a_file_is_at_that_path(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    shipped = load_config("ijepa/cifar10_IJEPA")
+    (tmp_path / "ijepa").mkdir()
+    (tmp_path / "ijepa" / "cifar10_IJEPA").write_text(CONFIG_YAML)
+
+    assert shipped == load_config(str(VARIANTS / "ijepa/configs/cifar10_IJEPA.yaml"))
+    assert load_config("ijepa/cifar10_IJEPA") == CONFIG
+
+
+@pytest.mark.parametrize("name", ["missing.yaml", "ijepa/nope", "ijepa", "."])
+def test_a_name_that_is_neither_a_file_nor_a_shipped_config_is_refused(name: str) -> None:
+    with pytest.raises(FileNotFoundError, match="neither a file nor the name of a shipped config"):
+        load_config(name)
+
+
 def test_two_loads_return_independent_dicts(path: str) -> None:
     first = load_config(path)
     first["data"]["batch_size"] = 1
