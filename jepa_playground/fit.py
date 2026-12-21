@@ -81,7 +81,8 @@ def start(config: dict[str, Any]) -> tuple[torch.device, runtime.Settings, pathl
     configure_logging()
     device = general_utils.pick_device(config["runtime"]["device"])
     settings = runtime.setup(device, config["runtime"])
-    return device, settings, run.start_run(config, device, settings)
+    kind = "image" if variants.method(config).load_world_model is None else "world"
+    return device, settings, run.start_run(config, device, settings, kind)
 
 
 def total_steps(config: dict[str, Any], loader: DataLoader, phase: str | None = None) -> int:

@@ -378,7 +378,7 @@ def test_resume_accepts_a_moved_run_with_other_data_dir_and_log_every(tmp_path: 
 
     assert printed_steps(output) == [(None, 7)]
     meta = json.loads((tmp_path / "moved" / "first" / "meta.json").read_text())
-    assert [set(resumed) for resumed in meta["resumes"]] == [META]
+    assert [set(resumed) for resumed in meta["resumes"]] == [META - {"kind"}]
 
 
 def test_resume_of_a_finished_run_runs_no_steps_and_leaves_it_unchanged(tmp_path: pathlib.Path) -> None:

@@ -226,3 +226,20 @@ def test_an_analysis_is_served_and_its_env_listed_once_its_result_is_written(vie
     (viewer.root / "first" / "result-analysis.json").write_text(json.dumps(result))
     assert get(viewer, "/api/runs/first/analysis") == {"env": "toy", "names": ["x", "y"]}
     assert get(viewer, "/api/runs")["runs"][0]["analysis"] == "toy"
+
+
+def test_a_run_is_of_the_kind_its_meta_file_holds_and_older_runs_of_the_kind_of_their_variant(
+    viewer: server.Viewer,
+) -> None:
+    for name, variant, meta in (("new", "my.method", {"kind": "world"}), ("older", "lewm", {}), ("plain", "x", {})):
+        config = {"variant": variant, "run": {"name": name}}
+        (viewer.root / name).mkdir()
+        (viewer.root / name / "config.yaml").write_text(json.dumps(config))
+        (viewer.root / name / "meta.json").write_text(json.dumps(meta))
+        result = {"schema": "jepa.result/v1", "kind": "plan", "metrics": {"success_rate": 0.5}, "config": config}
+        (viewer.root / name / "result-plan.json").write_text(json.dumps(result | {"data": {}}))
+
+    kinds = {run["name"]: run["kind"] for run in get(viewer, "/api/runs")["runs"]}
+    models = {row["name"]: row["model"] for row in get(viewer, "/api/results")}
+
+    assert {name: kinds[name] for name in models} == models == {"new": "world", "older": "world", "plain": "image"}

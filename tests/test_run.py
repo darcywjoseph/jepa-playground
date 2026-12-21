@@ -22,7 +22,7 @@ from tests.conftest import IJEPA_CONFIG, VARIANTS, Crash, read_jsonl
 
 CPU = torch.device("cpu")
 META = {"git_commit", "git_dirty", "argv", "jepa_playground", "python", "torch", "platform", "device", "device_name"}
-META |= {"runtime", "time"}
+META |= {"runtime", "time", "kind"}
 
 
 def config_in(directory: pathlib.Path, *overrides: str) -> dict[str, Any]:
