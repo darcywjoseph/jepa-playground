@@ -2,15 +2,16 @@
 
 Usage:
     jepa-playground eval <run_dir> [probe=knn,linear] [--device auto|cuda|mps|cpu]
-    jepa-playground eval <run_dir> plan env=pusht [planner=cem episodes=50 samples=300 ...]
+    jepa-playground eval <run_dir> plan [planner=cem episodes=50 samples=300 env=pusht ...]
     jepa-playground eval <run_dir> rollout [horizon=5 ...]
-    jepa-playground eval <run_dir> state_probe env=pusht [ridge=1.0 ...]
-    jepa-playground eval <run_dir> analysis env=pusht [episodes=200 frames=2000 ...]
+    jepa-playground eval <run_dir> state_probe [ridge=1.0 env=pusht ...]
+    jepa-playground eval <run_dir> analysis [episodes=200 frames=2000 env=pusht ...]
 
 The first runs kNN and linear probes on frozen features. The others need a world model: plan measures how often
 planning reaches a goal taken from held-out episodes, rollout the error of imagined latents by horizon, and state_probe
 how well a linear map reads the state from a latent. analysis writes state probes and PCA of the latents for the
-viewer. Any setting of the task or of its planner can be replaced.
+viewer. Any setting of the task or of its planner can be replaced. env= is needed only when the run's config does not
+name its environment. A planner other than the default writes result-plan-<planner>.json.
 """
 
 import argparse
@@ -120,7 +121,7 @@ def world_task(run_dir: pathlib.Path, task: str, overrides: list[str], device: t
     planner_settings = {key: merged[key] for key in planner_settings}
     if task == "plan" and settings["action_prior"] not in ("dataset", "range"):
         raise ValueError(f"action_prior is {settings['action_prior']!r}; use dataset or range.")
-    if "env" in settings and settings["env"] not in envs.ENVS:
+    if settings.get("env") is not None and settings["env"] not in envs.ENVS:
         raise ValueError(f"env is {settings['env']!r}; give env= one of: {', '.join(envs.ENVS)}.")
 
     config, checkpoint = run.load_trained(run_dir)
@@ -128,11 +129,20 @@ def world_task(run_dir: pathlib.Path, task: str, overrides: list[str], device: t
     if method.load_world_model is None or method.held_out_episodes is None:
         raise ValueError(f"variant {config['variant']} is not a world model, so it has no {task} evaluation.")
     held_out_episodes = method.held_out_episodes
+    if "env" in settings and settings["env"] is None:
+        settings["env"] = merged["env"] = method.env(config)
+        if settings["env"] is None:
+            raise ValueError(
+                f"the run's config does not name its environment; give env= one of: {', '.join(envs.ENVS)}."
+            )
+
+    # the default planner's result is the run's planning result; another planner's is kept beside it.
+    kind = task if task != "plan" or name == SETTINGS["plan"]["planner"] else f"plan-{name}"
 
     def result(metrics: dict[str, Any], data: dict[str, Any] = merged) -> dict[str, Any]:
         return {
             "schema": run.SCHEMA,
-            "kind": task,
+            "kind": kind,
             "metrics": metrics,
             "config": config,
             "data": {**data, "checkpoint_epoch": checkpoint["epoch"], "checkpoint_step": checkpoint["step"]},
@@ -181,7 +191,7 @@ def main() -> None:
             result = world_task(args.run_dir, args.task[0], args.task[1:], device)
         except (FileNotFoundError, ValueError) as error:
             parser.error(str(error))
-        path = args.run_dir / f"result-{args.task[0]}.json"
+        path = args.run_dir / f"result-{result['kind']}.json"
         run.write_result(result, path)
         summary = ", ".join(f"{key} {value:.4g}" for key, value in result["metrics"].items())
         print(f"{args.task[0]}: {summary}, wrote {path}")

@@ -189,22 +189,25 @@ def test_the_eval_command_writes_results_the_table_can_read(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tiny_run(tmp_path)
-    plan = "plan env=toy episodes=2 horizon=1 receding_horizon=1 goal_offset_steps=2 eval_budget=2"
-    for task in (f"{plan} samples=4 topk=2 iterations=1", "rollout horizon=2 windows=4", "state_probe env=toy"):
+    # the run's method names its environment, so no task is told env=.
+    plan = "plan episodes=2 horizon=1 receding_horizon=1 goal_offset_steps=2 eval_budget=2"
+    tasks = (f"{plan} samples=4 topk=2 iterations=1", f"{plan} planner=random", "rollout horizon=2 windows=4")
+    for task in (*tasks, "state_probe"):
         monkeypatch.setattr(sys, "argv", ["eval", str(path), *task.split(), "--device", "cpu"])
         eval_cli.main()
 
     rows = results.aggregate(results.load_results([path]))
-    assert {row["kind"] for row in rows} == {"plan", "rollout", "state_probe"}
+    assert {row["kind"] for row in rows} == {"plan", "plan-random", "rollout", "state_probe"}
+    assert (path / "result-plan-random.json").is_file()
     plan_data = next(r["data"] for r in results.load_results([path]) if r["kind"] == "plan")
-    assert plan_data["samples"] == 4 and plan_data["goal_offset_steps"] == 2
+    assert plan_data["samples"] == 4 and plan_data["goal_offset_steps"] == 2 and plan_data["env"] == "toy"
 
 
 @pytest.mark.parametrize(
     ("task", "message"),
     [
-        ("plan", "env is None; give env= one of: pusht, toy, tworoom."),
-        ("state_probe", "env is None; give env= one of: pusht, toy, tworoom."),
+        ("plan env=moon", "env is 'moon'; give env= one of: pusht, toy, tworoom."),
+        ("state_probe env=moon", "env is 'moon'; give env= one of: pusht, toy, tworoom."),
         ("plan env=toy planner=sgd", "planner is 'sgd'; choose from cem, icem, mppi, grad, random."),
         (
             "rollout samples=4",

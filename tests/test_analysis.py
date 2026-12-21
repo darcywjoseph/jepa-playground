@@ -160,7 +160,7 @@ def test_the_eval_command_writes_the_analysis_and_a_result(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     path = tiny_run(tmp_path / "data")  # the run lands in tmp_path / "runs"
-    task = "analysis env=toy episodes=3 test_fraction=0.34 frames=10 horizons=1,1000"
+    task = "analysis episodes=3 test_fraction=0.34 frames=10 horizons=1,1000"
     monkeypatch.setattr(sys, "argv", ["eval", str(path), *task.split(), "--device", "cpu"])
     eval_cli.main()
 
@@ -178,11 +178,11 @@ def test_the_eval_command_writes_the_analysis_and_a_result(
     assert result["data"]["stride"] == 1 and result["metrics"] == written["metrics"]
 
 
-def test_the_eval_command_asks_for_an_environment(
+def test_the_eval_command_refuses_an_unknown_environment(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     path = tiny_run(tmp_path / "data")  # the run lands in tmp_path / "runs"
-    monkeypatch.setattr(sys, "argv", ["eval", str(path), "analysis", "--device", "cpu"])
+    monkeypatch.setattr(sys, "argv", ["eval", str(path), "analysis", "env=moon", "--device", "cpu"])
     with pytest.raises(SystemExit):
         eval_cli.main()
     assert "give env= one of" in capsys.readouterr().err
