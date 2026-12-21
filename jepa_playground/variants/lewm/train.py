@@ -193,16 +193,9 @@ def train(config: dict[str, Any]) -> LeWM:
             encoder_output, watching = online.watch_target_tokens(model.encoder)
             hooks.enter_context(watching)
         for epoch, step, batch in fit.steps(config, path, loader, {"model": model, "optimizer": optimizer}, device):
-            learning_rate = training_utils.warmup_cosine_schedule(
-                step,
-                total_steps,
-                warmup_steps,
-                optimiser_config["start_lr"],
-                optimiser_config["lr"],
-                optimiser_config["final_lr"],
+            learning_rate, weight_decay = training_utils.set_cosine_schedule(
+                optimizer, optimiser_config, step, total_steps, warmup_steps
             )
-            weight_decay = optimiser_config["weight_decay"]
-            training_utils.set_lr_and_weight_decay(optimizer, learning_rate, weight_decay)
 
             loss, terms = fit.optimize(
                 model, optimizer, training_step, batch, step, device, settings, optimiser_config["grad_clip"]

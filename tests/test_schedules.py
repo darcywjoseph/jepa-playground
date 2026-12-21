@@ -67,3 +67,14 @@ def test_warmup_steps_are_the_nearest_whole_share_of_the_run(total: int, fractio
 def test_a_warmup_share_outside_the_run_is_refused() -> None:
     with pytest.raises(ValueError, match="between 0 and 1"):
         training_utils.warmup_steps(100, 1.5)
+
+
+def test_set_cosine_schedule_sets_both_values_and_holds_the_weight_decay_without_a_final_one() -> None:
+    parameters = [{"params": [torch.nn.Parameter(torch.zeros(1))], "decay": True}]
+    optimizer = torch.optim.AdamW(parameters)
+    section = {"start_lr": 0.0, "lr": 1.0, "final_lr": 0.0, "weight_decay": 0.1}
+
+    assert training_utils.set_cosine_schedule(optimizer, section, 5, 20, 10) == (0.5, 0.1)
+    assert (optimizer.param_groups[0]["lr"], optimizer.param_groups[0]["weight_decay"]) == (0.5, 0.1)
+    falling = {**section, "final_weight_decay": 0.3}
+    assert training_utils.set_cosine_schedule(optimizer, falling, 20, 20, 10) == (0.0, 0.3)

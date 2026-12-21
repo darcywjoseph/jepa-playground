@@ -93,6 +93,24 @@ def linear_schedule(step: int, total_steps: int, start: float, end: float) -> fl
     return start + progress * (end - start)
 
 
+def set_cosine_schedule(
+    optimizer: torch.optim.Optimizer, section: dict, step: int, total_steps: int, warmup_steps: int
+) -> tuple[float, float]:
+    """Sets the step's learning rate and weight decay on the optimiser and returns both.
+
+    The learning rate warms up from start_lr to lr and falls by a cosine to final_lr. The weight decay goes by a
+    cosine from weight_decay to final_weight_decay, or stays at weight_decay in a section without that key.
+    """
+
+    learning_rate = warmup_cosine_schedule(
+        step, total_steps, warmup_steps, section["start_lr"], section["lr"], section["final_lr"]
+    )
+    start = section["weight_decay"]
+    weight_decay = warmup_cosine_schedule(step, total_steps, 0, start, start, section.get("final_weight_decay", start))
+    set_lr_and_weight_decay(optimizer, learning_rate, weight_decay)
+    return learning_rate, weight_decay
+
+
 def set_lr_and_weight_decay(optimizer: torch.optim.Optimizer, learning_rate: float, weight_decay: float) -> None:
     """Sets the learning rate on every parameter group and the weight decay on the groups marked "decay"."""
 

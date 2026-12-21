@@ -1,10 +1,12 @@
 """The parts of a training loop every method shares: the run, its epochs, optimiser step, kNN check and checkpoints."""
 
 import argparse
+import contextlib
+import functools
 import logging
 import pathlib
-from collections.abc import Callable, Iterator, Mapping
-from typing import Any, Protocol
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from typing import Any, Protocol, cast
 
 import torch
 from torch import nn
@@ -13,7 +15,7 @@ from torch.utils.data import DataLoader
 from jepa_playground import components, configure_logging, run, runtime, variants
 from jepa_playground.config import load_config
 from jepa_playground.data import SPLITS, Labelled
-from jepa_playground.eval import online
+from jepa_playground.eval import diagnostics, online
 from jepa_playground.utils import general_utils
 
 logger = logging.getLogger(__name__)
@@ -237,3 +239,77 @@ def knn(
     run.log(
         path, {**({} if phase is None else {"phase": phase}), "step": step - 1, "epoch": epoch, "knn_acc": accuracy}
     )
+
+
+def train_masked(
+    config: dict[str, Any],
+    path: pathlib.Path,
+    device: torch.device,
+    settings: runtime.Settings,
+    model: Any,
+    optimizer: torch.optim.Optimizer,
+    loader: DataLoader,
+    num_classes: int,
+    training_step: Callable[[Any, Any, int], dict[str, torch.Tensor]],
+    load_split: Callable[[dict[str, Any], str, str | None], Labelled],
+    schedule: Callable[[int], tuple[float, float | None, float]],
+    log_media: Callable[[int, Sequence[Any], torch.Tensor, torch.Tensor], None],
+    phase: str | None = None,
+    probe: online.OnlineProbe | None = None,
+) -> online.OnlineProbe | None:
+    """Trains a model that predicts masked tokens of a target encoder, from the run's checkpoint to its last step.
+
+    The loop of I-JEPA, V-JEPA and each phase of V-JEPA 2. A step sets the schedule, optimises, moves the target
+    encoder, trains the online probe and logs. An epoch ends with the kNN check and a checkpoint.
+
+    Args:
+        model: has `evaluation_encoder`, `predictor` and `update_target_encoder(momentum)`.
+        loader: yields batches that start with (inputs, labels).
+        schedule: schedule(step) sets the optimiser's learning rate and weight decay and returns
+            (learning rate, weight decay to log or None, target encoder momentum).
+        log_media: log_media(step, batch, target tokens [B, N, D], the predictor's last output) logs a step's images.
+        probe: an online probe to keep training; None starts one if eval.online_probe is on.
+
+    Returns:
+        The online probe, or None without one.
+    """
+
+    logs_config, eval_config = config["logging"], config["eval"]
+    with contextlib.ExitStack() as hooks:
+        target_output, watching = online.watch_target_tokens(model.evaluation_encoder)
+        hooks.enter_context(watching)
+        if eval_config["online_probe"] and probe is None:
+            probe = online.OnlineProbe(
+                config["model"]["embedding_dimension"], num_classes, eval_config["probe_lr"], device
+            )
+        media_every = logs_config["media_every"]
+        predicted: dict[str, torch.Tensor] = {}
+        if media_every:
+            hooks.enter_context(
+                model.predictor.register_forward_hook(lambda module, args, output: predicted.update(last=output))
+            )
+
+        parts: dict[str, Stateful] = {"model": model, "optimizer": optimizer}
+        if probe is not None:
+            parts["probe"] = probe
+        end_epoch = functools.partial(
+            knn, config, model, load_split, cast(int, loader.batch_size), device, path, phase=phase
+        )
+        runtime.compile_modules(settings, *model.children())
+        for epoch, step, batch in steps(config, path, loader, parts, device, phase, end_epoch):
+            learning_rate, weight_decay, momentum = schedule(step)
+            loss, terms = optimize(model, optimizer, training_step, batch, step, device, settings)
+            tokens = target_output["tokens"]
+            model.update_target_encoder(momentum)
+
+            if probe is not None:
+                terms["probe_loss"], terms["probe_acc"] = probe.step(tokens.mean(dim=1), batch[1])
+
+            if step % logs_config["log_every"] == 0:
+                emb = diagnostics.embedding_diagnostics(model.evaluation_encoder, batch[0])
+                log_step(path, epoch, step, loss, learning_rate, emb, terms, weight_decay, phase)
+
+            if media_every and step % media_every == 0:
+                log_media(step, batch, tokens, predicted["last"])
+
+    return probe
