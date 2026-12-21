@@ -130,8 +130,14 @@ def _first_difference(config: dict[str, Any], saved: dict[str, Any], prefix: str
     return None
 
 
-def start_run(config: dict[str, Any], device: torch.device, settings: runtime.Settings | None = None) -> pathlib.Path:
+def start_run(
+    config: dict[str, Any], device: torch.device, settings: runtime.Settings | None = None, kind: str = "image"
+) -> pathlib.Path:
     """Starts or, with `run.resume=true`, continues the run directory, then seeds from `run.seed`.
+
+    Args:
+        kind: "world" for a world model, "image" for any other; `meta.json` keeps it for the viewer, which shows
+            the two apart.
 
     Returns:
         The run directory. A new run writes `config.yaml` and `meta.json`. A resume adds to "resumes" in `meta.json`
@@ -162,7 +168,8 @@ def start_run(config: dict[str, Any], device: torch.device, settings: runtime.Se
     else:
         path.mkdir(parents=True, exist_ok=True)
         (path / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
-        (path / "meta.json").write_text(json.dumps(run_metadata(device, settings), indent=2) + "\n")
+        meta = {**run_metadata(device, settings), "kind": kind}
+        (path / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
         (path / "metrics.jsonl").unlink(missing_ok=True)
         (path / "media.jsonl").unlink(missing_ok=True)
         shutil.rmtree(path / "media", ignore_errors=True)

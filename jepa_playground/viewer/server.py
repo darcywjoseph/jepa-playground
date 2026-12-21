@@ -25,7 +25,8 @@ PAGES = {
     "/style.css": ("style.css", "text/css"),
     "/app.js": ("app.js", "text/javascript"),
 }
-WORLD_VARIANTS = {"lewm", "vjepa2_ac"}
+# the world models of runs started before `meta.json` held their kind.
+OLDER_WORLD_VARIANTS = {"lewm", "vjepa2_ac"}
 LIST_KEYS = ("loss", "prediction_loss", "probe_acc", "knn_acc", "emb_std", "emb_rank")
 MEDIA_TYPES = {".png": "image/png", ".mp4": "video/mp4"}
 ROLLOUT_KINDS = ("plan_goal", "plan")
@@ -210,7 +211,7 @@ class Viewer(ThreadingHTTPServer):
         summary = {
             "name": name,
             "variant": config.get("variant"),
-            "kind": "world" if config.get("variant") in WORLD_VARIANTS else "image",
+            "kind": run_kind(meta, config),
             "seed": (config.get("run") or {}).get("seed"),
             "group": hashlib.sha1(
                 json.dumps(experiment_settings(config), sort_keys=True, default=str).encode()
@@ -244,14 +245,23 @@ class Viewer(ThreadingHTTPServer):
         loaded = []
         for file in sorted(file for name in self.names() for file in (self.root / name).glob("result-*.json")):
             try:
-                loaded += results.load_results([file])
+                found = results.load_results([file])
             except (OSError, ValueError):
                 continue
+            meta = _read(file.parent / "meta.json", json.loads) or {}
+            loaded += [(run_kind(meta, result["config"]), result) for result in found]
         rows = []
         for model in ("image", "world"):
-            mine = [r for r in loaded if (r["config"].get("variant") in WORLD_VARIANTS) == (model == "world")]
+            mine = [result for kind, result in loaded if kind == model]
             rows += [{**row, "model": model} for row in results.aggregate(mine)]
         return rows
+
+
+def run_kind(meta: dict[str, Any], config: dict[str, Any]) -> str:
+    """Returns "world" or "image": the kind the run's `meta.json` holds, or what its variant says for an older run."""
+
+    older = "world" if config.get("variant") in OLDER_WORLD_VARIANTS else "image"
+    return str(meta.get("kind") or older)
 
 
 def _read(file: pathlib.Path, load: Any) -> Any:
