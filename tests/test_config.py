@@ -9,7 +9,7 @@ import pytest
 import torch
 
 import jepa_playground
-from jepa_playground.config import NULL_TYPES, apply_override, load_config
+from jepa_playground.config import NULL_TYPES, apply_override, experiment_settings, load_config
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 
@@ -428,3 +428,12 @@ def test_vjepa2_with_a_pretrain_checkpoint_skips_pretrain_and_starts_the_cooldow
     assert phase == "cooldown"
     assert init is not None and torch.equal(init["weight"], pretrained["weight"])
     assert path == tmp_path / "runs" / "vjepa2_kinetics400"
+
+
+def test_runs_on_another_device_or_worker_count_are_not_seeds_of_one_experiment() -> None:
+    config = {"runtime": {"device": "cpu"}, "data": {"num_workers": 0, "data_dir": "a"}, "run": {"seed": 0}}
+    moved = {"runtime": {"device": "cpu"}, "data": {"num_workers": 0, "data_dir": "b"}, "run": {"seed": 1}}
+    other = {"runtime": {"device": "mps"}, "data": {"num_workers": 2, "data_dir": "a"}, "run": {"seed": 0}}
+
+    assert experiment_settings(config) == experiment_settings(moved)
+    assert experiment_settings(config) != experiment_settings(other)

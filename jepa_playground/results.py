@@ -42,7 +42,7 @@ def load_results(paths: list[pathlib.Path]) -> list[dict[str, Any]]:
 def _group_key(result: dict[str, Any]) -> str:
     """Returns what seeds of one experiment share: kind, data, config and, for a bench result, the hardware.
 
-    The config leaves out `run` and the other settings in RESUME_MAY_CHANGE, which cannot change a result.
+    The config leaves out `run` and the other settings in SAME_RESULT, which cannot change a result.
     """
 
     config = experiment_settings(result["config"])
