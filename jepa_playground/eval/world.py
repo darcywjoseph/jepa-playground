@@ -10,6 +10,7 @@ from torchvision.utils import make_grid
 
 from jepa_playground import envs, run
 from jepa_playground.data.episodes import EpisodeDataset, split_episodes
+from jepa_playground.eval import dynamics
 from jepa_playground.planners import PLANNERS
 from jepa_playground.utils import general_utils
 from jepa_playground.world_model import WorldModel
@@ -246,16 +247,12 @@ def state_probe(
     for part in split_episodes(dataset, settings["test_fraction"], settings["seed"]):
         data = _windows(part, settings["windows"], settings["seed"])  # type: ignore[arg-type]
         latents = _encode(model, data["pixels"], device)[:, 0]
-        features.append(latents.reshape(*latents.shape[:1], -1, latents.shape[-1]).mean(dim=1).cpu().double())
-        states.append(data[column][:, 0].double())
+        features.append(latents.reshape(*latents.shape[:1], -1, latents.shape[-1]).mean(dim=1).cpu())
+        states.append(data[column][:, 0])
 
-    mean, std = features[0].mean(dim=0), features[0].std(dim=0).clamp(min=1e-8)
-    train, test = (torch.cat([(x - mean) / std, torch.ones(len(x), 1)], dim=1) for x in features)
-    penalty = settings["ridge"] * torch.eye(train.size(1), dtype=torch.float64)
-    weights = torch.linalg.solve(train.T @ train + penalty, train.T @ states[0])
-    varies = (states[1] != states[1][0]).any(dim=0)
-    if not varies.any():
+    fit = torch.arange(len(features[0]) + len(features[1])) < len(features[0])
+    predicted = dynamics.fit_probe(torch.cat(features), torch.cat(states), fit, settings["ridge"])
+    scores = dynamics.r_squared(predicted[~fit], states[1])
+    if scores.isnan().all():
         raise ValueError(f"the {column} column does not vary on the test episodes, so there is nothing to probe.")
-    residual = (test @ weights - states[1]).square().sum(dim=0)
-    total = (states[1] - states[1].mean(dim=0)).square().sum(dim=0)
-    return {"r2": float((1 - residual / total)[varies].mean())}
+    return {"r2": float(scores.nanmean())}
