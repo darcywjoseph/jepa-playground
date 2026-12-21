@@ -137,6 +137,15 @@ def test_check_refuses_an_override_that_only_a_part_not_chosen_uses(overrides: l
         components.check(config, overrides)
 
 
+@pytest.mark.parametrize("name", ["embedding_dimension", "predictor_dimension"])
+def test_check_refuses_heads_that_do_not_divide_a_dimension_of_the_model(name: str) -> None:
+    model = {"embedding_dimension": 192, "predictor_dimension": 96, "num_heads": 3}
+    components.check({"model": model})
+
+    with pytest.raises(ValueError, match=f"model.num_heads is 3, which does not divide model.{name}, 100."):
+        components.check({"model": {**model, name: 100}})
+
+
 def test_check_takes_an_override_the_chosen_part_uses_or_a_config_without_the_choice() -> None:
     config = {"loss": {"target": "ema", "regularizer": "sigreg"}}
     components.check(config, ["optimization.ema=[0.99,1.0]", "loss.regularizer_weight=0.1", "optimization.lr=1e-3"])

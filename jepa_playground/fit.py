@@ -29,22 +29,39 @@ class Stateful(Protocol):
     def load_state_dict(self, state: dict[str, Any], /) -> Any: ...
 
 
+def check(config: dict[str, Any], overrides: Sequence[str] = (), resume: bool = False) -> None:
+    """Raises, in one line, for a setting that cannot work.
+
+    Checked in order: the parts the config names, runtime, with resume a run that differs from the config (see
+    `run.check_resume`), then what the config's method refuses.
+
+    Raises:
+        ValueError: for any of these but a device this machine does not have.
+        RuntimeError: if runtime.device is not available here.
+    """
+
+    method = variants.method(config)
+    components.check(config, overrides)
+    runtime.check(config["runtime"])
+    general_utils.pick_device(config["runtime"]["device"])
+    if resume:
+        run.check_resume(config)
+    method.check(config)
+
+
 def main(
     description: str | None,
     train: Callable[[dict[str, Any]], object],
-    check: Callable[[dict[str, Any]], None] = lambda config: None,
-    errors: tuple[type[Exception], ...] = (FileExistsError,),
+    errors: tuple[type[Exception], ...] = (FileExistsError, FileNotFoundError),
 ) -> None:
     """Reads a config and its overrides from the command line, checks them, trains and prints where it saved.
 
-    A setting that cannot work stops the command with one line before the run directory is made: one of the
-    components it names, runtime, a resume that differs from the run (see `run.check_resume`), or what the method's
-    check refuses.
+    A config that cannot be read or a setting `check` refuses stops the command with one line before the run
+    directory is made.
 
     Args:
         description: the train module's docstring, shown by --help.
         train: the method's train(config).
-        check: raises ValueError for a setting of the method's that cannot work.
         errors: what train may raise that is the config's fault, shown as one line too.
     """
 
@@ -58,11 +75,8 @@ def main(
 
     try:
         config = load_config(args.config, args.overrides)
-        components.check(config, args.overrides)
-        runtime.check(config["runtime"])
-        run.check_resume(config)
-        check(config)
-    except ValueError as error:
+        check(config, args.overrides, resume=True)
+    except (OSError, ValueError, RuntimeError) as error:
         parser.error(str(error))
 
     try:

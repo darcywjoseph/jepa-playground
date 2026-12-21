@@ -50,7 +50,8 @@ def lookup(registry: Mapping[str, Part], name: str, key: str) -> Part:
 
 
 def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
-    """Raises ValueError unless every part the config names is in its registry and every override is used.
+    """Raises ValueError unless every part the config names is in its registry, model.num_heads divides the model's
+    dimensions and every override is used.
 
     A key the config does not have is skipped: V-JEPA 2-AC has no predictor, target or regulariser to choose.
 
@@ -63,6 +64,12 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
         section, name = key.split(".")
         if name in config.get(section, {}):
             lookup(registry, config[section][name], key)
+    model = config.get("model", {})
+    for name in ("embedding_dimension", "predictor_dimension"):
+        if name in model and "num_heads" in model and model[name] % model["num_heads"]:
+            raise ValueError(
+                f"model.num_heads is {model['num_heads']}, which does not divide model.{name}, {model[name]}."
+            )
     for override in overrides:
         key = override.split("=", 1)[0]
         if key not in USED_ONLY_BY:

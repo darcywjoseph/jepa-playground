@@ -371,6 +371,9 @@ CANNED: dict[str, Any] = {
         ([str(VARIANTS / IJEPA_CONFIG), "runtime.device=gpu"], "runtime.device"),
         ([str(VARIANTS / IJEPA_CONFIG), "--steps", "0"], "--steps"),
         (["no-such-config.yaml"], "no-such-config.yaml"),
+        ([str(VARIANTS / IJEPA_CONFIG), "variant=my.methd.train"], "there is no module named 'my'"),
+        ([str(VARIANTS / IJEPA_CONFIG), "model.num_heads=5"], "does not divide model.embedding_dimension"),
+        ([str(VARIANTS / "lewm/configs/pusht_LeWM.yaml"), "data.path=none.h5"], "data.path is 'none.h5'"),
     ],
 )
 def test_cli_errors_exit_2_with_one_line_and_measure_nothing(
@@ -387,6 +390,21 @@ def test_cli_errors_exit_2_with_one_line_and_measure_nothing(
     last_line = capsys.readouterr().err.strip().splitlines()[-1]
     assert last_line.startswith("main: error: ") and message in last_line
     assert stubbed_run_bench == []
+
+
+def test_cli_shows_a_dataset_too_small_to_time_in_one_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def too_short(*args: Any) -> dict[str, Any]:
+        raise ValueError("the loader is too short to time")
+
+    monkeypatch.setattr(bench, "run_bench", too_short)
+
+    with pytest.raises(SystemExit) as exit_info:
+        run_cli(monkeypatch, bench.main, str(VARIANTS / IJEPA_CONFIG), "runtime.device=cpu")
+
+    assert exit_info.value.code == 2
+    assert capsys.readouterr().err.splitlines()[-1] == "main: error: the loader is too short to time"
 
 
 def test_cli_error_for_a_config_without_variant(

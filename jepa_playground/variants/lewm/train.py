@@ -225,14 +225,16 @@ def check(config: dict[str, Any]) -> None:
 
 variants.register(
     "lewm",
-    variants.Method(build, training_step, load_world_model=load_world_model, held_out_episodes=held_out_episodes),
+    variants.Method(
+        build, training_step, load_world_model=load_world_model, held_out_episodes=held_out_episodes, check=check
+    ),
 )
 
 
 def main() -> None:
     """Reads the config and its overrides from the command line, checks them and trains."""
 
-    fit.main(__doc__, train, check, (FileExistsError, FileNotFoundError, ImportError, ValueError))
+    fit.main(__doc__, train, (FileExistsError, FileNotFoundError, ImportError, ValueError))
 
 
 if __name__ == "__main__":
