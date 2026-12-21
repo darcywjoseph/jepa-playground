@@ -76,7 +76,7 @@ def method(config: dict[str, Any]) -> Method:
                 raise
             raise ValueError(
                 f"variant is {variant!r}, and there is no module named {error.name!r}. Set it to one of: {known}, "
-                "or to the train module of a method of your own."
+                "or to the train module of a method of your own, as a dotted name from the directory you run in."
             ) from None
     if "variant" not in config:
         raise ValueError(f"The config has no variant key. Add a top-level `variant:` set to one of: {known}.")

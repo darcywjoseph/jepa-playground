@@ -1,6 +1,7 @@
 """Tests of the jepa-playground command."""
 
 import pathlib
+import subprocess
 import sys
 
 import pytest
@@ -61,3 +62,16 @@ def test_a_bad_command_line_stops_with_one_line_naming_the_subcommand(
 
     assert exit_info.value.code == 2
     assert capsys.readouterr().err.splitlines()[-1].startswith(error)
+
+
+def test_the_command_runs_a_method_whose_module_is_in_the_working_directory(tmp_path: pathlib.Path) -> None:
+    toy = pathlib.Path(__file__).parent / "toy_method"
+    (tmp_path / "mine").mkdir()
+    for name in ("__init__.py", "train.py", "config.yaml"):
+        (tmp_path / "mine" / name).write_text((toy / name).read_text().replace("tests.toy_method.train", "mine.train"))
+    command = [str(pathlib.Path(sys.executable).parent / "jepa-playground"), "train", "mine/config.yaml"]
+
+    trained = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+
+    assert trained.stderr == "" and trained.returncode == 0
+    assert trained.stdout.splitlines()[-1] == "saved runs/toy/ckpt.pt"

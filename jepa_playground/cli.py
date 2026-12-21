@@ -3,6 +3,7 @@
 import argparse
 import importlib
 import importlib.metadata
+import os
 import pathlib
 import sys
 from collections.abc import Callable
@@ -81,6 +82,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("args", nargs=argparse.REMAINDER, help="the subcommand's arguments; see <command> --help")
     parsed = parser.parse_args(argv)
 
+    # as `python -m` does, so a config's variant can name a method in the working directory.
+    if os.getcwd() not in sys.path:
+        sys.path.insert(0, os.getcwd())
     prog = f"jepa-playground {parsed.command}"
     if parsed.command == "config":
         config_main(prog, parsed.args)
