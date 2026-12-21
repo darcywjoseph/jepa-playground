@@ -1,11 +1,11 @@
 """Evaluates a run and writes result-<kind>.json into its run directory.
 
 Usage:
-    python -m jepa_playground.eval <run_dir> [probe=knn,linear] [--device auto|cuda|mps|cpu]
-    python -m jepa_playground.eval <run_dir> plan env=pusht [planner=cem episodes=50 samples=300 ...]
-    python -m jepa_playground.eval <run_dir> rollout [horizon=5 ...]
-    python -m jepa_playground.eval <run_dir> state_probe env=pusht [ridge=1.0 ...]
-    python -m jepa_playground.eval <run_dir> analysis env=pusht [episodes=200 frames=2000 ...]
+    jepa-playground eval <run_dir> [probe=knn,linear] [--device auto|cuda|mps|cpu]
+    jepa-playground eval <run_dir> plan env=pusht [planner=cem episodes=50 samples=300 ...]
+    jepa-playground eval <run_dir> rollout [horizon=5 ...]
+    jepa-playground eval <run_dir> state_probe env=pusht [ridge=1.0 ...]
+    jepa-playground eval <run_dir> analysis env=pusht [episodes=200 frames=2000 ...]
 
 The first runs kNN and linear probes on frozen features. The others need a world model: plan measures how often
 planning reaches a goal taken from held-out episodes, rollout the error of imagined latents by horizon, and state_probe

@@ -1,7 +1,7 @@
 """Training script for V-JEPA 2 model.
 
 Usage:
-    python -m jepa_playground.variants.vjepa2.train <config.yaml> phases.pretrain.max_steps=100
+    jepa-playground train vjepa2/kinetics400_VJEPA2 phases.pretrain.max_steps=100
 
 as per the paper section 2 we implement a two stage training.
 1. main phase training on shorter clips with a warmup-constant learning rate schedule

@@ -1,7 +1,7 @@
 """Train LeWM on an HDF5 file of episodes, the published PushT data by default.
 
 Usage:
-    python -m jepa_playground.variants.lewm.train <config.yaml> data.path=data/pusht_expert_train.h5
+    jepa-playground train lewm/pusht_LeWM data.path=data/pusht_expert_train.h5
 
 Differences from the official code (github.com/lucas-maes/le-wm):
     - Ten epochs, as the paper says; the official config trains for 100.

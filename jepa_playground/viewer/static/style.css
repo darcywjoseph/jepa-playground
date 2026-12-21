@@ -254,4 +254,3 @@ table.nums th.n { text-transform: none; letter-spacing: 0; font-size: var(--fs-s
 table.nums td.miss { color: var(--ink-3); font-family: var(--font); }
 .empty { padding: var(--sp-6) 0; max-width: 640px; }
 .empty p { color: var(--ink-2); margin-bottom: var(--sp-3); }
-.empty code { display: block; font-family: var(--mono); font-size: var(--fs-s); padding: var(--sp-3) 0; border-top: 1px solid var(--grid); border-bottom: 1px solid var(--grid); }

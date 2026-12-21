@@ -396,7 +396,6 @@ function renderRun(el, r) {
 
 const A = { compare: [], slots: {}, axes: [], mode: 'state', paths: true, rot: { yaw: -0.6, pitch: 0.35 }, hover: null, held: false };
 const SERIES = ['--s2', '--s3', '--s4', '--s5', '--s6'];
-const ENVS = ['pusht', 'tworoom', 'toy'];
 const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const words = n => n.replaceAll('_', ' ');
 const method = r => [r.variant, r.config.loss?.regularizer].filter(Boolean).join(', ');
@@ -480,8 +479,7 @@ function renderAnalysis(el, data, chosen) {
   });
   const body = $('#body', el);
   if (!chosen.data) {
-    const guess = ENVS.find(e => JSON.stringify(me.config.data ?? {}).includes(e)) ?? '<env>';
-    body.innerHTML = `<section class="empty"><p>No analysis for ${esc(me.name)} yet. To make it, run</p><code>uv run python -m jepa_playground.eval runs/${esc(me.name)} analysis env=${esc(guess)}</code></section>`;
+    body.innerHTML = `<section class="empty"><p>No analysis for ${esc(me.name)} yet.</p></section>`;
     return () => {};
   }
 

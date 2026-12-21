@@ -1,7 +1,7 @@
 """Train V-JEPA
 
 Usage:
-    python -m jepa_playground.variants.vjepa.train <config.yaml> optimization.lr=3e-4 data.fake_data=true
+    jepa-playground train vjepa/kinetics400_VJEPA optimization.lr=3e-4 data.fake_data=true
 """
 
 import functools

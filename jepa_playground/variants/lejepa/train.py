@@ -1,7 +1,7 @@
 """Train LeJEPA on the image dataset the config names, CIFAR-10 by default.
 
 Usage:
-    python -m jepa_playground.variants.lejepa.train <config.yaml> optimization.lr=1e-3 data.fake_data=true
+    jepa-playground train lejepa/cifar10_LeJEPA optimization.lr=1e-3 data.fake_data=true
 """
 
 import contextlib
