@@ -212,6 +212,24 @@ def test_log_video_writes_an_h264_file_with_every_frame_and_even_sides(tmp_path:
     assert (frames[0].height, frames[0].width) == (16, 32)
 
 
+def test_an_image_logged_again_replaces_its_index_line(tmp_path: pathlib.Path) -> None:
+    image = torch.rand(3, 9, 12)
+
+    run.log_image(tmp_path, "plan", 0, image, caption="first")
+    run.log_image(tmp_path, "plan", 5, image)
+    run.log_image(tmp_path, "plan", 0, image, caption="again")
+
+    records = read_jsonl(tmp_path / "media.jsonl")
+    assert [(record["step"], record["caption"]) for record in records] == [(5, ""), (0, "again")]
+
+
+def test_write_result_leaves_only_the_whole_file(tmp_path: pathlib.Path) -> None:
+    run.write_result({"accuracy": 0.5}, tmp_path / "nested" / "result.json")
+
+    assert [file.name for file in (tmp_path / "nested").iterdir()] == ["result.json"]
+    assert json.loads((tmp_path / "nested" / "result.json").read_text()) == {"accuracy": 0.5}
+
+
 def test_media_with_another_channel_count_is_refused_before_anything_is_indexed(tmp_path: pathlib.Path) -> None:
     with pytest.raises(ValueError, match="1 or 3 channels"):
         run.log_image(tmp_path, "masks", 0, torch.rand(4, 8, 8))

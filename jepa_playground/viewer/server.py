@@ -324,8 +324,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         body, kind = file.read_bytes(), MEDIA_TYPES[file.suffix]
         match = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
-        if match and int(match[1]) < len(body):
-            start, end = int(match[1]), min(int(match[2] or len(body)), len(body) - 1)
+        start, end = (int(match[1]), min(int(match[2] or len(body)), len(body) - 1)) if match else (1, 0)
+        if start <= end:
             headers = {"Content-Range": f"bytes {start}-{end}/{len(body)}", "Accept-Ranges": "bytes"}
             self.send(206, body[start : end + 1], kind, headers)
         else:

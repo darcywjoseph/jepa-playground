@@ -261,8 +261,15 @@ def _log_media(path: pathlib.Path, kind: str, step: int, suffix: str, caption: s
     record = {"step": step, "kind": kind, "path": file.relative_to(path).as_posix(), "caption": caption}
 
     def index() -> None:
-        with open(path / "media.jsonl", "a") as lines:
-            lines.write(json.dumps({**record, "meta": meta or {}}) + "\n")
+        index_file = path / "media.jsonl"
+        line = json.dumps({**record, "meta": meta or {}}) + "\n"
+        same_file = json.dumps({"path": record["path"]})[1:-1]
+        lines = index_file.read_text().splitlines(keepends=True) if index_file.exists() else []
+        if any(same_file in old for old in lines):
+            write_text(index_file, "".join(old for old in lines if same_file not in old) + line)
+            return
+        with open(index_file, "a") as file:
+            file.write(line)
 
     return file, index
 
@@ -313,8 +320,16 @@ def log_video(
     index()
 
 
+def write_text(path: pathlib.Path, text: str) -> None:
+    """Writes text to path through a rename, so a reader never sees half of it."""
+
+    partial = path.with_name(path.name + ".partial")
+    partial.write_text(text)
+    os.replace(partial, path)
+
+
 def write_result(result: dict[str, Any], path: pathlib.Path) -> None:
     """Writes result as indented JSON with a trailing newline, creating parent directories."""
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(result, indent=2) + "\n")
+    write_text(path, json.dumps(result, indent=2) + "\n")

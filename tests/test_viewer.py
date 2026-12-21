@@ -161,6 +161,10 @@ def test_the_latest_media_of_each_kind_is_listed_streamed_and_served_and_nothing
     part = urllib.request.Request(url + "media/masks/00000001.png", headers={"Range": "bytes=2-4"})
     with urllib.request.urlopen(part, timeout=5) as response:
         assert (response.status, response.read(), response.headers["Content-Range"]) == (206, b"234", "bytes 2-4/10")
+    for ignored in ("bytes=4-2", "bytes=10-"):
+        whole = urllib.request.Request(url + "media/masks/00000001.png", headers={"Range": ignored})
+        with urllib.request.urlopen(whole, timeout=5) as response:
+            assert (response.status, response.read()) == (200, b"0123456789")
     for outside in ("config.yaml", "media/../config.yaml", "media/%2e%2e/%2e%2e/%2e%2e/secret.txt", "media/masks"):
         with pytest.raises(urllib.error.HTTPError) as error:
             urllib.request.urlopen(url + outside, timeout=5)
