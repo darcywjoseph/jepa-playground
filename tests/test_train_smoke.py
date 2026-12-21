@@ -609,6 +609,7 @@ def test_a_taken_run_name_exits_with_one_line_naming_the_run_directory(
 ) -> None:
     overrides = [f"run.dir={tmp_path}", "runtime.device=cpu", *extra]
     taken = run.start_run(shipped_config(relative_path, overrides), torch.device("cpu"))
+    run.log(taken, {"step": 0, "loss": 1.5})
     # If the name were wrongly accepted, fail here rather than start a real training.
     monkeypatch.setattr(module, "build", lambda *args: pytest.fail("main() trained in a taken run directory"))
 

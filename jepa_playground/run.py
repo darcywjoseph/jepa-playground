@@ -144,12 +144,15 @@ def start_run(
         and drops the `metrics.jsonl` and `media.jsonl` records that no checkpoint covers. A resume on another device,
         amp or compile than the run started on logs a warning, as its results will differ from an uninterrupted run's.
     Raises:
-        FileExistsError: if the directory already holds a run and `run.resume` is false.
+        FileExistsError: if the directory holds a run that has trained a step and `run.resume` is false. A run that
+            stopped before its first step, on a missing dataset say, is started again in place.
         ValueError: if resuming with a config that differs from the run's, see `check_resume`.
     """
 
     path = run_dir(config)
-    if not config["run"]["resume"] and ((path / "config.yaml").exists() or any(path.glob("ckpt*.pt"))):
+    metrics = path / "metrics.jsonl"
+    trained = any(path.glob("ckpt*.pt")) or (metrics.exists() and metrics.stat().st_size > 0)
+    if not config["run"]["resume"] and trained:
         raise FileExistsError(
             f"{path} already holds a run. Pick another name, e.g. run.name=<other>, or resume it with run.resume=true."
         )
