@@ -14,7 +14,6 @@ import zlib
 from datetime import UTC, datetime
 from typing import Any
 
-import av
 import numpy as np
 import torch
 import yaml
@@ -319,35 +318,6 @@ def log_image(
 
     file, index = _log_media(path, kind, step, "png", caption, meta)
     write_png(_pixels(image), str(file))
-    index()
-
-
-def log_video(
-    path: pathlib.Path,
-    kind: str,
-    step: int,
-    video: torch.Tensor,
-    caption: str = "",
-    meta: dict[str, Any] | None = None,
-    fps: int = 10,
-) -> None:
-    """Writes video as H.264 in `media/<kind>/<step>.mp4` in the run directory path and adds a line to `media.jsonl`.
-
-    Args:
-        video: (T, C, H, W), as the image of `log_image`. An odd height or width loses its last row or column,
-            because the encoding needs both even.
-    """
-
-    file, index = _log_media(path, kind, step, "mp4", caption, meta)
-    pixels = _pixels(video).permute(0, 2, 3, 1)
-    frames = pixels[:, : pixels.shape[1] // 2 * 2, : pixels.shape[2] // 2 * 2].contiguous().numpy()
-    # faststart puts the index at the front of the file, so a browser can play it before it has all of it.
-    with av.open(str(file), "w", options={"movflags": "faststart"}) as container:
-        stream = container.add_stream("h264", rate=fps)
-        stream.height, stream.width, stream.pix_fmt = frames.shape[1], frames.shape[2], "yuv420p"
-        for frame in frames:
-            container.mux(stream.encode(av.VideoFrame.from_ndarray(frame, format="rgb24")))
-        container.mux(stream.encode())
     index()
 
 

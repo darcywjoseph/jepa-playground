@@ -1,9 +1,5 @@
-"""Mean-pooled features of a frozen encoder, and of a training run's target encoder cached in its run directory.
+"""Mean-pooled features of a frozen encoder, and of a training run's target encoder cached in its run directory."""
 
-Usage: python -m jepa_playground.eval.features <run_dir> | --checkpoint <file> --config <yaml>
-"""
-
-import argparse
 import pathlib
 from typing import Any
 
@@ -11,10 +7,8 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader
 
-from jepa_playground import configure_logging, run, variants
-from jepa_playground.config import load_config
+from jepa_playground import run, variants
 from jepa_playground.data import SPLITS
-from jepa_playground.eval import diagnostics
 from jepa_playground.utils import general_utils
 
 
@@ -121,50 +115,3 @@ def run_num_classes(run_dir: pathlib.Path) -> int:
     """Returns the class count of the data `run_features` last read the run's train features from."""
 
     return torch.load(cache_path(run_dir, "train"))["num_classes"]
-
-
-def main() -> None:
-    """Extracts or reads a run's cached features and prints their shape and diagnostics."""
-
-    configure_logging()
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("run_dir", type=pathlib.Path, nargs="?", help="a run directory, e.g. runs/ijepa_cifar10")
-    parser.add_argument("--checkpoint", type=pathlib.Path, help="a checkpoint outside a run directory; needs --config")
-    parser.add_argument("--config", help="the YAML config --checkpoint was trained with")
-    parser.add_argument("--split", choices=SPLITS, default="train", help="the dataset split (default train)")
-    parser.add_argument(
-        "--device", choices=("auto", "cuda", "mps", "cpu"), default="auto", help="where the encoder runs (default auto)"
-    )
-    args = parser.parse_args()
-    if (args.run_dir is None) == (args.checkpoint is None) or (args.checkpoint is None) != (args.config is None):
-        parser.error("give a run directory, or --checkpoint with --config.")
-
-    try:
-        device = general_utils.pick_device(args.device)
-    except RuntimeError as error:
-        parser.error(str(error))
-
-    try:
-        if args.checkpoint is not None:
-            # nothing is cached: a file outside a run directory has no epoch and step to tell when it changed.
-            checkpoint = torch.load(args.checkpoint, map_location="cpu", mmap=True)
-            features, *_ = checkpoint_features(
-                load_config(args.config, check_shipped=False), checkpoint, args.split, device
-            )
-            source = str(args.checkpoint)
-        else:
-            cache = cache_path(args.run_dir, args.split)
-            written_at = cache.stat().st_mtime_ns if cache.is_file() else None
-            features, _ = run_features(args.run_dir, args.split, device)
-            # run_features rewrites the cache only when it extracts anew.
-            source = f"{'read cached' if cache.stat().st_mtime_ns == written_at else 'wrote'} {cache}"
-    except (FileNotFoundError, ValueError) as error:
-        parser.error(str(error))
-
-    std, std_min = diagnostics.feature_std(features)
-    rank = diagnostics.effective_rank(features)
-    print(f"{source}: features {list(features.shape)}, std {std:.4f} (min {std_min:.4f}), effective rank {rank:.1f}")
-
-
-if __name__ == "__main__":
-    main()
