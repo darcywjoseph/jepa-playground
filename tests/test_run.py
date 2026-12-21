@@ -13,6 +13,7 @@ import av
 import numpy as np
 import pytest
 import torch
+import yaml
 from torch import nn
 from torchvision.io import decode_image
 
@@ -44,12 +45,20 @@ def test_start_run_writes_a_config_that_loads_back_equal_and_the_run_metadata(tm
 
 def test_a_second_run_with_the_same_name_is_refused_and_leaves_the_first_untouched(tmp_path: pathlib.Path) -> None:
     path = run.start_run(config_in(tmp_path), CPU)
+    run.log(path, {"step": 0, "loss": 1.5})
     before = {child.name: child.read_bytes() for child in path.iterdir()}
 
     with pytest.raises(FileExistsError):
         run.start_run(config_in(tmp_path, "optimization.lr=0.5"), CPU)
 
     assert {child.name: child.read_bytes() for child in path.iterdir()} == before
+
+
+def test_a_run_that_stopped_before_its_first_step_is_started_again_in_place(tmp_path: pathlib.Path) -> None:
+    path = run.start_run(config_in(tmp_path), CPU)
+
+    assert run.start_run(config_in(tmp_path, "optimization.lr=0.5"), CPU) == path
+    assert yaml.safe_load((path / "config.yaml").read_text())["optimization"]["lr"] == 0.5
 
 
 def test_a_new_run_is_refused_in_a_directory_that_holds_only_a_checkpoint(tmp_path: pathlib.Path) -> None:
