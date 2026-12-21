@@ -1,5 +1,7 @@
 """LeJEPA's loss and its views: what the model returns for views that agree, disagree or collapse."""
 
+import functools
+
 import pytest
 import torch
 from torch.utils.data import TensorDataset
@@ -8,6 +10,7 @@ from jepa_playground import regularizers
 from jepa_playground.encoder import VisionTransformer
 from jepa_playground.variants.lejepa import train as lejepa_train
 from jepa_playground.variants.lejepa.model import LeJEPA
+from tests.conftest import shipped_config
 
 VIEWS = 4
 
@@ -101,3 +104,11 @@ def test_a_batch_holds_the_views_of_an_image_next_to_each_other_with_its_label_r
     # each view is its image plus less than 0.1, and no two views of an image are the same draw.
     assert batch.floor().mean(dim=(1, 2, 3)).tolist() == [0.0] * VIEWS + [1.0] * VIEWS + [2.0] * VIEWS
     assert len(batch[:VIEWS, 0, 0, 0].unique()) == VIEWS
+
+
+def test_sigreg_tests_along_as_many_directions_as_the_config_says() -> None:
+    config = shipped_config("lejepa/configs/cifar10_LeJEPA.yaml", ["loss.sigreg_projections=7"])
+
+    regularizer = lejepa_train.build_model(config).regularizer
+
+    assert isinstance(regularizer, functools.partial) and regularizer.keywords == {"projections": 7}

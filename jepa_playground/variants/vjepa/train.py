@@ -35,7 +35,7 @@ def load_clips(
         data_config["data_dir"],
         split,
         model_config["num_frames"],
-        data_config["frame_stride"],
+        data_config["frameskip"],
         model_config["image_size"],
         data_config["test_fraction"],
         augmentations,

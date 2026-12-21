@@ -13,7 +13,7 @@ from typing import Any
 import torch
 from torch.utils.data import DataLoader, Dataset, default_collate
 
-from jepa_playground import components, fit, runtime, variants
+from jepa_playground import components, fit, regularizers, runtime, variants
 from jepa_playground.data import Labelled, images
 from jepa_playground.eval import diagnostics, online, visualize
 from jepa_playground.utils import training_utils
@@ -73,6 +73,8 @@ def build_model(config: dict[str, Any]) -> LeJEPA:
         rescale=False,
     )
     regularizer = components.lookup(components.REGULARIZERS, loss_config["regularizer"], "loss.regularizer")
+    if regularizer is regularizers.sigreg:
+        regularizer = functools.partial(regularizers.sigreg, projections=loss_config["sigreg_projections"])
     return LeJEPA(
         encoder,
         model_config["embedding_dimension"],
