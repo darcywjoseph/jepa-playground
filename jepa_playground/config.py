@@ -8,7 +8,16 @@ from typing import Any
 
 import yaml
 
-RESUME_MAY_CHANGE = {"run.resume", "run.dir", "data.data_dir", "data.path", "logging.log_every"}
+# settings that cannot change a result, so the seeds of one experiment may differ in them.
+SAME_RESULT = {"run.resume", "run.dir", "data.data_dir", "data.path", "logging.log_every"}
+# what a resume may change. The ones outside SAME_RESULT let a run continue on another machine.
+RESUME_MAY_CHANGE = SAME_RESULT | {
+    "runtime.device",
+    "runtime.amp",
+    "runtime.compile",
+    "data.num_workers",
+    "logging.media_every",
+}
 
 NULL_TYPES: dict[str, type] = {
     "max_steps": int,
@@ -37,10 +46,10 @@ Loader.add_implicit_resolver(
 
 
 def experiment_settings(config: dict[str, Any]) -> dict[str, Any]:
-    """Returns config without `run` and the rest of RESUME_MAY_CHANGE: what the seeds of one experiment share."""
+    """Returns config without `run` and the rest of SAME_RESULT: what the seeds of one experiment share."""
 
     return {
-        section: {name: setting for name, setting in value.items() if f"{section}.{name}" not in RESUME_MAY_CHANGE}
+        section: {name: setting for name, setting in value.items() if f"{section}.{name}" not in SAME_RESULT}
         if isinstance(value, dict)
         else value
         for section, value in config.items()
