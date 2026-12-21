@@ -338,7 +338,12 @@ def check(config: dict[str, Any]) -> None:
 variants.register(
     "vjepa2_ac",
     variants.Method(
-        build, training_step, load_world_model=load_world_model, held_out_episodes=held_out_episodes, check=check
+        build,
+        training_step,
+        load_world_model=load_world_model,
+        held_out_episodes=held_out_episodes,
+        check=check,
+        env=lambda config: "toy",
     ),
 )
 

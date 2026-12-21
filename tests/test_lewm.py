@@ -146,6 +146,22 @@ def test_the_eval_command_scores_rollouts_and_the_state_probe_of_a_lewm_run(
     assert set(kinds) == {"rollout", "state_probe"}
 
 
+def test_a_lewm_run_names_its_environment_only_when_its_file_name_names_exactly_one(
+    lewm_run_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert lewm_train.env({"data": {"path": "data/pusht_expert_train.h5"}}) == "pusht"
+    assert lewm_train.env({"data": {"path": "data/tworoom.h5"}}) == "tworoom"
+    assert lewm_train.env({"data": {"path": "pusht/episodes.h5"}}) is None
+    assert lewm_train.env({"data": {"path": "pusht_then_tworoom.h5"}}) is None
+    assert lewm_train.env({"data": {"path": "data/pusht_expert_train.h5", "fake_data": True}}) is None
+
+    # the test run trained on fake data, so a task that needs the environment asks for it.
+    monkeypatch.setattr(sys, "argv", ["eval", str(lewm_run_dir), "state_probe", "--device", "cpu"])
+    with pytest.raises(SystemExit):
+        eval_cli.main()
+    assert "does not name its environment; give env= one of: pusht, toy, tworoom." in capsys.readouterr().err
+
+
 def test_an_encoder_without_a_class_token_is_refused() -> None:
     encoder = VisionTransformer(image_size=8, patch_size=4, embedding_dimension=16, depth=1, num_heads=2)
     with pytest.raises(ValueError, match="class_token=True"):

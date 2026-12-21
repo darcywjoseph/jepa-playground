@@ -22,7 +22,7 @@ from typing import Any
 import torch
 from torch.utils.data import DataLoader, default_collate
 
-from jepa_playground import components, fit, regularizers, runtime, variants
+from jepa_playground import components, envs, fit, regularizers, runtime, variants
 from jepa_playground.data import to_pixels
 from jepa_playground.data.episodes import Episodes, EpisodeSubset, load_episodes, split_episodes
 from jepa_playground.eval import diagnostics, online, visualize
@@ -223,10 +223,28 @@ def check(config: dict[str, Any]) -> None:
         raise ValueError(f"data.path is {data_path!r}, which is not a file. Give an HDF5 episode file.")
 
 
+def env(config: dict[str, Any]) -> str | None:
+    """Returns the environment the file name of data.path names, e.g. pusht; None unless it names exactly one.
+
+    None for data.fake_data too, whose episodes of noise come from no environment.
+    """
+
+    if config["data"].get("fake_data"):
+        return None
+    stem = pathlib.Path(config["data"]["path"]).stem
+    named = [name for name in envs.ENVS if name in stem]
+    return named[0] if len(named) == 1 else None
+
+
 variants.register(
     "lewm",
     variants.Method(
-        build, training_step, load_world_model=load_world_model, held_out_episodes=held_out_episodes, check=check
+        build,
+        training_step,
+        load_world_model=load_world_model,
+        held_out_episodes=held_out_episodes,
+        check=check,
+        env=env,
     ),
 )
 
