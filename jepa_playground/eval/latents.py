@@ -1,6 +1,5 @@
 """Latents of a world model's held-out frames beside the state, action and episode."""
 
-import argparse
 import pathlib
 from typing import Any
 
@@ -8,10 +7,9 @@ import torch
 from torch import Tensor
 from torch.utils.data import DataLoader
 
-from jepa_playground import configure_logging, run, variants
-from jepa_playground.config import apply_override
+from jepa_playground import run, variants
 from jepa_playground.data.episodes import EpisodeDataset, EpisodeSubset, split_episodes
-from jepa_playground.eval import diagnostics, features
+from jepa_playground.eval import features
 from jepa_playground.utils import general_utils
 from jepa_playground.world_model import WorldModel
 
@@ -107,45 +105,3 @@ def run_latents(
     columns["test"] = torch.isin(columns["episode"], test_episodes)
     torch.save({"columns": columns, "settings": settings, "checkpoint": stamp}, cache)
     return columns
-
-
-def main() -> None:
-    """Extracts or reads a run's cached latents and prints their shape and diagnostics."""
-
-    configure_logging()
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("run_dir", type=pathlib.Path, help="a run directory of a world model, e.g. runs/lewm_pusht")
-    parser.add_argument("settings", nargs="*", help="settings as key=value: episodes, test_fraction, seed")
-    parser.add_argument(
-        "--device", choices=("auto", "cuda", "mps", "cpu"), default="auto", help="where the encoder runs (default auto)"
-    )
-    args = parser.parse_args()
-
-    settings = dict(SETTINGS)
-    try:
-        device = general_utils.pick_device(args.device)
-        for override in args.settings:
-            apply_override(settings, override)
-        cache = args.run_dir / CACHE
-        written_at = cache.stat().st_mtime_ns if cache.is_file() else None
-        columns = run_latents(args.run_dir, settings, device)
-    except (FileNotFoundError, ValueError, RuntimeError) as error:
-        parser.error(str(error))
-
-    latents, episode = columns["latents"], columns["episode"]
-    std, std_min = diagnostics.feature_std(latents)
-    others = ", ".join(
-        f"{key} {list(values.shape[1:])}"
-        for key, values in columns.items()
-        if key not in ("latents", "episode", "step", "test")
-    )
-    print(
-        f"{'read cached' if cache.stat().st_mtime_ns == written_at else 'wrote'} {cache}: "
-        f"latents {list(latents.shape)} from {len(episode.unique())} episodes "
-        f"({len(episode[columns['test']].unique())} marked for testing), std {std:.4f} (min {std_min:.4f}), "
-        f"effective rank {diagnostics.effective_rank(latents):.1f}; with {others}"
-    )
-
-
-if __name__ == "__main__":
-    main()

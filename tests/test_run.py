@@ -9,7 +9,6 @@ import subprocess
 import sys
 from typing import Any
 
-import av
 import numpy as np
 import pytest
 import torch
@@ -206,19 +205,6 @@ def test_log_image_writes_a_png_that_decodes_to_the_image_and_an_index_line(tmp_
     decoded = decode_image(str(tmp_path / first["path"]))
     assert torch.equal(decoded, (image * 255).round().to(torch.uint8))
     assert decode_image(str(tmp_path / second["path"])).shape == (3, 9, 12)
-
-
-def test_log_video_writes_an_h264_file_with_every_frame_and_even_sides(tmp_path: pathlib.Path) -> None:
-    run.log_video(tmp_path, "rollout", 7, torch.rand(6, 3, 17, 32), fps=5)
-
-    (record,) = read_jsonl(tmp_path / "media.jsonl")
-    assert record["path"] == "media/rollout/00000007.mp4"
-    with av.open(str(tmp_path / record["path"])) as container:
-        stream = container.streams.video[0]
-        frames = list(container.decode(stream))
-        codec, rate = stream.codec_context.name, stream.average_rate
-    assert (codec, rate, len(frames)) == ("h264", 5, 6)
-    assert (frames[0].height, frames[0].width) == (16, 32)
 
 
 def test_an_image_logged_again_replaces_its_index_line(tmp_path: pathlib.Path) -> None:

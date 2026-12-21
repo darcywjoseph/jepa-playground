@@ -1,7 +1,6 @@
 """Latents of held-out frames: each row beside its own state, episode and step, and the cache in a run directory."""
 
 import pathlib
-import sys
 
 import pytest
 import torch
@@ -78,40 +77,6 @@ def test_a_run_caches_its_latents_with_no_episode_on_both_sides_of_the_test_mark
         # other settings are other frames, so the cache does not answer for them.
         with pytest.raises(AssertionError, match="cache was not used"):
             latents.run_latents(path, {**settings, "episodes": 4}, CPU)
-
-
-def test_the_command_writes_the_cache_then_reads_it(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    path = tiny_run(tmp_path / "data")  # the run lands in tmp_path / "runs"
-    monkeypatch.setattr(sys, "argv", ["latents", str(path), "episodes=3", "test_fraction=0.34", "--device", "cpu"])
-    latents.main()
-    first = capsys.readouterr().out
-    latents.main()
-    assert first.startswith(f"wrote {path / 'latents.pt'}: latents [")
-    assert "from 3 episodes (1 marked for testing)" in first
-    assert capsys.readouterr().out.startswith("read cached")
-
-
-@pytest.mark.parametrize(
-    ("arguments", "message"),
-    [
-        (["frames=3"], "Unknown config key frames. Keys at the top level: episodes, seed, test_fraction."),
-        (["test_fraction=1.0"], "test_fraction 1.0 of 2 episodes holds 2 out of training."),
-    ],
-)
-def test_the_command_refuses_a_bad_setting_in_one_line(
-    arguments: list[str],
-    message: str,
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    path = tiny_run(tmp_path / "data")  # the run lands in tmp_path / "runs"
-    monkeypatch.setattr(sys, "argv", ["latents", str(path), "episodes=2", *arguments, "--device", "cpu"])
-    with pytest.raises(SystemExit):
-        latents.main()
-    assert capsys.readouterr().err.splitlines()[-1] == f"latents: error: {message}"
 
 
 def test_a_run_that_is_not_a_world_model_is_refused(run_dir: pathlib.Path) -> None:

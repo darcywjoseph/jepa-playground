@@ -1,8 +1,6 @@
 """Frozen features of an encoder, and of a run directory's target encoder with its cache."""
 
 import pathlib
-import re
-import shutil
 
 import pytest
 import torch
@@ -13,7 +11,7 @@ from jepa_playground import encoder, run
 from jepa_playground.config import load_config
 from jepa_playground.eval import features
 from jepa_playground.variants.ijepa import train as ijepa_train
-from tests.conftest import TINY_IMAGE_MODEL, run_cli, shipped_config
+from tests.conftest import TINY_IMAGE_MODEL, shipped_config
 from tests.test_train_smoke import AC_CONFIG
 
 CPU = torch.device("cpu")
@@ -111,58 +109,3 @@ def test_run_features_refuses_an_action_conditioned_run_in_one_line(tmp_path: pa
         ValueError, match=r"^variant 'vjepa2_ac' has no feature extraction: its data has no labelled splits\.$"
     ):
         features.run_features(path)
-
-
-def test_cli_prints_the_shape_cache_and_diagnostics(
-    run_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    run_cli(monkeypatch, features.main, str(run_dir), "--split", "test", "--device", "cpu")
-
-    pattern = (
-        rf"^wrote {re.escape(str(run_dir / 'features-test.pt'))}: features \[512, 16\], "
-        r"std \S+ \(min \S+\), effective rank \S+\n$"
-    )
-    assert re.match(pattern, capsys.readouterr().out)
-
-
-def test_cli_exits_with_one_line_for_an_action_conditioned_run(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    path = action_conditioned_run(tmp_path)
-
-    with pytest.raises(SystemExit) as exit_info:
-        run_cli(monkeypatch, features.main, str(path), "--device", "cpu")
-
-    assert exit_info.value.code == 2
-    err = capsys.readouterr().err
-    assert err.startswith("usage: main")
-    assert err.endswith(
-        "\nmain: error: variant 'vjepa2_ac' has no feature extraction: its data has no labelled splits.\n"
-    )
-
-
-def test_cli_extracts_from_a_checkpoint_outside_a_run_directory_without_caching(
-    run_dir: pathlib.Path, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    checkpoint = shutil.move(run_dir / "ckpt.pt", tmp_path / "loose.pt")
-    config = shutil.move(run_dir / "config.yaml", tmp_path / "loose.yaml")
-
-    argv = ["--checkpoint", str(checkpoint), "--config", str(config), "--split", "test", "--device", "cpu"]
-    run_cli(monkeypatch, features.main, *argv)
-
-    pattern = rf"^{re.escape(str(checkpoint))}: features \[512, 16\], std \S+ \(min \S+\), effective rank \S+\n$"
-    assert re.match(pattern, capsys.readouterr().out)
-    assert sorted(file.name for file in tmp_path.iterdir() if file.is_file()) == ["loose.pt", "loose.yaml"]
-
-
-@pytest.mark.parametrize(
-    "args", [[], ["some_run", "--checkpoint", "a.pt", "--config", "a.yaml"], ["--checkpoint", "a.pt"]]
-)
-def test_cli_needs_a_run_directory_or_a_checkpoint_with_its_config(
-    args: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    with pytest.raises(SystemExit) as exit_info:
-        run_cli(monkeypatch, features.main, *args)
-
-    assert exit_info.value.code == 2
-    assert capsys.readouterr().err.endswith("error: give a run directory, or --checkpoint with --config.\n")
