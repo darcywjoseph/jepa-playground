@@ -9,7 +9,7 @@ from jepa_playground import cli
 from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, VARIANTS, as_overrides
 
 
-def test_train_runs_the_train_module_of_the_configs_variant(
+def test_train_runs_a_shipped_config_by_the_name_config_lists(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(sys, "argv", ["jepa-playground"])
@@ -23,7 +23,7 @@ def test_train_runs_the_train_module_of_the_configs_variant(
         }
     )
 
-    cli.main(["train", str(VARIANTS / IJEPA_CONFIG), *overrides])
+    cli.main(["train", "ijepa/cifar10_IJEPA", *overrides])
 
     assert capsys.readouterr().out.splitlines()[-1] == f"saved {tmp_path / 'runs' / 'ijepa_cifar10' / 'ckpt.pt'}"
 
@@ -45,7 +45,7 @@ def test_config_lists_every_shipped_config_and_prints_the_one_named(
 @pytest.mark.parametrize(
     ("args", "error"),
     [
-        (["train", "missing.yaml"], "jepa-playground train: error: [Errno 2] No such file or directory"),
+        (["train", "missing.yaml"], "jepa-playground train: error: missing.yaml is neither a file nor the name of a"),
         (["results", "missing"], "jepa-playground results: error: [Errno 2] No such file or directory"),
         (["config", "nope"], "jepa-playground config: error: no shipped config named 'nope'. Choose one of: ijepa/"),
         (["frob"], "jepa-playground: error: argument command: invalid choice: 'frob'"),

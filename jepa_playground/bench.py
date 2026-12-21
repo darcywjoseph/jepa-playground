@@ -306,9 +306,7 @@ def main() -> None:
 
     configure_logging()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument(
-        "config", help="Path to a YAML config, e.g. jepa_playground/variants/ijepa/configs/cifar10_IJEPA.yaml"
-    )
+    parser.add_argument("config", help="a YAML config file, or the name of a shipped config, e.g. ijepa/cifar10_IJEPA")
     parser.add_argument(
         "overrides", nargs="*", help="config values to replace, as section.key=value, e.g. runtime.device=cpu"
     )
