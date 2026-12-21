@@ -21,7 +21,7 @@ import yaml
 from torchvision.io import write_png
 
 from jepa_playground import runtime
-from jepa_playground.config import RESUME_MAY_CHANGE
+from jepa_playground.config import RESUME_MAY_CHANGE, load_config
 
 PACKAGE_DIR = pathlib.Path(__file__).parent
 SCHEMA = "jepa.result/v1"
@@ -211,6 +211,22 @@ def load_checkpoint(path: pathlib.Path, name: str = "ckpt.pt") -> dict[str, Any]
     state = torch.load(file, map_location="cpu")
     logger.info(f"resuming {file} after epoch {state['epoch']}, at step {state['step']}")
     return state
+
+
+def load_trained(path: pathlib.Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Returns the config and the last checkpoint of the run directory path, for evaluating the run.
+
+    The checkpoint's tensors are mapped from the file, so opening it again costs nothing.
+
+    Raises:
+        FileNotFoundError: if path has no config.yaml or no ckpt.pt.
+    """
+
+    for file in ("config.yaml", "ckpt.pt"):
+        if not (path / file).is_file():
+            raise FileNotFoundError(f"{path / file} does not exist; give a run directory that has been trained.")
+    config = load_config(str(path / "config.yaml"), check_shipped=False)
+    return config, torch.load(path / "ckpt.pt", map_location="cpu", mmap=True)
 
 
 def save_checkpoint(path: pathlib.Path, state: dict[str, Any], name: str = "ckpt.pt") -> None:

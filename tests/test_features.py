@@ -96,8 +96,16 @@ def test_a_run_with_cached_features_still_resumes(run_dir: pathlib.Path) -> None
     assert (run_dir / "metrics.jsonl").read_text() == metrics
 
 
-def test_run_features_refuses_an_action_conditioned_run_in_one_line(tmp_path: pathlib.Path) -> None:
+def action_conditioned_run(tmp_path: pathlib.Path) -> pathlib.Path:
+    """A V-JEPA 2-AC run directory with a checkpoint that holds no weights."""
+
     path = run.start_run(shipped_config(AC_CONFIG, [f"run.dir={tmp_path}"]), CPU)
+    run.save_checkpoint(path, {"epoch": 0, "step": 0})
+    return path
+
+
+def test_run_features_refuses_an_action_conditioned_run_in_one_line(tmp_path: pathlib.Path) -> None:
+    path = action_conditioned_run(tmp_path)
 
     with pytest.raises(
         ValueError, match=r"^variant 'vjepa2_ac' has no feature extraction: its data has no labelled splits\.$"
@@ -120,7 +128,7 @@ def test_cli_prints_the_shape_cache_and_diagnostics(
 def test_cli_exits_with_one_line_for_an_action_conditioned_run(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    path = run.start_run(shipped_config(AC_CONFIG, [f"run.dir={tmp_path}"]), CPU)
+    path = action_conditioned_run(tmp_path)
 
     with pytest.raises(SystemExit) as exit_info:
         run_cli(monkeypatch, features.main, str(path), "--device", "cpu")
