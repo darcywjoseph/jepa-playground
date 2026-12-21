@@ -26,7 +26,7 @@ class LeJEPA(nn.Module):
         projector_hidden: int = 2048,
         projector_dimension: int = 16,
         regularizer: Callable[[torch.Tensor, int], torch.Tensor] | None = regularizers.sigreg,
-        regularizer_weight: float = 0.02,
+        regularizer_weight: float = 0.0204,
     ) -> None:
         """
         Args:
@@ -37,7 +37,8 @@ class LeJEPA(nn.Module):
             projector_hidden: width of the projector's two hidden layers.
             projector_dimension: P, the width of the projections.
             regularizer: scalar penalty on one view's projections; see jepa_playground.regularizers.
-            regularizer_weight: lambda. The loss is lambda * penalty + (1 - lambda) * prediction loss.
+            regularizer_weight: w. The loss is prediction loss + w * penalty, the paper's
+                lambda * penalty + (1 - lambda) * prediction loss divided by 1 - lambda, with w = lambda / (1 - lambda).
         """
 
         super().__init__()
@@ -74,9 +75,8 @@ class LeJEPA(nn.Module):
             return {"loss": prediction_loss}
 
         regularizer_loss = torch.stack([self.regularizer(view, step) for view in projections.unbind(dim=1)]).mean()
-        weight = self.regularizer_weight
         return {
-            "loss": weight * regularizer_loss + (1 - weight) * prediction_loss,
+            "loss": prediction_loss + self.regularizer_weight * regularizer_loss,
             "prediction_loss": prediction_loss,
             "regularizer_loss": regularizer_loss,
         }
