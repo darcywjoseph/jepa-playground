@@ -4,14 +4,11 @@ import math
 import pathlib
 import shutil
 import sys
-from collections.abc import Sequence
 from types import ModuleType
 from typing import Any, cast
 
 import pytest
 import torch
-from torch import nn
-from torchvision.transforms import v2
 
 from jepa_playground import encoder, run
 from jepa_playground.data import video
@@ -28,12 +25,10 @@ CPU = torch.device("cpu")
 LABELS = torch.arange(12).repeat_interleave(torch.arange(1, 13))[torch.randperm(78, generator=torch.Generator())]
 
 
-def fake_split(
-    split: str, augmentations: Sequence[nn.Module] = (), test_fraction: float | None = 0.1
-) -> video.VideoClips:
+def fake_split(split: str, test_fraction: float | None = 0.1, random_start: bool = False) -> video.VideoClips:
     """Fake 4-frame clips of 16 pixels, of 8-frame videos."""
 
-    labelled = video.load_videos("kinetics400", "no-data", split, 4, 4, 16, test_fraction, augmentations, fake=True)
+    labelled = video.load_videos("kinetics400", "no-data", split, 4, 4, 16, test_fraction, (), random_start, fake=True)
     return cast(video.VideoClips, labelled.dataset)
 
 
@@ -80,10 +75,9 @@ def test_the_train_and_test_splits_part_the_videos_the_same_way_under_any_seed()
     assert sorted(found) == list(range(20))
 
 
-def test_clips_without_augmentations_are_centred_and_with_them_start_anywhere() -> None:
+def test_clips_are_centred_unless_asked_to_start_anywhere() -> None:
     plain = fake_split("test")
-    # a no-op augmentation still turns on the random start.
-    shifted = fake_split("test", [v2.RandomHorizontalFlip(p=0.0)])
+    shifted = fake_split("test", random_start=True)
     mean, std = torch.tensor(video.IMAGENET_MEAN), torch.tensor(video.IMAGENET_STD)
     # fake videos are 8 frames long, so the centre 4 start at frame 2.
     centre = ((plain.frames[0][2:6] / 255 - mean) / std).permute(3, 0, 1, 2)
@@ -96,6 +90,21 @@ def test_clips_without_augmentations_are_centred_and_with_them_start_anywhere() 
 
     assert all(torch.allclose(clip, centre, atol=1e-6) for clip in clips)
     assert any(not torch.equal(clip, shifted_clips[0]) for clip in shifted_clips)
+
+
+def test_training_with_no_augmentations_still_starts_clips_anywhere(tmp_path: pathlib.Path) -> None:
+    config = shipped_config(VJEPA_CONFIG, vjepa_overrides(tmp_path))
+    config["data"]["augmentations"] = {}
+
+    training_clips = vjepa_train.build(config, CPU)[2].dataset
+    evaluation_clips = vjepa_train.load_split(config, "train").dataset
+
+    clips = []
+    for seed in range(8):
+        torch.manual_seed(seed)
+        clips.append(training_clips[0][0])
+    assert any(not torch.equal(clip, clips[0]) for clip in clips)
+    assert torch.equal(evaluation_clips[0][0], evaluation_clips[0][0])
 
 
 @pytest.fixture(scope="module", params=["vjepa", "vjepa2"])

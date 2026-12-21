@@ -186,7 +186,7 @@ def _read_cache(cache: pathlib.Path) -> dict[str, Any]:
 class VideoClips(Dataset):
     """num_frames long clips from the videos of one split of a video cache.
 
-    With augmentations, each __getitem__ gets a random start frame meaning every epoch sees different clips.
+    With random_start, each __getitem__ gets a random start frame meaning every epoch sees different clips.
     Without, it gets the centre clip, so evaluation sees the same clip every time.
 
     Augmentations are applied with the same random parameters to every frame of a clip.
@@ -199,6 +199,7 @@ class VideoClips(Dataset):
         split: str,
         test_fraction: float | None,
         augmentations: Sequence[nn.Module] = (),
+        random_start: bool = False,
     ) -> None:
 
         data = _read_cache(cache)
@@ -211,7 +212,7 @@ class VideoClips(Dataset):
         self.labels: torch.Tensor = data["labels"][keep]
         self.classes: list[str] = data["classes"]
         self.num_frames = num_frames
-        self.random_start = bool(augmentations)
+        self.random_start = random_start
         self.transform = v2.Compose(
             [
                 *augmentations,
@@ -251,6 +252,7 @@ class FakeVideoClips(VideoClips):
         split: str,
         test_fraction: float | None,
         augmentations: Sequence[nn.Module] = (),
+        random_start: bool = False,
         num_videos: int = 20,
         num_classes: int = 4,
         seed: int = 0,
@@ -267,7 +269,7 @@ class FakeVideoClips(VideoClips):
         self.labels = labels[keep]
         self.classes = [f"fake_{i}" for i in range(num_classes)]
         self.num_frames = num_frames
-        self.random_start = bool(augmentations)
+        self.random_start = random_start
         self.transform = v2.Compose(
             [
                 *augmentations,
@@ -297,6 +299,7 @@ def load_videos(
     size: int,
     test_fraction: float | None,
     augmentations: Sequence[nn.Module] = (),
+    random_start: bool = False,
     fake: bool = False,
 ) -> Labelled:
     """Returns clips of split of the video dataset name, building its cache in data_dir if it is not there.
@@ -306,7 +309,8 @@ def load_videos(
         split: "test" is test_fraction of each class's videos, the same in every run; "train" is the rest.
         num_frames: frames per clip; shorter videos are skipped.
         test_fraction: 0 or None holds nothing out, so there is no test split.
-        augmentations: random transforms applied alike to every frame of a clip; with none, clips are centred.
+        augmentations: random transforms applied alike to every frame of a clip.
+        random_start: each clip starts at a random frame of its video, as in training; otherwise at the centre.
         fake: 20 random videos of 4 classes instead, read from nowhere.
 
     Raises:
@@ -322,8 +326,8 @@ def load_videos(
         raise ValueError("data.test_fraction is 0, so the run trained on every video and holds none out to test on.")
 
     if fake:
-        dataset: VideoClips = FakeVideoClips(num_frames, size, split, test_fraction, augmentations)
+        dataset: VideoClips = FakeVideoClips(num_frames, size, split, test_fraction, augmentations, random_start)
     else:
         cache = VIDEO_DATASETS[name](data_dir, frame_stride, size)
-        dataset = VideoClips(cache, num_frames, split, test_fraction, augmentations)
+        dataset = VideoClips(cache, num_frames, split, test_fraction, augmentations, random_start)
     return Labelled(dataset, len(dataset.classes))

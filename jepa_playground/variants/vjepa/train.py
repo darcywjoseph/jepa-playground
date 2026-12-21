@@ -24,8 +24,10 @@ from jepa_playground.variants.vjepa.model import VJEPA
 logger = logging.getLogger(__name__)
 
 
-def load_clips(config: dict[str, Any], split: str, augmentations: Sequence[nn.Module] = ()) -> Labelled:
-    """Returns split of data.dataset as clips of model.num_frames frames; centre clips without augmentations."""
+def load_clips(
+    config: dict[str, Any], split: str, augmentations: Sequence[nn.Module] = (), random_start: bool = False
+) -> Labelled:
+    """Returns split of data.dataset as clips of model.num_frames frames; centre clips unless random_start."""
 
     data_config, model_config = config["data"], config["model"]
     return video.load_videos(
@@ -37,6 +39,7 @@ def load_clips(config: dict[str, Any], split: str, augmentations: Sequence[nn.Mo
         model_config["image_size"],
         data_config["test_fraction"],
         augmentations,
+        random_start,
         fake=data_config["fake_data"],
     )
 
@@ -107,7 +110,7 @@ def build(
 
     augmentations = images.build_augmentations(data_config["augmentations"], model_config["image_size"], v2)
 
-    train_set = load_clips(config, "train", augmentations)
+    train_set = load_clips(config, "train", augmentations, random_start=True)
     loader = torch.utils.data.DataLoader(
         train_set.dataset,
         batch_size=data_config["batch_size"],
