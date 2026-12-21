@@ -160,13 +160,13 @@ def train(config: dict[str, Any]) -> None:
     train_phase(config, "cooldown", init, path, settings, probe)
 
 
-variants.register("vjepa2", variants.Method(build, vjepa_train.training_step, load_split))
+variants.register("vjepa2", variants.Method(build, vjepa_train.training_step, load_split, check=check))
 
 
 def main() -> None:
     """Reads the config and its overrides from the command line, checks them and trains."""
 
-    fit.main(__doc__, train, check)
+    fit.main(__doc__, train)
 
 
 if __name__ == "__main__":

@@ -590,6 +590,49 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
 
 
 @pytest.mark.parametrize(
+    ("relative_path", "overrides", "message"),
+    [
+        (IJEPA_CONFIG, ["runtime.device=cuda"], "runtime.device is 'cuda', which is not available here"),
+        (IJEPA_CONFIG, ["variant=my.methd.train"], "there is no module named 'my'"),
+        (IJEPA_CONFIG, ["model.num_heads=5"], "model.num_heads is 5, which does not divide"),
+        ("ijepa/configs/missing.yaml", [], "is neither a file nor the name of a shipped config"),
+    ],
+)
+def test_a_setting_that_cannot_work_exits_with_one_line_before_the_run_directory_is_made(
+    relative_path: str,
+    overrides: list[str],
+    message: str,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+
+    with pytest.raises(SystemExit) as exit_info:
+        run_main(monkeypatch, ijepa_train.main, relative_path, [f"run.dir={tmp_path / 'runs'}", *overrides])
+
+    assert exit_info.value.code == 2
+    usage, error = capsys.readouterr().err.splitlines()
+    assert usage.startswith("usage: main") and error.startswith("main: error: ") and message in error
+    assert not (tmp_path / "runs").exists()
+
+
+def test_a_file_train_cannot_find_exits_with_one_line(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def train(config: dict[str, Any]) -> None:
+        raise FileNotFoundError("the dataset is not there")
+
+    monkeypatch.setattr(sys, "argv", ["main", str(VARIANTS / IJEPA_CONFIG), f"run.dir={tmp_path}"])
+
+    with pytest.raises(SystemExit) as exit_info:
+        fit.main(None, train)
+
+    assert exit_info.value.code == 2
+    assert capsys.readouterr().err.splitlines()[-1] == "main: error: the dataset is not there"
+
+
+@pytest.mark.parametrize(
     ("module", "relative_path", "extra"),
     [
         (ijepa_train, IJEPA_CONFIG, []),

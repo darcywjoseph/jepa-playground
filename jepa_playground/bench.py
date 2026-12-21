@@ -328,11 +328,14 @@ def main() -> None:
     try:
         config = load_config(args.config, args.overrides)
         resolve_variant(config, args.phase)
-        general_utils.pick_device(config["runtime"]["device"])
+        fit.check(config, args.overrides)
     except (OSError, ValueError, RuntimeError) as error:
         parser.error(str(error))
 
-    result = run_bench(config, args.phase, args.warmup, args.steps, args.data_batches)
+    try:
+        result = run_bench(config, args.phase, args.warmup, args.steps, args.data_batches)
+    except (OSError, ValueError) as error:  # a dataset that is missing, or too small to time
+        parser.error(str(error))
     print(summary(result))
     if args.out is not None:
         run.write_result(result, args.out)

@@ -27,6 +27,7 @@ class Method:
             holds; None for a method that is not a world model.
         held_out_episodes: held_out_episodes(config, num_steps, frameskip) returns windows of episodes training never
             drew; None for a method that is not a world model.
+        check: check(config) raises ValueError, in one line, for a setting of the method's that cannot work.
     """
 
     build: Callable[[dict[str, Any], torch.device, str | None], tuple[Any, ...]]
@@ -34,6 +35,7 @@ class Method:
     load_split: Callable[[dict[str, Any], str, str | None], Labelled] | None = None
     load_world_model: Callable[[dict[str, Any], dict[str, Any], torch.device], WorldModel] | None = None
     held_out_episodes: Callable[[dict[str, Any], int, int], EpisodeDataset] | None = None
+    check: Callable[[dict[str, Any]], None] = lambda config: None
 
 
 METHODS: dict[str, Method] = {}
@@ -58,14 +60,24 @@ def method(config: dict[str, Any]) -> Method:
     """Returns the registered method of the config's variant: a shipped one's name, or another's train module.
 
     Raises:
-        ValueError: if the config has no variant key or no method is registered under it.
+        ValueError: if the config has no variant key, no method is registered under it, or the module it names
+            cannot be found.
     """
 
     _import_shipped()
     variant = config.get("variant")
-    if isinstance(variant, str) and "." in variant and variant not in METHODS:
-        importlib.import_module(variant)
     known = ", ".join(sorted(METHODS))
+    if isinstance(variant, str) and "." in variant and variant not in METHODS:
+        try:
+            importlib.import_module(variant)
+        except ModuleNotFoundError as error:
+            # a module missing inside the method's own code is a bug to show in full.
+            if error.name is None or not f"{variant}.".startswith(f"{error.name}."):
+                raise
+            raise ValueError(
+                f"variant is {variant!r}, and there is no module named {error.name!r}. Set it to one of: {known}, "
+                "or to the train module of a method of your own."
+            ) from None
     if "variant" not in config:
         raise ValueError(f"The config has no variant key. Add a top-level `variant:` set to one of: {known}.")
     if variant not in METHODS:

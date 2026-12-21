@@ -222,13 +222,13 @@ def check(config: dict[str, Any]) -> None:
         raise ValueError("eval.knn_every tests on held-out videos, but data.test_fraction is 0.")
 
 
-variants.register("vjepa", variants.Method(build, training_step, load_split))
+variants.register("vjepa", variants.Method(build, training_step, load_split, check=check))
 
 
 def main() -> None:
     """Reads the config and its overrides from the command line, checks them and trains."""
 
-    fit.main(__doc__, train, check)
+    fit.main(__doc__, train)
 
 
 if __name__ == "__main__":
