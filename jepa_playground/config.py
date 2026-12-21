@@ -54,11 +54,11 @@ def load_config(path: str, overrides: Sequence[str] = (), check_shipped: bool = 
     An override is `dotted.key=value`. The key must already be in the config and name a value, not a
     section. The value is read as YAML, as the file is, and must have the existing value's type, except:
     an existing null takes a value of the type NULL_TYPES gives its last name, or any value if it gives
-    none; null is accepted for any key; an int is accepted for a float; a float with no fractional
-    part is accepted for an int. A bool never stands in for a number, or a number for a bool. A list
-    keeps its length, unless its last name is in ANY_LENGTH, and each item is checked the same way. A tuple,
-    which only a setting given in code has, takes one value, a list or values separated by commas, each
-    checked against its first item.
+    none; null is accepted for a key that is null or whose last name is in NULL_TYPES; an int is
+    accepted for a float; a float with no fractional part is accepted for an int. A bool never stands in
+    for a number, or a number for a bool. A list keeps its length, unless its last name is in
+    ANY_LENGTH, and each item is checked the same way. A tuple, which only a setting given in code has,
+    takes one value, a list or values separated by commas, each checked against its first item.
 
     For example, the override `optimization.lr=3e-4` sets the learning rate to the float 0.0003.
 
@@ -181,6 +181,8 @@ def _convert(key: str, existing: Any, value: Any, text: str | None) -> Any:
     """
 
     if value is None:
+        if existing is not None and key.rpartition(".")[2] not in NULL_TYPES:
+            raise ValueError(f"{key} is {existing!r} in the config, so it cannot be set to null.")
         return value
     if existing is None:
         declared = NULL_TYPES.get(key.rpartition(".")[2])
