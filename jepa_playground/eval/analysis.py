@@ -10,7 +10,7 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor
 
-from jepa_playground import envs, variants
+from jepa_playground import envs, run, variants
 from jepa_playground.config import load_config
 from jepa_playground.data.episodes import EpisodeDataset, EpisodeSubset
 from jepa_playground.eval import diagnostics, dynamics, latents, world
@@ -301,5 +301,5 @@ def run_analysis(
         if not math.isnan(auc):
             document["metrics"]["surprise_auc"] = auc
     written = {"env": settings["env"], "settings": settings, **document}
-    (run_dir / FILE).write_text(json.dumps(written))
+    run.write_text(run_dir / FILE, json.dumps(written))
     return written

@@ -8,6 +8,7 @@ import os
 import pathlib
 import shutil
 import tarfile
+import tempfile
 from collections.abc import Sequence
 from typing import Any
 
@@ -98,12 +99,16 @@ def build_kinetics_cache(data_dir: str, frame_stride: int, size: int) -> pathlib
             continue
         logger.info(f"extracting {part.name}")
         cache.unlink(missing_ok=True)  # it lacks this part's videos.
-        partial = root / "videos.partial"
-        shutil.rmtree(partial, ignore_errors=True)
-        with tarfile.open(part) as tar:
-            tar.extractall(partial, filter="data")
-        video_dir.mkdir(exist_ok=True)
-        partial.rename(extracted)
+        # a folder of this run's own, so two runs started together do not extract into the same one.
+        partial = pathlib.Path(tempfile.mkdtemp(dir=root, prefix="videos.partial."))
+        try:
+            with tarfile.open(part) as tar:
+                tar.extractall(partial, filter="data")
+            video_dir.mkdir(exist_ok=True)
+            if not extracted.exists():
+                partial.rename(extracted)
+        finally:
+            shutil.rmtree(partial, ignore_errors=True)
 
     if cache.exists():
         return cache
@@ -134,16 +139,20 @@ def build_kinetics_cache(data_dir: str, frame_stride: int, size: int) -> pathlib
     if not kept:
         raise FileNotFoundError(f"{video_dir} holds no video that decodes and that train.csv names.")
 
-    partial = cache.with_suffix(".pt.partial")
-    torch.save(
-        {
-            "frames": [frames for frames, _ in kept],
-            "labels": torch.tensor([label for _, label in kept]),
-            "classes": classes,
-        },
-        partial,
-    )
-    os.replace(partial, cache)
+    # named by process, so two runs started together do not write the same file.
+    partial = cache.with_suffix(f".pt.partial{os.getpid()}")
+    try:
+        torch.save(
+            {
+                "frames": [frames for frames, _ in kept],
+                "labels": torch.tensor([label for _, label in kept]),
+                "classes": classes,
+            },
+            partial,
+        )
+        os.replace(partial, cache)
+    finally:
+        partial.unlink(missing_ok=True)
 
     return cache
 
