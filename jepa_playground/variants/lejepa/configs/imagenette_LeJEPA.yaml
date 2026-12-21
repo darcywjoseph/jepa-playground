@@ -44,7 +44,7 @@ model:
 
 loss:
   regularizer: sigreg # sigreg | vicreg | none (a penalty on the projections against collapse)
-  regularizer_weight: 0.02 # lambda: loss = lambda * penalty + (1 - lambda) * prediction loss
+  regularizer_weight: 0.0204 # loss = prediction loss + weight * penalty. the paper's lambda of 0.02 is 0.02 / 0.98 here
 
 optimization:
   epochs: 800

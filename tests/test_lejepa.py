@@ -24,14 +24,12 @@ def views(num_images: int = 8) -> torch.Tensor:
     return torch.randn(num_images * VIEWS, 3, 8, 8, generator=torch.Generator().manual_seed(1))
 
 
-def test_the_loss_mixes_the_penalty_and_the_prediction_loss_by_the_weight() -> None:
+def test_the_loss_is_the_prediction_loss_plus_the_weighted_penalty() -> None:
     terms = tiny_lejepa(regularizer_weight=0.25)(views(), step=3)
 
     assert set(terms) == {"loss", "prediction_loss", "regularizer_loss"}
     assert terms["prediction_loss"] > 0 and terms["regularizer_loss"] > 0
-    assert terms["loss"].item() == pytest.approx(
-        (0.25 * terms["regularizer_loss"] + 0.75 * terms["prediction_loss"]).item()
-    )
+    assert terms["loss"].item() == pytest.approx((terms["prediction_loss"] + 0.25 * terms["regularizer_loss"]).item())
 
 
 def test_views_that_are_the_same_image_have_no_prediction_loss_and_views_that_differ_do() -> None:
