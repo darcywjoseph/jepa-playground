@@ -118,8 +118,13 @@ def play_episodes(
     rows: list[list[dict[str, Any]]] = [[] for _ in seeds]
     success = np.zeros(len(seeds), dtype=bool)
     with contextlib.closing(envs.make(env_name, len(seeds))) as env:
-        column = envs.find(env_name).state_column
-        seen = [_state(column, *single.reset(seed=seed)) for single, seed in zip(env.envs, seeds, strict=True)]
+        entry = envs.find(env_name)
+        column = entry.state_column
+        options = None if entry.goal_state is None else {"goal_state": np.array(entry.goal_state)}
+        seen = [
+            _state(column, *single.reset(seed=seed, options=options))
+            for single, seed in zip(env.envs, seeds, strict=True)
+        ]
         played = policy(env, generators)
         for _ in range(max_steps):
             actions = next(played)
