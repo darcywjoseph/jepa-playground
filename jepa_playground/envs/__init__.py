@@ -1,6 +1,7 @@
 """Batched environments, made by name."""
 
 import importlib
+import math
 import os
 import sys
 from typing import TYPE_CHECKING, NamedTuple
@@ -14,13 +15,18 @@ if sys.platform == "linux" and not (os.environ.get("DISPLAY") or os.environ.get(
 
 
 class Env(NamedTuple):
-    """An environment's module, class, state column, state entry names and step limit of a collected episode."""
+    """An environment's module, class, state column, state entry names and step limit of a collected episode.
+
+    goal_state is the goal a collected episode plays to, for an environment that would otherwise draw one it does
+    not show.
+    """
 
     module: str
     cls: str
     state_column: str
     state_names: tuple[str, ...] = ()
     max_steps: int = 100
+    goal_state: tuple[float, ...] | None = None
 
 
 ARM_JOINTS = ("shoulder_pan", "shoulder_lift", "elbow", "wrist_1", "wrist_2", "wrist_3")
@@ -45,6 +51,8 @@ ENVS = {
         "state",
         ("agent_x", "agent_y", "block_x", "block_y", "block_angle", "agent_vx", "agent_vy"),
         200,
+        # the T on the green outline the frames show, and the agent below it.
+        (256.0, 400.0, 256.0, 256.0, math.pi / 4, 0.0, 0.0),
     ),
     "reacher": Env(
         "jepa_playground.envs.reacher",
