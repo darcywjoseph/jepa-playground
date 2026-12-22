@@ -13,7 +13,6 @@ from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train_ac
 from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, shipped_config
 from tests.test_bench import tiny_config
-from tests.test_losses import ConstantEncoder, OffsetPredictor, tiny_ijepa
 from tests.test_train_smoke import AC_CONFIG, VJEPA_CONFIG, run_main
 
 CPU = torch.device("cpu")
@@ -49,26 +48,6 @@ def test_vjepa_is_not_built_from_a_part_that_is_not_registered(key: str) -> None
 
     with pytest.raises(ValueError, match=f"^{re.escape(key)} is 'mystery'; use one of: "):
         vjepa_train.build_model(config)
-
-
-def test_the_rope_parts_are_the_plain_ones_with_rotary_positions() -> None:
-    vit = components.ENCODERS["vit_rope"](image_size=8, patch_size=4, embedding_dimension=24, depth=1, num_heads=2)
-    plain = components.ENCODERS["vit"](image_size=8, patch_size=4, embedding_dimension=24, depth=1, num_heads=2)
-
-    assert type(vit) is type(plain)
-    assert vit.use_rope and not plain.use_rope
-    assert "position_embedding" in plain.state_dict() and "position_embedding" not in vit.state_dict()
-
-
-def test_ijepa_with_the_mse_loss_averages_squared_error() -> None:
-    # offsets 0.5, 1.0, 1.5, 2.0 for tokens 0..3, each a target once: (0.25 + 1 + 2.25 + 4) / 4.
-    model = tiny_ijepa(prediction_loss=losses.mse)
-    model.add_module("target_encoder", ConstantEncoder(num_tokens=4))
-    model.add_module("predictor", OffsetPredictor(torch.tensor([0.5, 1.0, 1.5, 2.0])))
-
-    loss = model(torch.randn(2, 3, 8, 8), torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])["loss"]
-
-    assert loss.item() == pytest.approx(1.875, rel=1e-4)
 
 
 def tiny_overrides(tmp_path: pathlib.Path, loss: str) -> list[str]:

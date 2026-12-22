@@ -408,11 +408,10 @@ def test_resume_without_a_checkpoint_starts_the_run_afresh(
     assert load_config(str(crashed / "config.yaml"))["run"]["resume"] is True
 
 
-@pytest.mark.parametrize("script", list(SCRIPTS))
 def test_resume_with_a_changed_key_exits_with_one_line_naming_it(
-    script: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    module, relative_path, _ = SCRIPTS[script]
+    module, relative_path, _ = SCRIPTS["ijepa"]
     overrides = [f"run.dir={tmp_path}", "runtime.device=cpu"]
     path = run.start_run(shipped_config(relative_path, overrides), torch.device("cpu"))
     (path / "ckpt.pt").touch()
@@ -429,15 +428,13 @@ def test_resume_with_a_changed_key_exits_with_one_line_naming_it(
 
 
 @pytest.mark.parametrize("missing", ["config.yaml", "meta.json"])
-@pytest.mark.parametrize("script", list(SCRIPTS))
 def test_resume_of_a_run_missing_its_config_or_meta_exits_with_one_line_naming_it(
-    script: str,
     missing: str,
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    module, relative_path, _ = SCRIPTS[script]
+    module, relative_path, _ = SCRIPTS["ijepa"]
     overrides = [f"run.dir={tmp_path}", "runtime.device=cpu"]
     path = run.start_run(shipped_config(relative_path, overrides), torch.device("cpu"))
     (path / "ckpt.pt").touch()

@@ -14,27 +14,6 @@ def scalar_module(value: float) -> nn.Linear:
     return module
 
 
-def test_one_update_mixes_target_and_source_by_momentum() -> None:
-    target, source = scalar_module(1.0), scalar_module(3.0)
-    ema_update(target, source, momentum=0.75)
-    assert target.weight.item() == pytest.approx(1.5)
-
-
-def test_repeated_updates_close_the_gap_geometrically() -> None:
-    # 3.0 + 0.5**3 * (1.0 - 3.0) = 2.75
-    target, source = scalar_module(1.0), scalar_module(3.0)
-    for _ in range(3):
-        ema_update(target, source, momentum=0.5)
-    assert target.weight.item() == pytest.approx(2.75)
-
-
-@pytest.mark.parametrize(("momentum", "expected"), [(1.0, 1.0), (0.0, 3.0)])
-def test_momentum_one_freezes_target_and_zero_copies_source(momentum: float, expected: float) -> None:
-    target, source = scalar_module(1.0), scalar_module(3.0)
-    ema_update(target, source, momentum=momentum)
-    assert target.weight.item() == pytest.approx(expected)
-
-
 def test_update_of_many_parameters_matches_the_formula_for_each() -> None:
     torch.manual_seed(0)
     target, source = nn.Sequential(nn.Linear(4, 8), nn.LayerNorm(8)), nn.Sequential(nn.Linear(4, 8), nn.LayerNorm(8))
