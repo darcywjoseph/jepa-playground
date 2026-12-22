@@ -46,13 +46,14 @@ def load_results(paths: list[pathlib.Path]) -> list[dict[str, Any]]:
 
 
 def _group_key(result: dict[str, Any]) -> str:
-    """Returns what seeds of one experiment share: kind, data, config and, for a bench result, the hardware.
+    """Returns what seeds of one experiment share: kind, data, config and, for a benchmark, the hardware.
 
     The config leaves out `run` and the other settings in SAME_RESULT, which cannot change a result.
     """
 
     config = experiment_settings(result["config"])
-    hardware = [result["meta"]["device"], result["meta"]["device_name"]] if result["kind"] == "bench" else None
+    timed = result["kind"] in ("bench", "bench-env")
+    hardware = [result["meta"]["device"], result["meta"]["device_name"]] if timed else None
     return json.dumps([result["kind"], config, result["data"], hardware], sort_keys=True)
 
 

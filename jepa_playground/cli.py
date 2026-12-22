@@ -1,4 +1,4 @@
-"""The jepa-playground command: config, convert, train, eval, bench, results and view."""
+"""The jepa-playground command: config, convert, train, eval, bench, bench-env, results and view."""
 
 import argparse
 import importlib
@@ -13,6 +13,7 @@ COMMANDS = {
     "train": "train the method the config's variant key names",
     "eval": "evaluate a run: probes, planning, rollouts, latent analysis",
     "bench": "time the model step and the data loader",
+    "bench-env": "time environment steps, with and without rendering",
     "results": "print the table of result files",
     "view": "open the web viewer on a directory of runs",
 }
@@ -21,6 +22,7 @@ MODULES = {
     "train": "jepa_playground.training",
     "eval": "jepa_playground.eval.__main__",
     "bench": "jepa_playground.bench",
+    "bench-env": "jepa_playground.envs.bench",
     "results": "jepa_playground.results",
     "view": "jepa_playground.viewer.server",
 }
@@ -52,10 +54,11 @@ def config_main(prog: str, args: list[str]) -> None:
 def main(argv: list[str] | None = None) -> None:
     """Runs the subcommand's main() with the rest of the command line."""
 
+    width = max(map(len, COMMANDS)) + 2
     parser = argparse.ArgumentParser(
         prog="jepa-playground",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="\n".join(f"  {name:<9}{text}" for name, text in COMMANDS.items()),
+        epilog="\n".join(f"  {name:<{width}}{text}" for name, text in COMMANDS.items()),
     )
     parser.add_argument("--version", action="version", version=importlib.metadata.version("jepa-playground"))
     parser.add_argument("command", choices=COMMANDS, metavar="command", help="one of the commands below")

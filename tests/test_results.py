@@ -60,16 +60,18 @@ def test_aggregate_averages_seeds_that_read_their_data_from_elsewhere_or_log_at_
     assert row["n"] == 2
 
 
-def test_aggregate_keeps_apart_bench_results_from_different_hardware_but_not_probes() -> None:
-    def on(device_name: str, kind: str) -> dict[str, Any]:
+@pytest.mark.parametrize("kind, counts", [("bench", [1, 1]), ("bench-env", [1, 1]), ("knn", [2])])
+def test_aggregate_keeps_apart_bench_results_from_different_hardware_but_not_probes(
+    kind: str, counts: list[int]
+) -> None:
+    def on(device_name: str) -> dict[str, Any]:
         measured = result(0, 0.5, kind=kind)
         measured["meta"] |= {"device": "cuda", "device_name": device_name}
         return measured
 
-    bench = results.aggregate([on("NVIDIA H100", "bench"), on("NVIDIA A100", "bench")])
-    knn = results.aggregate([on("NVIDIA H100", "knn"), on("NVIDIA A100", "knn")])
+    rows = results.aggregate([on("NVIDIA H100"), on("NVIDIA A100")])
 
-    assert ([row["n"] for row in bench], [row["n"] for row in knn]) == ([1, 1], [2])
+    assert [row["n"] for row in rows] == counts
 
 
 def test_aggregate_averages_each_metric_over_the_results_that_record_it() -> None:
