@@ -33,6 +33,10 @@ class TooLittleData(ValueError):
     """The training data does not fill one batch."""
 
 
+class NonFiniteLoss(ArithmeticError):
+    """A training step's loss is NaN or infinite."""
+
+
 def check(config: dict[str, Any], overrides: Sequence[str] = (), resume: bool = False) -> None:
     """Raises, in one line, for a setting that cannot work.
 
@@ -81,7 +85,13 @@ def main(description: str | None = "Trains the method the config's variant key n
     method = variants.method(config)
     if method.train is None:
         parser.error(f"variant {config['variant']!r} registers no train(config), so there is nothing to run.")
-    errors: tuple[type[Exception], ...] = (FileExistsError, FileNotFoundError, TooLittleData, *method.errors)
+    errors: tuple[type[Exception], ...] = (
+        FileExistsError,
+        FileNotFoundError,
+        TooLittleData,
+        NonFiniteLoss,
+        *method.errors,
+    )
     try:
         method.train(config)
     except errors as error:
@@ -393,11 +403,18 @@ def optimize(
 
     Returns:
         (the loss, the other terms training_step returned).
+
+    Raises:
+        NonFiniteLoss: if the loss is NaN or infinite. The optimiser does not step on it.
     """
 
     with runtime.autocast(device, settings):
         terms = training_step(model, batch, step)
     loss = terms.pop("loss")
+    if not loss.isfinite():
+        # MPS reports a full GPU on stderr and carries on with garbage, which first shows as a loss like this one.
+        hint = " On MPS this follows the GPU running out of memory: lower data.batch_size." * (device.type == "mps")
+        raise NonFiniteLoss(f"the loss is {loss.item()} at step {step}, so training stopped.{hint}")
     optimizer.zero_grad()
     loss.backward()
     if grad_clip is not None:

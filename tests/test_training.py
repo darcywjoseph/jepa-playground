@@ -4,9 +4,10 @@ import logging
 import pathlib
 from typing import NamedTuple
 
+import pytest
 import torch
 
-from jepa_playground import configure_logging, run, training
+from jepa_playground import configure_logging, run, runtime, training
 
 
 class Pair(NamedTuple):
@@ -81,3 +82,19 @@ def test_a_loader_with_workers_keeps_them_and_draws_each_item_from_its_own_seed(
     assert loader.persistent_workers and loader.generator is not None
     assert keys == again and sorted(index for index, _ in keys) == list(range(16))
     assert torch.equal(first, second) and first[:, 1:].unique().numel() == 8
+
+
+def test_a_loss_that_is_not_finite_stops_training_before_the_weights_change() -> None:
+    model = torch.nn.Linear(2, 1)
+    before = [parameter.clone() for parameter in model.parameters()]
+    optimizer = torch.optim.SGD(model.parameters(), lr=1.0)
+    device = torch.device("cpu")
+
+    def training_step(model: torch.nn.Module, batch: torch.Tensor, step: int) -> dict[str, torch.Tensor]:
+        return {"loss": model(batch).sum() * float("nan")}
+
+    settings = runtime.setup(device, {"device": "cpu", "amp": "none", "compile": False})
+    with pytest.raises(training.NonFiniteLoss, match="the loss is nan at step 7"):
+        training.optimize(model, optimizer, training_step, torch.ones(1, 2), 7, device, settings)
+
+    assert all(torch.equal(now, was) for now, was in zip(model.parameters(), before, strict=True))

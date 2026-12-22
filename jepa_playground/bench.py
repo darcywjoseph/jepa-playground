@@ -334,7 +334,7 @@ def main() -> None:
 
     try:
         result = run_bench(config, args.phase, args.warmup, args.steps, args.data_batches)
-    except (OSError, ValueError) as error:  # a dataset that is missing, or too small to time
+    except (OSError, ValueError, training.NonFiniteLoss) as error:  # a dataset missing or too small, or a NaN loss
         parser.error(str(error))
     print(summary(result))
     if args.out is not None:
