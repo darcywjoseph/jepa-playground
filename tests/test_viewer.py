@@ -158,14 +158,9 @@ def test_the_latest_media_of_each_kind_is_listed_streamed_and_served_and_nothing
     url = f"http://127.0.0.1:{viewer.server_port}/api/runs/first/file/"
     with urllib.request.urlopen(url + "media/masks/00000001.png", timeout=5) as response:
         assert (response.read(), response.headers["Content-Type"]) == (b"0123456789", "image/png")
-    part = urllib.request.Request(url + "media/masks/00000001.png", headers={"Range": "bytes=2-4"})
-    with urllib.request.urlopen(part, timeout=5) as response:
-        assert (response.status, response.read(), response.headers["Content-Range"]) == (206, b"234", "bytes 2-4/10")
-    for ignored in ("bytes=4-2", "bytes=10-"):
-        whole = urllib.request.Request(url + "media/masks/00000001.png", headers={"Range": ignored})
-        with urllib.request.urlopen(whole, timeout=5) as response:
-            assert (response.status, response.read()) == (200, b"0123456789")
-    for outside in ("config.yaml", "media/../config.yaml", "media/%2e%2e/%2e%2e/%2e%2e/secret.txt", "media/masks"):
+    (run / "media" / "masks" / "clip.mp4").write_bytes(b"0123456789")
+    outside_media = ("config.yaml", "media/../config.yaml", "media/%2e%2e/%2e%2e/%2e%2e/secret.txt", "media/masks")
+    for outside in (*outside_media, "media/masks/clip.mp4"):
         with pytest.raises(urllib.error.HTTPError) as error:
             urllib.request.urlopen(url + outside, timeout=5)
         assert error.value.code == 404

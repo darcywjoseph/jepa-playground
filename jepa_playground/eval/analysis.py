@@ -118,7 +118,7 @@ def probe_by_horizon(
     count: int,
     seed: int,
     device: torch.device,
-) -> dict[int, float]:
+) -> dict[int, tuple[float, float]]:
     """Fits the state probe on the train frames' latents and scores it on latents the model rolled out.
 
     Args:
@@ -129,11 +129,12 @@ def probe_by_horizon(
         count: max windows to draw, by seed.
 
     Returns:
-        Per horizon, the R² of the state after that many actions, averaged over the state entries. The error is set
-        against the spread of each entry over all test frames, as for the probe of true frames, and not over the
-        windows drawn, where it can be far smaller. Empty if no entry varies on the test frames. Every horizon is
-        scored on the same windows, so a warning is logged if under half of the test episodes are long enough to
-        hold one.
+        Per horizon, the R² of the state after that many actions, averaged over the state entries, and how far that
+        is below the R² the probe gets from the true latents of the same frames. The first moves with the frames
+        drawn; the drop is what the rollout lost. The error is set against the spread of each entry over all test
+        frames, as for the probe of true frames, and not over the windows drawn, where it can be far smaller. Empty
+        if no entry varies on the test frames. Every horizon is scored on the same windows, so a warning is logged
+        if under half of the test episodes are long enough to hold one.
     """
 
     test = columns["test"]
@@ -144,24 +145,31 @@ def probe_by_horizon(
             f"enough to roll out {max(horizons)} steps; give shorter horizons= to score more of them"
         )
 
-    data = world._windows(windows, count, seed, pixel_steps=1)
-    first = world._encode(model, data["pixels"], device)
-    predicted = world._rollout(model, data, first, device)  # [N, H, ...]
-    rolled = predicted[:, [h - 1 for h in horizons]].flatten(0, 1)  # [N * len(horizons), ...]
-    rolled = rolled.reshape(len(rolled), -1, rolled.size(-1)).mean(dim=1).float().cpu()
+    data = world._windows(windows, count, seed, pixel_steps=(0, *horizons))
+    # the first frame, then the true frame at each horizon, [N, 1 + len(horizons), ...].
+    seen = world._encode(model, data["pixels"], device)
+    predicted = world._rollout(model, data, seen[:, :1], device)  # [N, H, ...]
+    # each window's rolled-out latents by horizon, then its true ones.
+    scored = torch.cat([predicted[:, [h - 1 for h in horizons]], seen[:, 1:]], dim=1).flatten(0, 1)
+    scored = scored.reshape(len(scored), -1, scored.size(-1)).mean(dim=1).float().cpu()
     train = ~test
     state = columns[column][train].float()
-    features = torch.cat([columns["latents"][train], rolled])
-    targets = torch.cat([state, state.new_zeros(len(rolled), state.size(1))])
+    features = torch.cat([columns["latents"][train], scored])
+    targets = torch.cat([state, state.new_zeros(len(scored), state.size(1))])
     read = fit_probe(features, targets, torch.arange(len(features)) < len(state), ridge)[len(state) :]
-    read = read.unflatten(0, (-1, len(horizons))).double()  # [N, len(horizons), K]
+    read = read.unflatten(0, (-1, 2 * len(horizons))).double()  # [N, 2 * len(horizons), K]
     spread = columns[column][test].double().var(dim=0, correction=0)  # [K]
     if not (spread > 0).any():
         return {}
+
+    def r2(index: int, horizon: int) -> float:
+        error = (read[:, index] - data[column][:, horizon]).square().mean(dim=0)
+        return float((1 - error / spread)[spread > 0].mean())
+
     scores = {}
     for index, horizon in enumerate(horizons):
-        error = (read[:, index] - data[column][:, horizon]).square().mean(dim=0)
-        scores[horizon] = float((1 - error / spread)[spread > 0].mean())
+        rolled = r2(index, horizon)
+        scores[horizon] = (rolled, r2(len(horizons) + index, horizon) - rolled)
     return scores
 
 
@@ -217,7 +225,8 @@ def run_analysis(
 
     Returns:
         What FILE holds: "env", "settings" as resolved, and the output of `analyse`, whose metrics gain
-        "rollout_r2_h<h>" per horizon kept and "surprise_auc" if the test episodes give 2 or more windows of 2 steps.
+        "rollout_r2_h<h>" and "rollout_r2_drop_h<h>" per horizon kept and "surprise_auc" if the test episodes give 2
+        or more windows of 2 steps.
 
     Raises:
         FileNotFoundError: if run_dir has no config.yaml or ckpt.pt.
@@ -276,7 +285,9 @@ def run_analysis(
             settings["seed"],
             device,
         )
-        document["metrics"] |= {f"rollout_r2_h{h}": score for h, score in found.items() if not math.isnan(score)}
+        for horizon, (score, drop) in found.items():
+            if not math.isnan(score):
+                document["metrics"] |= {f"rollout_r2_h{horizon}": score, f"rollout_r2_drop_h{horizon}": drop}
     pairs = EpisodeSubset(method.held_out_episodes(config, 2, model.action_block), test_episodes)
     if len(pairs):
         auc = surprise(model, pairs, settings["windows"], settings["seed"], device)

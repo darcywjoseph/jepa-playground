@@ -5,7 +5,6 @@ import hashlib
 import json
 import math
 import pathlib
-import re
 import threading
 import time
 import urllib.parse
@@ -28,7 +27,7 @@ PAGES = {
 # the world models of runs started before `meta.json` held their kind.
 OLDER_WORLD_VARIANTS = {"lewm", "vjepa2_ac"}
 LIST_KEYS = ("loss", "prediction_loss", "probe_acc", "knn_acc", "emb_std", "emb_rank")
-MEDIA_TYPES = {".png": "image/png", ".mp4": "video/mp4"}
+MEDIA_TYPES = {".png": "image/png"}
 ROLLOUT_KINDS = ("plan_goal", "plan")
 ANALYSIS = "analysis.json"
 RUNNING_SECONDS = 300
@@ -311,7 +310,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send(404, b"not found", "text/plain")
 
-    def send(self, status: int, body: bytes, kind: str, headers: dict[str, str] | None = None) -> None:
+    def send(self, status: int, body: bytes, kind: str) -> None:
         self.send_response(status)
         for name, value in {
             "Content-Type": kind,
@@ -319,27 +318,18 @@ class Handler(BaseHTTPRequestHandler):
             "Cache-Control": "no-store",
         }.items():
             self.send_header(name, value)
-        for name, value in (headers or {}).items():
-            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 
     def send_media(self, name: str, quoted: str) -> None:
-        """Sends a file of the run's `media/` directory, or the part a Range header asks for, which video needs."""
+        """Sends an image of the run's `media/` directory."""
 
         media = (self.server.root / name / "media").resolve()
         file = (self.server.root / name / urllib.parse.unquote(quoted)).resolve()
         if not (file.is_relative_to(media) and file.is_file() and file.suffix in MEDIA_TYPES):
             self.send(404, b"not found", "text/plain")
             return
-        body, kind = file.read_bytes(), MEDIA_TYPES[file.suffix]
-        match = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
-        start, end = (int(match[1]), min(int(match[2] or len(body)), len(body) - 1)) if match else (1, 0)
-        if start <= end:
-            headers = {"Content-Range": f"bytes {start}-{end}/{len(body)}", "Accept-Ranges": "bytes"}
-            self.send(206, body[start : end + 1], kind, headers)
-        else:
-            self.send(200, body, kind, {"Accept-Ranges": "bytes"})
+        self.send(200, file.read_bytes(), MEDIA_TYPES[file.suffix])
 
     def send_json(self, value: Any) -> None:
         self.send(200, json.dumps(value).encode(), "application/json")
