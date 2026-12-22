@@ -17,7 +17,7 @@ from typing import Any, cast
 
 import torch
 
-from jepa_playground import components, fit, runtime, targets, variants
+from jepa_playground import components, runtime, targets, training, variants
 from jepa_playground.data import Labelled, images
 from jepa_playground.eval import visualize
 from jepa_playground.masking import block
@@ -101,11 +101,11 @@ def build(
         images.build_augmentations(data_config["augmentations"], image_size),
         fake=data_config["fake_data"],
     )
-    loader = fit.train_loader(train_set.dataset, data_config, collator)
+    loader = training.train_loader(train_set.dataset, data_config, collator)
 
     # context_encoder and predictor trained via gradients. an EMA target encoder isnt.
     optimizer = torch.optim.AdamW(
-        fit.sort_parameter_groups(model.context_encoder, model.predictor), **runtime.adamw_options(device)
+        training.sort_parameter_groups(model.context_encoder, model.predictor), **runtime.adamw_options(device)
     )
 
     return model, optimizer, loader, train_set.num_classes
@@ -136,18 +136,18 @@ def train(config: dict[str, Any]) -> IJEPA:
 
     optimiser_config = config["optimization"]
 
-    device, settings, path = fit.start(config)
+    device, settings, path = training.start(config)
     model, optimizer, loader, num_classes = build(config, device)
 
-    total_steps = fit.total_steps(config, loader)
-    warmup_steps = fit.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
+    total_steps = training.total_steps(config, loader)
+    warmup_steps = training.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
     logger.info(f"device {device}, {len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps")
 
     def schedule(step: int) -> tuple[float, float, float]:
-        learning_rate, weight_decay = fit.set_cosine_schedule(
+        learning_rate, weight_decay = training.set_cosine_schedule(
             optimizer, optimiser_config, step, total_steps, warmup_steps
         )
-        return learning_rate, weight_decay, fit.linear_schedule(step, total_steps, *optimiser_config["ema"])
+        return learning_rate, weight_decay, training.linear_schedule(step, total_steps, *optimiser_config["ema"])
 
     dataset = config["data"]["dataset"]
     if config["logging"]["media_every"]:
@@ -160,7 +160,7 @@ def train(config: dict[str, Any]) -> IJEPA:
         visualize.log_masked(path, step, pictures, context_idx, target_idxs, tokens, prediction, patch_features=False)
         visualize.log_held_out_features(path, step, model.evaluation_encoder, held_out, held_out_pictures)
 
-    fit.train_masked(
+    training.train_masked(
         config,
         path,
         device,
@@ -184,14 +184,7 @@ def check(config: dict[str, Any]) -> None:
     images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"])
 
 
-variants.register("ijepa", variants.Method(build, training_step, load_split, check=check))
-
-
-def main() -> None:
-    """Reads the config and its overrides from the command line, checks them and trains."""
-
-    fit.main(__doc__, train)
-
+variants.register("ijepa", variants.Method(build, training_step, load_split, check=check, train=train))
 
 if __name__ == "__main__":
-    main()
+    training.main(__doc__)

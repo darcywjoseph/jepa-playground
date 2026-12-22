@@ -53,20 +53,14 @@ def check(config: dict[str, Any], overrides: Sequence[str] = (), resume: bool = 
     method.check(config)
 
 
-def main(
-    description: str | None,
-    train: Callable[[dict[str, Any]], object],
-    errors: tuple[type[Exception], ...] = (FileExistsError, FileNotFoundError, TooLittleData),
-) -> None:
+def main(description: str | None = "Trains the method the config's variant key names.") -> None:
     """Reads a config and its overrides from the command line, checks them, trains and prints where it saved.
 
     A config that cannot be read or a setting `check` refuses stops the command with one line before the run
-    directory is made.
+    directory is made. So does an error of the method's `errors` while it trains.
 
     Args:
-        description: the train module's docstring, shown by --help.
-        train: the method's train(config).
-        errors: what train may raise that is the config's fault, shown as one line too.
+        description: what --help shows; a train module run with `python -m` gives its docstring.
     """
 
     configure_logging()
@@ -83,8 +77,12 @@ def main(
     except (OSError, ValueError, RuntimeError) as error:
         parser.error(str(error))
 
+    method = variants.method(config)
+    if method.train is None:
+        parser.error(f"variant {config['variant']!r} registers no train(config), so there is nothing to run.")
+    errors: tuple[type[Exception], ...] = (FileExistsError, FileNotFoundError, TooLittleData, *method.errors)
     try:
-        train(config)
+        method.train(config)
     except errors as error:
         parser.error(str(error))
     print(f"saved {run.run_dir(config) / 'ckpt.pt'}")

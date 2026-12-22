@@ -30,6 +30,8 @@ class Method:
         check: check(config) raises ValueError, in one line, for a setting of the method's that cannot work.
         env: env(config) returns the name of the environment the config's episodes come from, which the evaluation
             then need not be told; None if the config does not say.
+        train: train(config) runs the whole training, for the train command; None if the method has no such loop.
+        errors: what train may raise, beyond a missing file or a taken run directory, that is the config's fault.
     """
 
     build: Callable[[dict[str, Any], torch.device, str | None], tuple[Any, ...]]
@@ -39,6 +41,8 @@ class Method:
     held_out_episodes: Callable[[dict[str, Any], int, int], EpisodeDataset] | None = None
     check: Callable[[dict[str, Any]], None] = lambda config: None
     env: Callable[[dict[str, Any]], str | None] = lambda config: None
+    train: Callable[[dict[str, Any]], object] | None = None
+    errors: tuple[type[Exception], ...] = ()
 
 
 METHODS: dict[str, Method] = {}

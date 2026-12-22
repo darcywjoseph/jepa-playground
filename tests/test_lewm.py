@@ -7,7 +7,7 @@ import sys
 import pytest
 import torch
 
-from jepa_playground import results
+from jepa_playground import results, training
 from jepa_playground.encoder import VisionTransformer
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.variants.lewm import train as lewm_train
@@ -102,7 +102,7 @@ def train_tiny_run(tmp_path: pathlib.Path, *overrides: str) -> pathlib.Path:
     """Trains a tiny run for two epochs on fake episodes through the train command and returns its directory."""
 
     with pytest.MonkeyPatch.context() as monkeypatch:
-        run_main(monkeypatch, lewm_train.main, LEWM_CONFIG, [*lewm_overrides(tmp_path), *overrides])
+        run_main(monkeypatch, training.main, LEWM_CONFIG, [*lewm_overrides(tmp_path), *overrides])
     return tmp_path / "runs" / "lewm_pusht"
 
 

@@ -10,7 +10,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from jepa_playground import fit, run, variants
+from jepa_playground import run, training, variants
 from jepa_playground.data import Labelled
 
 
@@ -44,7 +44,7 @@ def build(
     model = Toy(config["model"]["input_dimension"], config["model"]["embedding_dimension"]).to(device)
     optimization = config["optimization"]
     optimizer = torch.optim.AdamW(
-        fit.sort_parameter_groups(model), lr=optimization["lr"], weight_decay=optimization["weight_decay"]
+        training.sort_parameter_groups(model), lr=optimization["lr"], weight_decay=optimization["weight_decay"]
     )
     loader = DataLoader(load_split(config, "train").dataset, batch_size=config["data"]["batch_size"], shuffle=True)
     return model, optimizer, loader
@@ -60,22 +60,15 @@ def training_step(model: Toy, batch: Sequence[Any], step: int) -> dict[str, torc
 def train(config: dict[str, Any]) -> Toy:
     """Trains in the config's run directory, resuming from its checkpoint if run.resume is set."""
 
-    device, settings, path = fit.start(config)
+    device, settings, path = training.start(config)
     model, optimizer, loader = build(config, device)
-    for epoch, step, batch in fit.steps(config, path, loader, {"model": model, "optimizer": optimizer}, device):
-        loss, _ = fit.optimize(model, optimizer, training_step, batch, step, device, settings)
+    for epoch, step, batch in training.steps(config, path, loader, {"model": model, "optimizer": optimizer}, device):
+        loss, _ = training.optimize(model, optimizer, training_step, batch, step, device, settings)
         run.log(path, {"step": step, "epoch": epoch, "loss": loss.item()})
     return model
 
 
-variants.register("tests.toy_method.train", variants.Method(build, training_step, load_split))
-
-
-def main() -> None:
-    """Reads the config and its overrides from the command line, checks them and trains."""
-
-    fit.main(__doc__, train)
-
+variants.register("tests.toy_method.train", variants.Method(build, training_step, load_split, train=train))
 
 if __name__ == "__main__":
-    main()
+    training.main(__doc__)

@@ -22,7 +22,7 @@ from typing import Any
 import torch
 from torch.utils.data import DataLoader, default_collate
 
-from jepa_playground import components, envs, fit, regularizers, runtime, variants
+from jepa_playground import components, envs, regularizers, runtime, training, variants
 from jepa_playground.data import to_pixels
 from jepa_playground.data.episodes import Episodes, EpisodeSubset, load_episodes, split_episodes
 from jepa_playground.eval import diagnostics, online, visualize
@@ -130,7 +130,7 @@ def build(
     # measured over the whole file, as the official code does.
     model.action_mean.copy_(episodes.action_mean)
     model.action_std.copy_(episodes.action_std)
-    loader = fit.train_loader(split(config, episodes)[0], data_config, collate)
+    loader = training.train_loader(split(config, episodes)[0], data_config, collate)
 
     # every parameter decays, biases and norms too, as in the official code.
     optimizer = torch.optim.AdamW(
@@ -165,11 +165,11 @@ def train(config: dict[str, Any]) -> LeWM:
 
     optimiser_config, logs_config = config["optimization"], config["logging"]
 
-    device, settings, path = fit.start(config)
+    device, settings, path = training.start(config)
     model, optimizer, loader = build(config, device)
 
-    total_steps = fit.total_steps(config, loader)
-    warmup_steps = fit.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
+    total_steps = training.total_steps(config, loader)
+    warmup_steps = training.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
 
     logger.info(f"device {device}, {len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps")
 
@@ -184,12 +184,14 @@ def train(config: dict[str, Any]) -> LeWM:
         if media_every:
             encoder_output, watching = online.watch_target_tokens(model.encoder)
             hooks.enter_context(watching)
-        for epoch, step, batch in fit.steps(config, path, loader, {"model": model, "optimizer": optimizer}, device):
-            learning_rate, weight_decay = fit.set_cosine_schedule(
+        for epoch, step, batch in training.steps(
+            config, path, loader, {"model": model, "optimizer": optimizer}, device
+        ):
+            learning_rate, weight_decay = training.set_cosine_schedule(
                 optimizer, optimiser_config, step, total_steps, warmup_steps
             )
 
-            loss, terms = fit.optimize(
+            loss, terms = training.optimize(
                 model, optimizer, training_step, batch, step, device, settings, optimiser_config["grad_clip"]
             )
 
@@ -197,7 +199,7 @@ def train(config: dict[str, Any]) -> LeWM:
                 embeddings = latents["tokens"].detach().float()
                 std, std_min = diagnostics.feature_std(embeddings)
                 emb = {"emb_std": std, "emb_std_min": std_min, "emb_rank": diagnostics.effective_rank(embeddings)}
-                fit.log_step(path, epoch, step, loss, learning_rate, emb, terms)
+                training.log_step(path, epoch, step, loss, learning_rate, emb, terms)
 
             if media_every and step % media_every == 0:
                 pictures = to_pixels(batch[0].flatten(0, 1)[: visualize.SHOWN])
@@ -237,15 +239,10 @@ variants.register(
         held_out_episodes=held_out_episodes,
         check=check,
         env=env,
+        train=train,
+        errors=(ImportError, ValueError),
     ),
 )
 
-
-def main() -> None:
-    """Reads the config and its overrides from the command line, checks them and trains."""
-
-    fit.main(__doc__, train, (FileExistsError, FileNotFoundError, ImportError, ValueError))
-
-
 if __name__ == "__main__":
-    main()
+    training.main(__doc__)

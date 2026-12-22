@@ -16,7 +16,7 @@ from torch import nn
 from torch.nn import functional as F
 from torchvision.utils import make_grid
 
-from jepa_playground import components, encoder, fit, losses, run, runtime, variants
+from jepa_playground import components, encoder, losses, run, runtime, training, variants
 from jepa_playground.data import normalised, to_pixels
 from jepa_playground.data.episodes import Episodes
 from jepa_playground.envs import toy_env
@@ -209,9 +209,9 @@ def build(
     dataset = toy_env.Trajectories(
         data_config["num_episodes"], data_config["num_frames"], seed + (seed >= HELD_OUT_SEED)
     )
-    loader = fit.train_loader(dataset, data_config)
+    loader = training.train_loader(dataset, data_config)
 
-    optimizer = torch.optim.AdamW(fit.sort_parameter_groups(predictor), **runtime.adamw_options(device))
+    optimizer = torch.optim.AdamW(training.sort_parameter_groups(predictor), **runtime.adamw_options(device))
 
     loss_config = config["loss"]
     prediction_loss = components.lookup(components.PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction")
@@ -283,19 +283,19 @@ def train(config: dict[str, Any]) -> ACPredictor:
 
     optimiser_config, logs_config = config["optimization"], config["logging"]
 
-    device, settings, path = fit.start(config)
+    device, settings, path = training.start(config)
     model, optimizer, loader = build(config, device)
     vit, predictor = model.encoder, model.predictor
 
-    total_steps = fit.total_steps(config, loader)
-    warmup_steps = fit.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
+    total_steps = training.total_steps(config, loader)
+    warmup_steps = training.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
 
     logger.info(f"device {device}, {len(cast(Sized, loader.dataset))} episodes, {total_steps} steps")
 
     runtime.compile_modules(settings, vit, predictor)
-    parts: dict[str, fit.Stateful] = {"predictor": predictor, "encoder": vit, "optimizer": optimizer}
-    for epoch, step, batch in fit.steps(config, path, loader, parts, device):
-        learning_rate = fit.warmup_cosine_schedule(
+    parts: dict[str, training.Stateful] = {"predictor": predictor, "encoder": vit, "optimizer": optimizer}
+    for epoch, step, batch in training.steps(config, path, loader, parts, device):
+        learning_rate = training.warmup_cosine_schedule(
             step,
             total_steps,
             warmup_steps,
@@ -303,12 +303,12 @@ def train(config: dict[str, Any]) -> ACPredictor:
             optimiser_config["lr"],
             optimiser_config["final_lr"],
         )
-        fit.set_lr_and_weight_decay(optimizer, learning_rate, optimiser_config["weight_decay"])
+        training.set_lr_and_weight_decay(optimizer, learning_rate, optimiser_config["weight_decay"])
 
-        loss, terms = fit.optimize(model, optimizer, training_step, batch, step, device, settings)
+        loss, terms = training.optimize(model, optimizer, training_step, batch, step, device, settings)
 
         if step % logs_config["log_every"] == 0:
-            fit.log_step(path, epoch, step, loss, learning_rate, {}, terms)
+            training.log_step(path, epoch, step, loss, learning_rate, {}, terms)
         if logs_config["media_every"] and step % logs_config["media_every"] == 0:
             with runtime.autocast(device, settings):
                 log_media(path, step, model, *batch)
@@ -337,15 +337,9 @@ variants.register(
         held_out_episodes=held_out_episodes,
         check=check,
         env=lambda config: "toy",
+        train=train,
     ),
 )
 
-
-def main() -> None:
-    """Reads the config and its overrides from the command line, checks them and trains."""
-
-    fit.main(__doc__, train)
-
-
 if __name__ == "__main__":
-    main()
+    training.main(__doc__)

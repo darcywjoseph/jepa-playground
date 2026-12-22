@@ -1,5 +1,6 @@
 """Tests for load_config: reading a YAML config and applying `dotted.key=value` overrides."""
 
+import dataclasses
 import pathlib
 import re
 import sys
@@ -9,8 +10,8 @@ import pytest
 import torch
 
 import jepa_playground
+from jepa_playground import training, variants
 from jepa_playground.config import NULL_TYPES, apply_override, experiment_settings, load_config
-from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 
 VARIANTS = pathlib.Path(jepa_playground.__file__).parent / "variants"
@@ -396,10 +397,13 @@ def test_a_bad_override_on_the_command_line_exits_with_usage_and_one_line_naming
     config_path = str(VARIANTS / "ijepa/configs/cifar10_IJEPA.yaml")
     monkeypatch.setattr(sys, "argv", ["train.py", config_path, "optimization.learning_rate=3e-4"])
     # If the override were wrongly accepted, fail here rather than start a real CIFAR-10 training.
-    monkeypatch.setattr(ijepa_train, "train", lambda config: pytest.fail("main() trained despite a bad override"))
+    refuse = dataclasses.replace(
+        variants.METHODS["ijepa"], train=lambda config: pytest.fail("main() trained despite a bad override")
+    )
+    monkeypatch.setitem(variants.METHODS, "ijepa", refuse)
 
     with pytest.raises(SystemExit) as exit_info:
-        ijepa_train.main()
+        training.main()
 
     assert exit_info.value.code == 2
     usage, error = capsys.readouterr().err.splitlines()
@@ -422,7 +426,7 @@ def test_vjepa2_with_a_pretrain_checkpoint_skips_pretrain_and_starts_the_cooldow
         lambda config, phase, init, path, settings, probe: calls.append((phase, init, path)),
     )
 
-    vjepa2_train.main()
+    training.main()
 
     [(phase, init, path)] = calls
     assert phase == "cooldown"

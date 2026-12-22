@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 import torch
 
-from jepa_playground import bench, results, run
+from jepa_playground import bench, results, run, training
 from jepa_playground.config import load_config
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.eval import features
@@ -23,7 +23,7 @@ def test_a_method_in_its_own_folder_trains_resumes_and_is_benchmarked_probed_and
 ) -> None:
     def train(name: str, *overrides: str) -> dict[str, Any]:
         monkeypatch.setattr(sys, "argv", ["train", CONFIG, f"run.dir={tmp_path}", f"run.name={name}", *overrides])
-        toy.main()
+        training.main()
         state: dict[str, Any] = torch.load(tmp_path / name / "ckpt.pt")
         return state
 
