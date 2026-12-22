@@ -162,3 +162,19 @@ def test_a_run_with_result_files_still_resumes(run_dir: pathlib.Path) -> None:
     run.start_run(config, CPU)
 
     assert (run_dir / "metrics.jsonl").read_text() == metrics
+
+
+def test_cli_runs_a_probe_with_the_settings_given_and_refuses_one_the_probe_does_not_have(
+    run_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_cli(monkeypatch, eval_cli.main, str(run_dir), "probe=knn", "k=5", "--device", "cpu")
+
+    data = json.loads((run_dir / "result-knn.json").read_text())["data"]
+    assert (data["k"], data["temperature"]) == (5, 0.07)
+
+    with pytest.raises(SystemExit):
+        run_cli(monkeypatch, eval_cli.main, str(run_dir), "probe=knn", "epochs=3", "--device", "cpu")
+
+    assert capsys.readouterr().err.endswith(
+        "main: error: probe=knn has no setting 'epochs'. Its settings: k, temperature.\n"
+    )

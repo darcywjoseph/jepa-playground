@@ -26,6 +26,7 @@ from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
 logger = logging.getLogger(__name__)
 
 HELD_OUT_SEED = 1
+ENCODER_KEYS = ("encoder", "image_size", "patch_size", "tubelet_size", "embedding_dimension", "depth", "num_heads")
 
 
 def load_frozen_encoder(checkpoint: str | None, model_config: dict[str, Any]) -> encoder.VisionTransformer:
@@ -317,7 +318,10 @@ def train(config: dict[str, Any]) -> ACPredictor:
 
 
 def check(config: dict[str, Any]) -> None:
-    """Raises ValueError, in one line, unless the clips hold the rollout and encoder_checkpoint is a file or null."""
+    """Raises ValueError, in one line, unless the clips hold the rollout and encoder_checkpoint is null or fits.
+
+    It fits if it is a file and the run that saved it built its encoder with the settings in model.
+    """
 
     check_auto_steps(config["loss"]["auto_steps"], config["data"]["num_frames"])
     checkpoint = config["encoder_checkpoint"]
@@ -326,6 +330,15 @@ def check(config: dict[str, Any]) -> None:
             f"encoder_checkpoint is {checkpoint!r}, which is not a file. Train V-JEPA 2 first, or set "
             "encoder_checkpoint=null for a random frozen encoder."
         )
+    if checkpoint is not None:
+        saved = torch.load(checkpoint, map_location="cpu", mmap=True).get("config", {}).get("model", {})
+        model = config["model"]
+        differing = [f"model.{key}={saved[key]}" for key in ENCODER_KEYS if key in saved and saved[key] != model[key]]
+        if differing:
+            raise ValueError(
+                f"the encoder in {checkpoint} was built with other settings than this config's; "
+                f"add {' '.join(differing)}."
+            )
 
 
 variants.register(

@@ -1,11 +1,12 @@
 """Tests of the training loop parts every method shares."""
 
 import logging
+import pathlib
 from typing import NamedTuple
 
 import torch
 
-from jepa_playground import configure_logging, training
+from jepa_playground import configure_logging, run, training
 
 
 class Pair(NamedTuple):
@@ -35,3 +36,17 @@ def test_configure_logging_shows_the_package_info_lines_and_keeps_a_level_set_be
         assert package.level == logging.WARNING
     finally:
         package.setLevel(original)
+
+
+def test_a_resume_keeps_the_fused_setting_of_the_optimiser_it_built_not_the_checkpoints(tmp_path: pathlib.Path) -> None:
+    def adamw(fused: bool | None = None) -> torch.optim.AdamW:
+        return torch.optim.AdamW([torch.nn.Parameter(torch.zeros(1))], fused=fused)
+
+    config = {"optimization": {"epochs": 2, "max_steps": None}, "run": {"seed": 0}}
+    run.save_checkpoint(tmp_path, {"optimizer": adamw(fused=True).state_dict(), "epoch": 0, "step": 1})
+    optimizer = adamw()
+
+    loader = torch.utils.data.DataLoader(torch.utils.data.TensorDataset(torch.zeros(1)))
+    next(training.steps(config, tmp_path, loader, {"optimizer": optimizer}, torch.device("cpu")))
+
+    assert [group["fused"] for group in optimizer.param_groups] == [None]

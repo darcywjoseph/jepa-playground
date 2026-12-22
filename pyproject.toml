@@ -64,7 +64,6 @@ dev = [
 
 [tool.ruff]
 line-length = 120
-# copied from stable-worldmodel and kept as upstream has them.
 extend-exclude = ["reference", "jepa_playground/envs/pusht.py", "jepa_playground/envs/two_room.py", "jepa_playground/envs/spaces.py", "jepa_playground/envs/utils.py"]
 target-version = "py311"
 

@@ -96,6 +96,18 @@ def test_cli_prints_one_row_for_three_seeds(
     assert row.split() == ["ijepa", "knn", "accuracy", "3", "0.6", "0.1", "0.2484"]
 
 
+def test_cli_reads_the_runs_inside_a_directory_that_holds_no_result_of_its_own(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for seed, accuracy in enumerate((0.5, 0.6, 0.7)):
+        run.write_result(result(seed, accuracy), tmp_path / f"ijepa_s{seed}" / "result-knn.json")
+    monkeypatch.setattr(sys, "argv", ["results", str(tmp_path)])
+
+    results.main()
+
+    assert capsys.readouterr().out.splitlines()[1].split()[:4] == ["ijepa", "knn", "accuracy", "3"]
+
+
 @pytest.mark.parametrize("content, message", [(None, "no result-*.json files found."), ("{}", "result file.")])
 def test_cli_exits_with_one_line_without_usable_results(
     content: str | None,
