@@ -40,9 +40,9 @@ def convert(
         ValueError: if source cannot be read as such a file, or destination holds anything but its first episodes.
     """
 
-    h5py = _h5py()
     if not source.is_file():
         raise ValueError(f"{source} is not a file: give an HDF5 episode file")
+    h5py = _h5py()
     try:
         file = h5py.File(source, "r")
     except OSError as error:
