@@ -22,7 +22,7 @@ data:
   held_out_episodes: 200 # episodes training never draws, for jepa_playground.eval
   held_out_frames: 32 # their length; a planning goal is at most this many steps from a start
 
-model: # encoder settings must match the V-JEPA 2 config
+model: # the encoder settings must match the run behind encoder_checkpoint; train names any that differ
   encoder: vit_rope # a key of ENCODERS in jepa_playground.components
   image_size: 64
   patch_size: 8

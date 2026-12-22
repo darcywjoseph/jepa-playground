@@ -519,6 +519,14 @@ def test_vjepa2_ac_loads_the_target_encoder_from_a_vjepa2_checkpoint(
     assert same_state(ac.encoder_at_load, sub_state(vjepa2_weights, "target_encoder."))
 
 
+def test_vjepa2_ac_names_the_encoder_settings_that_differ_from_the_checkpoints(tmp_path: pathlib.Path) -> None:
+    config = shipped_config(AC_CONFIG, ac_overrides(tmp_path, str(tmp_path / "ckpt.pt")))
+    torch.save({"config": {"model": {**config["model"], "depth": 3, "patch_size": 4}}}, tmp_path / "ckpt.pt")
+
+    with pytest.raises(ValueError, match=r"; add model\.patch_size=4 model\.depth=3\.$"):
+        train_ac.check(config)
+
+
 def test_vjepa2_ac_stops_at_max_steps(tmp_path: pathlib.Path) -> None:
     ac = train_ac_recorded([*ac_overrides(tmp_path, None), *as_overrides({"optimization": {"max_steps": 2}})])
 

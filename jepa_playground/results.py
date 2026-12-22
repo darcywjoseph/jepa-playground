@@ -1,6 +1,6 @@
 """A table of result files, averaged over the runs that differ only by seed.
 
-Usage: jepa-playground results runs/*
+Usage: jepa-playground results runs/
 """
 
 import argparse
@@ -23,13 +23,19 @@ T_95 = (
 
 
 def load_results(paths: list[pathlib.Path]) -> list[dict[str, Any]]:
-    """Returns the results in paths: a result file, or a directory holding `result-*.json` files.
+    """Returns the results in paths: a result file, a run directory, or a directory of run directories.
 
     Raises:
         ValueError: if a file is not in the result schema.
     """
 
-    files = [file for path in paths for file in (sorted(path.glob("result-*.json")) if path.is_dir() else [path])]
+    files = []
+    for path in paths:
+        if path.is_dir():
+            # a directory with no result of its own is read as the folder that holds the runs, as `view` takes it.
+            files += sorted(path.glob("result-*.json")) or sorted(path.glob("*/result-*.json"))
+        else:
+            files.append(path)
     results = []
     for file in files:
         result = json.loads(file.read_text())
@@ -109,7 +115,12 @@ def main() -> None:
     """Prints the table of the result files in the given run directories."""
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("paths", nargs="+", type=pathlib.Path, help="run directories or result files, e.g. runs/*")
+    parser.add_argument(
+        "paths",
+        nargs="+",
+        type=pathlib.Path,
+        help="run directories, the directory that holds them, or result files, e.g. runs/",
+    )
     args = parser.parse_args()
 
     try:

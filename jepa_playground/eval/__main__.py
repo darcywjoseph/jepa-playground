@@ -1,7 +1,7 @@
 """Evaluates a run and writes result-<kind>.json into its run directory.
 
 Usage:
-    jepa-playground eval <run_dir> [probe=knn,linear] [--device auto|cuda|mps|cpu]
+    jepa-playground eval <run_dir> [probe=knn,linear] [k=20 epochs=100 ...] [--device auto|cuda|mps|cpu]
     jepa-playground eval <run_dir> plan [planner=cem episodes=50 samples=300 env=pusht ...]
     jepa-playground eval <run_dir> rollout [horizon=5 ...]
     jepa-playground eval <run_dir> state_probe [ridge=1.0 env=pusht ...]
@@ -61,18 +61,38 @@ PROBES = ("knn", "linear")
 WORLD_TASKS = ("plan", "rollout", "state_probe", "analysis")
 
 
+def probe_settings(names: list[str], overrides: list[str]) -> dict[str, dict[str, Any]]:
+    """Returns the SETTINGS of each probe in names, with every key=value override applied to the probes that take it.
+
+    Raises:
+        ValueError: if an override names a setting none of the probes has, or its value does not fit.
+    """
+
+    settings = {name: dict(SETTINGS[name]) for name in names}
+    for override in overrides:
+        key = override.partition("=")[0]
+        takers = [chosen for chosen in settings.values() if key in chosen]
+        if not takers:
+            known = ", ".join(sorted(name for chosen in settings.values() for name in chosen))
+            raise ValueError(f"probe={','.join(names)} has no setting {key!r}. Its settings: {known}.")
+        for chosen in takers:
+            apply_override(chosen, override)
+    return settings
+
+
 def probe(
     name: str,
+    settings: dict[str, Any],
     train: tuple[torch.Tensor, torch.Tensor],
     test: tuple[torch.Tensor, torch.Tensor],
     num_classes: int,
     device: torch.device,
 ) -> dict[str, float]:
-    """Returns the metrics of probe name, run with its SETTINGS on (features, labels) pairs."""
+    """Returns the metrics of probe name, run with settings on (features, labels) pairs."""
 
     if name == "knn":
-        return {"accuracy": probes.knn_accuracy(*train, *test, num_classes, **SETTINGS[name], device=device)}
-    return probes.linear_probe(*train, *test, num_classes, **SETTINGS[name], device=device)
+        return {"accuracy": probes.knn_accuracy(*train, *test, num_classes, **settings, device=device)}
+    return probes.linear_probe(*train, *test, num_classes, **settings, device=device)
 
 
 def log_neighbours(
@@ -173,7 +193,8 @@ def main() -> None:
         "task",
         nargs="*",
         default=["probe=knn,linear"],
-        help="probe=knn,linear (default), or plan, rollout, state_probe or analysis followed by settings as key=value",
+        help="probe=knn,linear (default), or plan, rollout, state_probe or analysis, each followed by settings as "
+        "key=value",
     )
     parser.add_argument(
         "--device", choices=("auto", "cuda", "mps", "cpu"), default="auto", help="where the probes run (default auto)"
@@ -197,11 +218,15 @@ def main() -> None:
         return
 
     names = args.task[0].removeprefix("probe=").split(",")
-    if len(args.task) > 1 or not args.task[0].startswith("probe=") or any(name not in PROBES for name in names):
+    if not args.task[0].startswith("probe=") or any(name not in PROBES for name in names):
         parser.error(
             f"task is {' '.join(args.task)!r}; use probe= with one or more of {', '.join(PROBES)}, "
             f"or one of: {', '.join(WORLD_TASKS)}."
         )
+    try:
+        settings = probe_settings(names, args.task[1:])
+    except ValueError as error:
+        parser.error(str(error))
 
     try:
         # test first: a run that held no videos out refuses before the longer train extraction.
@@ -232,13 +257,13 @@ def main() -> None:
         log_neighbours(args.run_dir, config, step, train, test)
     visualize.log_spectrum(args.run_dir, step, test[0], "test_spectrum")
     for name in names:
-        metrics = probe(name, train, test, num_classes, device)
+        metrics = probe(name, settings[name], train, test, num_classes, device)
         result = {
             "schema": run.SCHEMA,
             "kind": name,
             "metrics": metrics,
             "config": config,
-            "data": {**data, **SETTINGS[name]},
+            "data": {**data, **settings[name]},
             "meta": run.run_metadata(device),
         }
         path = args.run_dir / f"result-{name}.json"

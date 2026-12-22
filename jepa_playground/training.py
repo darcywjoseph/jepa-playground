@@ -157,6 +157,10 @@ def steps(
     if state is not None:
         for key, part in parts.items():
             part.load_state_dict(state[key])
+            if isinstance(part, torch.optim.Optimizer) and "fused" in part.defaults:
+                # the checkpoint holds the fused setting of the device it was saved on. Use this device's.
+                for group in part.param_groups:
+                    group["fused"] = part.defaults["fused"]
         first_epoch, step = state["epoch"] + 1, state["step"]
     if step >= total or first_epoch >= section["epochs"]:
         logger.info(f"{prefix}already finished, nothing to run")
