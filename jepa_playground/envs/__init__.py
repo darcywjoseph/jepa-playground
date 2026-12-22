@@ -8,12 +8,13 @@ if TYPE_CHECKING:
 
 
 class Env(NamedTuple):
-    """An environment's module, class, state column and state entry names."""
+    """An environment's module, class, state column, state entry names and step limit of a collected episode."""
 
     module: str
     cls: str
     state_column: str
     state_names: tuple[str, ...] = ()
+    max_steps: int = 100
 
 
 ENVS = {
@@ -22,11 +23,20 @@ ENVS = {
         "PushT",
         "state",
         ("agent_x", "agent_y", "block_x", "block_y", "block_angle", "agent_vx", "agent_vy"),
+        200,
     ),
     "toy": Env("jepa_playground.envs.toy", "ToyEnv", "state", ("x", "y")),
     "tworoom": Env("jepa_playground.envs.two_room", "TwoRoomEnv", "proprio", ("agent_x", "agent_y")),
 }
 EXTRA_MODULES = ("cv2", "gymnasium", "pygame", "pymunk", "shapely")
+
+
+def find(name: str) -> Env:
+    """Returns the entry of ENVS with that name, or raises ValueError if there is none."""
+
+    if name not in ENVS:
+        raise ValueError(f"unknown environment {name!r}; choose from {sorted(ENVS)}")
+    return ENVS[name]
 
 
 def make(name: str, num_envs: int, seed: int | None = None) -> "SyncVectorEnv":
@@ -37,9 +47,7 @@ def make(name: str, num_envs: int, seed: int | None = None) -> "SyncVectorEnv":
     `render` returns one frame [H, W, 3] per environment.
     """
 
-    if name not in ENVS:
-        raise ValueError(f"unknown environment {name!r}; choose from {sorted(ENVS)}")
-    entry = ENVS[name]
+    entry = find(name)
     try:
         from gymnasium.vector import AutoresetMode, SyncVectorEnv
 
