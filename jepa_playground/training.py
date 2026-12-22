@@ -11,7 +11,7 @@ from typing import Any, Protocol, cast
 
 import torch
 from torch import nn
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader, Dataset, Sampler
 
 from jepa_playground import components, configure_logging, run, runtime, variants
 from jepa_playground.config import load_config
@@ -101,18 +101,60 @@ def start(config: dict[str, Any]) -> tuple[torch.device, runtime.Settings, pathl
     return device, settings, run.start_run(config, device, settings, kind)
 
 
+class SeededItems(Dataset):
+    """A dataset read by (index, seed): item index, drawn after seeding from seed. A plain index draws unseeded.
+
+    What a worker drew before does not reach the item, so workers kept across epochs still resume exactly.
+    """
+
+    def __init__(self, dataset: Dataset) -> None:
+        self.dataset = dataset
+
+    def __len__(self) -> int:
+        return len(cast(Sized, self.dataset))
+
+    def __getitem__(self, key: int | tuple[int, int]) -> Any:
+        if isinstance(key, tuple):
+            key, seed = key
+            run.seed_everything(seed)
+        return self.dataset[key]
+
+
+class SeededShuffle(Sampler[tuple[int, int]]):
+    """Yields every index once in a random order, each with a seed for `SeededItems`, drawn from torch's generator."""
+
+    def __init__(self, size: int) -> None:
+        self.size = size
+
+    def __len__(self) -> int:
+        return self.size
+
+    def __iter__(self) -> Iterator[tuple[int, int]]:
+        seeds = torch.randint(2**31, (self.size,))
+        return iter(zip(torch.randperm(self.size).tolist(), seeds.tolist(), strict=True))
+
+
 def train_loader(
     dataset: Dataset, data_config: dict[str, Any], collate_fn: Callable[[list], Any] | None = None
 ) -> DataLoader:
-    """Returns the shuffled loader a method trains on, of data.batch_size and without the last short batch."""
+    """Returns the shuffled loader a method trains on, of data.batch_size and without the last short batch.
 
+    With data.num_workers above 0 the workers live for the whole run, and each item is drawn from its own seed.
+    """
+
+    batch_size, num_workers = data_config["batch_size"], data_config.get("num_workers", 0)
+    if num_workers == 0:
+        return DataLoader(dataset, batch_size=batch_size, shuffle=True, drop_last=True, collate_fn=collate_fn)
     return DataLoader(
-        dataset,
-        batch_size=data_config["batch_size"],
-        shuffle=True,
+        SeededItems(dataset),
+        batch_size=batch_size,
+        sampler=SeededShuffle(len(cast(Sized, dataset))),
         drop_last=True,
         collate_fn=collate_fn,
-        num_workers=data_config.get("num_workers", 0),
+        num_workers=num_workers,
+        persistent_workers=True,
+        # the loader seeds its workers from this, not from torch's generator, whose draws an epoch must repeat.
+        generator=torch.Generator(),
     )
 
 
