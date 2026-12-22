@@ -1,8 +1,12 @@
 """Planner interface with World Model i.e. latent frames, imagined futures and cost."""
 
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
+import numpy as np
+import torch
 from torch import Tensor
+
+BATCH_SIZE = 64
 
 
 @runtime_checkable
@@ -54,3 +58,16 @@ class WorldModel(Protocol):
             One cost per candidate sequence, [B, S].
         """
         ...
+
+
+def channels_first(frames: Any) -> Tensor:
+    """uint8 frames [..., H, W, C] -> [..., C, H, W]."""
+
+    return torch.as_tensor(np.asarray(frames)).movedim(-1, -3)
+
+
+@torch.no_grad()
+def encode(model: WorldModel, frames: Any, device: torch.device) -> Tensor:
+    """frames uint8 [N, T, H, W, C] -> latents [N, T, ...], a batch at a time."""
+
+    return torch.cat([model.encode(batch.to(device)) for batch in channels_first(frames).split(BATCH_SIZE)])

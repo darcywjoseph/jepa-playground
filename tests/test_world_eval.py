@@ -7,7 +7,7 @@ import pytest
 import torch
 from torchvision.io import read_image
 
-from jepa_playground import results, run
+from jepa_playground import planning, results, run
 from jepa_playground.data.episodes import Episodes
 from jepa_playground.envs import toy_env
 from jepa_playground.eval import __main__ as eval_cli
@@ -98,13 +98,13 @@ def test_a_random_policy_reaches_fewer_goals_than_planning_with_an_exact_model()
 
 def test_each_random_draw_is_centred_on_the_mean_of_the_data_actions(monkeypatch: pytest.MonkeyPatch) -> None:
     starts = []
-    draw = world.PLANNERS["random"]
+    draw = planning.PLANNERS["random"]
 
     def recorded(cost_fn, horizon, low, high, init=None, generator=None, **settings):  # type: ignore[no-untyped-def]
         starts.append(init)
         return draw(cost_fn, horizon, low, high, init, generator, **settings)
 
-    monkeypatch.setitem(world.PLANNERS, "random", recorded)
+    monkeypatch.setitem(planning.PLANNERS, "random", recorded)
     data = episodes(26)
     plan = {**PLAN, "planner": "random", "episodes": 2, "horizon": 3, "receding_horizon": 1, "eval_budget": 3}
     world.plan_episodes(ExactToyModel(), data, plan, {"std": None}, CPU)
@@ -131,7 +131,7 @@ def test_each_replan_starts_its_new_steps_at_the_mean_of_the_data_actions(monkey
         starts.append(common.initial_plan(horizon, low, high, init, num_envs))
         return starts[-1]
 
-    monkeypatch.setitem(world.PLANNERS, "cem", first_guess)
+    monkeypatch.setitem(planning.PLANNERS, "cem", first_guess)
     data = episodes(26)
     plan = {**PLAN, "episodes": 2, "horizon": 3, "receding_horizon": 1, "eval_budget": 3}
     world.plan_episodes(ExactToyModel(), data, plan, {}, CPU)
@@ -209,6 +209,7 @@ def test_the_eval_command_writes_results_the_table_can_read(
         ("plan env=moon", "env is 'moon'; give env= one of: pusht, toy, tworoom."),
         ("state_probe env=moon", "env is 'moon'; give env= one of: pusht, toy, tworoom."),
         ("plan env=toy planner=sgd", "planner is 'sgd'; choose from cem, icem, mppi, grad, random."),
+        ("plan env=toy horizon=2", "receding_horizon is 5; use 1 to horizon, 2."),
         (
             "rollout samples=4",
             "Unknown config key samples. Keys at the top level: horizon, seed, windows.",

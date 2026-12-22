@@ -1,6 +1,6 @@
 """What a policy is, and noise for any of them."""
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from typing import TYPE_CHECKING, Any, Protocol
 
 import numpy as np
@@ -10,11 +10,12 @@ if TYPE_CHECKING:
 
 
 class Policy(Protocol):
-    """Chooses the next action of every copy of a batched environment."""
+    """Plays episodes in the copies of a batched environment, one in each, side by side."""
 
-    def __call__(self, env: "SyncVectorEnv", generators: Sequence[np.random.Generator]) -> np.ndarray:
-        """Returns actions, float32 [N, A], for the current step of the N copies of env.
+    def __call__(self, env: "SyncVectorEnv", generators: Sequence[np.random.Generator]) -> Iterator[np.ndarray]:
+        """Yields actions, float32 [N, A], for the N copies of env as they are when the next ones are asked for.
 
+        One call plays one batch of episodes from their reset, so what a policy remembers lives in the call.
         Copy i draws its random numbers from generators[i] alone, so its episode does not depend on the other copies.
         """
         ...
@@ -26,10 +27,12 @@ def add_noise(policy: Policy, scale: float) -> Policy:
     The noise's standard deviation is scale times the width of the action range, high - low.
     """
 
-    def noisy(env: "SyncVectorEnv", generators: Sequence[np.random.Generator]) -> np.ndarray:
+    def noisy(env: "SyncVectorEnv", generators: Sequence[np.random.Generator]) -> Iterator[np.ndarray]:
         space: Any = env.single_action_space
-        noise = np.stack([generator.normal(size=space.shape) for generator in generators])
-        actions = policy(env, generators) + scale * (space.high - space.low) * noise
-        return np.clip(actions, space.low, space.high).astype(np.float32)
+        played = policy(env, generators)
+        while True:
+            noise = np.stack([generator.normal(size=space.shape) for generator in generators])
+            actions = next(played) + scale * (space.high - space.low) * noise
+            yield np.clip(actions, space.low, space.high).astype(np.float32)
 
     return noisy

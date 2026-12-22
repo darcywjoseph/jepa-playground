@@ -13,7 +13,7 @@ from jepa_playground import envs, run, runtime, variants
 from jepa_playground.data.episodes import EpisodeDataset, EpisodeSubset
 from jepa_playground.eval import diagnostics, dynamics, latents, world
 from jepa_playground.eval.dynamics import fit_probe, r_squared
-from jepa_playground.world_model import WorldModel
+from jepa_playground.world_model import BATCH_SIZE, WorldModel, encode
 
 logger = logging.getLogger(__name__)
 
@@ -147,7 +147,7 @@ def probe_by_horizon(
 
     data = world._windows(windows, count, seed, pixel_steps=(0, *horizons))
     # the first frame, then the true frame at each horizon, [N, 1 + len(horizons), ...].
-    seen = world._encode(model, data["pixels"], device)
+    seen = encode(model, data["pixels"], device)
     predicted = world._rollout(model, data, seen[:, :1], device)  # [N, H, ...]
     # each window's rolled-out latents by horizon, then its true ones.
     scored = torch.cat([predicted[:, [h - 1 for h in horizons]], seen[:, 1:]], dim=1).flatten(0, 1)
@@ -197,12 +197,12 @@ def surprise(model: WorldModel, windows: EpisodeDataset, count: int, seed: int, 
     wrong = min(WRONG_ACTIONS, total - 1)
     if wrong < 1:
         return math.nan
-    latents = world._encode(model, data["pixels"], device)  # [N, 2, ...]
+    latents = encode(model, data["pixels"], device)  # [N, 2, ...]
     # shift each window by 1 to N - 1 places, so it never draws its own action.
     shift = torch.randint(1, total, (total, wrong), generator=torch.Generator().manual_seed(seed))
     drawn = torch.cat([torch.arange(total)[:, None], (torch.arange(total)[:, None] + shift) % total], dim=1)
     scores = []
-    for index in torch.arange(total).split(max(1, world.BATCH_SIZE // (1 + wrong))):
+    for index in torch.arange(total).split(max(1, BATCH_SIZE // (1 + wrong))):
         state = data["proprio"][index, :1].to(device) if "proprio" in data else None
         actions = data["action"][drawn[index], :1].to(device)  # [n, 1 + wrong, 1, A], the true action first
         cost = model.cost(model.rollout(latents[index, :1], actions, state), latents[index, 1])  # [n, 1 + wrong]

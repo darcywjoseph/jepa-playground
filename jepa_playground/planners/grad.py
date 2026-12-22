@@ -14,7 +14,7 @@ def plan(
     action_low: Tensor,
     action_high: Tensor,
     init: Tensor | None = None,
-    generator: torch.Generator | None = None,
+    generator: common.Generators = None,
     *,
     num_envs: int = 1,
     samples: int = 100,
@@ -33,7 +33,7 @@ def plan(
         horizon: actions per plan, H.
         action_low, action_high: the action range, [A]; plans are clamped to it after each step. Infinite for no limit.
         init: a plan to start from, [B, H0, A] with H0 <= H.
-        generator: draws the starting plans; the global generator when omitted.
+        generator: draws the starting plans, one for all environments or one each; the global one when omitted.
         num_envs: B when there is no init.
         samples: plans optimised side by side, S. The first starts at init, the others around it.
         iterations: optimiser steps.
@@ -48,7 +48,7 @@ def plan(
     start = common.initial_plan(horizon, action_low, action_high, init, num_envs)[:, None]
     spread = common.initial_std(action_low, action_high, std)
     low, high = (action_low - start) / spread, (action_high - start) / spread
-    steps = torch.randn(len(start), samples, *start.shape[2:], generator=generator, device=start.device)
+    steps = common.noise((len(start), samples, *start.shape[2:]), generator, start.device)
     steps[:, 0] = 0
     steps = steps.clamp(low, high).requires_grad_()
     optimizer = torch.optim.AdamW([steps], lr=lr, weight_decay=weight_decay)

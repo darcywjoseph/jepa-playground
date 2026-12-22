@@ -1,6 +1,8 @@
 """Collects episodes of an environment, played by a policy, into a Lance episode dataset.
 
-Usage: jepa-playground collect env=tworoom policy=expert episodes=1000 out=data/tworoom.lance
+Usage:
+    jepa-playground collect env=tworoom policy=expert episodes=1000 out=data/tworoom.lance
+    jepa-playground collect env=tworoom policy=planner run=runs/lewm_tworoom episodes=100 out=data/planned.lance
 """
 
 import argparse
@@ -46,7 +48,9 @@ def collect(
     """Plays the episodes that out does not hold yet and adds them, EPISODES_PER_COMMIT at a time.
 
     The work is done as the result is iterated. Stopping early leaves what was committed, and a later call continues
-    from there. Episode i is played from seed + i alone, so the data does not depend on num_envs or on such stops.
+    from there. Episode i is played from seed + i alone, so the data does not depend on num_envs or on such stops. A
+    policy that runs a model is the exception: how many episodes the model sees at once changes its rounding, which can
+    change an action. Its data repeats exactly for the same episodes and num_envs, stopped or not.
 
     A row holds what was seen before a step and the action then taken: "pixels", "action", the environment's state
     column, "proprio" if the environment reports it, and "seed", which resets the environment to the same layout.
@@ -116,8 +120,9 @@ def play_episodes(
     with contextlib.closing(envs.make(env_name, len(seeds))) as env:
         column = envs.find(env_name).state_column
         seen = [_state(column, *single.reset(seed=seed)) for single, seed in zip(env.envs, seeds, strict=True)]
+        played = policy(env, generators)
         for _ in range(max_steps):
-            actions = policy(env, generators)
+            actions = next(played)
             for index, single in enumerate(env.envs):
                 # a finished environment is left alone: Gymnasium refuses to step it before a reset.
                 if success[index]:
@@ -166,6 +171,12 @@ class Setting(NamedTuple):
     help: str
 
 
+PLANNER_HELP = """\
+policy=planner needs run=, the run directory of a world model, and plans to the goal of each episode with it. It also
+takes device= (auto, cuda, mps or cpu) and the planning settings of `jepa-playground eval <run> plan`, with the same
+defaults: planner=, horizon=, receding_horizon=, action_prior= and those of the planner, such as samples= for cem."""
+CONTINUE_HELP = "Run a stopped collection again to continue it, or with more episodes to add to it."
+
 REQUIRED = object()
 SETTINGS = {
     "env": Setting(str, REQUIRED, f"the environment: {', '.join(envs.ENVS)}"),
@@ -174,22 +185,27 @@ SETTINGS = {
     "out": Setting(pathlib.Path, REQUIRED, "the Lance dataset to write, ending in .lance"),
     "noise": Setting(float, 0.0, "spread of Gaussian noise on each action, as a share of the action range"),
     "seed": Setting(int, 0, "seed of the first episode; the next one has the seed after it"),
-    "num_envs": Setting(int, 16, "episodes played side by side; it does not change the data"),
+    "num_envs": Setting(int, 16, "episodes played side by side; it changes no data, except a planner's by rounding"),
     "max_steps": Setting(int, None, "ends an episode that has not reached its goal (default: the environment's)"),
     "image_format": Setting(str, "png", "png keeps every pixel as it is, jpeg is smaller"),
 }
 
 
-def parse_settings(args: Sequence[str]) -> dict[str, Any]:
-    """Reads key=value arguments into a value for each of SETTINGS, or raises ValueError on one that does not fit."""
+def parse_settings(args: Sequence[str]) -> tuple[dict[str, Any], list[str]]:
+    """Reads key=value arguments into a value for each of SETTINGS, or raises ValueError on one that does not fit.
 
-    given = {}
+    Returns:
+        (the settings, the arguments whose key is not one of them, for the policy to read).
+    """
+
+    given, rest = {}, []
     for arg in args:
         key, equals, text = arg.partition("=")
         if not equals:
             raise ValueError(f"{arg!r} is not of the form key=value")
         if key not in SETTINGS:
-            raise ValueError(f"unknown setting {key!r}; choose from {list(SETTINGS)}")
+            rest.append(arg)
+            continue
         read = SETTINGS[key].read
         try:
             given[key] = read(text)
@@ -202,7 +218,7 @@ def parse_settings(args: Sequence[str]) -> dict[str, Any]:
         raise ValueError(f"out={settings['out']} does not end in .lance")
     if settings["image_format"] not in IMAGE_ENCODERS:
         raise ValueError(f"unknown image_format {settings['image_format']!r}; choose from {sorted(IMAGE_ENCODERS)}")
-    return settings
+    return settings, rest
 
 
 def _settings_help() -> str:
@@ -210,7 +226,7 @@ def _settings_help() -> str:
     for key, setting in SETTINGS.items():
         default = "" if setting.default in (REQUIRED, None) else f" (default: {setting.default})"
         lines.append(f"  {key:<14}{setting.help}{default}")
-    return "\n".join([*lines, "", "Run a stopped collection again to continue it, or with more episodes to add to it."])
+    return "\n".join([*lines, "", PLANNER_HELP, "", CONTINUE_HELP])
 
 
 def main() -> None:
@@ -223,11 +239,11 @@ def main() -> None:
     args = parser.parse_args().settings
 
     try:
-        settings = parse_settings(args)
+        settings, policy_settings = parse_settings(args)
         out, episodes = settings["out"], settings["episodes"]
         env_name, policy_name, noise = settings.pop("env"), settings.pop("policy"), settings.pop("noise")
         envs.find(env_name)
-        policy = policies.make(policy_name, env_name, noise)
+        policy = policies.make(policy_name, env_name, noise, policy_settings)
         progress = collect(env_name=env_name, policy=policy, **settings)
         held = next(progress).done
         if held == episodes:
@@ -241,7 +257,7 @@ def main() -> None:
             left = datetime.timedelta(seconds=round((total - done) / rate))
             success = f"{successes / added:.0%} reached the goal"
             print(f"{done} of {total} episodes, {rate:.1f} per second, {left} left, {success}", flush=True)
-    except (ImportError, ValueError) as error:
+    except (FileNotFoundError, ImportError, ValueError) as error:
         parser.error(str(error))
     print(f"saved {out}")
 
