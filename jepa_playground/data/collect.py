@@ -1,0 +1,250 @@
+"""Collects episodes of an environment, played by a policy, into a Lance episode dataset.
+
+Usage: jepa-playground collect env=tworoom policy=expert episodes=1000 out=data/tworoom.lance
+"""
+
+import argparse
+import contextlib
+import datetime
+import pathlib
+import time
+from collections.abc import Callable, Generator, Iterator, Sequence
+from typing import Any, Literal, NamedTuple
+
+import numpy as np
+import torch
+from torch import Tensor
+
+from jepa_playground import envs, policies
+from jepa_playground.data.episodes import IMAGE_ENCODERS, LanceColumn, append_episodes, open_lance
+from jepa_playground.policies.common import Policy
+
+# a stopped collection loses at most this many episodes.
+EPISODES_PER_COMMIT = 100
+# keeps a policy's random numbers apart from the environment's, which are drawn from the episode's seed itself.
+POLICY_STREAM = 1
+
+
+class Progress(NamedTuple):
+    """How far a collection is."""
+
+    done: int  # episodes the dataset holds
+    total: int  # episodes it was asked to hold
+    successes: int  # episodes added by this call that reached their goal
+
+
+def collect(
+    out: pathlib.Path,
+    env_name: str,
+    policy: Policy,
+    episodes: int,
+    seed: int = 0,
+    num_envs: int = 16,
+    max_steps: int | None = None,
+    image_format: Literal["png", "jpeg"] = "png",
+) -> Generator[Progress, None, None]:
+    """Plays the episodes that out does not hold yet and adds them, EPISODES_PER_COMMIT at a time.
+
+    The work is done as the result is iterated. Stopping early leaves what was committed, and a later call continues
+    from there. Episode i is played from seed + i alone, so the data does not depend on num_envs or on such stops.
+
+    A row holds what was seen before a step and the action then taken: "pixels", "action", the environment's state
+    column, "proprio" if the environment reports it, and "seed", which resets the environment to the same layout.
+
+    Args:
+        out: The Lance dataset, created if missing.
+        env_name: A key of jepa_playground.envs.ENVS.
+        policy: Chooses the actions; jepa_playground.policies.make gives one by name.
+        episodes: How many episodes out is to hold in the end.
+        seed: The seed of the first episode.
+        num_envs: Episodes played side by side and held in memory at once.
+        max_steps: Ends an episode that has not reached its goal. The environment's own limit when omitted.
+        image_format: How images are encoded. "png" keeps every pixel as it is, "jpeg" is smaller.
+
+    Yields:
+        The progress, once before the first commit and after each one.
+
+    Raises:
+        ValueError: if an argument is out of range, or out holds more episodes than asked for, episodes of other seeds
+            or other columns.
+    """
+
+    env = envs.find(env_name)
+    max_steps = env.max_steps if max_steps is None else max_steps
+    for name, value, least in (
+        ("episodes", episodes, 1),
+        ("num_envs", num_envs, 1),
+        ("max_steps", max_steps, 1),
+        ("seed", seed, 0),
+    ):
+        if value < least:
+            raise ValueError(f"{name} must be at least {least}, not {value}")
+
+    done = _count_collected(out, seed)
+    if done > episodes:
+        raise ValueError(f"{out} already holds {done} episodes, more than the {episodes} asked for")
+    successes = 0
+
+    def played(first: int, stop: int) -> Iterator[dict[str, Tensor]]:
+        nonlocal successes
+        for start in range(first, stop, num_envs):
+            seeds = range(seed + start, seed + min(start + num_envs, stop))
+            for episode, success in play_episodes(env_name, policy, seeds, max_steps):
+                successes += success
+                yield episode
+
+    yield Progress(done, episodes, successes)
+    while done < episodes:
+        stop = min(done + EPISODES_PER_COMMIT, episodes)
+        append_episodes(out, played(done, stop), image_format)
+        done = stop
+        yield Progress(done, episodes, successes)
+
+
+def play_episodes(
+    env_name: str, policy: Policy, seeds: Sequence[int], max_steps: int
+) -> list[tuple[dict[str, Tensor], bool]]:
+    """Plays one episode per seed, side by side, each until it succeeds or has taken max_steps.
+
+    Returns:
+        For each seed, the episode as columns with a row per step, and whether it reached its goal.
+    """
+
+    generators = [np.random.default_rng([seed, POLICY_STREAM]) for seed in seeds]
+    rows: list[list[dict[str, Any]]] = [[] for _ in seeds]
+    success = np.zeros(len(seeds), dtype=bool)
+    with contextlib.closing(envs.make(env_name, len(seeds))) as env:
+        column = envs.find(env_name).state_column
+        seen = [_state(column, *single.reset(seed=seed)) for single, seed in zip(env.envs, seeds, strict=True)]
+        for _ in range(max_steps):
+            actions = policy(env, generators)
+            for index, single in enumerate(env.envs):
+                # a finished environment is left alone: Gymnasium refuses to step it before a reset.
+                if success[index]:
+                    continue
+                before = {"pixels": single.render(), "action": actions[index], **seen[index], "seed": seeds[index]}
+                rows[index].append(before)
+                observation, _, success[index], _, info = single.step(actions[index])
+                seen[index] = _state(column, observation, info)
+            if success.all():
+                break
+    episodes = [
+        {key: torch.from_numpy(np.stack([row[key] for row in episode])) for key in episode[0]} for episode in rows
+    ]
+    return list(zip(episodes, success.tolist(), strict=True))
+
+
+def _state(column: str, observation: Any, info: dict[str, Any]) -> dict[str, np.ndarray]:
+    """Returns the state column and "proprio", float32, from the observation if it names its parts, else the info."""
+
+    source = observation if isinstance(observation, dict) else info
+    return {
+        key: np.asarray(source[key], dtype=np.float32) for key in (column, "proprio") if key == column or key in source
+    }
+
+
+def _count_collected(out: pathlib.Path, seed: int) -> int:
+    """Returns how many episodes out holds, or raises ValueError if they are not the ones that start at seed."""
+
+    dataset = open_lance(out)
+    if dataset is None:
+        return 0
+    if missing := {"episode_idx", "seed"} - set(dataset.schema.names):
+        raise ValueError(f"{out} was not made by this command: it has no column {sorted(missing)}")
+    count = int(LanceColumn(dataset, "episode_idx")[:].max()) + 1
+    seeds = LanceColumn(dataset, "seed")[:].unique_consecutive()
+    if not torch.equal(seeds, torch.arange(seed, seed + count)):
+        raise ValueError(f"{out} does not hold the episodes that start at seed={seed}: give another seed or out")
+    return count
+
+
+class Setting(NamedTuple):
+    """A key=value argument: how its value is read, its default and its help."""
+
+    read: Callable[[str], Any]
+    default: Any
+    help: str
+
+
+REQUIRED = object()
+SETTINGS = {
+    "env": Setting(str, REQUIRED, f"the environment: {', '.join(envs.ENVS)}"),
+    "policy": Setting(str, REQUIRED, f"what chooses the actions: {', '.join(policies.POLICIES)}"),
+    "episodes": Setting(int, REQUIRED, "how many episodes the dataset is to hold"),
+    "out": Setting(pathlib.Path, REQUIRED, "the Lance dataset to write, ending in .lance"),
+    "noise": Setting(float, 0.0, "spread of Gaussian noise on each action, as a share of the action range"),
+    "seed": Setting(int, 0, "seed of the first episode; the next one has the seed after it"),
+    "num_envs": Setting(int, 16, "episodes played side by side; it does not change the data"),
+    "max_steps": Setting(int, None, "ends an episode that has not reached its goal (default: the environment's)"),
+    "image_format": Setting(str, "png", "png keeps every pixel as it is, jpeg is smaller"),
+}
+
+
+def parse_settings(args: Sequence[str]) -> dict[str, Any]:
+    """Reads key=value arguments into a value for each of SETTINGS, or raises ValueError on one that does not fit."""
+
+    given = {}
+    for arg in args:
+        key, equals, text = arg.partition("=")
+        if not equals:
+            raise ValueError(f"{arg!r} is not of the form key=value")
+        if key not in SETTINGS:
+            raise ValueError(f"unknown setting {key!r}; choose from {list(SETTINGS)}")
+        read = SETTINGS[key].read
+        try:
+            given[key] = read(text)
+        except ValueError:
+            raise ValueError(f"{key} takes a {'whole ' * (read is int)}number, not {text!r}") from None
+    settings = {key: given.get(key, setting.default) for key, setting in SETTINGS.items()}
+    if missing := [key for key, value in settings.items() if value is REQUIRED]:
+        raise ValueError(f"missing {', '.join(f'{key}=' for key in missing)}")
+    if settings["out"].suffix != ".lance":
+        raise ValueError(f"out={settings['out']} does not end in .lance")
+    if settings["image_format"] not in IMAGE_ENCODERS:
+        raise ValueError(f"unknown image_format {settings['image_format']!r}; choose from {sorted(IMAGE_ENCODERS)}")
+    return settings
+
+
+def _settings_help() -> str:
+    lines = ["settings:"]
+    for key, setting in SETTINGS.items():
+        default = "" if setting.default in (REQUIRED, None) else f" (default: {setting.default})"
+        lines.append(f"  {key:<14}{setting.help}{default}")
+    return "\n".join([*lines, "", "Run a stopped collection again to continue it, or with more episodes to add to it."])
+
+
+def main() -> None:
+    """Collects what the command line asks for, and prints how far it is after each commit."""
+
+    parser = argparse.ArgumentParser(
+        description=__doc__, epilog=_settings_help(), formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("settings", nargs="*", metavar="key=value", help="a setting from the list below")
+    args = parser.parse_args().settings
+
+    try:
+        settings = parse_settings(args)
+        out, episodes = settings["out"], settings["episodes"]
+        env_name, policy_name, noise = settings.pop("env"), settings.pop("policy"), settings.pop("noise")
+        envs.find(env_name)
+        policy = policies.make(policy_name, env_name, noise)
+        progress = collect(env_name=env_name, policy=policy, **settings)
+        held = next(progress).done
+        if held == episodes:
+            print(f"{out} already holds all {episodes} episodes")
+            return
+        print(f"collecting episodes {held + 1} to {episodes} of {env_name}, policy {policy_name}", flush=True)
+        start = time.monotonic()
+        for done, total, successes in progress:
+            added = done - held
+            rate = added / (time.monotonic() - start)
+            left = datetime.timedelta(seconds=round((total - done) / rate))
+            success = f"{successes / added:.0%} reached the goal"
+            print(f"{done} of {total} episodes, {rate:.1f} per second, {left} left, {success}", flush=True)
+    except (ImportError, ValueError) as error:
+        parser.error(str(error))
+    print(f"saved {out}")
+
+
+if __name__ == "__main__":
+    main()

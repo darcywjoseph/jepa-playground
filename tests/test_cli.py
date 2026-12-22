@@ -62,6 +62,10 @@ def test_help_lists_every_command_apart_from_its_description(capsys: pytest.Capt
             ["convert", "missing.h5", "x.lance"],
             "jepa-playground convert: error: missing.h5 is not a file",
         ),
+        (
+            ["collect", "env=pong", "policy=random", "episodes=1", "out=x.lance"],
+            "jepa-playground collect: error: unknown environment 'pong'; choose from ['pusht', ",
+        ),
         (["bench-env", "pong"], "jepa-playground bench-env: error: unknown environment 'pong'; choose from ['pusht', "),
         (["config", "nope"], "jepa-playground config: error: no shipped config named 'nope'. Choose one of: ijepa/"),
         (["frob"], "jepa-playground: error: argument command: invalid choice: 'frob'"),

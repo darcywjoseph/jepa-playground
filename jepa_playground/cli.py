@@ -1,4 +1,4 @@
-"""The jepa-playground command: config, convert, train, eval, bench, bench-env, results and view."""
+"""The jepa-playground command: config, collect, convert, train, eval, bench, bench-env, results and view."""
 
 import argparse
 import importlib
@@ -9,6 +9,7 @@ import sys
 
 COMMANDS = {
     "config": "list the shipped configs, or print one",
+    "collect": "play episodes of an environment into a Lance dataset",
     "convert": "turn an HDF5 episode file into a Lance dataset",
     "train": "train the method the config's variant key names",
     "eval": "evaluate a run: probes, planning, rollouts, latent analysis",
@@ -18,6 +19,7 @@ COMMANDS = {
     "view": "open the web viewer on a directory of runs",
 }
 MODULES = {
+    "collect": "jepa_playground.data.collect",
     "convert": "jepa_playground.data.convert",
     "train": "jepa_playground.training",
     "eval": "jepa_playground.eval.__main__",

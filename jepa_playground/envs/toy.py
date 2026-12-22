@@ -13,7 +13,7 @@ SUCCESS_RADIUS = 0.1  # how close the disc must get to the goal
 
 
 class ToyEnv(gymnasium.Env):
-    """A red disc to move to a goal position. The observation is its position, also in the info as "proprio"."""
+    """A red disc to move to a goal position. The observation is its position, in the info as "state" and "proprio"."""
 
     metadata = {"render_modes": ["rgb_array"]}
     render_mode = "rgb_array"
@@ -36,12 +36,15 @@ class ToyEnv(gymnasium.Env):
         self.background = toy_env.random_background(generator)
         positions = toy_env.MARGIN + torch.rand(2, 2, generator=generator) * (1 - 2 * toy_env.MARGIN)
         self.state, self.goal_state = positions.unbind(0)
-        return self.state.numpy(), {"proprio": self.state.numpy()}
+        return self.state.numpy(), self._info()
 
     def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
         self.state = toy_env.step(self.state, torch.as_tensor(action, dtype=torch.float32))
         success = bool((self.state - self.goal_state).norm() < SUCCESS_RADIUS)
-        return self.state.numpy(), 0.0, success, False, {"proprio": self.state.numpy()}
+        return self.state.numpy(), 0.0, success, False, self._info()
+
+    def _info(self) -> dict[str, Any]:
+        return {"state": self.state.numpy(), "proprio": self.state.numpy()}
 
     def render(self) -> np.ndarray:
         """Returns the frame, uint8 [SIZE, SIZE, 3]."""
