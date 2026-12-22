@@ -293,6 +293,31 @@ def warmup_cosine_schedule(
     return end + (peak - end) * 0.5 * (1.0 + math.cos(math.pi * progress))
 
 
+def warmup_hold_decay_schedule(
+    step: int, total_steps: int, warmup_steps: int, decay_steps: int, start: float, peak: float, end: float
+) -> float:
+    """Returns a value that rises in a line to peak, holds it, then falls in a line to end, as V-JEPA 2-AC trains.
+
+    Args:
+        step: Current optimizer step. begins at 0.
+        total_steps: Total optimizer steps in training.
+        warmup_steps: Steps spent rising from start.
+        decay_steps: Steps spent falling at the end of the run.
+        start: Value at step 0.
+        peak: Value held between the warmup and the decay.
+        end: Value at step == total_steps.
+
+    Returns:
+        The value for this step.
+    """
+
+    if step < warmup_steps:
+        return start + step / warmup_steps * (peak - start)
+    progress = min(max(step - (total_steps - decay_steps), 0) / max(decay_steps, 1), 1.0)  # 0 until the decay
+
+    return peak + progress * (end - peak)
+
+
 def linear_schedule(step: int, total_steps: int, start: float, end: float) -> float:
     """Returns linear schedule.
 

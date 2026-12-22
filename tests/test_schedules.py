@@ -5,7 +5,7 @@ import torch
 from torch import nn
 
 from jepa_playground import training
-from jepa_playground.training import linear_schedule, warmup_cosine_schedule
+from jepa_playground.training import linear_schedule, warmup_cosine_schedule, warmup_hold_decay_schedule
 
 TOTAL = 110
 WARMUP = 10
@@ -78,3 +78,16 @@ def test_set_cosine_schedule_sets_both_values_and_holds_the_weight_decay_without
     assert (optimizer.param_groups[0]["lr"], optimizer.param_groups[0]["weight_decay"]) == (0.5, 0.1)
     falling = {**section, "final_weight_decay": 0.3}
     assert training.set_cosine_schedule(optimizer, falling, 20, 20, 10) == (0.0, 0.3)
+
+
+@pytest.mark.parametrize(
+    ("step", "expected"), [(0, 0.1), (5, 0.55), (10, 1.0), (50, 1.0), (80, 1.0), (90, 0.5), (100, 0.0), (120, 0.0)]
+)
+def test_warmup_hold_decay_rises_holds_the_peak_and_falls_in_lines(step: int, expected: float) -> None:
+    value = warmup_hold_decay_schedule(step, 100, warmup_steps=10, decay_steps=20, start=0.1, peak=1.0, end=0.0)
+
+    assert value == pytest.approx(expected)
+
+
+def test_warmup_hold_decay_without_a_warmup_or_a_decay_holds_the_peak() -> None:
+    assert [warmup_hold_decay_schedule(step, 10, 0, 0, 0.1, 1.0, 0.0) for step in (0, 5, 9)] == [1.0, 1.0, 1.0]

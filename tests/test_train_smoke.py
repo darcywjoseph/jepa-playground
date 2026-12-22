@@ -533,6 +533,16 @@ def test_vjepa2_ac_takes_its_encoder_settings_from_the_checkpoint_and_keeps_them
     assert same_state(model.encoder.state_dict(), checkpoint["encoder"])
 
 
+def test_vjepa2_ac_holds_the_peak_rate_between_a_warmup_and_a_decay_that_must_fit_the_run(ac_run: ACRun) -> None:
+    # the run is too short for its 5% warmup and decay to last a step, so every step holds the peak.
+    rates = [record["lr"] for record in run_records(ac_run.config)]
+    assert len(rates) > 1 and rates == [ac_run.config["optimization"]["lr"]] * len(rates)
+
+    optimization = {**ac_run.config["optimization"], "warmup_fraction": 0.6, "decay_fraction": 0.5}
+    with pytest.raises(ValueError, match="shares of one run"):
+        train_ac.check({**ac_run.config, "optimization": optimization})
+
+
 def test_vjepa2_ac_stops_at_max_steps(tmp_path: pathlib.Path) -> None:
     ac = train_ac_recorded([*ac_overrides(tmp_path, None), *as_overrides({"optimization": {"max_steps": 2}})])
 
