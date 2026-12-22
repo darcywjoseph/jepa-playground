@@ -182,23 +182,15 @@ MODELS = ["ijepa", "vjepa", "vjepa2"]
 
 
 @pytest.mark.parametrize("name", MODELS)
-def test_gradients_reach_context_encoder_and_predictor_but_not_the_target_encoder(name: str) -> None:
+def test_gradients_reach_context_encoder_and_predictor_but_not_the_target_encoder_even_unfrozen(name: str) -> None:
     model = build(name)
+    assert not any(param.requires_grad for param in model.target_encoder.parameters())
+    model.target_encoder.requires_grad_(True)
     loss_on_fixed_batch(model).backward()
 
     for param in [*model.context_encoder.parameters(), *model.predictor.parameters()]:
         assert param.grad is not None
     assert sum(p.grad.abs().sum() for p in model.context_encoder.parameters() if p.grad is not None) > 0
-    for param in model.target_encoder.parameters():
-        assert not param.requires_grad
-        assert param.grad is None
-
-
-@pytest.mark.parametrize("name", MODELS)
-def test_no_gradient_reaches_the_target_encoder_even_when_it_is_unfrozen(name: str) -> None:
-    model = build(name)
-    model.target_encoder.requires_grad_(True)
-    loss_on_fixed_batch(model).backward()
     for param in model.target_encoder.parameters():
         assert param.grad is None
 

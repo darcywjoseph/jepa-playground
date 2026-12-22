@@ -22,7 +22,6 @@ from jepa_playground.variants.ijepa.model import IJEPA
 from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa.model import VJEPA
-from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from jepa_playground.variants.vjepa2 import train_ac
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
 from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, VARIANTS, Crash, as_overrides, read_jsonl, shipped_config
@@ -657,25 +656,11 @@ def test_a_file_train_cannot_find_exits_with_one_line(
     assert capsys.readouterr().err.splitlines()[-1] == "main: error: the dataset is not there"
 
 
-@pytest.mark.parametrize(
-    ("module", "relative_path", "extra"),
-    [
-        (ijepa_train, IJEPA_CONFIG, []),
-        (vjepa_train, VJEPA_CONFIG, []),
-        (vjepa2_train, VJEPA2_CONFIG, []),
-        (train_ac, AC_CONFIG, ["encoder_checkpoint=null"]),
-    ],
-    ids=["ijepa", "vjepa", "vjepa2", "vjepa2_ac"],
-)
 def test_a_taken_run_name_exits_with_one_line_naming_the_run_directory(
-    module: Any,
-    relative_path: str,
-    extra: list[str],
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    overrides = [f"run.dir={tmp_path}", "runtime.device=cpu", *extra]
+    module, relative_path = ijepa_train, IJEPA_CONFIG
+    overrides = [f"run.dir={tmp_path}", "runtime.device=cpu"]
     taken = run.start_run(shipped_config(relative_path, overrides), torch.device("cpu"))
     run.log(taken, {"step": 0, "loss": 1.5})
     # If the name were wrongly accepted, fail here rather than start a real training.

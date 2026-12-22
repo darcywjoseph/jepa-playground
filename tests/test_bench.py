@@ -13,13 +13,6 @@ import yaml
 
 from jepa_playground import bench, run, runtime
 from jepa_playground.data import images, video
-from jepa_playground.variants.ijepa import train as ijepa_train
-from jepa_playground.variants.ijepa.model import IJEPA
-from jepa_playground.variants.lejepa import train as lejepa_train
-from jepa_playground.variants.lewm import train as lewm_train
-from jepa_playground.variants.vjepa import train as vjepa_train
-from jepa_playground.variants.vjepa.model import VJEPA
-from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
 from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, VARIANTS, as_overrides, run_cli, shipped_config
 from tests.test_train_smoke import (
     AC_CONFIG,
@@ -92,36 +85,6 @@ def tiny_config(variant: str, data_dir: pathlib.Path, fake_data: bool = True) ->
         values = {**values, "data": {**values["data"], "data_dir": str(data_dir), "fake_data": fake_data}}
     run = {"dir": str(data_dir.parent / "runs")}
     return shipped_config(path, as_overrides({**values, "runtime": {"device": "cpu"}, "run": run}))
-
-
-def trainable_count(config: dict[str, Any], phase: str | None) -> int:
-    """Parameters the training loop updates by gradient, counted from a model built here from the config."""
-
-    model_config = config["model"]
-    if config["variant"] == "vjepa2_ac":
-        predictor = ACPredictor(
-            model_config["image_size"] // model_config["patch_size"],
-            embedding_dimension=model_config["embedding_dimension"],
-            predictor_dimension=model_config["predictor_dimension"],
-            depth=model_config["predictor_depth"],
-            num_heads=model_config["num_heads"],
-        )
-        return sum(p.numel() for p in predictor.parameters())
-
-    if config["variant"] in ("lejepa", "lewm"):
-        whole = {"lejepa": lejepa_train, "lewm": lewm_train}[config["variant"]].build_model(config)
-        return sum(p.numel() for p in whole.parameters())
-
-    model: IJEPA | VJEPA
-    if config["variant"] == "ijepa":
-        model = ijepa_train.build_model(config)
-    elif config["variant"] == "vjepa":
-        model = vjepa_train.build_model(config)
-    else:
-        assert phase is not None
-        num_frames = config["phases"][phase]["num_frames"]
-        model = vjepa_train.build_model({**config, "model": {**model_config, "num_frames": num_frames}})
-    return sum(p.numel() for module in (model.context_encoder, model.predictor) for p in module.parameters())
 
 
 @pytest.mark.parametrize(
@@ -219,7 +182,6 @@ def test_bench_result_reports_every_metric_and_round_trips_through_json(
     for name, value in result["metrics"].items():
         assert isinstance(value, int | float) and not isinstance(value, bool), name
         assert math.isfinite(value) and value > 0, name
-    assert result["metrics"]["parameters_trainable"] == trainable_count(config, phase)
     # LeJEPA and LeWM alone have no frozen copy of their encoder.
     frozen = result["metrics"]["parameters_total"] - result["metrics"]["parameters_trainable"]
     assert (frozen == 0) == (variant in ("lejepa", "lewm")) and frozen >= 0

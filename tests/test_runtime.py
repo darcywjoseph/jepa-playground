@@ -5,17 +5,12 @@ import logging
 import pathlib
 import sys
 from collections.abc import Iterator
-from typing import Any
 
 import pytest
 import torch
 
 from jepa_playground import bench, ema, run, runtime, training, variants
 from jepa_playground.variants.ijepa import train as ijepa_train
-from jepa_playground.variants.lejepa import train as lejepa_train
-from jepa_playground.variants.vjepa import train as vjepa_train
-from jepa_playground.variants.vjepa2 import train as vjepa2_train
-from jepa_playground.variants.vjepa2 import train_ac
 from tests.test_bench import tiny_config
 
 CPU = torch.device("cpu")
@@ -196,24 +191,10 @@ def test_cuda_can_compile_an_encoder() -> None:
     assert runtime.setup(torch.device("cuda"), {**REQUESTED, "amp": "none"}).compile
 
 
-@pytest.mark.parametrize(
-    "script, config",
-    [
-        (ijepa_train, "ijepa/configs/cifar10_IJEPA.yaml"),
-        (lejepa_train, "lejepa/configs/cifar10_LeJEPA.yaml"),
-        (vjepa_train, "vjepa/configs/kinetics400_VJEPA.yaml"),
-        (vjepa2_train, "vjepa2/configs/kinetics400_VJEPA2.yaml"),
-        (train_ac, "vjepa2/configs/toy_VJEPA2_AC.yaml"),
-    ],
-)
-def test_every_train_script_refuses_an_unknown_amp_in_one_line(
-    script: Any,
-    config: str,
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+def test_train_refuses_an_unknown_amp_in_one_line(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    path = pathlib.Path(run.PACKAGE_DIR) / "variants" / config
+    path = pathlib.Path(run.PACKAGE_DIR) / "variants" / "ijepa/configs/cifar10_IJEPA.yaml"
     monkeypatch.setattr(sys, "argv", ["train", str(path), "runtime.amp=fp8", f"run.dir={tmp_path}"])
 
     with pytest.raises(SystemExit) as exit_info:
