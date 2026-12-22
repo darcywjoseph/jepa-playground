@@ -13,7 +13,7 @@ from typing import Any
 import torch
 from torch.utils.data import DataLoader, Dataset, default_collate
 
-from jepa_playground import components, fit, regularizers, runtime, variants
+from jepa_playground import components, regularizers, runtime, training, variants
 from jepa_playground.data import Labelled, images
 from jepa_playground.eval import diagnostics, online, visualize
 from jepa_playground.variants.lejepa.model import LeJEPA
@@ -115,7 +115,7 @@ def build(
         images.build_augmentations(data_config["augmentations"], image_size),
         fake=data_config["fake_data"],
     )
-    loader = fit.train_loader(Views(train_set.dataset, data_config["num_views"]), data_config, flatten_views)
+    loader = training.train_loader(Views(train_set.dataset, data_config["num_views"]), data_config, flatten_views)
 
     # every parameter decays, biases and norms too, as in the reference.
     optimizer = torch.optim.AdamW(
@@ -150,7 +150,7 @@ def train(config: dict[str, Any]) -> LeJEPA:
 
     optimiser_config, logs_config, eval_config = config["optimization"], config["logging"], config["eval"]
 
-    device, settings, path = fit.start(config)
+    device, settings, path = training.start(config)
     model, optimizer, loader, num_classes = build(config, device)
 
     with contextlib.ExitStack() as hooks:
@@ -165,23 +165,23 @@ def train(config: dict[str, Any]) -> LeJEPA:
         if eval_config["online_probe"]:
             probe = online.OnlineProbe(config["model"]["head_dimension"], num_classes, eval_config["probe_lr"], device)
 
-        total_steps = fit.total_steps(config, loader)
+        total_steps = training.total_steps(config, loader)
 
-        warmup_steps = fit.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
+        warmup_steps = training.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
 
         logger.info(f"device {device}, {len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps")
 
-        parts: dict[str, fit.Stateful] = {"model": model, "optimizer": optimizer}
+        parts: dict[str, training.Stateful] = {"model": model, "optimizer": optimizer}
         if probe is not None:
             parts["probe"] = probe
-        knn = functools.partial(fit.knn, config, model, load_split, config["data"]["batch_size"], device, path)
+        knn = functools.partial(training.knn, config, model, load_split, config["data"]["batch_size"], device, path)
         runtime.compile_modules(settings, *model.children())
-        for epoch, step, (views, labels) in fit.steps(config, path, loader, parts, device, end_epoch=knn):
-            learning_rate, weight_decay = fit.set_cosine_schedule(
+        for epoch, step, (views, labels) in training.steps(config, path, loader, parts, device, end_epoch=knn):
+            learning_rate, weight_decay = training.set_cosine_schedule(
                 optimizer, optimiser_config, step, total_steps, warmup_steps
             )
 
-            loss, terms = fit.optimize(model, optimizer, training_step, (views, labels), step, device, settings)
+            loss, terms = training.optimize(model, optimizer, training_step, (views, labels), step, device, settings)
 
             if probe is not None:
                 terms["probe_loss"], terms["probe_acc"] = probe.step(head_output["tokens"], labels)
@@ -190,7 +190,7 @@ def train(config: dict[str, Any]) -> LeJEPA:
                 embeddings = head_output["tokens"].detach().float()
                 std, std_min = diagnostics.feature_std(embeddings)
                 emb = {"emb_std": std, "emb_std_min": std_min, "emb_rank": diagnostics.effective_rank(embeddings)}
-                fit.log_step(path, epoch, step, loss, learning_rate, emb, terms, weight_decay)
+                training.log_step(path, epoch, step, loss, learning_rate, emb, terms, weight_decay)
 
             if media_every and step % media_every == 0:
                 visualize.log_held_out_features(path, step, model.encoder, held_out, held_out_pictures)
@@ -206,14 +206,7 @@ def check(config: dict[str, Any]) -> None:
     images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"])
 
 
-variants.register("lejepa", variants.Method(build, training_step, load_split, check=check))
-
-
-def main() -> None:
-    """Reads the config and its overrides from the command line, checks them and trains."""
-
-    fit.main(__doc__, train)
-
+variants.register("lejepa", variants.Method(build, training_step, load_split, check=check, train=train))
 
 if __name__ == "__main__":
-    main()
+    training.main(__doc__)

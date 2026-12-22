@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 import torch
 
-from jepa_playground import run
+from jepa_playground import run, training
 from jepa_playground.config import load_config
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.lejepa import train as lejepa_train
@@ -173,7 +173,7 @@ def run_script(script: str, tmp_path: pathlib.Path, name: str, *extra: str, cras
 
     with pytest.MonkeyPatch.context() as monkeypatch, logged() as output:
         monkeypatch.setattr(run, "log", crashing_log)
-        run_main(monkeypatch, module.main, relative_path, [*overrides(tmp_path), f"run.name={name}", *extra])
+        run_main(monkeypatch, training.main, relative_path, [*overrides(tmp_path), f"run.name={name}", *extra])
     return output.getvalue()
 
 
@@ -420,7 +420,7 @@ def test_resume_with_a_changed_key_exits_with_one_line_naming_it(
     monkeypatch.setattr(module, "build", lambda *args: pytest.fail("main() resumed with a changed config"))
 
     with pytest.raises(SystemExit) as exit_info:
-        run_main(monkeypatch, module.main, relative_path, [*overrides, *RESUME, "run.seed=1"])
+        run_main(monkeypatch, training.main, relative_path, [*overrides, *RESUME, "run.seed=1"])
 
     assert exit_info.value.code == 2
     usage, error = capsys.readouterr().err.splitlines()
@@ -445,7 +445,7 @@ def test_resume_of_a_run_missing_its_config_or_meta_exits_with_one_line_naming_i
     monkeypatch.setattr(module, "build", lambda *args: pytest.fail("main() resumed a run it could not check"))
 
     with pytest.raises(SystemExit) as exit_info:
-        run_main(monkeypatch, module.main, relative_path, [*overrides, *RESUME])
+        run_main(monkeypatch, training.main, relative_path, [*overrides, *RESUME])
 
     assert exit_info.value.code == 2
     usage, error = capsys.readouterr().err.splitlines()

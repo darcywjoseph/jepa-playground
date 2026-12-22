@@ -7,7 +7,7 @@ import re
 import pytest
 import torch
 
-from jepa_playground import components, losses, run
+from jepa_playground import components, losses, run, training
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train_ac
@@ -91,7 +91,7 @@ def test_an_override_trains_ijepa_with_another_prediction_loss(
     logged = {}
     for loss in ("smooth_l1", "mse"):
         overrides = [*tiny_overrides(tmp_path, loss), f"run.name={loss}"]
-        run_main(monkeypatch, ijepa_train.main, IJEPA_CONFIG, overrides)
+        run_main(monkeypatch, training.main, IJEPA_CONFIG, overrides)
         metrics = run.run_dir(shipped_config(IJEPA_CONFIG, overrides)) / "metrics.jsonl"
         logged[loss] = json.loads(metrics.read_text().splitlines()[0])["loss"]
 
@@ -103,7 +103,7 @@ def test_the_train_cli_refuses_an_unknown_part_before_starting_a_run(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(SystemExit) as exit_info:
-        run_main(monkeypatch, ijepa_train.main, IJEPA_CONFIG, tiny_overrides(tmp_path, "huber"))
+        run_main(monkeypatch, training.main, IJEPA_CONFIG, tiny_overrides(tmp_path, "huber"))
 
     assert exit_info.value.code == 2
     assert capsys.readouterr().err.endswith(
@@ -157,7 +157,7 @@ def test_the_train_cli_refuses_an_unused_setting_before_starting_a_run(
 ) -> None:
     overrides = [*tiny_overrides(tmp_path, "smooth_l1"), "loss.regularizer_weight=0.1"]
     with pytest.raises(SystemExit) as exit_info:
-        run_main(monkeypatch, ijepa_train.main, IJEPA_CONFIG, overrides)
+        run_main(monkeypatch, training.main, IJEPA_CONFIG, overrides)
 
     assert exit_info.value.code == 2
     assert (
@@ -186,7 +186,7 @@ def test_the_ac_cli_refuses_an_unknown_prediction_loss_before_starting_a_run(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(SystemExit):
-        run_main(monkeypatch, train_ac.main, AC_CONFIG, ["loss.prediction=huber", f"run.dir={tmp_path}"])
+        run_main(monkeypatch, training.main, AC_CONFIG, ["loss.prediction=huber", f"run.dir={tmp_path}"])
 
     assert "loss.prediction is 'huber'; use one of: smooth_l1, l1, mse." in capsys.readouterr().err
     assert list(tmp_path.iterdir()) == []

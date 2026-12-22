@@ -19,7 +19,7 @@ from typing import Any, cast
 
 import torch
 
-from jepa_playground import fit, runtime, variants
+from jepa_playground import runtime, training, variants
 from jepa_playground.data import Labelled
 from jepa_playground.eval import online
 from jepa_playground.variants.vjepa import train as vjepa_train
@@ -83,8 +83,8 @@ def train_phase(
     if init is not None:
         model.load_state_dict(init)
 
-    total_steps = fit.total_steps(config, loader, phase)
-    warmup_steps = fit.warmup_steps(total_steps, phase_config.get("warmup_fraction", 0.0))
+    total_steps = training.total_steps(config, loader, phase)
+    warmup_steps = training.warmup_steps(total_steps, phase_config.get("warmup_fraction", 0.0))
     logger.info(
         f"[{phase}] device {device}, {len(cast(Sized, loader.dataset))} videos, "
         f"{phase_config['num_frames']} frames, {len(loader)} steps per epoch, {total_steps} steps, "
@@ -95,13 +95,13 @@ def train_phase(
         peak = optimiser_config["lr"]
         if phase == "pretrain":
             start = optimiser_config["start_lr"]
-            learning_rate = fit.warmup_cosine_schedule(step, total_steps, warmup_steps, start, peak, peak)
+            learning_rate = training.warmup_cosine_schedule(step, total_steps, warmup_steps, start, peak, peak)
         else:
-            learning_rate = fit.linear_schedule(step, total_steps, peak, optimiser_config["final_lr"])
-        fit.set_lr_and_weight_decay(optimizer, learning_rate, optimiser_config["weight_decay"])
+            learning_rate = training.linear_schedule(step, total_steps, peak, optimiser_config["final_lr"])
+        training.set_lr_and_weight_decay(optimizer, learning_rate, optimiser_config["weight_decay"])
         return learning_rate, None, optimiser_config["ema"]
 
-    probe = fit.train_masked(
+    probe = training.train_masked(
         config,
         path,
         device,
@@ -143,7 +143,7 @@ def check(config: dict[str, Any]) -> None:
 def train(config: dict[str, Any]) -> None:
     """Trains each phase in turn in a new run directory, the pretrain phase only without pretrain_checkpoint."""
 
-    _, settings, path = fit.start(config)
+    _, settings, path = training.start(config)
     probe = None
     if config["pretrain_checkpoint"] is None:
         model, probe = train_phase(config, "pretrain", None, path, settings)
@@ -154,14 +154,7 @@ def train(config: dict[str, Any]) -> None:
     train_phase(config, "cooldown", init, path, settings, probe)
 
 
-variants.register("vjepa2", variants.Method(build, vjepa_train.training_step, load_split, check=check))
-
-
-def main() -> None:
-    """Reads the config and its overrides from the command line, checks them and trains."""
-
-    fit.main(__doc__, train)
-
+variants.register("vjepa2", variants.Method(build, vjepa_train.training_step, load_split, check=check, train=train))
 
 if __name__ == "__main__":
-    main()
+    training.main(__doc__)

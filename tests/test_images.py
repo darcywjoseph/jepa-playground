@@ -15,7 +15,7 @@ from torchvision import transforms
 from torchvision.transforms import v2
 
 import jepa_playground
-from jepa_playground import run
+from jepa_playground import run, training
 from jepa_playground.data import SPLITS, Labelled, images
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.variants.ijepa import train as ijepa_train
@@ -88,7 +88,7 @@ def test_the_train_cli_refuses_an_unknown_dataset_before_starting_a_run(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(SystemExit) as exit_info:
-        run_main(monkeypatch, ijepa_train.main, IJEPA_CONFIG, [f"run.dir={tmp_path}", "data.dataset=imagenet"])
+        run_main(monkeypatch, training.main, IJEPA_CONFIG, [f"run.dir={tmp_path}", "data.dataset=imagenet"])
 
     assert exit_info.value.code == 2
     assert capsys.readouterr().err.endswith(
@@ -235,7 +235,7 @@ def test_the_train_cli_refuses_an_unknown_augmentation_argument_before_starting_
     overrides = [f"run.dir={tmp_path}", "data.augmentations.gaussian_blur.kernel_size=4"]
 
     with pytest.raises(SystemExit) as exit_info:
-        run_main(monkeypatch, lejepa_train.main, LEJEPA_CONFIG, overrides)
+        run_main(monkeypatch, training.main, LEJEPA_CONFIG, overrides)
 
     assert exit_info.value.code == 2
     assert "data.augmentations.gaussian_blur is " in capsys.readouterr().err

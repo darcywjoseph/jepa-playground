@@ -23,7 +23,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader
 
-from jepa_playground import configure_logging, fit, run, runtime, variants
+from jepa_playground import configure_logging, run, runtime, training, variants
 from jepa_playground.config import load_config
 
 SKIPPED_BATCHES = 2  # worker start-up and first touch of the data
@@ -81,14 +81,14 @@ def make_setup(config: dict[str, Any], phase: str | None, device: torch.device, 
     module = variants.method(config)
     model, optimizer, loader, *_ = module.build(with_fake_data(config), device, phase)
     batch, batch_size = fixed_batch(loader)
-    batch = fit.to_device(batch, device)
-    fit.set_lr_and_weight_decay(optimizer, config["optimization"]["lr"], config["optimization"]["weight_decay"])
+    batch = training.to_device(batch, device)
+    training.set_lr_and_weight_decay(optimizer, config["optimization"]["lr"], config["optimization"]["weight_decay"])
     runtime.compile_modules(settings, *model.children())
     # a model without a target encoder to move has no such method.
     update_target = getattr(model, "update_target_encoder", None)
 
     def step() -> None:  # mirrors the loop body of the variant's train script
-        fit.optimize(model, optimizer, module.training_step, batch, 0, device, settings)
+        training.optimize(model, optimizer, module.training_step, batch, 0, device, settings)
         if update_target is not None:
             update_target(EMA_MOMENTUM)
 
@@ -325,7 +325,7 @@ def main() -> None:
     try:
         config = load_config(args.config, args.overrides)
         resolve_variant(config, args.phase)
-        fit.check(config, args.overrides)
+        training.check(config, args.overrides)
     except (OSError, ValueError, RuntimeError) as error:
         parser.error(str(error))
 

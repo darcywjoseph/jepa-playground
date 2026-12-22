@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 import torch
 
-from jepa_playground import regularizers, run, targets
+from jepa_playground import regularizers, run, targets, training
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
@@ -120,7 +120,7 @@ def test_overrides_train_ijepa_without_an_ema_copy_and_log_the_penalty_on_its_ow
         }
     )
 
-    run_main(monkeypatch, ijepa_train.main, IJEPA_CONFIG, overrides)
+    run_main(monkeypatch, training.main, IJEPA_CONFIG, overrides)
 
     config = shipped_config(IJEPA_CONFIG, overrides)
     assert ijepa_train.build_model(config).target is targets.STOPGRAD
@@ -139,7 +139,7 @@ def test_overrides_train_a_video_variant_without_an_ema_copy_and_with_sigreg(
 ) -> None:
     chosen = [*overrides(tmp_path), "loss.target=stopgrad", "loss.regularizer=sigreg", "loss.regularizer_weight=0.25"]
 
-    run_main(monkeypatch, train.main, config_path, chosen)
+    run_main(monkeypatch, training.main, config_path, chosen)
 
     path = run.run_dir(shipped_config(config_path, chosen))
     assert not any(key.startswith("target_encoder.") for key in torch.load(path / "ckpt.pt")["model"])

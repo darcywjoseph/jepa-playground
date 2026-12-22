@@ -5,9 +5,8 @@ import pathlib
 import pytest
 import torch
 
-from jepa_playground import run, targets
+from jepa_playground import run, targets, training
 from jepa_playground.eval import online
-from jepa_playground.variants.ijepa import train as ijepa_train
 from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, read_jsonl, shipped_config
 from tests.test_losses import OffsetPredictor, tiny_ijepa, tiny_vjepa
 from tests.test_train_smoke import run_main
@@ -108,7 +107,7 @@ def test_every_target_trains_from_overrides_and_starts_from_the_same_loss(
                 "eval": {"online_probe": True, "knn_every": 1},
             }
         )
-        run_main(monkeypatch, ijepa_train.main, IJEPA_CONFIG, overrides)
+        run_main(monkeypatch, training.main, IJEPA_CONFIG, overrides)
         path = run.run_dir(shipped_config(IJEPA_CONFIG, overrides))
         logged[name] = read_jsonl(path / "metrics.jsonl")
         has_copy = any(key.startswith("target_encoder.") for key in torch.load(path / "ckpt.pt")["model"])

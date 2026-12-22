@@ -10,7 +10,7 @@ from typing import Any, cast
 import pytest
 import torch
 
-from jepa_playground import encoder, run
+from jepa_playground import encoder, run, training
 from jepa_playground.data import video
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.eval import features
@@ -123,7 +123,7 @@ def video_run(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathF
     )
     checks = ["eval.online_probe=true", "eval.knn_every=1"]
     with pytest.MonkeyPatch.context() as monkeypatch:
-        run_main(monkeypatch, cast(ModuleType, module).main, config, [*overrides, *one_step, *checks])
+        run_main(monkeypatch, training.main, config, [*overrides, *one_step, *checks])
     return tmp_path / "runs" / ("vjepa_kinetics400" if request.param == "vjepa" else "vjepa2_kinetics400")
 
 
@@ -204,7 +204,7 @@ def test_training_refuses_a_knn_check_without_held_out_videos_before_starting_a_
 ) -> None:
     overrides = [f"run.dir={tmp_path}", "data.test_fraction=0", "eval.knn_every=1"]
     with pytest.raises(SystemExit) as exit_info:
-        run_main(monkeypatch, module.main, config, overrides)
+        run_main(monkeypatch, training.main, config, overrides)
 
     assert exit_info.value.code == 2
     assert capsys.readouterr().err.endswith(
@@ -229,7 +229,7 @@ def test_vjepa2_refuses_sin_cos_parts_when_the_phases_differ_in_length_before_st
         "phases.pretrain.max_steps=0",
     ]
     with pytest.raises(SystemExit) as exit_info:
-        run_main(monkeypatch, vjepa2_train.main, VJEPA2_CONFIG, overrides)
+        run_main(monkeypatch, training.main, VJEPA2_CONFIG, overrides)
 
     assert exit_info.value.code == 2
     assert "Use vit_rope and transformer_rope" in capsys.readouterr().err

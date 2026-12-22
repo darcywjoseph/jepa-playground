@@ -6,7 +6,6 @@ import importlib.metadata
 import os
 import pathlib
 import sys
-from collections.abc import Callable
 
 COMMANDS = {
     "config": "list the shipped configs, or print one",
@@ -17,6 +16,7 @@ COMMANDS = {
     "view": "open the web viewer on a directory of runs",
 }
 MODULES = {
+    "train": "jepa_playground.training",
     "eval": "jepa_playground.eval.__main__",
     "bench": "jepa_playground.bench",
     "results": "jepa_playground.results",
@@ -47,28 +47,6 @@ def config_main(prog: str, args: list[str]) -> None:
         parser.error(f"no shipped config named {parsed.name!r}. Choose one of: {', '.join(configs)}.")
 
 
-def train_main(prog: str, args: list[str]) -> Callable[[], None]:
-    """Returns the main() of the train module that registered the config's variant."""
-
-    from jepa_playground import variants
-    from jepa_playground.config import load_config
-
-    parser = argparse.ArgumentParser(prog=prog, description="Trains the method the config's variant key names.")
-    parser.add_argument("config", help="a YAML config file, or the name of a shipped config, e.g. ijepa/cifar10_IJEPA")
-    parser.add_argument(
-        "overrides", nargs="*", help="config values to replace, as section.key=value, e.g. optimization.lr=3e-4"
-    )
-    parsed = parser.parse_args(args)
-    try:
-        method = variants.method(load_config(parsed.config, parsed.overrides))
-    except (OSError, ValueError) as error:
-        parser.error(str(error))
-    module = sys.modules[method.build.__module__]
-    if not hasattr(module, "main"):
-        parser.error(f"{module.__name__} has no main(); run it with python -m instead.")
-    return module.main
-
-
 def main(argv: list[str] | None = None) -> None:
     """Runs the subcommand's main() with the rest of the command line."""
 
@@ -89,10 +67,7 @@ def main(argv: list[str] | None = None) -> None:
     if parsed.command == "config":
         config_main(prog, parsed.args)
         return
-    if parsed.command == "train":
-        run = train_main(prog, parsed.args)
-    else:
-        run = importlib.import_module(MODULES[parsed.command]).main
+    run = importlib.import_module(MODULES[parsed.command]).main
     # each main() reads sys.argv, so hand it the subcommand's arguments.
     sys.argv = [prog, *parsed.args]
     run()

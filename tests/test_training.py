@@ -5,7 +5,7 @@ from typing import NamedTuple
 
 import torch
 
-from jepa_playground import configure_logging, fit
+from jepa_playground import configure_logging, training
 
 
 class Pair(NamedTuple):
@@ -16,7 +16,7 @@ class Pair(NamedTuple):
 def test_to_device_moves_every_tensor_however_nested_and_keeps_the_containers() -> None:
     batch = ([torch.zeros(2), {"actions": torch.ones(3), "name": "x"}], Pair(torch.zeros(1), torch.ones(1)))
 
-    moved = fit.to_device(batch, torch.device("meta"))
+    moved = training.to_device(batch, torch.device("meta"))
 
     (images, extras), pair = moved
     assert isinstance(moved, tuple) and isinstance(pair, Pair) and extras["name"] == "x"

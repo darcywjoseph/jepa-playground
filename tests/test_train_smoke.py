@@ -1,6 +1,7 @@
 """Smoke tests: each train script and the planner run a few steps of the shipped config on fake data on CPU."""
 
 import contextlib
+import dataclasses
 import io
 import logging
 import math
@@ -15,7 +16,7 @@ import pytest
 import torch
 from torch import nn
 
-from jepa_playground import fit, run
+from jepa_playground import run, training, variants
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.ijepa.model import IJEPA
 from jepa_playground.variants.lewm import train as lewm_train
@@ -302,7 +303,7 @@ def test_a_run_that_raises_leaves_no_hook_on_its_model(
         models.append(model)
         raise Crash
 
-    monkeypatch.setattr(fit, "optimize", crash)
+    monkeypatch.setattr(training, "optimize", crash)
     with pytest.raises(Crash):
         module.train(config)
 
@@ -377,7 +378,7 @@ def vjepa2_run(tmp_path_factory: pytest.TempPathFactory) -> VJEPA2Run:
     )
     with pytest.MonkeyPatch.context() as monkeypatch, logged() as output:
         built = record_builds(monkeypatch, vjepa_train, "build_model")
-        run_main(monkeypatch, vjepa2_train.main, VJEPA2_CONFIG, overrides)
+        run_main(monkeypatch, training.main, VJEPA2_CONFIG, overrides)
     return VJEPA2Run(shipped_config(VJEPA2_CONFIG, overrides), built, output.getvalue())
 
 
@@ -531,7 +532,7 @@ def test_vjepa2_ac_refuses_a_rollout_the_clips_cannot_hold_before_starting_a_run
 ) -> None:
     overrides = [*ac_overrides(tmp_path, None), f"loss.auto_steps={auto_steps}"]
     with pytest.raises(SystemExit) as exit_info:
-        run_main(monkeypatch, train_ac.main, AC_CONFIG, overrides)
+        run_main(monkeypatch, training.main, AC_CONFIG, overrides)
 
     assert exit_info.value.code == 2
     assert f"loss.auto_steps is {auto_steps}" in capsys.readouterr().err
@@ -609,7 +610,7 @@ def test_a_setting_that_cannot_work_exits_with_one_line_before_the_run_directory
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
 
     with pytest.raises(SystemExit) as exit_info:
-        run_main(monkeypatch, ijepa_train.main, relative_path, [f"run.dir={tmp_path / 'runs'}", *overrides])
+        run_main(monkeypatch, training.main, relative_path, [f"run.dir={tmp_path / 'runs'}", *overrides])
 
     assert exit_info.value.code == 2
     usage, error = capsys.readouterr().err.splitlines()
@@ -624,7 +625,7 @@ def test_data_smaller_than_one_batch_exits_with_one_line_and_no_checkpoint(
     overrides = [f"run.dir={tmp_path}", "runtime.device=cpu", "data.fake_data=true", "data.num_workers=0"]
 
     with pytest.raises(SystemExit) as exit_info:
-        run_main(monkeypatch, vjepa_train.main, VJEPA_CONFIG, [*overrides, "data.batch_size=19"])
+        run_main(monkeypatch, training.main, VJEPA_CONFIG, [*overrides, "data.batch_size=19"])
 
     assert exit_info.value.code == 2
     error = capsys.readouterr().err.splitlines()[-1]
@@ -639,9 +640,10 @@ def test_a_file_train_cannot_find_exits_with_one_line(
         raise FileNotFoundError("the dataset is not there")
 
     monkeypatch.setattr(sys, "argv", ["main", str(VARIANTS / IJEPA_CONFIG), f"run.dir={tmp_path}"])
+    monkeypatch.setitem(variants.METHODS, "ijepa", dataclasses.replace(variants.METHODS["ijepa"], train=train))
 
     with pytest.raises(SystemExit) as exit_info:
-        fit.main(None, train)
+        training.main()
 
     assert exit_info.value.code == 2
     assert capsys.readouterr().err.splitlines()[-1] == "main: error: the dataset is not there"
@@ -672,7 +674,7 @@ def test_a_taken_run_name_exits_with_one_line_naming_the_run_directory(
     monkeypatch.setattr(module, "build", lambda *args: pytest.fail("main() trained in a taken run directory"))
 
     with pytest.raises(SystemExit) as exit_info:
-        run_main(monkeypatch, module.main, relative_path, overrides)
+        run_main(monkeypatch, training.main, relative_path, overrides)
 
     assert exit_info.value.code == 2
     usage, error = capsys.readouterr().err.splitlines()
@@ -684,9 +686,9 @@ def test_a_taken_run_name_exits_with_one_line_naming_the_run_directory(
 @pytest.mark.parametrize(
     ("main", "relative_path", "overrides", "error"),
     [
-        (lewm_train.main, LEWM_CONFIG, ["data.fake_data=false", "data.path={tmp}/missing.h5"], "data.path"),
-        (train_ac.main, AC_CONFIG, ["encoder_checkpoint={tmp}/missing.pt"], "encoder_checkpoint"),
-        (vjepa2_train.main, VJEPA2_CONFIG, ["pretrain_checkpoint={tmp}/missing.pt"], "pretrain_checkpoint"),
+        (training.main, LEWM_CONFIG, ["data.fake_data=false", "data.path={tmp}/missing.h5"], "data.path"),
+        (training.main, AC_CONFIG, ["encoder_checkpoint={tmp}/missing.pt"], "encoder_checkpoint"),
+        (training.main, VJEPA2_CONFIG, ["pretrain_checkpoint={tmp}/missing.pt"], "pretrain_checkpoint"),
     ],
 )
 def test_a_setting_that_cannot_work_exits_before_the_run_directory_is_made(
