@@ -87,8 +87,10 @@ def make_setup(config: dict[str, Any], phase: str | None, device: torch.device, 
     # a model without a target encoder to move has no such method.
     update_target = getattr(model, "update_target_encoder", None)
 
+    grad_clip = config["optimization"].get("grad_clip")
+
     def step() -> None:  # mirrors the loop body of the variant's train script
-        training.optimize(model, optimizer, module.training_step, batch, 0, device, settings)
+        training.optimize(model, optimizer, module.training_step, batch, 0, device, settings, grad_clip)
         if update_target is not None:
             update_target(EMA_MOMENTUM)
 

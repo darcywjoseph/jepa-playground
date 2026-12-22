@@ -280,6 +280,19 @@ def test_a_step_trains_the_model_and_moves_the_ema_target(
     assert_trained_with_ema(model, start, clone_state(model))
 
 
+def test_a_step_clips_gradients_as_the_method_trains_with(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = tiny_config("lewm", tmp_path)
+    setup = bench.make_setup(config, None, CPU, runtime.setup(CPU, config["runtime"]))
+    clips: list[float] = []
+    monkeypatch.setattr(torch.nn.utils, "clip_grad_norm_", lambda parameters, norm: clips.append(norm))
+
+    setup.step()
+
+    assert clips == [config["optimization"]["grad_clip"]] == [1.0]
+
+
 def test_an_ac_step_trains_the_predictor_and_leaves_the_frozen_encoder(tmp_path: pathlib.Path) -> None:
     config = tiny_config("vjepa2_ac", tmp_path)
     setup = bench.make_setup(config, None, CPU, runtime.setup(CPU, config["runtime"]))
