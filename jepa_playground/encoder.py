@@ -263,7 +263,6 @@ class Block(nn.Module):
         self,
         embedding_dimension: int,
         num_heads: int,
-        mlp_ratio: float = 4.0,
         rope_grid_size: int | None = None,
         drop_path: float = 0.0,
         norm_eps: float = 1e-5,
@@ -273,7 +272,7 @@ class Block(nn.Module):
         self.norm1 = nn.LayerNorm(embedding_dimension, eps=norm_eps)
         self.attention = Attention(embedding_dimension, num_heads, rope_grid_size)
         self.norm2 = nn.LayerNorm(embedding_dimension, eps=norm_eps)
-        hidden = int(embedding_dimension * mlp_ratio)
+        hidden = 4 * embedding_dimension
         self.mlp = nn.Sequential(
             nn.Linear(embedding_dimension, hidden), nn.GELU(), nn.Linear(hidden, embedding_dimension)
         )
@@ -333,7 +332,6 @@ class VisionTransformer(nn.Module):
         self,
         image_size: int = 32,
         patch_size: int = 4,
-        input_channels: int = 3,
         embedding_dimension: int = 192,
         depth: int = 6,
         num_heads: int = 3,
@@ -375,9 +373,9 @@ class VisionTransformer(nn.Module):
 
         self.patch_embedding: nn.Module
         if num_frames > 1:
-            self.patch_embedding = PatchEmbedding3D(patch_size, tubelet_size, input_channels, embedding_dimension)
+            self.patch_embedding = PatchEmbedding3D(patch_size, tubelet_size, 3, embedding_dimension)
         else:
-            self.patch_embedding = PatchEmbedding(patch_size, input_channels, embedding_dimension)
+            self.patch_embedding = PatchEmbedding(patch_size, 3, embedding_dimension)
 
         # RoPE adds position inside attention instead, so no position buffer (which also lets checkpoints
         # load at a different image_size / num_frames).

@@ -581,9 +581,7 @@ tsne = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "h5py" },
-    { name = "hdf5plugin" },
-    { name = "jepa-playground", extra = ["envs", "tsne"] },
+    { name = "jepa-playground", extra = ["data", "envs", "tsne"] },
     { name = "mypy" },
     { name = "pytest" },
     { name = "pytest-cov" },
@@ -611,9 +609,7 @@ provides-extras = ["envs", "data", "tsne"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "h5py", specifier = ">=3.16.0" },
-    { name = "hdf5plugin", specifier = ">=7.1.0" },
-    { name = "jepa-playground", extras = ["envs", "tsne"] },
+    { name = "jepa-playground", extras = ["data", "envs", "tsne"] },
     { name = "mypy", specifier = ">=1.10" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "pytest-cov", specifier = ">=7.1.0" },

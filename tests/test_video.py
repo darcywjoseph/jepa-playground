@@ -213,22 +213,6 @@ def test_training_refuses_a_knn_check_without_held_out_videos_before_starting_a_
     assert not any(tmp_path.iterdir())
 
 
-def test_vjepa2_refuses_a_warmup_in_the_cooldown_before_starting_a_run(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    with pytest.raises(SystemExit) as exit_info:
-        run_main(
-            monkeypatch,
-            vjepa2_train.main,
-            VJEPA2_CONFIG,
-            [f"run.dir={tmp_path}", "phases.cooldown.warmup_fraction=0.5"],
-        )
-
-    assert exit_info.value.code == 2
-    assert "phases.cooldown.warmup_fraction is 0.5" in capsys.readouterr().err
-    assert not any(tmp_path.iterdir())
-
-
 @pytest.mark.parametrize(("encoder", "predictor"), [("vit", "transformer_rope"), ("vit_rope", "transformer")])
 def test_vjepa2_refuses_sin_cos_parts_when_the_phases_differ_in_length_before_starting_a_run(
     encoder: str,

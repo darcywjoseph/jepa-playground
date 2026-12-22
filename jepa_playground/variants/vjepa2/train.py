@@ -85,7 +85,7 @@ def train_phase(
         model.load_state_dict(init)
 
     total_steps = fit.total_steps(config, loader, phase)
-    warmup_steps = training_utils.warmup_steps(total_steps, phase_config["warmup_fraction"])
+    warmup_steps = training_utils.warmup_steps(total_steps, phase_config.get("warmup_fraction", 0.0))
     logger.info(
         f"[{phase}] device {device}, {len(cast(Sized, loader.dataset))} videos, "
         f"{phase_config['num_frames']} frames, {len(loader)} steps per epoch, {total_steps} steps, "
@@ -130,11 +130,6 @@ def check(config: dict[str, Any]) -> None:
         raise ValueError(
             f"pretrain_checkpoint is {checkpoint!r}, which is not a file. Set it to a run's ckpt-pretrain.pt, "
             "or to null to run pretrain."
-        )
-    if config["phases"]["cooldown"]["warmup_fraction"]:
-        raise ValueError(
-            f"phases.cooldown.warmup_fraction is {config['phases']['cooldown']['warmup_fraction']}, but the "
-            "cooldown has no warmup: its learning rate falls in a line from lr to final_lr. Set it to 0."
         )
     frames = {phase_config["num_frames"] for phase_config in config["phases"].values()}
     parts = (config["model"]["encoder"], config["model"]["predictor"])
