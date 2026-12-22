@@ -14,12 +14,12 @@ const flatten = (o, prefix = '') => Object.entries(o).flatMap(([k, v]) => v && t
 
 const curve = { loss: { k: 'loss', name: 'Loss', log: true, f: fmt }, emb_std: { k: 'emb_std', name: 'Embedding std', full: 'Embedding standard deviation', f: fmt }, emb_rank: { k: 'emb_rank', name: 'Effective rank', f: fmt } };
 const KINDS = {
-  image: { name: 'Representation models', cols: [curve.loss, { k: 'probe_acc', name: 'Online probe, train', full: 'Online probe accuracy on the training batch', f: pct }, { k: 'knn_acc', name: 'kNN accuracy', f: pct }, curve.emb_std, curve.emb_rank] },
+  image: { name: 'Representation models', cols: [curve.loss, { k: 'probe_acc', name: 'Online probe [train]', full: 'Online probe accuracy [training batch]', f: pct }, { k: 'knn_acc', name: 'kNN accuracy', f: pct }, curve.emb_std, curve.emb_rank] },
   world: { name: 'Action-conditioned models', cols: [curve.loss, { k: 'prediction_loss', name: 'Prediction loss', log: true, f: fmt }, curve.emb_std, curve.emb_rank,
     { k: 'state_r2', name: 'State probe R²', f: v => v.toFixed(3), scalar: r => r.results.state_probe?.r2 }, { k: 'plan', name: 'Planning success', f: v => Math.round(v * 100) + '%', scalar: r => r.results.plan?.success_rate }] },
 };
 const SHEET = [
-  { k: 'loss', title: 'Loss', log: true }, { k: 'probe_acc', title: 'Online probe accuracy, training batch', f: pct }, { k: 'knn_acc', title: 'kNN accuracy', f: pct },
+  { k: 'loss', title: 'Loss', log: true }, { k: 'probe_acc', title: 'Online probe accuracy [training batch]', f: pct }, { k: 'knn_acc', title: 'kNN accuracy', f: pct },
   { k: 'emb_std', title: 'Embedding std, mean' }, { k: 'emb_rank', title: 'Effective rank' }, { k: 'emb_std_min', title: 'Embedding std, min' },
   { k: 'prediction_loss', title: 'Prediction loss', log: true }, { k: 'regularizer_loss', title: 'Regulariser loss', log: true }, { k: 'probe_loss', title: 'Online probe loss', log: true },
   { k: 'lr', title: 'Learning rate', f: v => v.toExponential(1) }, { k: 'wd', title: 'Weight decay' },
