@@ -284,6 +284,7 @@ def train(config: dict[str, Any]) -> ACPredictor:
 
     optimiser_config, logs_config = config["optimization"], config["logging"]
 
+    resolve(config)  # the train command has done this already; a call from Python has not.
     device, settings, path = training.start(config)
     model, optimizer, loader = build(config, device)
     vit, predictor = model.encoder, model.predictor
@@ -317,11 +318,21 @@ def train(config: dict[str, Any]) -> ACPredictor:
     return predictor
 
 
-def check(config: dict[str, Any]) -> None:
-    """Raises ValueError, in one line, unless the clips hold the rollout and encoder_checkpoint is null or fits.
+def resolve(config: dict[str, Any]) -> None:
+    """Sets, in place, the encoder's settings in model to those of the run that saved encoder_checkpoint."""
 
-    It fits if it is a file and the run that saved it built its encoder with the settings in model.
-    """
+    checkpoint, model_config = config["encoder_checkpoint"], config["model"]
+    if checkpoint is None or not pathlib.Path(checkpoint).is_file():
+        return
+    saved = torch.load(checkpoint, map_location="cpu", mmap=True).get("config", {}).get("model", {})
+    for key in ENCODER_KEYS:
+        if key in saved and saved[key] != model_config[key]:
+            logger.info(f"model.{key} is {saved[key]}, as in {checkpoint}, not the config's {model_config[key]}")
+            model_config[key] = saved[key]
+
+
+def check(config: dict[str, Any]) -> None:
+    """Raises ValueError, in one line, unless the clips hold the rollout and encoder_checkpoint is a file or null."""
 
     check_auto_steps(config["loss"]["auto_steps"], config["data"]["num_frames"])
     checkpoint = config["encoder_checkpoint"]
@@ -330,15 +341,6 @@ def check(config: dict[str, Any]) -> None:
             f"encoder_checkpoint is {checkpoint!r}, which is not a file. Train V-JEPA 2 first, or set "
             "encoder_checkpoint=null for a random frozen encoder."
         )
-    if checkpoint is not None:
-        saved = torch.load(checkpoint, map_location="cpu", mmap=True).get("config", {}).get("model", {})
-        model = config["model"]
-        differing = [f"model.{key}={saved[key]}" for key in ENCODER_KEYS if key in saved and saved[key] != model[key]]
-        if differing:
-            raise ValueError(
-                f"the encoder in {checkpoint} was built with other settings than this config's; "
-                f"add {' '.join(differing)}."
-            )
 
 
 variants.register(
@@ -348,6 +350,7 @@ variants.register(
         training_step,
         load_world_model=load_world_model,
         held_out_episodes=held_out_episodes,
+        resolve=resolve,
         check=check,
         env=lambda config: "toy",
         train=train,

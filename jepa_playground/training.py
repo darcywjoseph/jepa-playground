@@ -73,6 +73,7 @@ def main(description: str | None = "Trains the method the config's variant key n
 
     try:
         config = load_config(args.config, args.overrides)
+        variants.method(config).resolve(config)
         check(config, args.overrides, resume=True)
     except (OSError, ValueError, RuntimeError) as error:
         parser.error(str(error))
