@@ -1,6 +1,7 @@
 """Tests of the jepa-playground command."""
 
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -43,11 +44,21 @@ def test_config_lists_every_shipped_config_and_prints_the_one_named(
     assert capsys.readouterr().out == (VARIANTS / IJEPA_CONFIG).read_text()
 
 
+def test_help_lists_every_command_apart_from_its_description(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        cli.main(["--help"])
+
+    lines = capsys.readouterr().out.splitlines()
+    for name, text in cli.COMMANDS.items():
+        assert any(re.fullmatch(rf"  {name} +{re.escape(text)}", line) for line in lines), name
+
+
 @pytest.mark.parametrize(
     ("args", "error"),
     [
         (["train", "missing.yaml"], "jepa-playground train: error: missing.yaml is neither a file nor the name of a"),
         (["results", "missing"], "jepa-playground results: error: [Errno 2] No such file or directory"),
+        (["bench-env", "pong"], "jepa-playground bench-env: error: unknown environment 'pong'; choose from ['pusht', "),
         (["config", "nope"], "jepa-playground config: error: no shipped config named 'nope'. Choose one of: ijepa/"),
         (["frob"], "jepa-playground: error: argument command: invalid choice: 'frob'"),
     ],
