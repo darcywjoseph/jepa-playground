@@ -25,10 +25,21 @@ ENVS = {
         ("agent_x", "agent_y", "block_x", "block_y", "block_angle", "agent_vx", "agent_vy"),
         200,
     ),
+    "reacher": Env(
+        "jepa_playground.envs.reacher",
+        "ReacherEnv",
+        "observation",
+        ("shoulder", "wrist", "to_target_x", "to_target_y", "shoulder_velocity", "wrist_velocity"),
+        200,
+    ),
     "toy": Env("jepa_playground.envs.toy", "ToyEnv", "state", ("x", "y")),
     "tworoom": Env("jepa_playground.envs.two_room", "TwoRoomEnv", "proprio", ("agent_x", "agent_y")),
 }
-EXTRA_MODULES = ("cv2", "gymnasium", "pygame", "pymunk", "shapely")
+# the extra that installs each package an environment may lack.
+EXTRAS = {
+    **dict.fromkeys(("cv2", "gymnasium", "pygame", "pymunk", "shapely"), "envs"),
+    **dict.fromkeys(("dm_control", "mujoco"), "mujoco"),
+}
 
 
 def find(name: str) -> Env:
@@ -53,9 +64,10 @@ def make(name: str, num_envs: int, seed: int | None = None) -> "SyncVectorEnv":
 
         env_cls = getattr(importlib.import_module(entry.module), entry.cls)
     except ImportError as error:
-        if error.name not in EXTRA_MODULES:
+        if error.name not in EXTRAS:
             raise
-        raise ImportError(f'{name} needs the envs extra: pip install "jepa-playground[envs]"') from error
+        extra = EXTRAS[error.name]
+        raise ImportError(f'{name} needs the {extra} extra: pip install "jepa-playground[{extra}]"') from error
     env = SyncVectorEnv([env_cls] * num_envs, autoreset_mode=AutoresetMode.DISABLED)
     env.action_space.seed(seed)
     env.reset(seed=seed)

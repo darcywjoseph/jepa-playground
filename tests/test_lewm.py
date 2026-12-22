@@ -15,6 +15,7 @@ from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.lewm.model import ActionPredictor, LeWM, from_official
 from jepa_playground.world_model import WorldModel
+from tests.conftest import shipped_config
 from tests.test_bench import tiny_config
 from tests.test_resume import lewm_overrides
 from tests.test_train_smoke import LEWM_CONFIG, run_main, run_records
@@ -172,6 +173,7 @@ def test_a_lewm_run_names_its_environment_only_when_its_file_name_names_exactly_
 ) -> None:
     assert lewm_train.env({"data": {"path": "data/pusht_expert_train.lance"}}) == "pusht"
     assert lewm_train.env({"data": {"path": "data/tworoom.lance"}}) == "tworoom"
+    assert lewm_train.env(shipped_config("lewm/configs/reacher_LeWM.yaml", [])) == "reacher"
     assert lewm_train.env({"data": {"path": "pusht/episodes.lance"}}) is None
     assert lewm_train.env({"data": {"path": "pusht_then_tworoom.lance"}}) is None
     assert lewm_train.env({"data": {"path": "data/pusht_expert_train.lance", "fake_data": True}}) is None
@@ -180,7 +182,7 @@ def test_a_lewm_run_names_its_environment_only_when_its_file_name_names_exactly_
     monkeypatch.setattr(sys, "argv", ["eval", str(lewm_run_dir), "state_probe", "--device", "cpu"])
     with pytest.raises(SystemExit):
         eval_cli.main()
-    assert "does not name its environment; give env= one of: pusht, toy, tworoom." in capsys.readouterr().err
+    assert "does not name its environment; give env= one of: pusht, reacher, toy, tworoom." in capsys.readouterr().err
 
 
 def test_an_encoder_without_a_class_token_is_refused() -> None:
