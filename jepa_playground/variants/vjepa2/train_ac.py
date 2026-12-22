@@ -291,16 +291,18 @@ def train(config: dict[str, Any]) -> ACPredictor:
 
     total_steps = training.total_steps(config, loader)
     warmup_steps = training.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
+    decay_steps = round(total_steps * optimiser_config["decay_fraction"])
 
     logger.info(f"device {device}, {len(cast(Sized, loader.dataset))} episodes, {total_steps} steps")
 
     runtime.compile_modules(settings, vit, predictor)
     parts: dict[str, training.Stateful] = {"predictor": predictor, "encoder": vit, "optimizer": optimizer}
     for epoch, step, batch in training.steps(config, path, loader, parts, device):
-        learning_rate = training.warmup_cosine_schedule(
+        learning_rate = training.warmup_hold_decay_schedule(
             step,
             total_steps,
             warmup_steps,
+            decay_steps,
             optimiser_config["start_lr"],
             optimiser_config["lr"],
             optimiser_config["final_lr"],
@@ -332,9 +334,18 @@ def resolve(config: dict[str, Any]) -> None:
 
 
 def check(config: dict[str, Any]) -> None:
-    """Raises ValueError, in one line, unless the clips hold the rollout and encoder_checkpoint is a file or null."""
+    """Raises ValueError, in one line, unless the clips hold the rollout and encoder_checkpoint is a file or null.
+
+    The warmup and the decay must also fit in the run together.
+    """
 
     check_auto_steps(config["loss"]["auto_steps"], config["data"]["num_frames"])
+    warmup, decay = (config["optimization"][key] for key in ("warmup_fraction", "decay_fraction"))
+    if min(warmup, decay) < 0 or warmup + decay > 1:
+        raise ValueError(
+            f"optimization.warmup_fraction is {warmup} and optimization.decay_fraction is {decay}, but they are "
+            "shares of one run: set each from 0 and both to at most 1 together."
+        )
     checkpoint = config["encoder_checkpoint"]
     if checkpoint is not None and not pathlib.Path(checkpoint).is_file():
         raise ValueError(
