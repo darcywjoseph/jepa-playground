@@ -14,7 +14,7 @@ run:
   resume: false # true = continue the run in <dir>/<name> from its last checkpoint
 
 data:
-  path: data/pusht_expert_train.h5 # an HDF5 episode file with "pixels" and "action" columns
+  path: data/pusht_expert_train.lance # a Lance episode dataset with "pixels" and "action" columns
   frameskip: 5 # rows between two frames of a window; a step's action is the 5 actions in between
   test_fraction: 0.1 # share of episodes held out of training, for evaluation
   batch_size: 128

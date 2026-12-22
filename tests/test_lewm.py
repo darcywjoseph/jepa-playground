@@ -1,5 +1,6 @@
 """LeWM: what its loss and rollout compute, and a tiny run trained and evaluated through the commands."""
 
+import math
 import pathlib
 import shutil
 import sys
@@ -8,6 +9,7 @@ import pytest
 import torch
 
 from jepa_playground import results, training
+from jepa_playground.data.episodes import append_episodes
 from jepa_playground.encoder import VisionTransformer
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.variants.lewm import train as lewm_train
@@ -126,6 +128,25 @@ def test_training_logs_finite_losses_and_saves_a_checkpoint(lewm_run: pathlib.Pa
     assert torch.load(lewm_run / "ckpt.pt")["epoch"] == 1
 
 
+def test_lewm_trains_on_a_lance_dataset_read_by_loader_workers(tmp_path: pathlib.Path) -> None:
+    generator = torch.Generator().manual_seed(0)
+    made = [
+        {
+            "pixels": torch.randint(0, 256, (24, 28, 28, 3), dtype=torch.uint8, generator=generator),
+            "action": torch.randn(24, 2, generator=generator),
+        }
+        for _ in range(4)
+    ]
+    path = tmp_path / "pusht.lance"
+    append_episodes(path, made)
+
+    run_dir = train_tiny_run(
+        tmp_path, "data.fake_data=false", f"data.path={path}", "data.num_workers=1", "optimization.max_steps=2"
+    )
+    losses = [record["loss"] for record in run_records({"run": {"dir": str(run_dir.parent), "name": run_dir.name}})]
+    assert len(losses) == 2 and all(math.isfinite(loss) for loss in losses)
+
+
 def test_the_shipped_schedule_moves_the_learning_rate_every_step_as_the_official_code_does(
     lewm_run: pathlib.Path,
 ) -> None:
@@ -149,11 +170,11 @@ def test_the_eval_command_scores_rollouts_and_the_state_probe_of_a_lewm_run(
 def test_a_lewm_run_names_its_environment_only_when_its_file_name_names_exactly_one(
     lewm_run_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert lewm_train.env({"data": {"path": "data/pusht_expert_train.h5"}}) == "pusht"
-    assert lewm_train.env({"data": {"path": "data/tworoom.h5"}}) == "tworoom"
-    assert lewm_train.env({"data": {"path": "pusht/episodes.h5"}}) is None
-    assert lewm_train.env({"data": {"path": "pusht_then_tworoom.h5"}}) is None
-    assert lewm_train.env({"data": {"path": "data/pusht_expert_train.h5", "fake_data": True}}) is None
+    assert lewm_train.env({"data": {"path": "data/pusht_expert_train.lance"}}) == "pusht"
+    assert lewm_train.env({"data": {"path": "data/tworoom.lance"}}) == "tworoom"
+    assert lewm_train.env({"data": {"path": "pusht/episodes.lance"}}) is None
+    assert lewm_train.env({"data": {"path": "pusht_then_tworoom.lance"}}) is None
+    assert lewm_train.env({"data": {"path": "data/pusht_expert_train.lance", "fake_data": True}}) is None
 
     # the test run trained on fake data, so a task that needs the environment asks for it.
     monkeypatch.setattr(sys, "argv", ["eval", str(lewm_run_dir), "state_probe", "--device", "cpu"])

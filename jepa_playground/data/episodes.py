@@ -1,15 +1,24 @@
-"""Fixed-length windows over episodes of pixels and actions, held in memory or in an HDF5 file."""
+"""Fixed-length windows over episodes of pixels and actions, held in memory or in a Lance dataset."""
 
+import functools
+import itertools
+import multiprocessing
+import os
 import pathlib
-from collections.abc import Mapping, Sequence
-from typing import Any, Protocol
+import shlex
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Literal, Protocol
 
 import torch
 from torch import Tensor
 from torch.utils.data import Dataset, Subset
+from torchvision import io
 
-HDF5_SUFFIXES = (".h5", ".hdf5")
-HDF5_INDEX = ("ep_len", "ep_offset")
+INDEX_COLUMNS = ("episode_idx", "step_idx")
+IMAGE_ENCODERS: dict[str, Callable[[Tensor], Tensor]] = {"png": io.encode_png, "jpeg": io.encode_jpeg}
+# Lance cannot be read in a forked loader worker, which is what Linux starts by default before Python 3.14.
+WORKER_START_METHOD = "forkserver" if "forkserver" in multiprocessing.get_all_start_methods() else "spawn"
 
 
 class EpisodeDataset(Protocol):
@@ -49,28 +58,28 @@ class Episodes(Dataset):
         lengths: Sequence[int] | Tensor,
         num_steps: int,
         frameskip: int = 1,
-        offsets: Sequence[int] | Tensor | None = None,
+        keys: Sequence[str] | None = None,
     ) -> None:
         """Indexes the windows and measures the actions.
 
         Args:
-            columns: Each column's rows, [sum(lengths), ...]. "action" ([sum(lengths), A]) is required.
+            columns: Each column's rows, [sum(lengths), ...], in episode order. It must have "action", of [.., A].
             lengths: The number of steps of each episode, [E].
             num_steps: Steps per window, T.
             frameskip: Rows between two steps of a window.
-            offsets: The first row of each episode, [E]. Episodes follow each other without a gap when omitted.
+            keys: The columns of a window. Every column when omitted.
         """
 
         self.columns = columns
+        self.keys = list(keys or columns)
         self.num_steps = num_steps
         self.frameskip = frameskip
         lengths = torch.as_tensor(lengths, dtype=torch.long)
-        offsets = lengths.cumsum(0) - lengths if offsets is None else torch.as_tensor(offsets, dtype=torch.long)
         windows = (lengths - num_steps * frameskip + 1).clamp(min=0)
         self.episodes = torch.arange(len(lengths))
         self.episode_ids = self.episodes.repeat_interleave(windows)
         within_episode = torch.arange(int(windows.sum())) - (windows.cumsum(0) - windows)[self.episode_ids]
-        self._first_rows = offsets[self.episode_ids] + within_episode
+        self._first_rows = (lengths.cumsum(0) - lengths)[self.episode_ids] + within_episode
 
         actions = torch.as_tensor(self._columns()["action"][:], dtype=torch.float32)
         actions = actions[~actions.isnan().any(dim=1)]
@@ -92,18 +101,23 @@ class Episodes(Dataset):
 
     def __getitem__(self, index: int) -> dict[str, Tensor]:
         first = int(self._first_rows[index])
-        rows = slice(first, first + self.num_steps * self.frameskip)
-        window = {key: torch.as_tensor(column[rows]) for key, column in self._columns().items()}
-        return {
-            key: data.float().reshape(self.num_steps, -1) if key == "action" else data[:: self.frameskip]
-            for key, data in window.items()
+        stop = first + self.num_steps * self.frameskip
+        columns = self._columns()
+        # only "action" keeps the rows between two steps, so the other columns are asked for the steps alone.
+        window = {
+            key: torch.as_tensor(columns[key][first : stop : 1 if key == "action" else self.frameskip])
+            for key in self.keys
         }
+        if "action" in window:
+            window["action"] = window["action"].float().reshape(self.num_steps, -1)
+        return window
 
 
-class HDF5Episodes(Episodes):
-    """Windows over an HDF5 episode file in the stable-worldmodel layout, read from disk one window at a time.
+class LanceEpisodes(Episodes):
+    """Windows over a Lance episode dataset with a row per step, read from disk one window at a time.
 
-    The file holds "ep_len" and "ep_offset" ([E]) and one dataset per column with a row per step.
+    "episode_idx" names the episode of each row, whose steps follow each other. A binary column holds an encoded image
+    per row, read as uint8 [T, H, W, C]; the other columns hold a number or a fixed-size list of them per row.
     """
 
     def __init__(
@@ -112,69 +126,227 @@ class HDF5Episodes(Episodes):
         """Reads the episode index and the actions; the other columns stay on disk.
 
         Args:
-            path: The HDF5 file.
+            path: The Lance dataset, a directory.
             num_steps: Steps per window, T.
             frameskip: Rows between two steps of a window.
-            keys: The columns of a window. Every numeric column of the file when omitted.
+            keys: The columns of a window. Every image and numeric column of the dataset when omitted.
+
+        Raises:
+            KeyError: if the dataset lacks one of keys or "action".
+            ValueError: if the rows of an episode are not next to each other.
         """
 
         self.path = str(path)
-        self._file: Any = None
-        h5py = _h5py()
-        with h5py.File(self.path, "r") as file:
-            numeric = [
-                key for key, item in file.items() if isinstance(item, h5py.Dataset) and item.dtype.kind in "biuf"
-            ]
-            self.keys = list(keys or (key for key in numeric if key not in HDF5_INDEX))
-            if missing := [key for key in ["action", *self.keys] if key not in file]:
-                raise KeyError(f"{self.path} has no column {missing}; it has {sorted(set(file) - set(HDF5_INDEX))}")
-            self._file = file
-            super().__init__({}, file["ep_len"][:], num_steps, frameskip, file["ep_offset"][:])
-        # each process opens its own handle on its first window, so loader workers never share this one.
-        self._file = None
+        lance, arrow = _lance()
+        self._dataset: Any = lance.dataset(self.path)
+        readable = [field.name for field in self._dataset.schema if _is_readable(arrow, field.type)]
+        columns = [key for key in readable if key not in INDEX_COLUMNS]
+        if missing := [key for key in ["action", *(keys or columns)] if key not in columns]:
+            raise KeyError(f"{self.path} has no column {missing} to read; it has {sorted(columns)}")
+        episode_of_row = LanceColumn(self._dataset, "episode_idx")[:]
+        episodes, lengths = episode_of_row.unique_consecutive(return_counts=True)
+        if len(episodes) != len(episodes.unique()):
+            raise ValueError(f"{self.path} is not grouped by episode: the rows of an episode must follow each other")
+        super().__init__({}, lengths, num_steps, frameskip, keys or columns)
 
     def _columns(self) -> Mapping[str, Any]:
-        if self._file is None:
-            self._file = _h5py().File(self.path, "r")
-        return {key: self._file[key] for key in dict.fromkeys(["action", *self.keys])}
-
-    def __getitem__(self, index: int) -> dict[str, Tensor]:
-        window = super().__getitem__(index)
-        return {key: window[key] for key in self.keys}
+        lance, _ = _lance()
+        if self._dataset is None:
+            self._dataset = lance.dataset(self.path)
+        return {key: LanceColumn(self._dataset, key) for key in ("action", *self.keys)}
 
     def __getstate__(self) -> dict[str, Any]:
-        return {**self.__dict__, "_file": None}
+        return {**self.__dict__, "_dataset": None}
 
 
-def _h5py() -> Any:
+class LanceColumn:
+    """A column of a Lance dataset that reads a slice of its rows as a tensor, and no row the slice skips."""
+
+    def __init__(self, dataset: Any, key: str) -> None:
+        self.dataset = dataset
+        self.key = key
+
+    def __getitem__(self, rows: slice) -> Tensor:
+        indices = range(*rows.indices(self.dataset.count_rows()))
+        values = self.dataset.take(list(indices), columns=[self.key]).column(0).combine_chunks()
+        _, arrow = _lance()
+        if _is_image(arrow, values.type):
+            encoded = (torch.frombuffer(bytearray(image), dtype=torch.uint8) for image in values.to_pylist())
+            return torch.stack([io.decode_image(image) for image in encoded]).movedim(1, -1)
+        if arrow.types.is_fixed_size_list(values.type):
+            numbers = values.flatten().to_numpy(zero_copy_only=False)
+            return torch.tensor(numbers).reshape(len(values), values.type.list_size)
+        return torch.tensor(values.to_numpy(zero_copy_only=False))
+
+
+def open_lance(path: str | pathlib.Path) -> Any:
+    """Returns the Lance dataset at path, or None if there is none yet."""
+
+    lance, _ = _lance()
+    # a first write that was cut short leaves the directory without a version of the dataset in it.
+    return lance.dataset(str(path)) if (pathlib.Path(path) / "_versions").exists() else None
+
+
+def append_episodes(
+    path: str | pathlib.Path, episodes: Iterable[Mapping[str, Tensor]], image_format: Literal["png", "jpeg"] = "png"
+) -> None:
+    """Adds episodes after those of the Lance dataset at path, which is created if missing.
+
+    They are read one at a time, so a generator can give more than memory holds. They are added all together or, on an
+    error, not at all. Only one process may write to a dataset at a time.
+
+    Args:
+        path: The Lance dataset, a directory ending in .lance.
+        episodes: One dict of columns per episode of L steps: images (uint8 [L, H, W, C], C 1 or 3), vectors
+            ([L, D]) or numbers ([L]).
+        image_format: How images are encoded. "png" keeps every pixel as it is, "jpeg" is smaller.
+
+    Raises:
+        ValueError: if a column has another shape or length, or the episodes and the dataset differ in their columns.
+    """
+
+    remaining = iter(episodes)
+    first = next(remaining, None)
+    if first is None:
+        return
+    lance, arrow = _lance()
+    dataset = open_lance(path)
+    if dataset is None:
+        types, first_episode = _arrow_types(arrow, first), 0
+    else:
+        types = {field.name: field.type for field in dataset.schema}
+        first_episode = int(LanceColumn(dataset, "episode_idx")[:].max()) + 1
+    schema = arrow.schema(list(types.items()))
+    errors: list[Exception] = []
+
+    def batches(pool: ThreadPoolExecutor) -> Iterator[Any]:
+        try:
+            for index, episode in enumerate(itertools.chain([first], remaining), first_episode):
+                lengths = {key: len(column) for key, column in episode.items()}
+                length = lengths["action"]
+                if any(other != length for other in lengths.values()):
+                    raise ValueError(f"the columns of an episode must each have a row per step, not {lengths}")
+                if (found := _arrow_types(arrow, episode)) != types:
+                    raise ValueError(f"cannot add an episode of {_named(found)} to {path}, which holds {_named(types)}")
+                columns = {**episode, "episode_idx": torch.full((length,), index), "step_idx": torch.arange(length)}
+                arrays = [_arrow_array(arrow, columns[key], kind, encode, pool) for key, kind in types.items()]
+                yield arrow.record_batch(arrays, schema=schema)
+        except Exception as error:
+            errors.append(error)
+            raise
+
+    def encode(image: Tensor) -> bytes:
+        encoded: bytes = IMAGE_ENCODERS[image_format](image).numpy().tobytes()
+        return encoded
+
+    # the encoders release Python's lock, so threads encode several images at once.
+    with ThreadPoolExecutor() as pool:
+        reader = arrow.RecordBatchReader.from_batches(schema, batches(pool))
+        try:
+            lance.write_dataset(reader, str(path), mode="create" if dataset is None else "append")
+        except Exception:
+            # Lance reports an error of the episodes as text in an error of its own.
+            if errors:
+                raise errors[0] from None
+            raise
+
+
+@functools.cache
+def _lance_process() -> int:
+    """Returns the process that first used Lance; a forked child inherits the answer, a spawned one does not."""
+
+    return os.getpid()
+
+
+def _lance() -> tuple[Any, Any]:
+    """Returns the lance and pyarrow modules."""
+
     try:
-        import h5py
-
-        # registers the compression filters that published episode files are written with.
-        import hdf5plugin  # noqa: F401
+        import lance
+        import pyarrow
     except ImportError as error:
-        raise ImportError('HDF5 episode files need the data extra: pip install "jepa-playground[data]"') from error
-    return h5py
+        raise ImportError('Lance episode files need the data extra: pip install "jepa-playground[data]"') from error
+    # Lance's threads do not survive a fork, so a read in the child of a process that used it can crash or hang.
+    if _lance_process() != os.getpid():
+        raise RuntimeError(
+            "Lance cannot be used in a forked process: give the DataLoader "
+            f'multiprocessing_context="{WORKER_START_METHOD}"'
+        )
+    return lance, pyarrow
+
+
+def _is_image(arrow: Any, kind: Any) -> bool:
+    return arrow.types.is_binary(kind) or arrow.types.is_large_binary(kind)
+
+
+def _is_readable(arrow: Any, kind: Any) -> bool:
+    number = kind.value_type if arrow.types.is_fixed_size_list(kind) else kind
+    is_number = arrow.types.is_integer(number) or arrow.types.is_floating(number) or arrow.types.is_boolean(number)
+    return is_number or _is_image(arrow, kind)
+
+
+def _arrow_types(arrow: Any, episode: Mapping[str, Tensor]) -> dict[str, Any]:
+    """Returns the Arrow type of each column that episode is stored as, the index columns first."""
+
+    types = dict.fromkeys(INDEX_COLUMNS, arrow.int32())
+    for key, column in episode.items():
+        number = arrow.from_numpy_dtype(column[:0].numpy().dtype)
+        if column.dtype == torch.uint8 and column.ndim == 4 and column.shape[-1] in (1, 3):
+            types[key] = arrow.binary()
+        elif column.ndim == 2:
+            types[key] = arrow.list_(number, column.shape[1])
+        elif column.ndim == 1:
+            types[key] = number
+        else:
+            raise ValueError(f"cannot store column {key!r} of {column.dtype} and shape {list(column.shape)}")
+    return types
+
+
+def _arrow_array(
+    arrow: Any, column: Tensor, kind: Any, encode: Callable[[Tensor], bytes], pool: ThreadPoolExecutor
+) -> Any:
+    if _is_image(arrow, kind):
+        return arrow.array(list(pool.map(encode, column.movedim(-1, 1))), type=kind)
+    if arrow.types.is_fixed_size_list(kind):
+        return arrow.FixedSizeListArray.from_arrays(arrow.array(column.flatten().numpy()), type=kind)
+    return arrow.array(column.numpy(), type=kind)
+
+
+def _named(types: Mapping[str, Any]) -> str:
+    return ", ".join(f"{key} ({kind})" for key, kind in types.items() if key not in INDEX_COLUMNS)
+
+
+def check_format(path: str | pathlib.Path) -> None:
+    """Raises ValueError, in one line that says what to do, unless path ends as a Lance dataset does."""
+
+    path = pathlib.Path(path)
+    if path.suffix in (".h5", ".hdf5"):
+        command = shlex.join(["jepa-playground", "convert", str(path), str(path.with_suffix(".lance"))])
+        raise ValueError(f"{path} is an HDF5 file: convert it first with `{command}`")
+    if path.suffix != ".lance":
+        raise ValueError(f"cannot read {path}: an episode dataset is a Lance dataset, whose name ends in .lance")
 
 
 def load_episodes(
     path: str | pathlib.Path, num_steps: int, frameskip: int = 1, keys: Sequence[str] | None = None
-) -> EpisodeDataset:
-    """Opens the episode file at path with the backend its suffix names.
+) -> LanceEpisodes:
+    """Opens the Lance episode dataset at path.
 
     Args:
-        path: An HDF5 episode file (.h5 or .hdf5).
+        path: The dataset, a directory ending in .lance.
         num_steps: Steps per window, T.
         frameskip: Rows between two steps of a window.
-        keys: The columns of a window. Every numeric column of the file when omitted.
+        keys: The columns of a window. Every image and numeric column of the dataset when omitted.
 
     Returns:
-        The windows of the file.
+        The windows of the dataset.
+
+    Raises:
+        ValueError: if path does not end in .lance. For an HDF5 file it names the command that converts it.
     """
 
-    if pathlib.Path(path).suffix not in HDF5_SUFFIXES:
-        raise ValueError(f"cannot tell the format of {path}: episode files end in {' or '.join(HDF5_SUFFIXES)}")
-    return HDF5Episodes(path, num_steps, frameskip, keys)
+    check_format(path)
+    return LanceEpisodes(path, num_steps, frameskip, keys)
 
 
 class EpisodeSubset(Subset):

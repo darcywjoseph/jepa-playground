@@ -47,6 +47,7 @@ envs = [
 data = [
     "h5py>=3.16.0",
     "hdf5plugin>=7.1.0",
+    "pylance>=15.0.0",
 ]
 tsne = [
     "scikit-learn>=1.5",

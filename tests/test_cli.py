@@ -58,6 +58,10 @@ def test_help_lists_every_command_apart_from_its_description(capsys: pytest.Capt
     [
         (["train", "missing.yaml"], "jepa-playground train: error: missing.yaml is neither a file nor the name of a"),
         (["results", "missing"], "jepa-playground results: error: [Errno 2] No such file or directory"),
+        (
+            ["convert", "missing.h5", "x.lance"],
+            "jepa-playground convert: error: missing.h5 is not a file",
+        ),
         (["bench-env", "pong"], "jepa-playground bench-env: error: unknown environment 'pong'; choose from ['pusht', "),
         (["config", "nope"], "jepa-playground config: error: no shipped config named 'nope'. Choose one of: ijepa/"),
         (["frob"], "jepa-playground: error: argument command: invalid choice: 'frob'"),

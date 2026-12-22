@@ -30,7 +30,7 @@
 
 ```bash
 pip install jepa-playground                  # training, probes and the viewer
-pip install 'jepa-playground[envs,data]'     # + PushT and TwoRoom environments, HDF5 episode files
+pip install 'jepa-playground[envs,data]'     # + PushT and TwoRoom environments, Lance episode files
 ```
 
 From source:
@@ -154,7 +154,7 @@ jepa-playground view runs/
 | CIFAR-10, CIFAR-100, Imagenette | downloaded to `data/` on first use |
 | Your own images | `data.dataset=folder`, with one sub-folder per class under `train/` and `test/` |
 | Kinetics-400 | download `train.csv` and any number of the `tar.gz` parts from the [CVDF mirror](https://github.com/cvdfoundation/kinetics-dataset) into `data/kinetics400/` and `data/kinetics400/targz/` |
-| PushT episodes | download from [`quentinll/lewm-pusht`](https://huggingface.co/datasets/quentinll/lewm-pusht), decompress with `zstd -d`, and point `data.path` at the `.h5` file |
+| PushT episodes | download the `pusht_expert_train.lance` folder from [`galilai-group/lewm-pusht`](https://huggingface.co/datasets/galilai-group/lewm-pusht) and point `data.path` at it |
 
 ## Questions
 
