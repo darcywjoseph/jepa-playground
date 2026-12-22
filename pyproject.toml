@@ -49,13 +49,18 @@ data = [
     "hdf5plugin>=7.1.0",
     "pylance>=15.0.0",
 ]
+mujoco = [
+    "dm_control>=1.0.30",
+    "mujoco>=3.3",
+    "ogbench>=1.1",
+]
 tsne = [
     "scikit-learn>=1.5",
 ]
 
 [dependency-groups]
 dev = [
-    "jepa-playground[data,envs,tsne]",
+    "jepa-playground[data,envs,mujoco,tsne]",
     "ruff>=0.6",
     "mypy>=1.10",
     "pytest>=8.0",
@@ -88,6 +93,8 @@ source = ["jepa_playground"]
 fail_under = 85 # main was at 89 when the floor was set; raise it as coverage grows
 
 [tool.uv]
+# dm_control needs labmaze only for its maze arenas, and labmaze has no wheel for Python 3.13 (building it needs Bazel).
+override-dependencies = ["labmaze; python_version < '3.13'"]
 required-environments = [
     "sys_platform == 'darwin' and platform_machine == 'arm64'",
     "sys_platform == 'linux' and platform_machine == 'x86_64'",
