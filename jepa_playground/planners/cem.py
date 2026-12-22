@@ -15,7 +15,7 @@ def plan(
     action_low: Tensor,
     action_high: Tensor,
     init: Tensor | None = None,
-    generator: torch.Generator | None = None,
+    generator: common.Generators = None,
     *,
     num_envs: int = 1,
     samples: int = 300,
@@ -32,7 +32,7 @@ def plan(
         horizon: actions per plan, H.
         action_low, action_high: the action range, [A]; candidates are clamped to it. Infinite for no limit.
         init: a plan to start from, [B, H0, A] with H0 <= H.
-        generator: draws the candidates; the global generator when omitted.
+        generator: draws the candidates, one for all environments or one each; the global one when omitted.
         num_envs: B when there is no init.
         samples: candidates per iteration, S. The first is always the current mean.
         topk: how many of the best candidates the Gaussian is refitted to.
@@ -47,7 +47,7 @@ def plan(
     mean = common.initial_plan(horizon, action_low, action_high, init, num_envs)
     spread = common.initial_std(action_low, action_high, std).expand_as(mean)
     for _ in range(iterations):
-        noise = torch.randn(len(mean), samples, *mean.shape[1:], generator=generator, device=mean.device)
+        noise = common.noise((len(mean), samples, *mean.shape[1:]), generator, mean.device)
         plans = (mean[:, None] + spread[:, None] * noise).clamp(action_low, action_high)
         plans[:, 0] = mean
         best, _ = common.lowest(plans, cost_fn(plans), topk)

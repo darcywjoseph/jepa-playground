@@ -15,18 +15,16 @@ name its environment. A planner other than the default writes result-plan-<plann
 """
 
 import argparse
-import inspect
 import logging
 import pathlib
 from typing import Any
 
 import torch
 
-from jepa_playground import configure_logging, envs, run, runtime, variants
+from jepa_playground import configure_logging, envs, planning, run, runtime, variants
 from jepa_playground.config import apply_override
 from jepa_playground.data import images
 from jepa_playground.eval import analysis, features, probes, visualize, world
-from jepa_playground.planners import PLANNERS
 
 logger = logging.getLogger(__name__)
 
@@ -43,14 +41,11 @@ SETTINGS: dict[str, dict[str, Any]] = {
     # the LeWM evaluation's settings (its config/eval/pusht.yaml and tworoom.yaml).
     "plan": {
         "env": None,
-        "planner": "cem",
+        **planning.SETTINGS,
         "episodes": 50,
-        "horizon": 5,
-        "receding_horizon": 5,
         "goal_offset_steps": 25,
         "eval_budget": 50,
         "seed": 42,
-        "action_prior": "dataset",  # dataset | range: where the search for actions starts
     },
     "rollout": {"horizon": 5, "windows": 500, "seed": 0},
     "state_probe": {"env": None, "windows": 2000, "test_fraction": 0.2, "ridge": 1.0, "seed": 0},
@@ -127,19 +122,10 @@ def world_task(run_dir: pathlib.Path, task: str, overrides: list[str], device: t
     settings = dict(SETTINGS[task])
     planner_settings: dict[str, Any] = {}
     if task == "plan":
-        default = SETTINGS["plan"]["planner"]
-        name = next((text.removeprefix("planner=") for text in overrides if text.startswith("planner=")), default)
-        if name not in PLANNERS:
-            raise ValueError(f"planner is {name!r}; choose from {', '.join(PLANNERS)}.")
-        parameters = inspect.signature(PLANNERS[name]).parameters.values()
-        planner_settings = {p.name: p.default for p in parameters if p.kind is p.KEYWORD_ONLY and p.name != "num_envs"}
-    merged = {**settings, **planner_settings}
-    for override in overrides:
-        apply_override(merged, override)
-    settings = {key: merged[key] for key in settings}
-    planner_settings = {key: merged[key] for key in planner_settings}
-    if task == "plan" and settings["action_prior"] not in ("dataset", "range"):
-        raise ValueError(f"action_prior is {settings['action_prior']!r}; use dataset or range.")
+        settings, planner_settings = planning.read_settings(settings, overrides)
+    else:
+        for override in overrides:
+            apply_override(settings, override)
     if settings.get("env") is not None and settings["env"] not in envs.ENVS:
         raise ValueError(f"env is {settings['env']!r}; give env= one of: {', '.join(envs.ENVS)}.")
 
@@ -149,14 +135,16 @@ def world_task(run_dir: pathlib.Path, task: str, overrides: list[str], device: t
         raise ValueError(f"variant {config['variant']} is not a world model, so it has no {task} evaluation.")
     held_out_episodes = method.held_out_episodes
     if "env" in settings and settings["env"] is None:
-        settings["env"] = merged["env"] = method.env(config)
+        settings["env"] = method.env(config)
         if settings["env"] is None:
             raise ValueError(
                 f"the run's config does not name its environment; give env= one of: {', '.join(envs.ENVS)}."
             )
 
     # the default planner's result is the run's planning result; another planner's is kept beside it.
-    kind = task if task != "plan" or name == SETTINGS["plan"]["planner"] else f"plan-{name}"
+    planner = settings.get("planner")
+    kind = task if planner == SETTINGS[task].get("planner") else f"{task}-{planner}"
+    merged = {**settings, **planner_settings}
 
     def result(metrics: dict[str, Any], data: dict[str, Any] = merged) -> dict[str, Any]:
         return {

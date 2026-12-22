@@ -9,20 +9,12 @@ import torch
 from torch import Tensor
 from torchvision.utils import make_grid
 
-from jepa_playground import envs, run
+from jepa_playground import envs, planning, run
 from jepa_playground.data.episodes import EpisodeDataset, split_episodes
 from jepa_playground.eval import dynamics
-from jepa_playground.planners import PLANNERS
-from jepa_playground.world_model import WorldModel
+from jepa_playground.world_model import BATCH_SIZE, WorldModel, channels_first, encode
 
-BATCH_SIZE = 64
 SHEET_COLUMNS = 10
-
-
-def _frames(pixels: Any) -> Tensor:
-    """uint8 frames [..., H, W, C] -> [..., C, H, W]."""
-
-    return torch.as_tensor(np.asarray(pixels)).movedim(-1, -3)
 
 
 def _windows(
@@ -44,13 +36,6 @@ def _windows(
             window = {**window, "pixels": window["pixels"][list(pixel_steps)]}
         windows.append(window)
     return {key: torch.stack([window[key] for window in windows]) for key in windows[0]}
-
-
-@torch.no_grad()
-def _encode(model: WorldModel, pixels: Tensor, device: torch.device) -> Tensor:
-    """pixels uint8 [N, T, H, W, C] -> latents [N, T, ...], a batch at a time."""
-
-    return torch.cat([model.encode(_frames(batch).to(device)) for batch in pixels.split(BATCH_SIZE)])
 
 
 def plan_episodes(
@@ -83,7 +68,7 @@ def plan_episodes(
         {"success_rate"}, a fraction of the episodes.
     """
 
-    episodes, block, receding = settings["episodes"], model.action_block, settings["receding_horizon"]
+    episodes = settings["episodes"]
     if len(dataset) < episodes:
         raise ValueError(f"the data has {len(dataset)} starting points, too few for {episodes} episodes.")
     # the starting points are drawn as the LeWM evaluation draws them.
@@ -98,85 +83,52 @@ def plan_episodes(
         single.unwrapped._set_state(window[column][0].numpy())  # type: ignore[attr-defined]
         single.unwrapped._set_goal_state(window[column][-1].numpy())  # type: ignore[attr-defined]
 
-    pixels = torch.stack([window["pixels"] for window in windows])  # [B, T, H, W, C]
-    goal = _encode(model, pixels[:, -1:], device)[:, 0]
-    frames = pixels[:, :1]
+    pixels = torch.stack([window["pixels"] for window in windows]).numpy()  # [B, T, H, W, C]
+    frames = pixels[:, 0]
     proprio = [window["proprio"][0].numpy() for window in windows] if "proprio" in windows[0] else None
-
-    action_space = env.single_action_space
-    low = torch.as_tensor(action_space.low, device=device).repeat(block)  # type: ignore[attr-defined]
-    high = torch.as_tensor(action_space.high, device=device).repeat(block)  # type: ignore[attr-defined]
-    prior_mean = (low + high) / 2
-    if settings["action_prior"] == "dataset":
-        prior_mean = dataset.action_mean.to(device).repeat(block)
-        low, high = torch.full_like(low, -torch.inf), torch.full_like(high, torch.inf)
-        if planner_settings.get("std", 0) is None:
-            planner_settings = {**planner_settings, "std": dataset.action_std.to(device).repeat(block)}
-    first_plan = prior_mean.expand(episodes, settings["horizon"], -1)
-    generator = torch.Generator(device).manual_seed(settings["seed"])
+    replanner = planning.Replanner(
+        model,
+        pixels[:, -1],
+        env.single_action_space,
+        (dataset.action_mean, dataset.action_std) if settings["action_prior"] == "dataset" else None,
+        settings,
+        planner_settings,
+        torch.Generator(device).manual_seed(settings["seed"]),
+        device,
+    )
     success = np.zeros(episodes, dtype=bool)
-    plans = None
 
-    def sheet(frames: Tensor) -> Tensor:
-        return make_grid(_frames(frames), nrow=SHEET_COLUMNS, padding=0)
+    def observe() -> tuple[np.ndarray, np.ndarray | None]:
+        return frames, None if proprio is None else np.stack(proprio)
 
-    searched: list[Tensor] = []
+    def sheet(frames: np.ndarray) -> Tensor:
+        return make_grid(channels_first(frames), nrow=SHEET_COLUMNS, padding=0)
 
-    def log(step: int, latents: Tensor) -> None:
+    def log(step: int, searched: list[Tensor]) -> None:
         if run_dir is None:
             return
-        with torch.no_grad():
-            distance = model.cost(latents[:, None], goal)[:, 0]
-        meta = {"success": success.tolist(), "distance": rounded(distance)}
+        meta = {"success": success.tolist(), "distance": rounded(replanner.distance(frames))}
         if searched:
             meta["cost"] = rounded(torch.stack(searched, dim=1))
-        run.log_image(run_dir, "plan", step, sheet(frames[:, 0]), meta=meta)
+        run.log_image(run_dir, "plan", step, sheet(frames), meta=meta)
 
     if run_dir is not None:
-        meta = {**settings, "columns": SHEET_COLUMNS, "replan_every": receding * block}
+        meta = {**settings, "columns": SHEET_COLUMNS, "replan_every": replanner.interval}
         run.log_image(run_dir, "plan_goal", 0, sheet(pixels[:, -1]), meta=meta)
     for step in range(settings["eval_budget"]):
-        at = step % (receding * block)
-        searched.clear()
-        if at == 0 or run_dir is not None:
-            latents = _encode(model, frames, device)
-        if at == 0:
-            state = None if proprio is None else torch.as_tensor(np.stack(proprio), device=device)[:, None]
-
-            def cost(candidates: Tensor, latents: Tensor = latents, state: Tensor | None = state) -> Tensor:
-                costs = model.cost(model.rollout(latents, candidates, state), goal)
-                searched.append(costs.detach().min(dim=1).values)
-                return costs
-
-            if plans is None or settings["planner"] == "random":
-                start = first_plan
-            else:
-                start = torch.cat([plans[:, receding:], first_plan], dim=1)
-            plans = PLANNERS[settings["planner"]](
-                cost,
-                settings["horizon"],
-                low,
-                high,
-                start[:, : settings["horizon"]],
-                generator,
-                num_envs=episodes,
-                **planner_settings,
-            )
-            actions = plans[:, :receding].reshape(episodes, receding * block, -1).cpu().numpy()
-        log(step, latents)
+        actions = replanner.act(observe)
+        log(step, replanner.searched)
         for index, single in enumerate(env.envs):
             # a finished environment is left alone: Gymnasium refuses to step it before a reset.
             if not success[index]:
-                observation, _, success[index], _, info = single.step(actions[index, at])
+                observation, _, success[index], _, info = single.step(actions[index])
                 if proprio is not None:
                     # PushT reports it in the observation, TwoRoom and the toy world in the info.
                     source = observation if isinstance(observation, dict) else info
                     proprio[index] = np.asarray(source["proprio"], dtype=np.float32)
-        frames = torch.as_tensor(np.stack(env.render()))[:, None]
+        frames = np.stack(env.render())
     env.close()
-    if run_dir is not None:
-        searched.clear()
-        log(settings["eval_budget"], _encode(model, frames, device))
+    log(settings["eval_budget"], [])
     return {"success_rate": float(success.mean())}
 
 
@@ -216,7 +168,7 @@ def rollout_error(
     """
 
     data = _windows(dataset, settings["windows"], settings["seed"])
-    latents = _encode(model, data["pixels"], device)  # [N, H + 1, ...]
+    latents = encode(model, data["pixels"], device)  # [N, H + 1, ...]
     true = latents[:, 1:]
     dimensions = [0, *range(2, true.ndim)]
     error = (_rollout(model, data, latents[:, :1], device) - true).square().mean(dim=dimensions)  # [H]
@@ -248,7 +200,7 @@ def state_probe(
     features, states = [], []
     for part in split_episodes(dataset, settings["test_fraction"], settings["seed"]):
         data = _windows(part, settings["windows"], settings["seed"])  # type: ignore[arg-type]
-        latents = _encode(model, data["pixels"], device)[:, 0]
+        latents = encode(model, data["pixels"], device)[:, 0]
         features.append(latents.reshape(*latents.shape[:1], -1, latents.shape[-1]).mean(dim=1).cpu())
         states.append(data[column][:, 0])
 

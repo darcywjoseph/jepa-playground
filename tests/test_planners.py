@@ -81,6 +81,22 @@ def test_a_planner_takes_the_shared_arguments_and_repeats_itself_from_the_same_s
     assert not torch.equal(first, other)
 
 
+@pytest.mark.parametrize("name", list(PLANNERS))
+def test_with_a_generator_for_each_environment_a_plan_does_not_depend_on_the_other_environments(name: str) -> None:
+    def generators() -> list[torch.Generator]:
+        return [torch.Generator().manual_seed(seed) for seed in range(3)]
+
+    def second(plans: Tensor) -> Tensor:
+        return (plans - TARGETS[1]).square().sum(dim=(-1, -2))
+
+    options = {} if name == "random" else {"iterations": 3}
+    together = PLANNERS[name](quadratic, 3, LOW, HIGH, generator=generators(), num_envs=3, **options)
+    alone = PLANNERS[name](second, 3, LOW, HIGH, generator=generators()[1:2], num_envs=1, **options)
+
+    assert torch.equal(together[1:2], alone)
+    assert not torch.equal(together[1], together[2])
+
+
 @pytest.mark.parametrize("name", ["cem", "icem", "mppi"])
 def test_a_sampling_planner_never_does_worse_than_the_plan_it_starts_from(name: str) -> None:
     init = TARGETS.clamp(-1, 1)

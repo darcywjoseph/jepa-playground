@@ -1,6 +1,6 @@
 """A random policy: actions drawn evenly from the action space."""
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -14,9 +14,10 @@ if TYPE_CHECKING:
 def make(env_name: str) -> Policy:
     """Returns the policy, which is the same for every environment."""
 
-    return _act
+    return _play
 
 
-def _act(env: "SyncVectorEnv", generators: Sequence[np.random.Generator]) -> np.ndarray:
+def _play(env: "SyncVectorEnv", generators: Sequence[np.random.Generator]) -> Iterator[np.ndarray]:
     space: Any = env.single_action_space
-    return np.stack([generator.uniform(space.low, space.high) for generator in generators]).astype(np.float32)
+    while True:
+        yield np.stack([generator.uniform(space.low, space.high) for generator in generators]).astype(np.float32)

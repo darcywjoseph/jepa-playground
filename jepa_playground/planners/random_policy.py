@@ -15,7 +15,7 @@ def plan(
     action_low: Tensor,
     action_high: Tensor,
     init: Tensor | None = None,
-    generator: torch.Generator | None = None,
+    generator: common.Generators = None,
     *,
     num_envs: int = 1,
     std: float | Tensor | None = None,
@@ -27,7 +27,7 @@ def plan(
         horizon: actions per plan, H.
         action_low, action_high: the action range, [A]; the plan is clamped to it. Infinite for no limit.
         init: the centre of the draw, [B, H0, A] with H0 <= H.
-        generator: draws the plan; the global generator when omitted.
+        generator: draws the plan, one for all environments or one each; the global one when omitted.
         num_envs: B when there is no init.
         std: the spread of the draw; half the action range when omitted.
 
@@ -37,5 +37,5 @@ def plan(
 
     mean = common.initial_plan(horizon, action_low, action_high, init, num_envs)
     spread = common.initial_std(action_low, action_high, std).expand_as(mean)
-    noise = torch.randn(mean.shape, generator=generator, device=mean.device)
+    noise = common.noise(mean.shape, generator, mean.device)
     return (mean + spread * noise).clamp(action_low, action_high)

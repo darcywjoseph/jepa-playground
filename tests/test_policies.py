@@ -1,5 +1,8 @@
 """Policies: how often the experts reach their goals, and what noise does to an action."""
 
+from collections.abc import Iterator
+from typing import Any
+
 import numpy as np
 import pytest
 
@@ -15,8 +18,8 @@ def success_rate(env_name: str, policy: str, noise: float = 0.0, episodes: int =
     return sum(success for _, success in played) / episodes
 
 
-def generators() -> list[np.random.Generator]:
-    return [np.random.default_rng(seed) for seed in range(NUM_ENVS)]
+def first_actions(env: Any, policy: policies.Policy) -> np.ndarray:
+    return next(policy(env, [np.random.default_rng(seed) for seed in range(env.num_envs)]))
 
 
 # measured over 1000 episodes: toy 1.00, tworoom 1.00, pusht 0.96. Random actions reach 0.07 in tworoom, over 200.
@@ -31,12 +34,12 @@ def test_the_two_room_expert_still_reaches_its_goal_with_noise_and_random_action
 
 
 @pytest.mark.parametrize("env_name", sorted(envs.ENVS))
-@pytest.mark.parametrize("name", sorted(policies.POLICIES))
+@pytest.mark.parametrize("name", ["expert", "random"])
 def test_noise_changes_an_action_but_keeps_it_inside_the_action_space(name: str, env_name: str) -> None:
     env = envs.make(env_name, NUM_ENVS, seed=0)
-    plain = policies.make(name, env_name)(env, generators())
-    silent = policies.make(name, env_name, noise=0)(env, generators())
-    noisy = policies.make(name, env_name, noise=2)(env, generators())
+    plain = first_actions(env, policies.make(name, env_name))
+    silent = first_actions(env, policies.make(name, env_name, noise=0))
+    noisy = first_actions(env, policies.make(name, env_name, noise=2))
 
     assert np.array_equal(silent, plain)
     assert not np.array_equal(noisy, plain)
@@ -47,19 +50,19 @@ def test_noise_changes_an_action_but_keeps_it_inside_the_action_space(name: str,
 
 def test_noise_is_a_share_of_the_action_range() -> None:
     env = envs.make("toy", 2000, seed=0)
-    streams = [np.random.default_rng(seed) for seed in range(2000)]
 
-    def still(env: object, generators: object) -> np.ndarray:
-        return np.zeros((2000, 2), dtype=np.float32)
+    def still(env: object, generators: object) -> Iterator[np.ndarray]:
+        while True:
+            yield np.zeros((2000, 2), dtype=np.float32)
 
-    actions = policies.add_noise(still, 0.1)(env, streams)
+    actions = first_actions(env, policies.add_noise(still, 0.1))
 
     # the toy world's actions go from -0.1 to 0.1.
     assert actions.std() == pytest.approx(0.02, rel=0.05)
 
 
 def test_a_policy_that_cannot_be_made_is_refused_with_the_choices() -> None:
-    with pytest.raises(ValueError, match=r"unknown policy 'clever'; choose from \['expert', 'random'\]"):
+    with pytest.raises(ValueError, match=r"unknown policy 'clever'; choose from \['expert', 'planner', 'random'\]"):
         policies.make("clever", "toy")
     with pytest.raises(ValueError, match=r"pong has no expert policy; .* \['pusht', 'toy', 'tworoom'\]"):
         policies.make("expert", "pong")

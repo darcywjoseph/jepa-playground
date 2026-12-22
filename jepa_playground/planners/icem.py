@@ -9,7 +9,7 @@ from jepa_playground.planners import common
 
 
 def colored_noise(
-    shape: tuple[int, ...], horizon: int, beta: float, generator: torch.Generator | None, device: torch.device
+    shape: tuple[int, ...], horizon: int, beta: float, generator: common.Generators, device: torch.device
 ) -> Tensor:
     """Draws unit-variance noise over horizon steps whose power falls with frequency as 1 / f^beta.
 
@@ -21,7 +21,7 @@ def colored_noise(
 
     frequencies = torch.fft.rfftfreq(horizon, device=device).clamp(min=1 / horizon)
     scale = frequencies ** (-beta / 2)  # [K]
-    parts = torch.randn(*shape, len(scale), 2, generator=generator, device=device)
+    parts = common.noise((*shape, len(scale), 2), generator, device)
     # the lowest frequency and, for an even horizon, the highest appear once in the signal and only as a real
     # number; every other appears twice. Scaling those two by sqrt(2) gives each frequency the power its scale asks.
     once = torch.zeros_like(scale, dtype=torch.bool)
@@ -40,7 +40,7 @@ def plan(
     action_low: Tensor,
     action_high: Tensor,
     init: Tensor | None = None,
-    generator: torch.Generator | None = None,
+    generator: common.Generators = None,
     *,
     num_envs: int = 1,
     samples: int = 300,
@@ -58,7 +58,7 @@ def plan(
         horizon: actions per plan, H.
         action_low, action_high: the action range, [A]; candidates are clamped to it. Infinite for no limit.
         init: a plan to start from, [B, H0, A] with H0 <= H.
-        generator: draws the candidates; the global generator when omitted.
+        generator: draws the candidates, one for all environments or one each; the global one when omitted.
         num_envs: B when there is no init.
         samples: candidates per iteration, S. The first is always the current mean.
         topk: how many of the best candidates the Gaussian is refitted to.

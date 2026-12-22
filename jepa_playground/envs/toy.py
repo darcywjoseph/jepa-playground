@@ -49,7 +49,15 @@ class ToyEnv(gymnasium.Env):
     def render(self) -> np.ndarray:
         """Returns the frame, uint8 [SIZE, SIZE, 3]."""
 
-        return (toy_env.draw(self.state, self.background) * 255).round().byte().permute(1, 2, 0).numpy()
+        return self._draw(self.state)
+
+    def goal_frame(self) -> np.ndarray:
+        """Returns the frame with the disc at the goal, uint8 [SIZE, SIZE, 3]."""
+
+        return self._draw(self.goal_state)
+
+    def _draw(self, position: torch.Tensor) -> np.ndarray:
+        return (toy_env.draw(position, self.background) * 255).round().byte().permute(1, 2, 0).numpy()
 
     def _set_state(self, state: Any) -> None:
         self.state = torch.as_tensor(state, dtype=torch.float32)

@@ -1,6 +1,6 @@
 """Scripted policies that know the environment's state and its goal, one per environment."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -18,10 +18,11 @@ def make(env_name: str) -> Policy:
         raise ValueError(f"{env_name} has no expert policy; the environments that have one are {sorted(EXPERTS)}")
     action = EXPERTS[env_name]
 
-    def act(env: "SyncVectorEnv", generators: Sequence[np.random.Generator]) -> np.ndarray:
-        return np.stack([action(single.unwrapped) for single in env.envs]).astype(np.float32)
+    def play(env: "SyncVectorEnv", generators: Sequence[np.random.Generator]) -> Iterator[np.ndarray]:
+        while True:
+            yield np.stack([action(single.unwrapped) for single in env.envs]).astype(np.float32)
 
-    return act
+    return play
 
 
 def _pusht(env: Any) -> np.ndarray:
