@@ -238,3 +238,12 @@ def test_a_run_is_of_the_kind_its_meta_file_holds_and_older_runs_of_the_kind_of_
     models = {row["name"]: row["model"] for row in get(viewer, "/api/results")}
 
     assert {name: kinds[name] for name in models} == models == {"new": "world", "older": "world", "plain": "image"}
+
+
+def test_a_run_directory_is_viewed_from_the_directory_that_holds_it_on_its_own_page(tmp_path: pathlib.Path) -> None:
+    run = tmp_path / "runs" / "my run"
+    run.mkdir(parents=True)
+    (run / "config.yaml").write_text("variant: ijepa\n")
+
+    assert server.root_and_page(run) == (run.parent.resolve(), "#run/my%20run")
+    assert server.root_and_page(run.parent) == (run.parent.resolve(), "")

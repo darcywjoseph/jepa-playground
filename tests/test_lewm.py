@@ -11,7 +11,7 @@ from jepa_playground import results, training
 from jepa_playground.encoder import VisionTransformer
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.variants.lewm import train as lewm_train
-from jepa_playground.variants.lewm.model import ActionPredictor, LeWM
+from jepa_playground.variants.lewm.model import ActionPredictor, LeWM, from_official
 from jepa_playground.world_model import WorldModel
 from tests.test_bench import tiny_config
 from tests.test_resume import lewm_overrides
@@ -166,3 +166,56 @@ def test_an_encoder_without_a_class_token_is_refused() -> None:
     encoder = VisionTransformer(image_size=8, patch_size=4, embedding_dimension=16, depth=1, num_heads=2)
     with pytest.raises(ValueError, match="class_token=True"):
         LeWM(encoder, 16, action_dimension=2, action_block=1)
+
+
+def as_published(state: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    """Renames a model's weights to the names of a checkpoint published by the LeWM authors."""
+
+    blocks = {"attention.project": "attention.output.dense", "mlp.0": "intermediate.dense", "mlp.2": "output.dense"}
+    blocks |= {"norm1": "layernorm_before", "norm2": "layernorm_after"}
+    actions = {"0": "patch_embed", "1": "embed.0", "3": "embed.2"}
+    first_position = torch.randn(1, 1, state["encoder.class_token"].size(-1))
+    published = {
+        "encoder.embeddings.cls_token": state["encoder.class_token"] - first_position,
+        "encoder.embeddings.position_embeddings": torch.cat([first_position, state["encoder.position_embedding"]], 1),
+    }
+    for key, value in state.items():
+        # the action statistics have no dot in their names, and a published checkpoint does not hold them.
+        if "." not in key or key in ("encoder.class_token", "encoder.position_embedding"):
+            continue
+        stem, kind = key.rsplit(".", 1)
+        if stem.endswith("attention.qkv"):
+            layer = stem.split(".")[2]
+            for name, third in zip(("query", "key", "value"), value.chunk(3), strict=True):
+                published[f"encoder.encoder.layer.{layer}.attention.attention.{name}.{kind}"] = third
+        elif stem.startswith("encoder.blocks."):
+            layer, part = stem.removeprefix("encoder.blocks.").split(".", 1)
+            published[f"encoder.encoder.layer.{layer}.{blocks[part]}.{kind}"] = value
+        elif stem == "encoder.patch_embedding.projection":
+            published[f"encoder.embeddings.patch_embeddings.projection.{kind}"] = value
+        elif stem == "encoder.norm":
+            published[f"encoder.layernorm.{kind}"] = value
+        elif stem.startswith("action_encoder."):
+            index = stem.removeprefix("action_encoder.")
+            published[f"action_encoder.{actions[index]}.{kind}"] = value.unsqueeze(-1) if index == "0" else value
+        elif stem.startswith(("predictor.layers.", "predictor.norm")):
+            published[key.replace("predictor.", "predictor.transformer.").replace(".mlp.", ".mlp.net.")] = value
+        else:
+            published[key] = value
+    return published
+
+
+def test_weights_under_the_published_names_load_into_the_model_and_predict_the_same(tmp_path: pathlib.Path) -> None:
+    model, frames, actions = build(tmp_path)
+    # a class token of zeros, as a new model has, would not show the position the published one adds to it.
+    torch.nn.init.normal_(model.encoder.get_parameter("class_token"))
+    fresh = lewm_train.build_model(tiny_config("lewm", tmp_path)).eval()
+    assert not torch.equal(fresh.encode(frames), model.encode(frames))
+
+    published = as_published(model.state_dict())
+    assert "encoder.encoder.layer.0.attention.attention.query.weight" in published
+
+    statistics = {key: value for key, value in model.state_dict().items() if "." not in key}
+    fresh.load_state_dict({**statistics, **from_official(published)}, strict=True)
+
+    torch.testing.assert_close(fresh.encode(frames), model.encode(frames), atol=1e-4, rtol=0)

@@ -169,7 +169,7 @@ def world_task(run_dir: pathlib.Path, task: str, overrides: list[str], device: t
         }
 
     if task == "analysis":
-        written = analysis.run_analysis(run_dir, settings, device)
+        written = analysis.run_analysis(run_dir, settings, device, (config, checkpoint))
         return result(written["metrics"], written["settings"])
     model = method.load_world_model(config, checkpoint, device)
     if task == "plan":
@@ -230,12 +230,12 @@ def main() -> None:
 
     try:
         # test first: a run that held no videos out refuses before the longer train extraction.
-        test = features.run_features(args.run_dir, "test", device)
-        train = features.run_features(args.run_dir, "train", device)
+        config, checkpoint = trained = run.load_trained(args.run_dir)
+        test = features.run_features(args.run_dir, "test", device, trained)
+        train = features.run_features(args.run_dir, "train", device, trained)
     except (FileNotFoundError, ValueError) as error:
         parser.error(str(error))
 
-    config, checkpoint = run.load_trained(args.run_dir)
     num_classes = features.run_num_classes(args.run_dir)
     data = {
         "train_size": len(train[0]),

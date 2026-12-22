@@ -95,10 +95,10 @@ To add a part of your own, write it beside the existing ones and add one line to
 | Task | Reports |
 | --- | --- |
 | `probe=knn,linear` (default) | kNN and linear probe accuracy on frozen features |
-| `plan env=pusht` | how often planning reaches a goal taken from held-out episodes |
+| `plan` | how often planning reaches a goal taken from held-out episodes |
 | `rollout` | error of imagined latents at each horizon, beside a no-change baseline |
-| `state_probe env=pusht` | R² of a ridge regression from latent to environment state |
-| `analysis env=pusht` | state probes and PCA of the latents, for the viewer |
+| `state_probe` | R² of a ridge regression from latent to environment state |
+| `analysis` | state probes and PCA of the latents, for the viewer |
 
 World Models also get the below eval metrics (i.e. LeWM or V-JEPA 2-AC):
 

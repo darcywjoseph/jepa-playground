@@ -37,7 +37,7 @@ loss:
   prediction: l1 # l1 | smooth_l1 | mse
   auto_steps: 2 # official: 2
 
-optimization:
+optimization: # warmup then cosine. The official schedule holds lr between its warmup and a linear decay
   epochs: 15
   warmup_fraction: 0.05
   start_lr: 7.5e-5 # official: 7.5e-5

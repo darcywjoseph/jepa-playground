@@ -376,9 +376,20 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
 
+def root_and_page(path: pathlib.Path) -> tuple[pathlib.Path, str]:
+    """Returns the directory of runs to serve and the page to open: a run directory opens its own page."""
+
+    path = path.resolve()
+    if (path / "config.yaml").is_file():
+        return path.parent, f"#run/{urllib.parse.quote(path.name)}"
+    return path, ""
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="A local web viewer for a directory of runs.")
-    parser.add_argument("runs", type=pathlib.Path, help="the directory holding the run directories, e.g. runs/")
+    parser.add_argument(
+        "runs", type=pathlib.Path, help="the directory holding the run directories, or one of them, e.g. runs/"
+    )
     parser.add_argument(
         "--host", default="127.0.0.1", help="address to listen on (default 127.0.0.1, this machine only)"
     )
@@ -388,8 +399,9 @@ def main() -> None:
     if not args.runs.is_dir():
         parser.error(f"{args.runs} is not a directory.")
 
-    server = Viewer((args.host, args.port), args.runs.resolve())
-    url = f"http://{args.host}:{server.server_port}/"
+    root, page = root_and_page(args.runs)
+    server = Viewer((args.host, args.port), root)
+    url = f"http://{args.host}:{server.server_port}/{page}"
     print(f"viewing {args.runs} at {url} (Ctrl+C to stop)")
     if not args.no_browser:
         webbrowser.open(url)
