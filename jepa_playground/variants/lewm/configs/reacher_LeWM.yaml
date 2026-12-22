@@ -1,0 +1,58 @@
+# LeWM on the Reacher episodes its authors publish, with the settings of their code and paper.
+
+variant: lewm # picks the train module in jepa_playground.variants
+
+runtime:
+  device: auto # auto | cuda | mps | cpu
+  amp: bf16 # none | bf16 (mixed precision on CUDA and MPS); official: bf16
+  compile: false # torch.compile the model's parts
+
+run:
+  name: lewm_reacher # the run directory is <dir>/<name>
+  dir: runs
+  seed: 0
+  resume: false # true = continue the run in <dir>/<name> from its last checkpoint
+
+data:
+  path: data/reacher.lance # a Lance episode dataset with "pixels" and "action" columns
+  frameskip: 5 # rows between two frames of a window; a step's action is the 5 actions in between
+  test_fraction: 0.1 # share of episodes held out of training, for evaluation
+  batch_size: 128
+  num_workers: 6
+  fake_data: false # true = a few episodes of noise, for tests and benchmarks
+
+model:
+  encoder: vit # a key of ENCODERS in jepa_playground.components
+  image_size: 224
+  patch_size: 14
+  embedding_dimension: 192 # ViT-tiny, as the official encoder
+  depth: 12
+  num_heads: 3
+  norm_eps: 1.0e-12 # the layer norm epsilon of the Hugging Face ViT the official code uses
+  action_dimension: 2 # of one environment action; the model's input is frameskip times this
+  history_size: 3 # frames the predictor sees; a training window is one more. official: 3 (1 for TwoRoom)
+  projector_hidden: 2048
+  predictor_depth: 6
+  predictor_heads: 16
+  predictor_head_dimension: 64
+  predictor_mlp_dimension: 2048
+  predictor_dropout: 0.1
+
+loss:
+  regularizer: sigreg # sigreg | vicreg | none (a penalty on each time step's latents against collapse)
+  regularizer_weight: 0.09 # lambda: loss = prediction loss + lambda * penalty. official code: 0.09; paper: 0.1
+  sigreg_projections: 1024 # random directions SIGReg tests along
+
+optimization:
+  epochs: 10 # paper: 10; the official config says 100
+  warmup_fraction: 0.01 # of all steps
+  start_lr: 5.0e-7 # the official warmup starts at a hundredth of lr
+  lr: 5.0e-5
+  final_lr: 0.0
+  weight_decay: 1.0e-3
+  grad_clip: 1.0 # largest gradient norm; null = no clipping
+  max_steps: null
+
+logging:
+  log_every: 50
+  media_every: null # log images of the patch features and the spectrum for the viewer every this many steps

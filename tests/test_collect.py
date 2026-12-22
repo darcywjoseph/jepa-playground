@@ -33,6 +33,7 @@ def lengths(dataset: episodes.LanceEpisodes) -> list[int]:
     [
         ("toy", 64, {"state": 2, "proprio": 2}),
         ("tworoom", 224, {"proprio": 2}),
+        ("reacher", 224, {"observation": 6, "proprio": 4}),
         ("pusht", 224, {"state": 7, "proprio": 4}),
     ],
 )

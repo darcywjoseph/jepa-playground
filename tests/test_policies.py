@@ -8,6 +8,7 @@ import pytest
 
 from jepa_playground import envs, policies
 from jepa_playground.data.collect import play_episodes
+from jepa_playground.policies.expert import EXPERTS
 
 NUM_ENVS = 4
 
@@ -33,8 +34,9 @@ def test_the_two_room_expert_still_reaches_its_goal_with_noise_and_random_action
     assert success_rate("tworoom", "random") <= 0.3
 
 
-@pytest.mark.parametrize("env_name", sorted(envs.ENVS))
-@pytest.mark.parametrize("name", ["expert", "random"])
+@pytest.mark.parametrize(
+    ("name", "env_name"), [*(("expert", name) for name in EXPERTS), *(("random", name) for name in sorted(envs.ENVS))]
+)
 def test_noise_changes_an_action_but_keeps_it_inside_the_action_space(name: str, env_name: str) -> None:
     env = envs.make(env_name, NUM_ENVS, seed=0)
     plain = first_actions(env, policies.make(name, env_name))

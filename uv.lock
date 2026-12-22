@@ -920,7 +920,7 @@ requires-dist = [
     { name = "gymnasium", marker = "extra == 'envs'", specifier = ">=1.1" },
     { name = "h5py", marker = "extra == 'data'", specifier = ">=3.16.0" },
     { name = "hdf5plugin", marker = "extra == 'data'", specifier = ">=7.1.0" },
-    { name = "mujoco", marker = "extra == 'mujoco'", specifier = ">=3.3" },
+    { name = "mujoco", marker = "extra == 'mujoco'", specifier = ">=3.12" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "ogbench", marker = "extra == 'mujoco'", specifier = ">=1.1" },
     { name = "opencv-python-headless", marker = "extra == 'envs'", specifier = ">=4.10" },

@@ -1,3 +1,5 @@
+import re
+import subprocess
 import sys
 
 import numpy as np
@@ -30,12 +32,21 @@ def test_the_same_seed_gives_the_same_episodes(name: str) -> None:
     assert not np.array_equal(frames(0), frames(1))
 
 
-def test_a_missing_package_of_the_envs_extra_is_named_with_how_to_install_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delitem(sys.modules, "jepa_playground.envs.pusht", raising=False)
-    monkeypatch.setitem(sys.modules, "pymunk", None)
+@pytest.mark.parametrize(("name", "package", "extra"), [("pusht", "pymunk", "envs"), ("reacher", "mujoco", "mujoco")])
+def test_a_missing_package_is_answered_with_the_extra_that_installs_it(
+    name: str, package: str, extra: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delitem(sys.modules, envs.ENVS[name].module, raising=False)
+    monkeypatch.setitem(sys.modules, package, None)
 
-    with pytest.raises(ImportError, match=r'pusht needs the envs extra: pip install "jepa-playground\[envs\]"'):
-        envs.make("pusht", NUM_ENVS)
+    message = f'{name} needs the {extra} extra: pip install "jepa-playground[{extra}]"'
+    with pytest.raises(ImportError, match=f"^{re.escape(message)}$"):
+        envs.make(name, NUM_ENVS)
+
+
+def test_the_registry_loads_no_engine_until_an_environment_is_made() -> None:
+    code = "import sys, jepa_playground.envs; print({'dm_control', 'gymnasium', 'mujoco', 'pymunk'} & set(sys.modules))"
+    assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True).stdout == "set()\n"
 
 
 def test_an_import_error_of_an_environment_itself_is_not_taken_for_a_missing_extra(
