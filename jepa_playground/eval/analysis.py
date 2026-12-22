@@ -212,7 +212,10 @@ def surprise(model: WorldModel, windows: EpisodeDataset, count: int, seed: int, 
 
 
 def run_analysis(
-    run_dir: pathlib.Path, settings: dict[str, Any] | None = None, device: torch.device | None = None
+    run_dir: pathlib.Path,
+    settings: dict[str, Any] | None = None,
+    device: torch.device | None = None,
+    trained: tuple[dict[str, Any], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Runs `analyse`, `probe_by_horizon` and `surprise` on a run's cached latents and writes FILE to run_dir.
 
@@ -222,6 +225,7 @@ def run_analysis(
             horizons and windows go to `probe_by_horizon`, on the test episodes; a horizon longer than every one
             of them is left out with a warning. windows and seed also go to `surprise`, on the test episodes.
         device: for encoding, if the latents are not cached, and for the world model.
+        trained: the run's config and checkpoint, if `run.load_trained` has already read them.
 
     Returns:
         What FILE holds: "env", "settings" as resolved, and the output of `analyse`, whose metrics gain
@@ -238,14 +242,14 @@ def run_analysis(
     if settings["env"] not in envs.ENVS:
         raise ValueError(f"env is {settings['env']!r}; give env= one of: {', '.join(envs.ENVS)}.")
     env = envs.ENVS[settings["env"]]
-    columns = latents.run_latents(run_dir, {key: settings[key] for key in latents.SETTINGS}, device)
+    config, checkpoint = trained = trained or run.load_trained(run_dir)
+    columns = latents.run_latents(run_dir, {key: settings[key] for key in latents.SETTINGS}, device, trained)
     if env.state_column not in columns:
         raise ValueError(f"the run's data has no {env.state_column} column, which {settings['env']} needs.")
     horizons = settings["horizons"]
     settings["horizons"] = horizons = (horizons,) if isinstance(horizons, int) else tuple(horizons)
     if not all(isinstance(horizon, int) and horizon >= 1 for horizon in horizons):
         raise ValueError(f"horizons is {horizons!r}; give whole numbers of model steps from 1, such as horizons=1,16.")
-    config, checkpoint = run.load_trained(run_dir)
     method = variants.method(config)
     assert method.load_world_model is not None and method.held_out_episodes is not None
     device = device or runtime.pick_device("auto")

@@ -84,7 +84,10 @@ def checkpoint_features(
 
 
 def run_features(
-    run_dir: pathlib.Path, split: str = "train", device: torch.device | None = None
+    run_dir: pathlib.Path,
+    split: str = "train",
+    device: torch.device | None = None,
+    trained: tuple[dict[str, Any], dict[str, Any]] | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Returns (features [N, D], labels [N]) of a run's target encoder on split, cached in the run directory.
 
@@ -92,12 +95,14 @@ def run_features(
 
     Args:
         device: where the encoder runs; None picks as runtime.device=auto does.
+        trained: the run's config and checkpoint, if `run.load_trained` has already read them.
+
     Raises:
         FileNotFoundError: if run_dir has no config.yaml or no ckpt.pt.
         ValueError: if split is not train or test, the run's variant has no feature extraction or split is empty.
     """
 
-    config, checkpoint = run.load_trained(run_dir)
+    config, checkpoint = trained or run.load_trained(run_dir)
     _check_source(config, split)
     stamp = checkpoint_stamp(run_dir / "ckpt.pt", checkpoint)
     cache = cache_path(run_dir, split)

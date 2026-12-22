@@ -37,7 +37,8 @@ def plan(
         topk: how many of the best candidates are averaged.
         iterations: rounds of sampling and averaging.
         std: the spread to sample with, which never changes; half the action range when omitted.
-        temperature: a candidate whose cost is this much above the best one weighs 1/e of it.
+        temperature: a candidate whose cost is this much above the best one weighs 1/e of it. It is in the units
+            of cost_fn, so the default does not suit every world model; set it to the scale of yours.
 
     Returns:
         The final weighted mean, [B, H, A].

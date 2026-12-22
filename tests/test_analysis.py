@@ -4,11 +4,12 @@ import json
 import math
 import pathlib
 import sys
+from typing import Any
 
 import pytest
 import torch
 
-from jepa_playground import results
+from jepa_playground import results, run
 from jepa_playground.data.episodes import Episodes, EpisodeSubset
 from jepa_playground.envs import toy_env
 from jepa_playground.eval import __main__ as eval_cli
@@ -165,8 +166,16 @@ def test_the_eval_command_writes_the_analysis_and_a_result(
     path = tiny_run(tmp_path / "data")  # the run lands in tmp_path / "runs"
     task = "analysis episodes=3 test_fraction=0.34 frames=10 horizons=1,1000"
     monkeypatch.setattr(sys, "argv", ["eval", str(path), *task.split(), "--device", "cpu"])
+    opened, load_trained = [], run.load_trained
+
+    def counted(run_dir: pathlib.Path) -> tuple[dict[str, Any], dict[str, Any]]:
+        opened.append(run_dir)
+        return load_trained(run_dir)
+
+    monkeypatch.setattr(run, "load_trained", counted)
     eval_cli.main()
 
+    assert opened == [path]  # the checkpoint is read once and handed on
     written = json.loads((path / analysis.FILE).read_text())
     assert written["env"] == "toy" and written["names"] == ["x", "y"]
     assert 0 < len(written["frames"]["episode"]) <= 10

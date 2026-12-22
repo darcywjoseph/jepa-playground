@@ -230,7 +230,7 @@ def load_checkpoint(path: pathlib.Path, name: str = "ckpt.pt") -> dict[str, Any]
 def load_trained(path: pathlib.Path) -> tuple[dict[str, Any], dict[str, Any]]:
     """Returns the config and the last checkpoint of the run directory path, for evaluating the run.
 
-    The checkpoint's tensors are mapped from the file, so opening it again costs nothing.
+    The checkpoint's tensors are mapped from the file and read only when used.
 
     Raises:
         FileNotFoundError: if path has no config.yaml or no ckpt.pt.

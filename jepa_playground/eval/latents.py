@@ -62,7 +62,10 @@ def extract_latents(model: WorldModel, dataset: EpisodeDataset, device: torch.de
 
 
 def run_latents(
-    run_dir: pathlib.Path, settings: dict[str, Any] | None = None, device: torch.device | None = None
+    run_dir: pathlib.Path,
+    settings: dict[str, Any] | None = None,
+    device: torch.device | None = None,
+    trained: tuple[dict[str, Any], dict[str, Any]] | None = None,
 ) -> dict[str, Tensor]:
     """Returns the latents of a run's world model on episodes it never trained on, cached in the run directory.
 
@@ -73,6 +76,7 @@ def run_latents(
             test_fraction: the share of those episodes marked for testing whatever is fitted on the rest.
             seed: fixes both choices, so every run of one dataset reads the same frames.
         device: where the encoder runs; None picks as runtime.device=auto does.
+        trained: the run's config and checkpoint, if `run.load_trained` has already read them.
 
     Returns:
         The columns of `extract_latents` and "test" ([F] bool, the frames of the episodes marked for testing).
@@ -83,7 +87,7 @@ def run_latents(
     """
 
     settings = {**SETTINGS, **(settings or {})}
-    config, checkpoint = run.load_trained(run_dir)
+    config, checkpoint = trained or run.load_trained(run_dir)
     method = variants.method(config)
     if method.load_world_model is None or method.held_out_episodes is None:
         raise ValueError(f"variant {config['variant']} is not a world model, so it has no latents of episodes.")

@@ -3,6 +3,7 @@
 import json
 import pathlib
 import re
+from typing import Any
 
 import pytest
 import torch
@@ -113,9 +114,9 @@ def test_cli_counts_the_classes_of_the_data_when_training_never_sees_the_last(
     read = features.run_features
 
     def without_last_class(
-        run_dir: pathlib.Path, split: str, device: torch.device
+        run_dir: pathlib.Path, split: str, device: torch.device, trained: Any
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        found, labels = read(run_dir, split, device)
+        found, labels = read(run_dir, split, device, trained)
         return found, labels.clamp(max=CLASSES - 2) if split == "train" else labels
 
     monkeypatch.setattr(features, "run_features", without_last_class)
