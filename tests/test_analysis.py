@@ -94,7 +94,7 @@ def test_a_state_that_never_varies_is_refused() -> None:
         )
 
 
-def probe_by_horizon(model: ExactToyModel, horizons: tuple[int, ...], long: int = 10) -> dict[int, float]:
+def probe_by_horizon(model: ExactToyModel, horizons: tuple[int, ...], long: int = 10) -> dict[int, tuple[float, float]]:
     """Fits on 30 toy episodes of 40 frames and rolls out from the other 10, of which only `long` keep every frame."""
 
     made = toy_env.episodes(40, 40, seed=1)
@@ -109,13 +109,16 @@ def probe_by_horizon(model: ExactToyModel, horizons: tuple[int, ...], long: int 
 def test_the_state_probe_reads_the_state_from_every_rollout_of_an_exact_model() -> None:
     scores = probe_by_horizon(ExactToyModel(), (1, 16, 32))
     assert scores.keys() == {1, 16, 32}
-    assert all(score > 0.99 for score in scores.values())
+    assert all(score > 0.99 and abs(drop) < 0.01 for score, drop in scores.values())
 
 
 def test_the_state_probe_reads_less_the_further_a_model_blind_to_actions_rolls_out() -> None:
     blind = probe_by_horizon(ExactToyModel(moves=False), (1, 16, 32))
     exact = probe_by_horizon(ExactToyModel(), (1, 16, 32))
-    assert blind[1] > blind[16] > blind[32] and blind[32] < exact[32]
+    assert blind[1][0] > blind[16][0] > blind[32][0] and blind[32][0] < exact[32][0]
+    # the true latents of the same frames still give the state, so the drop is all of what the rollout lost.
+    assert blind[1][1] < blind[16][1] < blind[32][1]
+    assert all(score + drop > 0.99 for score, drop in blind.values())
 
 
 def test_a_horizon_is_scored_against_the_spread_of_the_whole_test_set() -> None:
@@ -124,7 +127,7 @@ def test_a_horizon_is_scored_against_the_spread_of_the_whole_test_set() -> None:
     state = torch.stack([made[30]["state"][start : start + 33] for start in range(8)]).double()  # [8, 33, 2]
     spread = torch.cat([episode["state"] for episode in made[30:31]] + [e["state"][:5] for e in made[31:]])
     expected = 1 - (state[:, 0] - state[:, 32]).square().mean(dim=0) / spread.double().var(dim=0, correction=0)
-    found = probe_by_horizon(ExactToyModel(moves=False), (32,), long=1)[32]
+    found = probe_by_horizon(ExactToyModel(moves=False), (32,), long=1)[32][0]
     assert found == pytest.approx(float(expected.mean()), abs=0.01)
 
 
@@ -170,7 +173,8 @@ def test_the_eval_command_writes_the_analysis_and_a_result(
     assert written["settings"]["stride"] == 1  # read from the toy world model's action_block
     assert {"distance_alignment", "linear_dynamics_r2", "smoothness"} <= written["metrics"].keys()
     # no held-out toy episode is long enough to roll out 1000 steps.
-    assert "rollout_r2_h1" in written["metrics"] and "rollout_r2_h1000" not in written["metrics"]
+    assert {"rollout_r2_h1", "rollout_r2_drop_h1"} <= set(written["metrics"])
+    assert "rollout_r2_h1000" not in written["metrics"]
     assert "leaving out horizons 1000" in caplog.text
     assert 0 <= written["metrics"]["surprise_auc"] <= 1
     assert {row["kind"] for row in results.aggregate(results.load_results([path]))} == {"analysis"}

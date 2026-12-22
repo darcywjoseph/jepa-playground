@@ -1,6 +1,7 @@
 """World-model evaluation: planning success in an environment, rollout error and a probe of the state."""
 
 import pathlib
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -24,10 +25,12 @@ def _frames(pixels: Any) -> Tensor:
     return torch.as_tensor(np.asarray(pixels)).movedim(-1, -3)
 
 
-def _windows(dataset: EpisodeDataset, count: int, seed: int, pixel_steps: int | None = None) -> dict[str, Tensor]:
+def _windows(
+    dataset: EpisodeDataset, count: int, seed: int, pixel_steps: Sequence[int] | None = None
+) -> dict[str, Tensor]:
     """Returns up to count windows drawn from dataset without repeats, stacked by column.
 
-    Only the first pixel_steps steps of the pixels are kept, which saves memory on long windows; None keeps all.
+    Only the pixels of the steps in pixel_steps are kept, which saves memory on long windows; None keeps all.
     """
 
     if not len(dataset):
@@ -37,8 +40,8 @@ def _windows(dataset: EpisodeDataset, count: int, seed: int, pixel_steps: int | 
     for index in order:
         window = dataset[int(index)]
         if pixel_steps is not None:
-            # copy the kept steps, so the rest of the window's frames are freed before the next is read.
-            window = {**window, "pixels": window["pixels"][:pixel_steps].clone()}
+            # indexing copies the kept steps, so the rest of the window's frames are freed before the next is read.
+            window = {**window, "pixels": window["pixels"][list(pixel_steps)]}
         windows.append(window)
     return {key: torch.stack([window[key] for window in windows]) for key in windows[0]}
 

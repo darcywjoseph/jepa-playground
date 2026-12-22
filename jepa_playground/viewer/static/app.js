@@ -2,6 +2,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const last = a => a[a.length - 1];
 const fmt = v => { const a = Math.abs(v); if (!a) return '0'; if (a >= 1e4) return Math.round(v).toLocaleString('en'); if (a >= 100) return v.toFixed(0); if (a >= 10) return v.toFixed(1); if (a >= .01) return String(+v.toPrecision(3)); return v.toExponential(1); };
 const pct = v => (v * 100).toFixed(1) + '%';
+const r2f = v => v.toFixed(2);
 const int = v => Math.round(v).toLocaleString('en');
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const nearest = (xs, x) => { let lo = 0, hi = xs.length - 1; while (hi - lo > 1) { const mid = lo + hi >> 1; xs[mid] < x ? lo = mid : hi = mid; } return x - xs[lo] <= xs[hi] - x ? lo : hi; };
@@ -13,16 +14,18 @@ const flatten = (o, prefix = '') => Object.entries(o).flatMap(([k, v]) => v && t
 
 const curve = { loss: { k: 'loss', name: 'Loss', log: true, f: fmt }, emb_std: { k: 'emb_std', name: 'Embedding std', full: 'Embedding standard deviation', f: fmt }, emb_rank: { k: 'emb_rank', name: 'Effective rank', f: fmt } };
 const KINDS = {
-  image: { name: 'Representation models', cols: [curve.loss, { k: 'probe_acc', name: 'Online probe', full: 'Online probe accuracy', f: pct }, { k: 'knn_acc', name: 'kNN accuracy', f: pct }, curve.emb_std, curve.emb_rank] },
+  image: { name: 'Representation models', cols: [curve.loss, { k: 'probe_acc', name: 'Online probe [train]', full: 'Online probe accuracy [training batch]', f: pct }, { k: 'knn_acc', name: 'kNN accuracy', f: pct }, curve.emb_std, curve.emb_rank] },
   world: { name: 'Action-conditioned models', cols: [curve.loss, { k: 'prediction_loss', name: 'Prediction loss', log: true, f: fmt }, curve.emb_std, curve.emb_rank,
     { k: 'state_r2', name: 'State probe R²', f: v => v.toFixed(3), scalar: r => r.results.state_probe?.r2 }, { k: 'plan', name: 'Planning success', f: v => Math.round(v * 100) + '%', scalar: r => r.results.plan?.success_rate }] },
 };
 const SHEET = [
-  { k: 'loss', title: 'Loss', log: true }, { k: 'probe_acc', title: 'Online probe accuracy', f: pct }, { k: 'knn_acc', title: 'kNN accuracy', f: pct },
+  { k: 'loss', title: 'Loss', log: true }, { k: 'probe_acc', title: 'Online probe accuracy [training batch]', f: pct }, { k: 'knn_acc', title: 'kNN accuracy', f: pct },
   { k: 'emb_std', title: 'Embedding std, mean' }, { k: 'emb_rank', title: 'Effective rank' }, { k: 'emb_std_min', title: 'Embedding std, min' },
   { k: 'prediction_loss', title: 'Prediction loss', log: true }, { k: 'regularizer_loss', title: 'Regulariser loss', log: true }, { k: 'probe_loss', title: 'Online probe loss', log: true },
   { k: 'lr', title: 'Learning rate', f: v => v.toExponential(1) }, { k: 'wd', title: 'Weight decay' },
 ];
+// the planners other than the default that the run has a planning result for.
+const planners = r => Object.keys(r.results).filter(k => k.startsWith('plan-') && typeof r.results[k].success_rate === 'number').map(k => k.slice(5)).sort();
 const RESULTS = { knn: ['kNN accuracy', 'accuracy', pct], linear: ['Linear probe', 'accuracy', pct], plan: ['Planning success', 'success_rate', pct], state_probe: ['State probe R\u00b2', 'r2', v => v.toFixed(3)] };
 
 function ticks(lo, hi, n = 5) {
@@ -343,7 +346,8 @@ function renderRun(el, r) {
   const facts = [['Method', [r.variant, reg].filter(Boolean).join(', ')], ['Dataset', cfg.data?.dataset ?? cfg.data?.path?.split('/').pop()], ['Seed', r.seed], ['Device', meta.device_name ?? meta.device],
     ['Commit', meta.git_commit && meta.git_commit.slice(0, 7) + (meta.git_dirty ? ', with local changes' : '')], ['Started', meta.time?.slice(0, 16).replace('T', ' ')],
     ['Steps per second', r.steps_per_second && fmt(r.steps_per_second)],
-    ...Object.entries(RESULTS).filter(([kind, [, m]]) => typeof r.results[kind]?.[m] === 'number').map(([kind, [label, m, f]]) => [label, f(r.results[kind][m])])];
+    ...Object.entries(RESULTS).filter(([kind, [, m]]) => typeof r.results[kind]?.[m] === 'number').map(([kind, [label, m, f]]) => [label, f(r.results[kind][m])]),
+    ...planners(r).map(p => [`Planning success, ${p}`, pct(r.results['plan-' + p].success_rate)])];
   el.innerHTML = `<a class="back" href="#runs">All runs</a>
     <div class="runhead"><div><h1>${esc(r.name)}</h1><p id="status"></p>${r.rollouts ? `<a class="act" href="#rollouts/${encodeURIComponent(r.name)}">Rollouts</a>` : ''}</div><div><div class="big num" id="step"></div><div class="of" id="of"></div></div></div>
     <div class="sheet" tabindex="0" aria-label="Charts for ${esc(r.name)}. Arrow keys move one step cursor through every chart." id="sheet"></div>
@@ -375,7 +379,7 @@ function renderRun(el, r) {
     const key = JSON.stringify(list); if (key === shown) return; shown = key;
     const src = m => fileUrl(r.name, m.path);
     $('#media', el).hidden = !list.length;
-    $('#media .media', el).innerHTML = list.map(m => `<figure><figcaption><span class="caps">${esc(m.kind.replaceAll('_', ' '))}</span><span class="num">${int(m.step)}</span></figcaption>${m.path.endsWith('.mp4') ? `<video src="${src(m)}" controls loop muted playsinline></video>` : `<img src="${src(m)}" alt="${esc(m.caption || m.kind)}">`}</figure>`).join('');
+    $('#media .media', el).innerHTML = list.map(m => `<figure><figcaption><span class="caps">${esc(m.kind.replaceAll('_', ' '))}</span><span class="num">${int(m.step)}</span></figcaption><img src="${src(m)}" alt="${esc(m.caption || m.kind)}"></figure>`).join('');
   };
   media(r.media);
 
@@ -496,9 +500,22 @@ function renderAnalysis(el, data, chosen) {
         <div class="cloud"><canvas data-i="${i}" tabindex="0" role="img" aria-label="${esc(m.name)}, held-out frames. Drag or use the arrow keys to turn every panel."></canvas></div>
         ${m.truth ? '<div class="frame" hidden></div>' : A.mode === 'state' ? `<dl class="r2">${A.axes.filter(Boolean).map(k => `<div><dt>R² ${esc(words(k))}</dt><dd class="num">${m.data.r2[k] == null ? 'none' : m.data.r2[k].toFixed(2)}</dd></div>`).join('')}</dl>` : ''}</div>`).join('')}</div></section>
     <section class="tool"><h2>Spectrum</h2><div class="spec"></div></section>
-    <section class="tool"><h2>Numbers</h2><table class="nums"><thead><tr><th></th>${P.models.map(m => `<th class="n"><i class="key" style="background:${colour(m.name)}"></i> ${esc(m.name)}</th>`).join('')}</tr></thead>
-      <tbody>${[['planning success', m => m.run.results.plan?.success_rate, pct], ['state probe R²', m => m.data.metrics.r2, v => v.toFixed(2)], ...horizons.map(h => [`state probe R² after ${h} step${h === 1 ? '' : 's'}`, m => m.data.metrics['rollout_r2_h' + h], v => v.toFixed(2)]), ['surprise AUC', m => m.data.metrics.surprise_auc, v => v.toFixed(2)], ['distance alignment', m => m.data.metrics.distance_alignment, v => v.toFixed(2)], ['linear dynamics R²', m => m.data.metrics.linear_dynamics_r2, v => v.toFixed(2)], ['inverse dynamics R²', m => m.data.metrics.inverse_dynamics_r2, v => v.toFixed(2)], ['straightness', m => m.data.metrics.straightness, v => v.toFixed(2)], ['smoothness', m => m.data.metrics.smoothness, v => v.toFixed(2)], ['effective rank', m => m.data.metrics.effective_rank, fmt], ['variance in first 3 components', m => m.data.metrics.top3_variance, pct]]
-        .map(([name, get, f]) => `<tr><td>${name}</td>${P.models.map(m => { const v = get(m); return v == null ? '<td class="n miss">none</td>' : `<td class="n">${f(v)}</td>`; }).join('')}</tr>`).join('')}</tbody></table></section>`;
+    <section class="tool"><h2>Numbers</h2><table class="nums"><thead><tr><th></th>${P.models.map(m => `<th class="n"><i class="key" style="background:${colour(m.name)}"></i> ${esc(m.name)}</th>`).join('')}<th>What it measures</th></tr></thead>
+      <tbody>${[['planning success', m => m.run.results.plan?.success_rate, pct, 'Episodes that reached the goal by planning.'],
+        ...[...new Set(P.models.flatMap(m => planners(m.run)))].sort().map(p => [`planning success, ${esc(p)}`, m => m.run.results['plan-' + p]?.success_rate, pct, `The same with the ${esc(p)} planner.`]),
+        ['state probe R²', m => m.data.metrics.r2, r2f, 'How well a linear map reads the state from the latent of a held-out frame. 1 is exact.'],
+        ...horizons.flatMap(h => { const n = `${h} step${h === 1 ? '' : 's'}`; return [
+          [`state probe R² after ${n}`, m => m.data.metrics['rollout_r2_h' + h], r2f, `The same probe on latents rolled out ${n}. It moves with the frames scored, so read the row below.`],
+          [`R² lost after ${n}`, m => m.data.metrics['rollout_r2_drop_h' + h], r2f, 'The R² from the true latents of those frames, less the row above. 0 means the rollout lost nothing.']]; }),
+        ['surprise AUC', m => m.data.metrics.surprise_auc, r2f, 'How often a wrong action surprises the model more than the one taken. 0.5 is chance.'],
+        ['distance alignment', m => m.data.metrics.distance_alignment, r2f, 'Rank correlation of latent and state distances to a goal. At 1 the latent orders frames as the state does.'],
+        ['linear dynamics R²', m => m.data.metrics.linear_dynamics_r2, r2f, 'How much of the next latent a linear map of latent and action predicts. About 0 when copying the last latent does as well.'],
+        ['inverse dynamics R²', m => m.data.metrics.inverse_dynamics_r2, r2f, 'How well a linear map reads the action from two successive latents.'],
+        ['straightness', m => m.data.metrics.straightness, r2f, 'Mean cosine between successive steps of an episode. 1 is a straight path, about -0.5 frames in random order.'],
+        ['smoothness', m => m.data.metrics.smoothness, r2f, 'Near 1 when the latent barely moves between steps. A collapsed latent scores near 1 too, so higher is not always better.'],
+        ['effective rank', m => m.data.metrics.effective_rank, fmt, 'How many directions the latents spread over. A low number is a sign of collapse.'],
+        ['variance in first 3 components', m => m.data.metrics.top3_variance, pct, 'Share of the variance on the first three principal components.']]
+        .map(([name, get, f, why]) => `<tr><td>${name}</td>${P.models.map(m => { const v = get(m); return v == null ? '<td class="n miss">none</td>' : `<td class="n">${f(v)}</td>`; }).join('')}<td class="why">${why}</td></tr>`).join('')}</tbody></table></section>`;
 
   const index = k => names.indexOf(k), pick = row => row && A.axes.map(k => k ? row[index(k)] : 0);
   const points = m => m.truth || A.mode === 'state' ? m.state.map(pick) : m.pca;
