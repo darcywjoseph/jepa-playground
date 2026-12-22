@@ -31,6 +31,35 @@ class Settings(NamedTuple):
     matmul_precision: str
 
 
+def pick_device(name: str = "auto") -> torch.device:
+    """Returns the device to run on.
+
+    Args:
+        name: the config value `runtime.device`. One of "auto", "cuda", "mps" or "cpu". "auto" picks
+            the fastest available device: CUDA, then MPS, then CPU.
+
+    Returns:
+        The device.
+
+    Raises:
+        ValueError: if name is not one of the four choices.
+        RuntimeError: if the named device is not available on this machine.
+    """
+
+    available = {"cuda": torch.cuda.is_available(), "mps": torch.backends.mps.is_available(), "cpu": True}
+
+    if name == "auto":
+        return torch.device(next(device for device, usable in available.items() if usable))
+
+    if name not in available:
+        raise ValueError(f"runtime.device is {name!r}. Set it to auto, cuda, mps or cpu.")
+
+    if not available[name]:
+        raise RuntimeError(f"runtime.device is {name!r}, which is not available here. Set it to auto or cpu.")
+
+    return torch.device(name)
+
+
 def allowed_cores(cgroup: pathlib.Path = CGROUP) -> int:
     """Returns the CPU cores this process may use: its CPU affinity, capped by a Linux cgroup CPU quota."""
 

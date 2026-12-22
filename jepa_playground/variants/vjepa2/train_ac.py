@@ -17,11 +17,10 @@ from torch.nn import functional as F
 from torchvision.utils import make_grid
 
 from jepa_playground import components, encoder, fit, losses, run, runtime, variants
-from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD, to_pixels
+from jepa_playground.data import normalised, to_pixels
 from jepa_playground.data.episodes import Episodes
 from jepa_playground.envs import toy_env
 from jepa_playground.eval import visualize
-from jepa_playground.utils import training_utils
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
 
 logger = logging.getLogger(__name__)
@@ -137,13 +136,7 @@ class VJEPA2AC(nn.Module):
     def encode(self, frames: torch.Tensor) -> torch.Tensor:
         """frames [B, T, 3, H, W], uint8 or already normalised -> the frozen encoder's tokens [B, T, N, D]."""
 
-        if frames.dtype == torch.uint8:
-            mean, std = (
-                frames.new_tensor(values, dtype=torch.float32)[:, None, None]
-                for values in (IMAGENET_MEAN, IMAGENET_STD)
-            )
-            frames = (frames / 255 - mean) / std
-        return encode_frames(self.encoder, frames)
+        return encode_frames(self.encoder, normalised(frames))
 
     def rollout(self, latents: torch.Tensor, actions: torch.Tensor, state: torch.Tensor | None = None) -> torch.Tensor:
         """Imagines the frames that follow each action sequence, feeding every prediction back in.
@@ -216,9 +209,9 @@ def build(
     dataset = toy_env.Trajectories(
         data_config["num_episodes"], data_config["num_frames"], seed + (seed >= HELD_OUT_SEED)
     )
-    loader = torch.utils.data.DataLoader(dataset, batch_size=data_config["batch_size"], shuffle=True, drop_last=True)
+    loader = fit.train_loader(dataset, data_config)
 
-    optimizer = torch.optim.AdamW(training_utils.sort_parameter_groups(predictor), **runtime.adamw_options(device))
+    optimizer = torch.optim.AdamW(fit.sort_parameter_groups(predictor), **runtime.adamw_options(device))
 
     loss_config = config["loss"]
     prediction_loss = components.lookup(components.PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction")
@@ -295,14 +288,14 @@ def train(config: dict[str, Any]) -> ACPredictor:
     vit, predictor = model.encoder, model.predictor
 
     total_steps = fit.total_steps(config, loader)
-    warmup_steps = training_utils.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
+    warmup_steps = fit.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
 
     logger.info(f"device {device}, {len(cast(Sized, loader.dataset))} episodes, {total_steps} steps")
 
     runtime.compile_modules(settings, vit, predictor)
     parts: dict[str, fit.Stateful] = {"predictor": predictor, "encoder": vit, "optimizer": optimizer}
     for epoch, step, batch in fit.steps(config, path, loader, parts, device):
-        learning_rate = training_utils.warmup_cosine_schedule(
+        learning_rate = fit.warmup_cosine_schedule(
             step,
             total_steps,
             warmup_steps,
@@ -310,7 +303,7 @@ def train(config: dict[str, Any]) -> ACPredictor:
             optimiser_config["lr"],
             optimiser_config["final_lr"],
         )
-        training_utils.set_lr_and_weight_decay(optimizer, learning_rate, optimiser_config["weight_decay"])
+        fit.set_lr_and_weight_decay(optimizer, learning_rate, optimiser_config["weight_decay"])
 
         loss, terms = fit.optimize(model, optimizer, training_step, batch, step, device, settings)
 

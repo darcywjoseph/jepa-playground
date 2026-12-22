@@ -7,9 +7,9 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader
 
-from jepa_playground import run, variants
+from jepa_playground import run, runtime, variants
 from jepa_playground.data import SPLITS
-from jepa_playground.utils import general_utils
+from jepa_playground.eval import diagnostics
 
 
 @torch.no_grad()
@@ -25,7 +25,7 @@ def extract_features(model: nn.Module, loader: DataLoader, device: torch.device)
 
     encode = getattr(model, "encode", model)
     features, labels = [], []
-    with general_utils.eval_mode(model):
+    with diagnostics.eval_mode(model):
         for inputs, batch_labels in loader:
             features.append(encode(inputs.to(device)).mean(dim=1).float().cpu())  # [B, N, D] -> [B, D]
             labels.append(batch_labels)
@@ -75,7 +75,7 @@ def checkpoint_features(
     _check_source(config, split)
     method, phase = variants.method(config), variants.final_phase(config)
     assert method.load_split is not None
-    device = device or general_utils.pick_device("auto")
+    device = device or runtime.pick_device("auto")
     model, _, train_loader, *_ = method.build(config, device, phase)
     model.load_state_dict(checkpoint["model"])
     dataset, num_classes = method.load_split(config, split, phase)

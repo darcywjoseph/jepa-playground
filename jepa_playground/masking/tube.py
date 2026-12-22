@@ -1,11 +1,9 @@
 """3D masking ('tubes') for V-JEPA."""
 
-import math
-
 import torch
 from torch.utils.data import default_collate
 
-from jepa_playground.masking.common import stack_indices
+from jepa_playground.masking.common import block, block_size, stack_indices
 
 
 class TubeMaskCollator:
@@ -31,35 +29,6 @@ class TubeMaskCollator:
         self.aspect_ratio = aspect_ratio
         self.min_keep = min_keep
 
-    def _sample_uniform(self, low: float, high: float) -> float:
-        """sample random float from the range [low, high]."""
-        return low + torch.rand(1).item() * (high - low)
-
-    def _sample_block_size(self, scale: float) -> tuple[int, int]:
-        """sample a (height,width) in patches covering 'scale of a frame."""
-
-        area = scale * self.grid_size * self.grid_size
-        ratio = self._sample_uniform(*self.aspect_ratio)
-
-        height = round(math.sqrt(area * ratio))
-        width = round(math.sqrt(area / ratio))
-
-        height = min(max(height, 1), self.grid_size)
-        width = min(max(width, 1), self.grid_size)
-
-        return height, width
-
-    def _sample_tube(self, height: int, width: int) -> torch.Tensor:
-        """sample [time, grid, grid] dimensioned boolean mask."""
-
-        top = torch.randint(0, self.grid_size - height + 1, (1,)).item()
-        left = torch.randint(0, self.grid_size - width + 1, (1,)).item()
-
-        mask = torch.zeros(self.num_time_steps, self.grid_size, self.grid_size, dtype=torch.bool)
-        mask[:, top : top + height, left : left + width] = True
-
-        return mask
-
     def _sample_mask(self, batch_size: int, num_blocks: int, scale: float) -> tuple[torch.Tensor, torch.Tensor]:
         """Sample one mask type on a batch.
 
@@ -72,14 +41,16 @@ class TubeMaskCollator:
             (context_idx [B, K], target_idx [B, M]) token indices.
         """
 
-        height, width = self._sample_block_size(scale)
+        height, width = block_size(scale * self.grid_size**2, self.aspect_ratio, self.grid_size)
 
         context_masks, target_masks = [], []
 
         for _ in range(batch_size):
             # resample if the tubes accidently cover whole video
             for _ in range(20):
-                target = torch.stack([self._sample_tube(height, width) for _ in range(num_blocks)]).any(dim=0)
+                target = torch.stack([block(self.grid_size, height, width) for _ in range(num_blocks)]).any(dim=0)
+                # a tube is its block on every time step.
+                target = target.expand(self.num_time_steps, -1, -1)
                 if (~target).sum() >= self.min_keep:
                     break
             else:

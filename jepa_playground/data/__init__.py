@@ -26,3 +26,12 @@ def to_pixels(
         return batch / 255
     scale, shift = (torch.tensor(channels, device=batch.device).view(3, 1, 1) for channels in (std, mean))
     return (batch * scale + shift).clamp(0, 1)
+
+
+def normalised(frames: torch.Tensor) -> torch.Tensor:
+    """Returns uint8 images [..., 3, H, W] as float32 with the ImageNet mean and std taken out; others as given."""
+
+    if frames.dtype != torch.uint8:
+        return frames
+    mean, std = (frames.new_tensor(v, dtype=torch.float32)[:, None, None] for v in (IMAGENET_MEAN, IMAGENET_STD))
+    return (frames / 255 - mean) / std

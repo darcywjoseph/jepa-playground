@@ -25,7 +25,6 @@ from torch.utils.data import DataLoader
 
 from jepa_playground import configure_logging, fit, run, runtime, variants
 from jepa_playground.config import load_config
-from jepa_playground.utils import general_utils, training_utils
 
 SKIPPED_BATCHES = 2  # worker start-up and first touch of the data
 EMA_MOMENTUM = 0.996  # the target update costs the same at any momentum
@@ -83,9 +82,7 @@ def make_setup(config: dict[str, Any], phase: str | None, device: torch.device, 
     model, optimizer, loader, *_ = module.build(with_fake_data(config), device, phase)
     batch, batch_size = fixed_batch(loader)
     batch = fit.to_device(batch, device)
-    training_utils.set_lr_and_weight_decay(
-        optimizer, config["optimization"]["lr"], config["optimization"]["weight_decay"]
-    )
+    fit.set_lr_and_weight_decay(optimizer, config["optimization"]["lr"], config["optimization"]["weight_decay"])
     runtime.compile_modules(settings, *model.children())
     # a model without a target encoder to move has no such method.
     update_target = getattr(model, "update_target_encoder", None)
@@ -222,7 +219,7 @@ def run_bench(
     """
 
     variant = resolve_variant(config, phase)
-    device = general_utils.pick_device(config["runtime"]["device"])
+    device = runtime.pick_device(config["runtime"]["device"])
     settings = runtime.setup(device, config["runtime"])
     meta = run.run_metadata(device, settings)
     setup = make_setup(config, phase, device, settings)

@@ -21,7 +21,6 @@ from jepa_playground import components, fit, runtime, targets, variants
 from jepa_playground.data import Labelled, images
 from jepa_playground.eval import visualize
 from jepa_playground.masking import block
-from jepa_playground.utils import training_utils
 from jepa_playground.variants.ijepa.model import IJEPA
 
 logger = logging.getLogger(__name__)
@@ -102,18 +101,11 @@ def build(
         images.build_augmentations(data_config["augmentations"], image_size),
         fake=data_config["fake_data"],
     )
-    loader = torch.utils.data.DataLoader(
-        train_set.dataset,
-        batch_size=data_config["batch_size"],
-        shuffle=True,
-        drop_last=True,
-        collate_fn=collator,
-        num_workers=data_config["num_workers"],
-    )
+    loader = fit.train_loader(train_set.dataset, data_config, collator)
 
     # context_encoder and predictor trained via gradients. an EMA target encoder isnt.
     optimizer = torch.optim.AdamW(
-        training_utils.sort_parameter_groups(model.context_encoder, model.predictor), **runtime.adamw_options(device)
+        fit.sort_parameter_groups(model.context_encoder, model.predictor), **runtime.adamw_options(device)
     )
 
     return model, optimizer, loader, train_set.num_classes
@@ -148,14 +140,14 @@ def train(config: dict[str, Any]) -> IJEPA:
     model, optimizer, loader, num_classes = build(config, device)
 
     total_steps = fit.total_steps(config, loader)
-    warmup_steps = training_utils.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
+    warmup_steps = fit.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
     logger.info(f"device {device}, {len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps")
 
     def schedule(step: int) -> tuple[float, float, float]:
-        learning_rate, weight_decay = training_utils.set_cosine_schedule(
+        learning_rate, weight_decay = fit.set_cosine_schedule(
             optimizer, optimiser_config, step, total_steps, warmup_steps
         )
-        return learning_rate, weight_decay, training_utils.linear_schedule(step, total_steps, *optimiser_config["ema"])
+        return learning_rate, weight_decay, fit.linear_schedule(step, total_steps, *optimiser_config["ema"])
 
     dataset = config["data"]["dataset"]
     if config["logging"]["media_every"]:

@@ -18,7 +18,6 @@ from jepa_playground import components, fit, runtime, targets, variants
 from jepa_playground.data import Labelled, images, to_pixels, video
 from jepa_playground.eval import visualize
 from jepa_playground.masking import tube
-from jepa_playground.utils import training_utils
 from jepa_playground.variants.vjepa.model import VJEPA
 
 logger = logging.getLogger(__name__)
@@ -111,18 +110,11 @@ def build(
     augmentations = images.build_augmentations(data_config["augmentations"], model_config["image_size"], v2)
 
     train_set = load_clips(config, "train", augmentations, random_start=True)
-    loader = torch.utils.data.DataLoader(
-        train_set.dataset,
-        batch_size=data_config["batch_size"],
-        shuffle=True,
-        drop_last=True,
-        collate_fn=collator,
-        num_workers=data_config["num_workers"],
-    )
+    loader = fit.train_loader(train_set.dataset, data_config, collator)
 
     # context encoder and predictor are trained by gradients; an EMA target encoder isnt.
     optimizer = torch.optim.AdamW(
-        training_utils.sort_parameter_groups(model.context_encoder, model.predictor), **runtime.adamw_options(device)
+        fit.sort_parameter_groups(model.context_encoder, model.predictor), **runtime.adamw_options(device)
     )
 
     return model, optimizer, loader, train_set.num_classes
@@ -184,7 +176,7 @@ def train(config: dict[str, Any]) -> VJEPA:
     model, optimizer, loader, num_classes = build(config, device)
 
     total_steps = fit.total_steps(config, loader)
-    warmup_steps = training_utils.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
+    warmup_steps = fit.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
     # schedules run as if training were schedule_scale times longer then stop.
     schedule_steps = round(total_steps * optimiser_config["schedule_scale"])
     logger.info(
@@ -193,10 +185,10 @@ def train(config: dict[str, Any]) -> VJEPA:
     )
 
     def schedule(step: int) -> tuple[float, float, float]:
-        learning_rate, weight_decay = training_utils.set_cosine_schedule(
+        learning_rate, weight_decay = fit.set_cosine_schedule(
             optimizer, optimiser_config, step, schedule_steps, warmup_steps
         )
-        momentum = training_utils.linear_schedule(step, schedule_steps, *optimiser_config["ema"])
+        momentum = fit.linear_schedule(step, schedule_steps, *optimiser_config["ema"])
         return learning_rate, weight_decay, momentum
 
     fit.train_masked(
