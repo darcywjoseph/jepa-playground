@@ -83,6 +83,9 @@ ignore_errors = true
 [tool.coverage.run]
 source = ["jepa_playground"]
 
+[tool.coverage.report]
+fail_under = 85 # main was at 89 when the floor was set; raise it as coverage grows
+
 [tool.uv]
 required-environments = [
     "sys_platform == 'darwin' and platform_machine == 'arm64'",

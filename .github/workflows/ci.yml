@@ -20,6 +20,8 @@ jobs:
 
   tests:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # the coverage badge is pushed to the badges branch
     strategy:
       fail-fast: false
       matrix:
@@ -35,7 +37,25 @@ jobs:
       - run: grep -vE '^(cuda-|nvidia-|triton)' "$RUNNER_TEMP/locked.txt" > "$RUNNER_TEMP/requirements.txt"
       - run: uv venv && uv pip install --torch-backend cpu --editable . -r "$RUNNER_TEMP/requirements.txt"
       - run: .venv/bin/mypy jepa_playground tests
-      - run: .venv/bin/pytest -q --cov --cov-report=term
+      - run: .venv/bin/pytest -q --cov --cov-report=term --cov-report="json:$RUNNER_TEMP/coverage.json"
+      - name: Publish the coverage of main as the README's badge
+        if: github.event_name == 'push' && matrix.python == '3.12'
+        run: |
+          remote="https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY"
+          git clone -q --depth 1 --branch badges "$remote" "$RUNNER_TEMP/badges" \
+            || git init -q -b badges "$RUNNER_TEMP/badges"
+          .venv/bin/python -c "$BADGE" "$RUNNER_TEMP/coverage.json" > "$RUNNER_TEMP/badges/coverage.json"
+          cd "$RUNNER_TEMP/badges" && git add coverage.json
+          git diff --cached --quiet && exit 0
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "coverage"
+          git push -q "$remote" badges
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BADGE: |
+            import json, sys
+            percent = json.load(open(sys.argv[1]))["totals"]["percent_covered"]
+            colour = "brightgreen" if percent >= 90 else "green" if percent >= 80 else "yellow" if percent >= 70 else "red"
+            print(json.dumps({"schemaVersion": 1, "label": "coverage", "message": f"{percent:.0f}%", "color": colour}))
       - name: Build the wheel, find every method and the package data from a clean environment without extras
         run: |
           uv build
