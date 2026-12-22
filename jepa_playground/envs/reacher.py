@@ -1,23 +1,16 @@
 """A two-link arm to bring to a goal pose: dm_control's reacher, seen as in the published LeWM episodes."""
 
 import functools
-import os
-import sys
-import threading
 from typing import Any
 
 import gymnasium
+import mujoco
 import numpy as np
+from dm_control.suite import reacher
 from gymnasium import spaces
 
-# MuJoCo draws through a window unless this is set before its import, and a machine without a display has none.
-if sys.platform == "linux" and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-    os.environ.setdefault("MUJOCO_GL", "egl")
+from jepa_playground.envs.canvas import Canvas, texels
 
-import mujoco
-from dm_control.suite import reacher
-
-SIZE = 224
 PHYSICS_STEPS = 2  # of 0.02 s, per environment step
 POSE_LIMITS = np.array([np.pi, np.radians(160)])  # starts and goals are drawn within these; only the wrist has a stop
 TARGET_DISTANCES = 0.05, 0.2  # from the shoulder
@@ -31,24 +24,16 @@ def _model() -> Any:
     model = mujoco.MjModel.from_xml_string(*reacher.get_model_and_assets())
     model.mat_rgba[model.material("target").id, 3] = 0  # the published frames do not show the target
     # MuJoCo 3.12 moved the floor's tiles from its centre to its corner; this moves them back to the published frames'.
-    grid = model.texture("grid")
-    height, width, channels = int(grid.height[0]), int(grid.width[0]), int(grid.nchannel[0])
-    texels = model.tex_data[int(grid.adr[0]) :][: height * width * channels].reshape(height, width, channels)
+    grid = texels(model, "grid")
+    width = grid.shape[1]
     corner = int(model.geom("ground").size[0] / 2 * width)  # a texture is 2 m wide
-    texels[:] = np.roll(texels, corner - width // 2, axis=(0, 1))
+    grid[:] = np.roll(grid, corner - width // 2, axis=(0, 1))
     return model
 
 
-class _Canvas(threading.local):
-    """A renderer and the simulation it draws, one per thread because an OpenGL context belongs to its thread."""
-
-    def __init__(self) -> None:
-        self.renderer = mujoco.Renderer(_model(), SIZE, SIZE)
-        self.data: Any = mujoco.MjData(_model())
-
-
-# made at the first frame and shared by every copy, since a renderer for each would take far longer to draw.
-_canvas = functools.cache(_Canvas)
+@functools.cache
+def _canvas() -> Canvas:
+    return Canvas(_model())
 
 
 def draw(pose: np.ndarray) -> np.ndarray:
@@ -57,9 +42,7 @@ def draw(pose: np.ndarray) -> np.ndarray:
     canvas = _canvas()
     canvas.data.qpos[:] = pose
     mujoco.mj_fwdPosition(_model(), canvas.data)
-    canvas.renderer.update_scene(canvas.data, camera="fixed")
-    frame: np.ndarray = canvas.renderer.render()
-    return frame
+    return canvas.draw(canvas.data, "fixed")
 
 
 class ReacherEnv(gymnasium.Env):
