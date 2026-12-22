@@ -54,14 +54,12 @@ tsne = [
 
 [dependency-groups]
 dev = [
-    "jepa-playground[envs,tsne]",
+    "jepa-playground[data,envs,tsne]",
     "ruff>=0.6",
     "mypy>=1.10",
     "pytest>=8.0",
     "types-pyyaml>=6.0.12.20260906",
     "pytest-cov>=7.1.0",
-    "h5py>=3.16.0",
-    "hdf5plugin>=7.1.0",
 ]
 
 [tool.ruff]

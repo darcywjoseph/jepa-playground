@@ -161,8 +161,8 @@ def tsne(features: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
     return _scatter(torch.from_numpy(layout), labels[keep])
 
 
-def neighbours(queries: torch.Tensor, found: torch.Tensor, same: torch.Tensor, across: int = 2) -> torch.Tensor:
-    """Returns one image of each query followed by its neighbours, `across` queries to a row.
+def neighbours(queries: torch.Tensor, found: torch.Tensor, same: torch.Tensor) -> torch.Tensor:
+    """Returns one image of each query followed by its neighbours, two queries to a row.
 
     A query has a light frame. A neighbour's frame is blue if it has the query's class and orange if not.
 
@@ -178,7 +178,7 @@ def neighbours(queries: torch.Tensor, found: torch.Tensor, same: torch.Tensor, a
     edge = max(1, tiles.size(-1) // 16)
     framed = frames[..., None, None].repeat(1, 1, 1, tiles.size(-2) + 2 * edge, tiles.size(-1) + 2 * edge)
     framed[..., edge:-edge, edge:-edge] = tiles
-    return make_grid(framed.flatten(0, 1), nrow=across * tiles.size(1), padding=edge, pad_value=GROUND)
+    return make_grid(framed.flatten(0, 1), nrow=2 * tiles.size(1), padding=edge, pad_value=GROUND)
 
 
 def _bars(heights: torch.Tensor) -> torch.Tensor:

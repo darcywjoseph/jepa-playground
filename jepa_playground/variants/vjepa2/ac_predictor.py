@@ -22,14 +22,13 @@ class ACPredictor(nn.Module):
         predictor_dimension: int = 192,
         depth: int = 6,
         num_heads: int = 3,
-        action_dimension: int = 2,
     ) -> None:
         super().__init__()
 
         self.tokens_per_frame = grid_size * grid_size
         self.input_projection = nn.Linear(embedding_dimension, predictor_dimension)
-        self.action_encoder = nn.Linear(action_dimension, predictor_dimension)
-        self.state_encoder = nn.Linear(action_dimension, predictor_dimension)
+        self.action_encoder = nn.Linear(2, predictor_dimension)
+        self.state_encoder = nn.Linear(2, predictor_dimension)
 
         self.blocks = nn.ModuleList(
             [encoder.Block(predictor_dimension, num_heads, rope_grid_size=grid_size) for _ in range(depth)]

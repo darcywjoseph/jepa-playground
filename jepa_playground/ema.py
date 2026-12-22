@@ -19,6 +19,4 @@ def ema_update(target: nn.Module, source: nn.Module, momentum: float) -> None:
     """
 
     target_params, source_params = tuple(target.parameters()), tuple(source.parameters())
-    if len(target_params) != len(source_params):
-        raise ValueError(f"target has {len(target_params)} parameters but source has {len(source_params)}.")
     torch._foreach_lerp_(target_params, source_params, 1.0 - momentum)
