@@ -2,10 +2,16 @@
 
 import importlib
 import math
+import os
+import sys
 from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     from gymnasium.vector import SyncVectorEnv
+
+# MuJoCo draws through a window unless this is set before its import, and a machine without a display has none.
+if sys.platform == "linux" and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+    os.environ.setdefault("MUJOCO_GL", "egl")
 
 
 class Env(NamedTuple):
@@ -23,7 +29,22 @@ class Env(NamedTuple):
     goal_state: tuple[float, ...] | None = None
 
 
+ARM_JOINTS = ("shoulder_pan", "shoulder_lift", "elbow", "wrist_1", "wrist_2", "wrist_3")
 ENVS = {
+    "cube": Env(
+        "jepa_playground.envs.cube",
+        "CubeEnv",
+        "observation",
+        (
+            *ARM_JOINTS,
+            *(f"{joint}_velocity" for joint in ARM_JOINTS),
+            *("gripper_x", "gripper_y", "gripper_z", "gripper_yaw_cos", "gripper_yaw_sin"),
+            *("gripper_closed", "gripper_press"),
+            *("cube_x", "cube_y", "cube_z", "cube_quaternion_w", "cube_quaternion_x", "cube_quaternion_y"),
+            *("cube_quaternion_z", "cube_yaw_cos", "cube_yaw_sin"),
+        ),
+        200,
+    ),
     "pusht": Env(
         "jepa_playground.envs.pusht",
         "PushT",
@@ -46,7 +67,7 @@ ENVS = {
 # the extra that installs each package an environment may lack.
 EXTRAS = {
     **dict.fromkeys(("cv2", "gymnasium", "pygame", "pymunk", "shapely"), "envs"),
-    **dict.fromkeys(("dm_control", "mujoco"), "mujoco"),
+    **dict.fromkeys(("dm_control", "mujoco", "ogbench"), "mujoco"),
 }
 
 

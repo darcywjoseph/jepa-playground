@@ -10,6 +10,10 @@ from jepa_playground.policies.common import Policy
 if TYPE_CHECKING:
     from gymnasium.vector import SyncVectorEnv
 
+# of the cube expert, in metres.
+CARRY_HEIGHT = 0.12  # of the cube's centre
+NEAR = 0.02  # how far from a place still counts as there, half the cube's width
+
 
 def make(env_name: str) -> Policy:
     """Returns the expert of the named environment, or raises ValueError if it has none."""
@@ -23,6 +27,30 @@ def make(env_name: str) -> Policy:
             yield np.stack([action(single.unwrapped) for single in env.envs]).astype(np.float32)
 
     return play
+
+
+def _cube(env: Any) -> np.ndarray:
+    """Grasps the cube from above, carries it over the goal at CARRY_HEIGHT and lowers it there."""
+
+    cube, goal = env.cube_position(), env.goal_position()
+    gripper, closed = env.arm.position(env.data), env.arm.closed(env.data)
+    over_cube, over_goal = (np.linalg.norm((point - cube)[:2]) < NEAR for point in (gripper, goal))
+    at_cube = np.linalg.norm(cube - gripper) < NEAR
+    # the fingers stop at 0.56 of their way when they hold the cube.
+    held = at_cube and closed > 0.5
+
+    if held and over_goal:
+        target = goal
+    elif held:
+        # rises before it moves sideways, so the cube is not dragged over the table.
+        target = np.array([*(goal if cube[2] > CARRY_HEIGHT / 2 else cube)[:2], CARRY_HEIGHT])
+    else:
+        target = cube if over_cube else np.array([*cube[:2], CARRY_HEIGHT])
+    # the cube looks the same after a quarter turn, so the gripper never turns by more than an eighth.
+    turn = (env.goal_yaw() if held else env.cube_yaw()) - env.arm.yaw(env.data)
+    turn = (turn + np.pi / 4) % (np.pi / 2) - np.pi / 4
+    move = np.array([*(target - gripper), turn, 1.0 if at_cube else -1.0])
+    return np.clip(move / env.arm.ACTION_SCALE, -1, 1)
 
 
 def _pusht(env: Any) -> np.ndarray:
@@ -52,4 +80,4 @@ def _two_room(env: Any) -> np.ndarray:
     return move / max(speed, np.linalg.norm(move))
 
 
-EXPERTS: dict[str, Callable[[Any], np.ndarray]] = {"pusht": _pusht, "toy": _toy, "tworoom": _two_room}
+EXPERTS: dict[str, Callable[[Any], np.ndarray]] = {"cube": _cube, "pusht": _pusht, "toy": _toy, "tworoom": _two_room}

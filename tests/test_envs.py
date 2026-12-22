@@ -32,7 +32,10 @@ def test_the_same_seed_gives_the_same_episodes(name: str) -> None:
     assert not np.array_equal(frames(0), frames(1))
 
 
-@pytest.mark.parametrize(("name", "package", "extra"), [("pusht", "pymunk", "envs"), ("reacher", "mujoco", "mujoco")])
+@pytest.mark.parametrize(
+    ("name", "package", "extra"),
+    [("pusht", "pymunk", "envs"), ("reacher", "mujoco", "mujoco"), ("cube", "ogbench", "mujoco")],
+)
 def test_a_missing_package_is_answered_with_the_extra_that_installs_it(
     name: str, package: str, extra: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -45,7 +48,8 @@ def test_a_missing_package_is_answered_with_the_extra_that_installs_it(
 
 
 def test_the_registry_loads_no_engine_until_an_environment_is_made() -> None:
-    code = "import sys, jepa_playground.envs; print({'dm_control', 'gymnasium', 'mujoco', 'pymunk'} & set(sys.modules))"
+    engines = {"dm_control", "gymnasium", "mujoco", "ogbench", "pymunk"}
+    code = f"import sys, jepa_playground.envs; print({engines} & set(sys.modules))"
     assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True).stdout == "set()\n"
 
 

@@ -29,16 +29,17 @@ def lengths(dataset: episodes.LanceEpisodes) -> list[int]:
 
 
 @pytest.mark.parametrize(
-    ("env_name", "size", "state"),
+    ("env_name", "size", "numbers"),
     [
-        ("toy", 64, {"state": 2, "proprio": 2}),
-        ("tworoom", 224, {"proprio": 2}),
-        ("reacher", 224, {"observation": 6, "proprio": 4}),
-        ("pusht", 224, {"state": 7, "proprio": 4}),
+        ("toy", 64, {"action": 2 * 2, "state": 2, "proprio": 2}),
+        ("tworoom", 224, {"action": 2 * 2, "proprio": 2}),
+        ("reacher", 224, {"action": 2 * 2, "observation": 6, "proprio": 4}),
+        ("cube", 224, {"action": 2 * 5, "observation": 28, "proprio": 19}),
+        ("pusht", 224, {"action": 2 * 2, "state": 7, "proprio": 4}),
     ],
 )
 def test_a_window_holds_the_frames_actions_states_and_seed_of_its_steps(
-    env_name: str, size: int, state: dict[str, int], tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    env_name: str, size: int, numbers: dict[str, int], tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     out = tmp_path / "episodes.lance"
     run_collect(monkeypatch, out, env=env_name, episodes=2, seed=7)
@@ -46,9 +47,8 @@ def test_a_window_holds_the_frames_actions_states_and_seed_of_its_steps(
 
     assert {key: (tuple(column.shape), column.dtype) for key, column in window.items()} == {
         "pixels": ((2, size, size, 3), torch.uint8),
-        "action": ((2, 4), torch.float32),
         "seed": ((2,), torch.int64),
-        **{key: ((2, width), torch.float32) for key, width in state.items()},
+        **{key: ((2, width), torch.float32) for key, width in numbers.items()},
     }
     assert window["seed"].tolist() == [7, 7]
 
@@ -164,7 +164,7 @@ def test_a_dataset_the_episodes_do_not_belong_in_is_refused_and_left_alone(
     ("args", "message"),
     [
         ("policy=random", "missing env=, episodes=, out="),
-        ("env=pong policy=random episodes=1 out=x.lance", "unknown environment 'pong'; choose from ['pusht', "),
+        ("env=pong policy=random episodes=1 out=x.lance", "unknown environment 'pong'; choose from ['cube', "),
         ("env=toy policy=clever episodes=1 out=x.lance", "unknown policy 'clever'; choose from ['expert', "),
         ("env=toy policy=random episodes=1 out=x.h5", "out=x.h5 does not end in .lance"),
         ("env=toy policy=random episodes=1 out=x.lance colour=red", "policy random takes no setting 'colour'"),

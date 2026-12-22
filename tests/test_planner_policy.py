@@ -99,7 +99,7 @@ def test_the_command_refuses_a_run_that_is_not_a_world_model(
 
 def test_an_environment_without_a_goal_frame_is_refused() -> None:
     with pytest.raises(
-        ValueError, match=r"pong has no goal frame to plan to; .* \['pusht', 'reacher', 'toy', 'tworoom'\]"
+        ValueError, match=r"pong has no goal frame to plan to; .* \['cube', 'pusht', 'reacher', 'toy', 'tworoom'\]"
     ):
         planner.plan_with(ExactToyModel(), "pong", None, planning.SETTINGS, {}, CPU)
 
@@ -121,4 +121,4 @@ def test_a_view_shows_the_environment_at_its_goal_and_its_proprioception_and_lea
     different = (np.abs(single.render().astype(int) - goal_frame.astype(int)) > 8).mean()  # type: ignore[union-attr]
     assert different < 0.001
     assert not np.array_equal(before, goal_frame)  # type: ignore[arg-type]
-    assert single.step(np.zeros(2, dtype=np.float32))[2]
+    assert single.step(np.zeros(single.action_space.shape, dtype=np.float32))[2]
