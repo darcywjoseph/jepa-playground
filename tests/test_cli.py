@@ -48,6 +48,10 @@ def test_config_lists_every_shipped_config_and_prints_the_one_named(
     [
         (["train", "missing.yaml"], "jepa-playground train: error: missing.yaml is neither a file nor the name of a"),
         (["results", "missing"], "jepa-playground results: error: [Errno 2] No such file or directory"),
+        (
+            ["convert", "missing.h5", "x.lance"],
+            "jepa-playground convert: error: missing.h5 is not a file",
+        ),
         (["config", "nope"], "jepa-playground config: error: no shipped config named 'nope'. Choose one of: ijepa/"),
         (["frob"], "jepa-playground: error: argument command: invalid choice: 'frob'"),
     ],

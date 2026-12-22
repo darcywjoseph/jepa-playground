@@ -1,7 +1,7 @@
-"""Train LeWM on an HDF5 file of episodes, the published PushT data by default.
+"""Train LeWM on a Lance dataset of episodes, the published PushT data by default.
 
 Usage:
-    jepa-playground train lewm/pusht_LeWM data.path=data/pusht_expert_train.h5
+    jepa-playground train lewm/pusht_LeWM data.path=data/pusht_expert_train.lance
 
 Differences from the official code (github.com/lucas-maes/le-wm):
     - Ten epochs, as the paper says; the official config trains for 100.
@@ -24,7 +24,14 @@ from torch.utils.data import DataLoader, default_collate
 
 from jepa_playground import components, envs, regularizers, runtime, training, variants
 from jepa_playground.data import to_pixels
-from jepa_playground.data.episodes import Episodes, EpisodeSubset, load_episodes, split_episodes
+from jepa_playground.data.episodes import (
+    WORKER_START_METHOD,
+    Episodes,
+    EpisodeSubset,
+    check_format,
+    load_episodes,
+    split_episodes,
+)
 from jepa_playground.eval import diagnostics, online, visualize
 from jepa_playground.variants.lewm.model import LeWM
 
@@ -38,8 +45,7 @@ def all_episodes(config: dict[str, Any], num_steps: int, frameskip: int, keys: S
 
     data_config, model_config = config["data"], config["model"]
     if not data_config["fake_data"]:
-        episodes: Episodes = load_episodes(data_config["path"], num_steps, frameskip, keys)  # type: ignore[assignment]
-        return episodes
+        return load_episodes(data_config["path"], num_steps, frameskip, keys)
     generator = torch.Generator().manual_seed(0)
     size, action_dimension = model_config["image_size"], model_config["action_dimension"]
     fake = [
@@ -130,7 +136,7 @@ def build(
     # measured over the whole file, as the official code does.
     model.action_mean.copy_(episodes.action_mean)
     model.action_std.copy_(episodes.action_std)
-    loader = training.train_loader(split(config, episodes)[0], data_config, collate)
+    loader = training.train_loader(split(config, episodes)[0], data_config, collate, WORKER_START_METHOD)
 
     # every parameter decays, biases and norms too, as in the official code.
     optimizer = torch.optim.AdamW(
@@ -210,11 +216,14 @@ def train(config: dict[str, Any]) -> LeWM:
 
 
 def check(config: dict[str, Any]) -> None:
-    """Raises ValueError, in one line, unless data.path is a file."""
+    """Raises ValueError, in one line, unless data.path is a Lance dataset."""
 
     data_path = config["data"]["path"]
-    if not config["data"]["fake_data"] and not pathlib.Path(data_path).is_file():
-        raise ValueError(f"data.path is {data_path!r}, which is not a file. Give an HDF5 episode file.")
+    if config["data"]["fake_data"]:
+        return
+    if not pathlib.Path(data_path).exists():
+        raise ValueError(f"data.path is {data_path!r}, which does not exist. Give a Lance episode dataset.")
+    check_format(data_path)
 
 
 def env(config: dict[str, Any]) -> str | None:

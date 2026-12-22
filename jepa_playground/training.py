@@ -136,11 +136,15 @@ class SeededShuffle(Sampler[tuple[int, int]]):
 
 
 def train_loader(
-    dataset: Dataset, data_config: dict[str, Any], collate_fn: Callable[[list], Any] | None = None
+    dataset: Dataset,
+    data_config: dict[str, Any],
+    collate_fn: Callable[[list], Any] | None = None,
+    start_method: str | None = None,
 ) -> DataLoader:
     """Returns the shuffled loader a method trains on, of data.batch_size and without the last short batch.
 
-    With data.num_workers above 0 the workers live for the whole run, and each item is drawn from its own seed.
+    With data.num_workers above 0 the workers live for the whole run, and each item is drawn from its own seed. They
+    are started with start_method ("fork", "spawn" or "forkserver"), the platform's own when omitted.
     """
 
     batch_size, num_workers = data_config["batch_size"], data_config.get("num_workers", 0)
@@ -154,6 +158,7 @@ def train_loader(
         collate_fn=collate_fn,
         num_workers=num_workers,
         persistent_workers=True,
+        multiprocessing_context=start_method,
         # the loader seeds its workers from this, not from torch's generator, whose draws an epoch must repeat.
         generator=torch.Generator(),
     )

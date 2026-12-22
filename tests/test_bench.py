@@ -348,7 +348,7 @@ CANNED: dict[str, Any] = {
         (["no-such-config.yaml"], "no-such-config.yaml"),
         ([str(VARIANTS / IJEPA_CONFIG), "variant=my.methd.train"], "there is no module named 'my'"),
         ([str(VARIANTS / IJEPA_CONFIG), "model.num_heads=5"], "does not divide model.embedding_dimension"),
-        ([str(VARIANTS / "lewm/configs/pusht_LeWM.yaml"), "data.path=none.h5"], "data.path is 'none.h5'"),
+        ([str(VARIANTS / "lewm/configs/pusht_LeWM.yaml"), "data.path=none.lance"], "data.path is 'none.lance'"),
     ],
 )
 def test_cli_errors_exit_2_with_one_line_and_measure_nothing(
