@@ -27,6 +27,8 @@ class Method:
             holds; None for a method that is not a world model.
         held_out_episodes: held_out_episodes(config, num_steps, frameskip) returns windows of episodes training never
             drew; None for a method that is not a world model.
+        resolve: resolve(config) sets, in place, the settings the config takes from elsewhere, such as a checkpoint.
+            It runs before check and before the config is compared with a run to resume.
         check: check(config) raises ValueError, in one line, for a setting of the method's that cannot work.
         env: env(config) returns the name of the environment the config's episodes come from, which the evaluation
             then need not be told; None if the config does not say.
@@ -39,6 +41,7 @@ class Method:
     load_split: Callable[[dict[str, Any], str, str | None], Labelled] | None = None
     load_world_model: Callable[[dict[str, Any], dict[str, Any], torch.device], WorldModel] | None = None
     held_out_episodes: Callable[[dict[str, Any], int, int], EpisodeDataset] | None = None
+    resolve: Callable[[dict[str, Any]], None] = lambda config: None
     check: Callable[[dict[str, Any]], None] = lambda config: None
     env: Callable[[dict[str, Any]], str | None] = lambda config: None
     train: Callable[[dict[str, Any]], object] | None = None
