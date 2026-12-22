@@ -194,7 +194,7 @@ class VideoClips(Dataset):
 
     def __init__(
         self,
-        cache: pathlib.Path,
+        cache: pathlib.Path | dict[str, Any],
         num_frames: int,
         split: str,
         test_fraction: float | None,
@@ -202,7 +202,8 @@ class VideoClips(Dataset):
         random_start: bool = False,
     ) -> None:
 
-        data = _read_cache(cache)
+        # a dict is a cache already in memory: its "frames", "labels" and "classes".
+        data = cache if isinstance(cache, dict) else _read_cache(cache)
         test = held_out(data["labels"], test_fraction).tolist()
         # skip videos too short for one clip, and those of the other split
         keep = [
@@ -264,19 +265,9 @@ class FakeVideoClips(VideoClips):
             for _ in range(num_videos)
         ]
         labels = torch.randint(0, num_classes, (num_videos,), generator=generator)
-        keep = held_out(labels, test_fraction) == (split == "test")
-        self.frames = [video for video, kept in zip(frames, keep, strict=True) if kept]
-        self.labels = labels[keep]
-        self.classes = [f"fake_{i}" for i in range(num_classes)]
-        self.num_frames = num_frames
-        self.random_start = random_start
-        self.transform = v2.Compose(
-            [
-                *augmentations,
-                v2.ToDtype(torch.float32, scale=True),
-                v2.Normalize(IMAGENET_MEAN, IMAGENET_STD),
-            ]
-        )
+        classes = [f"fake_{i}" for i in range(num_classes)]
+        data = {"frames": frames, "labels": labels, "classes": classes}
+        super().__init__(data, num_frames, split, test_fraction, augmentations, random_start)
 
 
 # name -> function that decodes the dataset into a cache of videos, if not already done, and returns its path

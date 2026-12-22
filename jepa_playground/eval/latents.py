@@ -7,10 +7,9 @@ import torch
 from torch import Tensor
 from torch.utils.data import DataLoader
 
-from jepa_playground import run, variants
+from jepa_playground import run, runtime, variants
 from jepa_playground.data.episodes import EpisodeDataset, EpisodeSubset, split_episodes
 from jepa_playground.eval import features
-from jepa_playground.utils import general_utils
 from jepa_playground.world_model import WorldModel
 
 BATCH_SIZE = 64
@@ -97,7 +96,7 @@ def run_latents(
             columns: dict[str, Tensor] = cached["columns"]
             return columns
 
-    device = device or general_utils.pick_device("auto")
+    device = device or runtime.pick_device("auto")
     model = method.load_world_model(config, checkpoint, device)
     dataset = choose_episodes(method.held_out_episodes(config, 1, 1), settings["episodes"], settings["seed"])
     test_episodes = split_episodes(dataset, settings["test_fraction"], settings["seed"])[1].episodes

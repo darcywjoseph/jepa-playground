@@ -22,7 +22,6 @@ import torch
 from jepa_playground import fit, runtime, variants
 from jepa_playground.data import Labelled
 from jepa_playground.eval import online
-from jepa_playground.utils import general_utils, training_utils
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa.train import log_media
@@ -79,13 +78,13 @@ def train_phase(
 
     optimiser_config, phase_config = config["optimization"], config["phases"][phase]
 
-    device = general_utils.pick_device(config["runtime"]["device"])
+    device = runtime.pick_device(config["runtime"]["device"])
     model, optimizer, loader, num_classes = build(config, device, phase)
     if init is not None:
         model.load_state_dict(init)
 
     total_steps = fit.total_steps(config, loader, phase)
-    warmup_steps = training_utils.warmup_steps(total_steps, phase_config.get("warmup_fraction", 0.0))
+    warmup_steps = fit.warmup_steps(total_steps, phase_config.get("warmup_fraction", 0.0))
     logger.info(
         f"[{phase}] device {device}, {len(cast(Sized, loader.dataset))} videos, "
         f"{phase_config['num_frames']} frames, {len(loader)} steps per epoch, {total_steps} steps, "
@@ -96,10 +95,10 @@ def train_phase(
         peak = optimiser_config["lr"]
         if phase == "pretrain":
             start = optimiser_config["start_lr"]
-            learning_rate = training_utils.warmup_cosine_schedule(step, total_steps, warmup_steps, start, peak, peak)
+            learning_rate = fit.warmup_cosine_schedule(step, total_steps, warmup_steps, start, peak, peak)
         else:
-            learning_rate = training_utils.linear_schedule(step, total_steps, peak, optimiser_config["final_lr"])
-        training_utils.set_lr_and_weight_decay(optimizer, learning_rate, optimiser_config["weight_decay"])
+            learning_rate = fit.linear_schedule(step, total_steps, peak, optimiser_config["final_lr"])
+        fit.set_lr_and_weight_decay(optimizer, learning_rate, optimiser_config["weight_decay"])
         return learning_rate, None, optimiser_config["ema"]
 
     probe = fit.train_masked(

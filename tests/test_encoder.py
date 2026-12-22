@@ -9,7 +9,7 @@ import torch
 from torch import nn
 
 from jepa_playground import losses
-from jepa_playground.encoder import Block, PatchEmbedding, PatchEmbedding3D, VisionTransformer, gather_tokens
+from jepa_playground.encoder import Block, PatchEmbedding, VisionTransformer, gather_tokens
 from jepa_playground.predictor import Predictor
 from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
@@ -74,7 +74,7 @@ def test_patch_tokens_come_out_in_row_major_order() -> None:
 
 
 def test_tube_tokens_come_out_time_then_row_then_column() -> None:
-    embedding = PatchEmbedding3D(patch_size=2, tubelet_size=2, input_channels=1, embedding_dimension=1)
+    embedding = PatchEmbedding(patch_size=2, input_channels=1, embedding_dimension=1, tubelet_size=2)
     with torch.no_grad():
         embedding.projection.weight.fill_(0.125)  # mean of the 2x2x2 tube
         nn.init.zeros_(embedding.projection.bias)  # type: ignore[arg-type]

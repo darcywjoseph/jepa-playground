@@ -12,7 +12,7 @@ from jepa_playground import results
 from jepa_playground.data.episodes import Episodes, EpisodeSubset
 from jepa_playground.envs import toy_env
 from jepa_playground.eval import __main__ as eval_cli
-from jepa_playground.eval import analysis, latents
+from jepa_playground.eval import analysis, diagnostics, latents
 from tests.test_world_eval import ExactToyModel, tiny_run
 
 CPU = torch.device("cpu")
@@ -39,7 +39,7 @@ def test_r_squared_is_one_for_the_truth_zero_for_the_mean_and_nan_for_a_constant
 def test_points_along_one_direction_have_one_component_and_sit_at_their_distance_along_it() -> None:
     along = torch.linspace(-1, 1, 21)
     direction = torch.tensor([1.0, 1.0, 0.0, 0.0]) / 2**0.5
-    projected, shares = analysis.principal_components(along[:, None] * direction, 3)
+    projected, shares = diagnostics.principal_components(along[:, None] * direction, 3)
 
     assert shares.shape == (4,) and shares[0] == pytest.approx(1.0) and shares.sum() == pytest.approx(1.0)
     assert torch.allclose(projected[:, 0].abs(), along.abs(), atol=1e-6)
@@ -47,7 +47,7 @@ def test_points_along_one_direction_have_one_component_and_sit_at_their_distance
 
 
 def test_fewer_dimensions_than_components_are_padded_with_zeros() -> None:
-    projected, shares = analysis.principal_components(torch.randn(10, 2), 3)
+    projected, shares = diagnostics.principal_components(torch.randn(10, 2), 3)
     assert projected.shape == (10, 3) and shares.shape == (2,) and (projected[:, 2] == 0).all()
 
 

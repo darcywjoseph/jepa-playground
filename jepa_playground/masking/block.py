@@ -5,12 +5,10 @@ For each image, we pick:
     - a context block with targets cut out, this is provided to the model as input.
 """
 
-import math
-
 import torch
 from torch.utils.data import default_collate
 
-from jepa_playground.masking.common import stack_indices
+from jepa_playground.masking.common import block, block_size, stack_indices, uniform
 
 
 class MultiBlockMaskCollator:
@@ -38,36 +36,12 @@ class MultiBlockMaskCollator:
         self.context_scale = context_scale
         self.min_keep = min_keep
 
-    def _sample_uniform(self, low: float, high: float) -> float:
-        """Get a random float drawn uniformly from given range [low, high]."""
-        return low + torch.rand(1).item() * (high - low)
+    def _sample_block_size(self, scale: tuple[float, float], aspect_ratio: tuple[float, float]) -> tuple[int, int]:
+        """Returns a (height, width) in patches covering about a share of the image drawn from scale."""
 
-    def _sample_target_block_size(
-        self, scale: tuple[float, float], aspect_ratio: tuple[float, float]
-    ) -> tuple[int, int]:
-        """sample a (height, width) in patches covering approx 'scale' of image."""
-
-        area = self._sample_uniform(*scale) * self.num_patches
-        ratio = self._sample_uniform(*aspect_ratio)
-
-        height = round(math.sqrt(area * ratio))
-        width = round(math.sqrt(area / ratio))
-
+        area = uniform(*scale) * self.num_patches
         # as in the official code, a block never spans the whole grid.
-        height = max(min(height, self.grid_size - 1), 1)
-        width = max(min(width, self.grid_size - 1), 1)
-
-        return height, width
-
-    def _sample_target_block(self, height: int, width: int) -> torch.Tensor:
-        """sample a [grid, grid] boolean mask with one block at a random positions."""
-
-        top = torch.randint(0, self.grid_size - height + 1, (1,)).item()
-        left = torch.randint(0, self.grid_size - width + 1, (1,)).item()
-
-        mask = torch.zeros(self.grid_size, self.grid_size, dtype=torch.bool)
-        mask[top : top + height, left : left + width] = True
-        return mask
+        return block_size(area, aspect_ratio, self.grid_size - 1)
 
     def __call__(self, batch: list) -> tuple:
         """Collate a batch of images and labels and attach masks.
@@ -87,8 +61,8 @@ class MultiBlockMaskCollator:
         # block sizes are shared across the whole batch,
         #   but positions are samples independently for each image, label pair.
 
-        target_height, target_width = self._sample_target_block_size(self.target_scale, self.target_aspect_ratio)
-        context_height, context_width = self._sample_target_block_size(self.context_scale, (1.0, 1.0))
+        target_height, target_width = self._sample_block_size(self.target_scale, self.target_aspect_ratio)
+        context_height, context_width = self._sample_block_size(self.context_scale, (1.0, 1.0))
 
         context_masks = []
         target_masks: list[list[torch.Tensor]] = [[] for _ in range(self.num_targets)]
@@ -97,13 +71,13 @@ class MultiBlockMaskCollator:
             # 20 is from the I-JEPA implementation. The official collator keeps the targets and lets the
             # context overlap them when no context fits. We redraw the targets, so the context never sees a target.
             for _ in range(20):
-                targets = [self._sample_target_block(target_height, target_width) for _ in range(self.num_targets)]
+                targets = [block(self.grid_size, target_height, target_width) for _ in range(self.num_targets)]
                 covered = torch.stack(targets).any(dim=0)
 
                 # remove target patches from the context so model cannot see them.
                 # resample up to 20 times if the context block is too small (less than min_keep patches).
                 for _ in range(20):
-                    context = self._sample_target_block(context_height, context_width) & ~covered
+                    context = block(self.grid_size, context_height, context_width) & ~covered
                     if context.sum() >= self.min_keep:
                         break
                 else:

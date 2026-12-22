@@ -12,7 +12,6 @@ from torch.utils.data import DataLoader, TensorDataset
 
 from jepa_playground import fit, run, variants
 from jepa_playground.data import Labelled
-from jepa_playground.utils import training_utils
 
 
 class Toy(nn.Module):
@@ -45,7 +44,7 @@ def build(
     model = Toy(config["model"]["input_dimension"], config["model"]["embedding_dimension"]).to(device)
     optimization = config["optimization"]
     optimizer = torch.optim.AdamW(
-        training_utils.sort_parameter_groups(model), lr=optimization["lr"], weight_decay=optimization["weight_decay"]
+        fit.sort_parameter_groups(model), lr=optimization["lr"], weight_decay=optimization["weight_decay"]
     )
     loader = DataLoader(load_split(config, "train").dataset, batch_size=config["data"]["batch_size"], shuffle=True)
     return model, optimizer, loader

@@ -4,8 +4,8 @@ import pytest
 import torch
 from torch import nn
 
-from jepa_playground.utils import training_utils
-from jepa_playground.utils.training_utils import linear_schedule, warmup_cosine_schedule
+from jepa_playground import fit
+from jepa_playground.fit import linear_schedule, warmup_cosine_schedule
 
 TOTAL = 110
 WARMUP = 10
@@ -48,9 +48,9 @@ def test_linear_with_zero_total_steps_does_not_divide_by_zero() -> None:
 
 
 def test_set_lr_and_weight_decay_leaves_the_no_decay_group_at_zero() -> None:
-    optimizer = torch.optim.AdamW(training_utils.sort_parameter_groups(nn.Linear(2, 2)))
+    optimizer = torch.optim.AdamW(fit.sort_parameter_groups(nn.Linear(2, 2)))
 
-    training_utils.set_lr_and_weight_decay(optimizer, learning_rate=0.5, weight_decay=0.1)
+    fit.set_lr_and_weight_decay(optimizer, learning_rate=0.5, weight_decay=0.1)
 
     decay, no_decay = optimizer.param_groups
     assert (decay["lr"], decay["weight_decay"]) == (0.5, 0.1)
@@ -61,12 +61,12 @@ def test_set_lr_and_weight_decay_leaves_the_no_decay_group_at_zero() -> None:
     ("total", "fraction", "expected"), [(100, 0.05, 5), (6, 0.05, 0), (10, 0.0, 0), (250, 0.01, 2), (150, 0.01, 2)]
 )
 def test_warmup_steps_are_the_nearest_whole_share_of_the_run(total: int, fraction: float, expected: int) -> None:
-    assert training_utils.warmup_steps(total, fraction) == expected
+    assert fit.warmup_steps(total, fraction) == expected
 
 
 def test_a_warmup_share_outside_the_run_is_refused() -> None:
     with pytest.raises(ValueError, match="between 0 and 1"):
-        training_utils.warmup_steps(100, 1.5)
+        fit.warmup_steps(100, 1.5)
 
 
 def test_set_cosine_schedule_sets_both_values_and_holds_the_weight_decay_without_a_final_one() -> None:
@@ -74,7 +74,7 @@ def test_set_cosine_schedule_sets_both_values_and_holds_the_weight_decay_without
     optimizer = torch.optim.AdamW(parameters)
     section = {"start_lr": 0.0, "lr": 1.0, "final_lr": 0.0, "weight_decay": 0.1}
 
-    assert training_utils.set_cosine_schedule(optimizer, section, 5, 20, 10) == (0.5, 0.1)
+    assert fit.set_cosine_schedule(optimizer, section, 5, 20, 10) == (0.5, 0.1)
     assert (optimizer.param_groups[0]["lr"], optimizer.param_groups[0]["weight_decay"]) == (0.5, 0.1)
     falling = {**section, "final_weight_decay": 0.3}
-    assert training_utils.set_cosine_schedule(optimizer, falling, 20, 20, 10) == (0.0, 0.3)
+    assert fit.set_cosine_schedule(optimizer, falling, 20, 20, 10) == (0.0, 0.3)

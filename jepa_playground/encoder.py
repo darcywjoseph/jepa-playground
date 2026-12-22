@@ -165,40 +165,23 @@ def rotate_3d(x: torch.Tensor, token_idx: torch.Tensor, grid_size: int) -> torch
 
 
 class PatchEmbedding(nn.Module):
-    """Samples and image into patches and embeds each patch into a vector."""
+    """Cuts an image into patches, or a video into tubes when given a tubelet_size, and embeds each into a vector."""
 
-    def __init__(self, patch_size: int, input_channels: int, embedding_dimension: int) -> None:
+    def __init__(
+        self, patch_size: int, input_channels: int, embedding_dimension: int, tubelet_size: int | None = None
+    ) -> None:
         super().__init__()
-        self.projection = nn.Conv2d(
-            in_channels=input_channels,
-            out_channels=embedding_dimension,
-            kernel_size=patch_size,
-            stride=patch_size,
-        )
+        self.projection: nn.Conv2d | nn.Conv3d
+        if tubelet_size is None:
+            self.projection = nn.Conv2d(input_channels, embedding_dimension, patch_size, stride=patch_size)
+        else:
+            tube = (tubelet_size, patch_size, patch_size)
+            self.projection = nn.Conv3d(input_channels, embedding_dimension, tube, stride=tube)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Returns patch tokens of shape [B, N, D] for images of shape [B, C, H, W]."""
+        """Returns tokens [B, N, D] for images [B, C, H, W], or for videos [B, C, T, H, W]."""
 
-        x = self.projection(x)  # [B, D, H/patch_size, W/patch_size]
-        return x.flatten(2).transpose(1, 2)  # [B, N, D]
-
-
-class PatchEmbedding3D(nn.Module):
-    """Sample video into tubes then embeds each to a vector."""
-
-    def __init__(self, patch_size: int, tubelet_size: int, input_channels: int, embedding_dimension: int) -> None:
-        super().__init__()
-        self.projection = nn.Conv3d(
-            in_channels=input_channels,
-            out_channels=embedding_dimension,
-            kernel_size=(tubelet_size, patch_size, patch_size),
-            stride=(tubelet_size, patch_size, patch_size),
-        )
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Returns tube tokens of shape [B, N, D] for videos of shape [B, C, T, H, W]."""
-
-        x = self.projection(x)  # [B, D, T/tubelet_size, H/patch_size, W/patch_size]
+        x = self.projection(x)  # [B, D, H/patch_size, W/patch_size], with T/tubelet_size before H for a video
         return x.flatten(2).transpose(1, 2)  # [B, N, D]
 
 
@@ -371,11 +354,8 @@ class VisionTransformer(nn.Module):
         self.use_rope = use_rope
         self.adds_positions = learned_positions or not use_rope
 
-        self.patch_embedding: nn.Module
-        if num_frames > 1:
-            self.patch_embedding = PatchEmbedding3D(patch_size, tubelet_size, 3, embedding_dimension)
-        else:
-            self.patch_embedding = PatchEmbedding(patch_size, 3, embedding_dimension)
+        tubelet = tubelet_size if num_frames > 1 else None
+        self.patch_embedding = PatchEmbedding(patch_size, 3, embedding_dimension, tubelet)
 
         # RoPE adds position inside attention instead, so no position buffer (which also lets checkpoints
         # load at a different image_size / num_frames).

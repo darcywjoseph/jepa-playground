@@ -16,7 +16,6 @@ from torch.utils.data import DataLoader, Dataset, default_collate
 from jepa_playground import components, fit, regularizers, runtime, variants
 from jepa_playground.data import Labelled, images
 from jepa_playground.eval import diagnostics, online, visualize
-from jepa_playground.utils import training_utils
 from jepa_playground.variants.lejepa.model import LeJEPA
 
 logger = logging.getLogger(__name__)
@@ -116,14 +115,7 @@ def build(
         images.build_augmentations(data_config["augmentations"], image_size),
         fake=data_config["fake_data"],
     )
-    loader = DataLoader(
-        Views(train_set.dataset, data_config["num_views"]),
-        batch_size=data_config["batch_size"],
-        shuffle=True,
-        drop_last=True,
-        collate_fn=flatten_views,
-        num_workers=data_config["num_workers"],
-    )
+    loader = fit.train_loader(Views(train_set.dataset, data_config["num_views"]), data_config, flatten_views)
 
     # every parameter decays, biases and norms too, as in the reference.
     optimizer = torch.optim.AdamW(
@@ -175,7 +167,7 @@ def train(config: dict[str, Any]) -> LeJEPA:
 
         total_steps = fit.total_steps(config, loader)
 
-        warmup_steps = training_utils.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
+        warmup_steps = fit.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
 
         logger.info(f"device {device}, {len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps")
 
@@ -185,7 +177,7 @@ def train(config: dict[str, Any]) -> LeJEPA:
         knn = functools.partial(fit.knn, config, model, load_split, config["data"]["batch_size"], device, path)
         runtime.compile_modules(settings, *model.children())
         for epoch, step, (views, labels) in fit.steps(config, path, loader, parts, device, end_epoch=knn):
-            learning_rate, weight_decay = training_utils.set_cosine_schedule(
+            learning_rate, weight_decay = fit.set_cosine_schedule(
                 optimizer, optimiser_config, step, total_steps, warmup_steps
             )
 

@@ -7,7 +7,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from jepa_playground import regularizers
-from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD
+from jepa_playground.data import normalised
 
 
 def projector(dimension: int, hidden: int) -> nn.Sequential:
@@ -171,11 +171,7 @@ class LeWM(nn.Module):
     def encode(self, frames: torch.Tensor) -> torch.Tensor:
         """frames [B, T, 3, H, W], uint8 or already normalised -> latents [B, T, D]."""
 
-        if frames.dtype == torch.uint8:
-            mean, std = (
-                frames.new_tensor(v, dtype=torch.float32)[:, None, None] for v in (IMAGENET_MEAN, IMAGENET_STD)
-            )
-            frames = (frames / 255 - mean) / std
+        frames = normalised(frames)
         latents: torch.Tensor = self.projector(self.encoder(frames.flatten(0, 1))[:, 0])
         return latents.unflatten(0, frames.shape[:2])
 

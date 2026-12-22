@@ -12,7 +12,7 @@ from torchvision.utils import make_grid
 from jepa_playground import run
 from jepa_playground.data import to_pixels
 from jepa_playground.encoder import gather_tokens
-from jepa_playground.utils.general_utils import eval_mode
+from jepa_playground.eval.diagnostics import eval_mode, principal_components
 
 SHOWN = 8
 TSNE_POINTS = 5000
@@ -42,16 +42,6 @@ def _patches(values: torch.Tensor, size: tuple[int, int]) -> torch.Tensor:
     side = math.isqrt(values.size(1))
     grid = values.float().unflatten(1, (side, side)).permute(0, 3, 1, 2)
     return F.interpolate(grid, size=size, mode="nearest")
-
-
-def _principal(rows: torch.Tensor, count: int) -> torch.Tensor:
-    """Returns [N, count], the rows [N, D] on their first principal components, the largest first."""
-
-    rows = rows.detach().cpu().double()
-    rows = rows - rows.mean(dim=0)
-    # eigenvectors of the D by D covariance come in ascending order and the same way on every call.
-    vectors = torch.linalg.eigh(rows.T @ rows).eigenvectors
-    return (rows @ vectors[:, -count:].flip(1)).float()
 
 
 def _unit(values: torch.Tensor) -> torch.Tensor:
@@ -106,7 +96,7 @@ def patch_features(images: torch.Tensor, tokens: torch.Tensor) -> torch.Tensor:
             so a colour means the same in every input.
     """
 
-    colours = _unit(_principal(tokens.flatten(0, 1), 3)).unflatten(0, tokens.shape[:2])
+    colours = _unit(principal_components(tokens.flatten(0, 1).detach().cpu(), 3)[0]).unflatten(0, tokens.shape[:2])
     maps = _patches(colours, (images.size(2), images.size(3)))
     return make_grid(torch.cat([images.cpu(), maps]), nrow=images.size(0))
 
@@ -137,7 +127,7 @@ def projection(features: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
         labels: [N] class indices; each class gets its own hue.
     """
 
-    return _scatter(_principal(features, 2), labels)
+    return _scatter(principal_components(features.detach().cpu(), 2)[0], labels)
 
 
 def tsne(features: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:

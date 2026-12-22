@@ -7,14 +7,12 @@ import pathlib
 from typing import Any
 
 import torch
-import torch.nn.functional as F
 from torch import Tensor
 
-from jepa_playground import envs, run, variants
+from jepa_playground import envs, run, runtime, variants
 from jepa_playground.data.episodes import EpisodeDataset, EpisodeSubset
 from jepa_playground.eval import diagnostics, dynamics, latents, world
 from jepa_playground.eval.dynamics import fit_probe, r_squared
-from jepa_playground.utils import general_utils
 from jepa_playground.world_model import WorldModel
 
 logger = logging.getLogger(__name__)
@@ -32,21 +30,6 @@ SETTINGS: dict[str, Any] = {
 COMPONENTS = 3
 WRONG_ACTIONS = 8
 FILE = "analysis.json"
-
-
-def principal_components(features: Tensor, count: int) -> tuple[Tensor, Tensor]:
-    """Returns the projection onto the first count principal components and the variance ratio of every component.
-
-    Returns:
-        [F, count] float32, zero-padded if D < count, and [min(F, D)] float32.
-    """
-
-    centred = features.double() - features.double().mean(dim=0)
-    _, singular, directions = torch.linalg.svd(centred, full_matrices=False)
-    variance = singular.square()
-    shares = variance / variance.sum() if variance.sum() > 0 else variance
-    projected = centred @ directions[:count].T
-    return F.pad(projected, (0, count - projected.size(1))).float(), shares.float()
 
 
 def analyse(
@@ -90,7 +73,7 @@ def analyse(
     varying = [score for score in scores.values() if score is not None]
     if not varying:
         raise ValueError(f"the {column} column is constant on the test frames.")
-    components, shares = principal_components(features, COMPONENTS)
+    components, shares = diagnostics.principal_components(features, COMPONENTS)
 
     rows = test.nonzero().flatten()
     rows = rows[:: max(1, math.ceil(len(rows) / frames))]
@@ -113,13 +96,13 @@ def analyse(
         "names": list(names),
         "r2": scores,
         "metrics": metrics,
-        "variance": general_utils.rounded(shares),
+        "variance": world.rounded(shares),
         "frames": {
             "episode": columns["episode"][rows].tolist(),
             "step": columns["step"][rows].tolist(),
-            "state": general_utils.rounded(state[rows]),
-            "predicted": general_utils.rounded(predicted[rows]),
-            "components": general_utils.rounded(components[rows]),
+            "state": world.rounded(state[rows]),
+            "predicted": world.rounded(predicted[rows]),
+            "components": world.rounded(components[rows]),
         },
     }
 
@@ -256,7 +239,7 @@ def run_analysis(
     config, checkpoint = run.load_trained(run_dir)
     method = variants.method(config)
     assert method.load_world_model is not None and method.held_out_episodes is not None
-    device = device or general_utils.pick_device("auto")
+    device = device or runtime.pick_device("auto")
     model = method.load_world_model(config, checkpoint, device)
     if settings["stride"] is None:
         settings["stride"] = model.action_block

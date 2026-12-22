@@ -12,7 +12,6 @@ from jepa_playground import envs, run
 from jepa_playground.data.episodes import EpisodeDataset, split_episodes
 from jepa_playground.eval import dynamics
 from jepa_playground.planners import PLANNERS
-from jepa_playground.utils import general_utils
 from jepa_playground.world_model import WorldModel
 
 BATCH_SIZE = 64
@@ -125,9 +124,9 @@ def plan_episodes(
             return
         with torch.no_grad():
             distance = model.cost(latents[:, None], goal)[:, 0]
-        meta = {"success": success.tolist(), "distance": general_utils.rounded(distance)}
+        meta = {"success": success.tolist(), "distance": rounded(distance)}
         if searched:
-            meta["cost"] = general_utils.rounded(torch.stack(searched, dim=1))
+            meta["cost"] = rounded(torch.stack(searched, dim=1))
         run.log_image(run_dir, "plan", step, sheet(frames[:, 0]), meta=meta)
 
     if run_dir is not None:
@@ -256,3 +255,11 @@ def state_probe(
     if scores.isnan().all():
         raise ValueError(f"the {column} column does not vary on the test episodes, so there is nothing to probe.")
     return {"r2": float(scores.nanmean())}
+
+
+def rounded(values: torch.Tensor) -> Any:
+    """Returns values as nested lists of floats with four significant digits, which keeps a logged line short."""
+
+    if values.ndim > 1:
+        return [rounded(row) for row in values]
+    return [float(f"{value:.4g}") for value in values.tolist()]

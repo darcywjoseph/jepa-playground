@@ -26,7 +26,6 @@ from jepa_playground import components, envs, fit, regularizers, runtime, varian
 from jepa_playground.data import to_pixels
 from jepa_playground.data.episodes import Episodes, EpisodeSubset, load_episodes, split_episodes
 from jepa_playground.eval import diagnostics, online, visualize
-from jepa_playground.utils import training_utils
 from jepa_playground.variants.lewm.model import LeWM
 
 logger = logging.getLogger(__name__)
@@ -131,14 +130,7 @@ def build(
     # measured over the whole file, as the official code does.
     model.action_mean.copy_(episodes.action_mean)
     model.action_std.copy_(episodes.action_std)
-    loader = DataLoader(
-        split(config, episodes)[0],
-        batch_size=data_config["batch_size"],
-        shuffle=True,
-        drop_last=True,
-        collate_fn=collate,
-        num_workers=data_config["num_workers"],
-    )
+    loader = fit.train_loader(split(config, episodes)[0], data_config, collate)
 
     # every parameter decays, biases and norms too, as in the official code.
     optimizer = torch.optim.AdamW(
@@ -177,7 +169,7 @@ def train(config: dict[str, Any]) -> LeWM:
     model, optimizer, loader = build(config, device)
 
     total_steps = fit.total_steps(config, loader)
-    warmup_steps = training_utils.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
+    warmup_steps = fit.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
 
     logger.info(f"device {device}, {len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps")
 
@@ -193,7 +185,7 @@ def train(config: dict[str, Any]) -> LeWM:
             encoder_output, watching = online.watch_target_tokens(model.encoder)
             hooks.enter_context(watching)
         for epoch, step, batch in fit.steps(config, path, loader, {"model": model, "optimizer": optimizer}, device):
-            learning_rate, weight_decay = training_utils.set_cosine_schedule(
+            learning_rate, weight_decay = fit.set_cosine_schedule(
                 optimizer, optimiser_config, step, total_steps, warmup_steps
             )
 

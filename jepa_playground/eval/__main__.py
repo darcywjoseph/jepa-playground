@@ -22,12 +22,11 @@ from typing import Any
 
 import torch
 
-from jepa_playground import configure_logging, envs, run, variants
+from jepa_playground import configure_logging, envs, run, runtime, variants
 from jepa_playground.config import apply_override
 from jepa_playground.data import images
 from jepa_playground.eval import analysis, features, probes, visualize, world
 from jepa_playground.planners import PLANNERS
-from jepa_playground.utils import general_utils
 
 logger = logging.getLogger(__name__)
 
@@ -182,7 +181,7 @@ def main() -> None:
     args = parser.parse_args()
 
     try:
-        device = general_utils.pick_device(args.device)
+        device = runtime.pick_device(args.device)
     except RuntimeError as error:
         parser.error(str(error))
 
