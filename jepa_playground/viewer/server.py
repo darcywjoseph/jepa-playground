@@ -90,8 +90,9 @@ def rollouts(path: pathlib.Path) -> dict[str, Any] | None:
     """Returns the last planning evaluation logged in the run directory path, or None if there is none.
 
     {"goal": the path of the image of every episode's goal frame, "settings": the evaluation's settings, with the
-    "columns" of episodes across each image, "steps": for each step logged so far its image "path" and, per episode,
-    "success" and "distance", with "cost" on the steps where plans were made}.
+    "columns" of episodes across each image and which episodes are "solved" at their start, "steps": for each step
+    logged so far its image "path" and, per episode, "success" and "distance", with "cost" on the steps where plans
+    were made}.
     """
 
     found = None
