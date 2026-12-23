@@ -171,6 +171,18 @@ def test_a_hand_written_loop_crashed_in_epoch_1_and_resumed_ends_as_an_uninterru
         toy_loop(config("crashed", resume=True, width=5))
 
 
+def test_a_resume_may_move_or_convert_its_dataset_but_not_read_another(tmp_path: pathlib.Path) -> None:
+    def config(dataset: str, resume: bool = True) -> dict[str, Any]:
+        return {"run": {"name": "x", "dir": str(tmp_path), "seed": 0, "resume": resume}, "data": {"path": dataset}}
+
+    run.start_run(config("data/pusht.h5", resume=False), CPU)
+    (tmp_path / "x" / "ckpt.pt").touch()
+
+    assert run.check_resume(config("/mnt/pusht.lance"))
+    with pytest.raises(ValueError, match=r"data\.path"):
+        run.check_resume(config("data/reacher.lance"))
+
+
 def test_a_new_run_in_a_directory_without_a_checkpoint_drops_the_media_left_there(tmp_path: pathlib.Path) -> None:
     config = {"run": {"name": "x", "dir": str(tmp_path), "seed": 0, "resume": True}}
     path = run.run_dir(config)

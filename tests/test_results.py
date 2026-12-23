@@ -60,6 +60,16 @@ def test_aggregate_averages_seeds_that_read_their_data_from_elsewhere_or_log_at_
     assert row["n"] == 2
 
 
+def test_aggregate_keeps_apart_runs_trained_on_different_datasets() -> None:
+    first, second = result(0, 0.5), result(1, 0.7)
+    first["config"] |= {"data": {"path": "data/pusht.lance"}}
+    second["config"] |= {"data": {"path": "data/reacher.lance"}}
+    without = result(2, 0.9)
+    without["config"] |= {"data": {"path": None}}
+
+    assert [row["n"] for row in results.aggregate([first, second, without])] == [1, 1, 1]
+
+
 @pytest.mark.parametrize("kind, counts", [("bench", [1, 1]), ("bench-env", [1, 1]), ("knn", [2])])
 def test_aggregate_keeps_apart_bench_results_from_different_hardware_but_not_probes(
     kind: str, counts: list[int]
