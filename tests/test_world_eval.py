@@ -206,8 +206,8 @@ def test_the_eval_command_writes_results_the_table_can_read(
 @pytest.mark.parametrize(
     ("task", "message"),
     [
-        ("plan env=moon", "env is 'moon'; give env= one of: cube, pusht, reacher, toy, tworoom."),
-        ("state_probe env=moon", "env is 'moon'; give env= one of: cube, pusht, reacher, toy, tworoom."),
+        ("plan env=moon", "env is 'moon'; give env= one of: cube, pusht, reacher, scene, toy, tworoom."),
+        ("state_probe env=moon", "env is 'moon'; give env= one of: cube, pusht, reacher, scene, toy, tworoom."),
         ("plan env=toy planner=sgd", "planner is 'sgd'; choose from cem, icem, mppi, grad, random."),
         ("plan env=toy horizon=2", "receding_horizon is 5; use 1 to horizon, 2."),
         (

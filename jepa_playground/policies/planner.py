@@ -29,6 +29,7 @@ VIEWS = {
     "cube": View(lambda env: env.goal_frame(), lambda env: env.proprio()),
     "pusht": View(lambda env: env._goal, lambda env: env._get_obs()[[0, 1, -2, -1]]),
     "reacher": View(lambda env: env.goal_frame(), lambda env: env.proprio()),
+    "scene": View(lambda env: env.goal_frame(), lambda env: env.proprio()),
     "toy": View(lambda env: env.goal_frame(), lambda env: env.state.numpy()),
     "tworoom": View(lambda env: env._target_img.numpy().transpose(1, 2, 0), lambda env: env.agent_position.numpy()),
 }

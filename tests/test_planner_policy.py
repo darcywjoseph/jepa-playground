@@ -98,9 +98,8 @@ def test_the_command_refuses_a_run_that_is_not_a_world_model(
 
 
 def test_an_environment_without_a_goal_frame_is_refused() -> None:
-    with pytest.raises(
-        ValueError, match=r"pong has no goal frame to plan to; .* \['cube', 'pusht', 'reacher', 'toy', 'tworoom'\]"
-    ):
+    choices = r"\['cube', 'pusht', 'reacher', 'scene', 'toy', 'tworoom'\]"
+    with pytest.raises(ValueError, match=rf"pong has no goal frame to plan to; .* {choices}"):
         planner.plan_with(ExactToyModel(), "pong", None, planning.SETTINGS, {}, CPU)
 
 
