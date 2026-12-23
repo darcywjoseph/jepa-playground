@@ -155,7 +155,7 @@ jepa-playground view runs/
 
 Steps per second on one CPU core, without and with rendering each step's image:
 
-| Environment | RTX 5090<br>[no rendering] | RTX 5090<br>[rendering] | Apple M5<br>[no rendering] | Apple M5<br>[rendering] |
+| Environment | RTX 5090*<br>[no rendering] | RTX 5090*<br>[rendering] | Apple M5<br>[no rendering] | Apple M5<br>[rendering] |
 |---|---|---|---|---|
 | `pusht` | 5,300 | 450 | 22,000 | 1,400 |
 | `tworoom` | 10,300 | 530 | 60,600 | 1,200 |
@@ -163,7 +163,7 @@ Steps per second on one CPU core, without and with rendering each step's image:
 | `cube` | 1,200 | 770 | 3,900 | 230 |
 | `scene` | 870 | 560 | 2,600 | 210 |
 
-The RTX 5090 machine has an AMD EPYC 7V13. Its `tworoom` figures are with `OMP_NUM_THREADS=1`.
+\* with an AMD EPYC 7V13 CPU, in a container limited to a share of its cores. There `tworoom` needs `OMP_NUM_THREADS=1` to render at this speed.
 
 ```bash
 jepa-playground bench-env cube    # measure it on your machine
