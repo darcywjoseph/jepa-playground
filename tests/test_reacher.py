@@ -37,6 +37,7 @@ def test_success_is_both_joints_near_the_angles_of_the_goal(
     env._set_goal_state(goal)
     env._set_state(goal + [*offset, 0, 0, 0, 0])
 
+    assert envs.find("reacher").at_goal(env) is success
     assert env.step(np.zeros(2, dtype=np.float32))[2] is success
 
 

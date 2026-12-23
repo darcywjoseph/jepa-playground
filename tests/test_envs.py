@@ -1,6 +1,7 @@
 import re
 import subprocess
 import sys
+from typing import Any
 
 import numpy as np
 import pytest
@@ -30,6 +31,47 @@ def test_the_same_seed_gives_the_same_episodes(name: str) -> None:
 
     assert np.array_equal(frames(0), frames(0))
     assert not np.array_equal(frames(0), frames(1))
+
+
+def judged(name: str, start: np.ndarray, goal: np.ndarray) -> tuple[bool, bool]:
+    """Returns whether a start is at a goal by the registry, then by a step that asks for no movement."""
+
+    env: Any = envs.make(name, 1, seed=0).envs[0].unwrapped
+    env._set_state(start)
+    env._set_goal_state(goal)
+    return envs.find(name).at_goal(env), bool(env.step(np.zeros(env.action_space.shape, dtype=np.float32))[2])
+
+
+@pytest.mark.parametrize("name", sorted(envs.ENVS))
+def test_a_start_is_at_its_own_state_and_not_at_that_of_another_episode(name: str) -> None:
+    states = []
+    for single in envs.make(name, 2, seed=0).envs:
+        observation, info = single.reset()
+        columns = {**info, **observation} if isinstance(observation, dict) else info
+        states.append(np.array(columns[envs.find(name).state_column]))
+
+    assert judged(name, states[0], states[0]) == (True, True)
+    assert judged(name, states[0], states[1]) == (False, False)
+
+
+@pytest.mark.parametrize(
+    ("name", "start", "offset", "success"),
+    [
+        ("pusht", (100, 100, 300, 300, 0.1, 0, 0), (19, 0, 0, 0, 0, 0, 0), True),
+        ("pusht", (100, 100, 300, 300, 0.1, 0, 0), (21, 0, 0, 0, 0, 0, 0), False),
+        ("pusht", (100, 100, 300, 300, 0.1, 0, 0), (0, 0, 0, 0, 2 * np.pi - 0.3, 0, 0), True),
+        ("pusht", (100, 100, 300, 300, 0.1, 0, 0), (0, 0, 0, 0, 0.4, 0, 0), False),
+        ("toy", (0.5, 0.5), (0.09, 0), True),
+        ("toy", (0.5, 0.5), (0.11, 0), False),
+        ("tworoom", (50, 50), (15.9, 0), True),
+        ("tworoom", (50, 50), (16.1, 0), False),
+    ],
+)
+def test_the_registry_and_step_agree_on_how_near_the_goal_is_near_enough(
+    name: str, start: tuple[float, ...], offset: tuple[float, ...], success: bool
+) -> None:
+    state = np.array(start, dtype=np.float32)
+    assert judged(name, state, state + np.array(offset, dtype=np.float32)) == (success, success)
 
 
 @pytest.mark.parametrize(

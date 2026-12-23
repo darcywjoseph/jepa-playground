@@ -2,9 +2,11 @@
 
 import importlib
 import math
+import operator
 import os
 import sys
-from typing import TYPE_CHECKING, NamedTuple
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 if TYPE_CHECKING:
     from gymnasium.vector import SyncVectorEnv
@@ -18,7 +20,7 @@ class Env(NamedTuple):
     """An environment's module, class, state column, state entry names and step limit of a collected episode.
 
     goal_state is the goal a collected episode plays to, for an environment that would otherwise draw one it does
-    not show.
+    not show. at_goal tells whether an unwrapped environment is at its goal now, as `step` would judge its state.
     """
 
     module: str
@@ -27,6 +29,15 @@ class Env(NamedTuple):
     state_names: tuple[str, ...] = ()
     max_steps: int = 100
     goal_state: tuple[float, ...] | None = None
+    at_goal: Callable[[Any], bool] = operator.methodcaller("_at_goal")
+
+
+def _pusht_at_goal(env: Any) -> bool:
+    return bool(env.eval_state(env.goal_state, env._get_obs())[0])
+
+
+def _two_room_at_goal(env: Any) -> bool:
+    return float((env.agent_position - env.target_position).norm()) < 16.0  # the distance written in its step
 
 
 ARM_JOINTS = ("shoulder_pan", "shoulder_lift", "elbow", "wrist_1", "wrist_2", "wrist_3")
@@ -54,6 +65,7 @@ ENVS = {
         200,
         # the T on the green outline the frames show, and the agent below it.
         (256.0, 400.0, 256.0, 256.0, math.pi / 4, 0.0, 0.0),
+        at_goal=_pusht_at_goal,
     ),
     "reacher": Env(
         "jepa_playground.envs.reacher",
@@ -75,7 +87,13 @@ ENVS = {
         300,
     ),
     "toy": Env("jepa_playground.envs.toy", "ToyEnv", "state", ("x", "y")),
-    "tworoom": Env("jepa_playground.envs.two_room", "TwoRoomEnv", "proprio", ("agent_x", "agent_y")),
+    "tworoom": Env(
+        "jepa_playground.envs.two_room",
+        "TwoRoomEnv",
+        "proprio",
+        ("agent_x", "agent_y"),
+        at_goal=_two_room_at_goal,
+    ),
 }
 # the extra that installs each package an environment may lack.
 EXTRAS = {

@@ -8,10 +8,11 @@ Usage:
     jepa-playground eval <run_dir> analysis [episodes=200 frames=2000 env=pusht ...]
 
 The first runs kNN and linear probes on frozen features. The others need a world model: plan measures how often
-planning reaches a goal taken from held-out episodes, rollout the error of imagined latents by horizon, and state_probe
-how well a linear map reads the state from a latent. analysis writes state probes and PCA of the latents for the
-viewer. Any setting of the task or of its planner can be replaced. env= is needed only when the run's config does not
-name its environment. A planner other than the default writes result-plan-<planner>.json.
+planning reaches a goal taken from held-out episodes and how many starts are there already, rollout the error of
+imagined latents by horizon, and state_probe how well a linear map reads the state from a latent. analysis writes state
+probes and PCA of the latents for the viewer. Any setting of the task or of its planner can be replaced. env= is needed
+only when the run's config does not name its environment. A planner other than the default writes
+result-plan-<planner>.json.
 """
 
 import argparse

@@ -76,7 +76,7 @@ class ReacherEnv(gymnasium.Env):
         self.data.ctrl[:] = action
         for _ in range(PHYSICS_STEPS):
             mujoco.mj_step(_model(), self.data)
-            success = bool((np.abs(self.data.qpos - self.goal_state[:2]) < SUCCESS_ANGLE).all())
+            success = self._at_goal()
             if success:
                 break
         mujoco.mj_kinematics(_model(), self.data)
@@ -97,6 +97,9 @@ class ReacherEnv(gymnasium.Env):
         """Returns the joint angles and velocities, float32 [4]."""
 
         return np.concatenate([self.data.qpos, self.data.qvel], dtype=np.float32)
+
+    def _at_goal(self) -> bool:
+        return bool((np.abs(self.data.qpos - self.goal_state[:2]) < SUCCESS_ANGLE).all())
 
     def _info(self) -> dict[str, Any]:
         to_target = self.target - self._fingertip()

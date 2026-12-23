@@ -229,4 +229,4 @@ def test_planning_is_evaluated_on_a_collected_dataset(tmp_path: pathlib.Path, mo
         ExactToyModel(), windows, settings, {"samples": 64, "topk": 8, "iterations": 5}, torch.device("cpu")
     )
 
-    assert result == {"success_rate": 1.0}
+    assert result["success_rate"] == 1.0
