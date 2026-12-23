@@ -1,10 +1,12 @@
 """Fixed-length windows over episodes of pixels and actions, held in memory or in a Lance dataset."""
 
+import contextlib
 import functools
 import itertools
 import multiprocessing
 import os
 import pathlib
+import queue
 import shlex
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -192,8 +194,9 @@ def append_episodes(
 ) -> None:
     """Adds episodes after those of the Lance dataset at path, which is created if missing.
 
-    They are read one at a time, so a generator can give more than memory holds. They are added all together or, on an
-    error, not at all. Only one process may write to a dataset at a time.
+    They are read one at a time, so a generator can give more than memory holds, and on the thread that calls this, so
+    one that draws frames keeps to the thread its renderer belongs to. They are added all together or, on an error,
+    not at all. Only one process may write to a dataset at a time.
 
     Args:
         path: The Lance dataset, a directory ending in .lance.
@@ -217,37 +220,59 @@ def append_episodes(
         types = {field.name: field.type for field in dataset.schema}
         first_episode = int(LanceColumn(dataset, "episode_idx")[:].max()) + 1
     schema = arrow.schema(list(types.items()))
-    errors: list[Exception] = []
 
     def batches(pool: ThreadPoolExecutor) -> Iterator[Any]:
-        try:
-            for index, episode in enumerate(itertools.chain([first], remaining), first_episode):
-                lengths = {key: len(column) for key, column in episode.items()}
-                length = lengths["action"]
-                if any(other != length for other in lengths.values()):
-                    raise ValueError(f"the columns of an episode must each have a row per step, not {lengths}")
-                if (found := _arrow_types(arrow, episode)) != types:
-                    raise ValueError(f"cannot add an episode of {_named(found)} to {path}, which holds {_named(types)}")
-                columns = {**episode, "episode_idx": torch.full((length,), index), "step_idx": torch.arange(length)}
-                arrays = [_arrow_array(arrow, columns[key], kind, encode, pool) for key, kind in types.items()]
-                yield arrow.record_batch(arrays, schema=schema)
-        except Exception as error:
-            errors.append(error)
-            raise
+        for index, episode in enumerate(itertools.chain([first], remaining), first_episode):
+            lengths = {key: len(column) for key, column in episode.items()}
+            length = lengths["action"]
+            if any(other != length for other in lengths.values()):
+                raise ValueError(f"the columns of an episode must each have a row per step, not {lengths}")
+            if (found := _arrow_types(arrow, episode)) != types:
+                raise ValueError(f"cannot add an episode of {_named(found)} to {path}, which holds {_named(types)}")
+            columns = {**episode, "episode_idx": torch.full((length,), index), "step_idx": torch.arange(length)}
+            arrays = [_arrow_array(arrow, columns[key], kind, encode, pool) for key, kind in types.items()]
+            yield arrow.record_batch(arrays, schema=schema)
 
     def encode(image: Tensor) -> bytes:
         encoded: bytes = IMAGE_ENCODERS[image_format](image).numpy().tobytes()
         return encoded
 
+    # Lance writes from a thread of its own and takes what this one hands it: a batch, an error or None at the end.
+    handed: queue.Queue[Any] = queue.Queue(maxsize=2)
+
+    def taken() -> Iterator[Any]:
+        while (item := handed.get()) is not None:
+            if isinstance(item, Exception):
+                raise item
+            yield item
+
+    def hand(item: Any) -> None:
+        # a writer that has failed takes nothing more.
+        while not writing.done():
+            with contextlib.suppress(queue.Full):
+                handed.put(item, timeout=0.1)
+                return
+
     # the encoders release Python's lock, so threads encode several images at once.
     with ThreadPoolExecutor() as pool:
-        reader = arrow.RecordBatchReader.from_batches(schema, batches(pool))
+        reader = arrow.RecordBatchReader.from_batches(schema, taken())
+        mode = "create" if dataset is None else "append"
+        writing = pool.submit(lance.write_dataset, reader, str(path), mode=mode)
+        error: Exception | None = None
         try:
-            lance.write_dataset(reader, str(path), mode="create" if dataset is None else "append")
+            for batch in batches(pool):
+                hand(batch)
+                if writing.done():
+                    break
+        except Exception as raised:
+            error = raised
+        hand(error)
+        try:
+            writing.result()
         except Exception:
             # Lance reports an error of the episodes as text in an error of its own.
-            if errors:
-                raise errors[0] from None
+            if error is not None:
+                raise error from None
             raise
 
 

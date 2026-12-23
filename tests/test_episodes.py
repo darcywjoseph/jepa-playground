@@ -2,6 +2,7 @@
 
 import pathlib
 import sys
+import threading
 from collections.abc import Iterator
 from typing import Any
 
@@ -234,6 +235,18 @@ def test_an_append_whose_episodes_fail_midway_leaves_the_dataset_as_it_was(tmp_p
     assert lance.dataset(path).version == version
     in_memory = episodes.Episodes.from_episodes(make_episodes(), num_steps=1)
     assert_same_windows(episodes.load_episodes(path, num_steps=1), in_memory)
+
+
+def test_episodes_are_read_on_the_thread_that_appends_them(tmp_path: pathlib.Path) -> None:
+    readers = []
+
+    def watched() -> Iterator[dict[str, torch.Tensor]]:
+        for episode in make_episodes():
+            readers.append(threading.get_ident())
+            yield episode
+
+    episodes.append_episodes(tmp_path / "episodes.lance", watched())
+    assert set(readers) == {threading.get_ident()}
 
 
 def test_appending_no_episodes_changes_nothing(tmp_path: pathlib.Path) -> None:
