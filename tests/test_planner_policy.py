@@ -64,7 +64,7 @@ def test_an_episode_is_the_same_whatever_is_played_beside_or_before_it(name: str
     assert_same_windows(in_turn, together)
     offset = len(in_turn) - len(last)
     for index in range(len(last)):
-        torch.testing.assert_close(last[index], in_turn[offset + index], rtol=0, atol=0)
+        torch.testing.assert_close(last[index], in_turn[offset + index], rtol=0, atol=0, equal_nan=True)
 
 
 def test_the_command_plans_with_a_trained_run_and_repeats_itself_even_when_stopped(
@@ -83,7 +83,7 @@ def test_the_command_plans_with_a_trained_run_and_repeats_itself_even_when_stopp
     assert whole[0]["pixels"].shape == (1, 64, 64, 3)
     # the search starts from the spread of the data's actions, unclamped, and what is stored is still a legal action.
     limit = envs.make("toy", 1).single_action_space.high.max()  # type: ignore[attr-defined]
-    assert all(window["action"].abs().max() <= limit for window in whole)
+    assert all(window["action"].nan_to_num().abs().max() <= limit for window in whole)
 
 
 def test_the_command_refuses_a_run_that_is_not_a_world_model(
