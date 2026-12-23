@@ -31,6 +31,7 @@
 ```bash
 pip install jepa-playground                  # training, probes and the viewer
 pip install 'jepa-playground[envs,data]'     # + PushT and TwoRoom environments, Lance episode files
+pip install 'jepa-playground[envs,mujoco]'   # + Reacher, Cube and Scene (Python 3.11 or 3.12)
 ```
 
 From source:
@@ -147,6 +148,20 @@ jepa-playground view runs/
 </tr>
 </table>
 </div>
+
+Environment steps per second on one core of an Apple M5, 16 copies stepped together:
+
+| Environment | Steps per second | With a frame drawn each step |
+|---|---|---|
+| `pusht` | 22,000 | 1,400 |
+| `tworoom` | 60,600 | 1,200 |
+| `reacher` | 118,500 | 1,900 |
+| `cube` | 3,900 | 230 |
+| `scene` | 2,600 | 210 |
+
+```bash
+jepa-playground bench-env cube    # measure it on your machine
+```
 
 
 ## Data
