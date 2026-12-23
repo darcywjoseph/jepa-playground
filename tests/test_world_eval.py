@@ -95,8 +95,12 @@ def test_planning_logs_each_step_of_every_episode_for_the_viewer_without_changin
     assert (goal["kind"], goal["meta"]["episodes"], goal["meta"]["columns"]) == ("plan_goal", 12, world.SHEET_COLUMNS)
     assert [(line["kind"], line["step"]) for line in steps] == [("plan", step) for step in range(8)]
     assert read_image(str(tmp_path / steps[0]["path"])).shape == (3, 2 * toy_env.SIZE, 10 * toy_env.SIZE)
-    assert [step for step, line in enumerate(steps) if "cost" in line["meta"]] == [0, 3, 6]
-    assert torch.tensor(steps[3]["meta"]["cost"]).shape == (12, 5)
+    assert [step for step, line in enumerate(steps) if "cost" in line["meta"]] == [0, 3]
+    assert torch.tensor(steps[0]["meta"]["cost"]).shape == (12, 5)
+    # no plan is made for an episode that has succeeded, nor any once all have.
+    done = steps[3]["meta"]["success"]
+    assert 0 < sum(done) < 12 and all(steps[6]["meta"]["success"])
+    assert [len(costs) for costs in steps[3]["meta"]["cost"]] == [0 if reached else 5 for reached in done]
     assert sum(steps[-1]["meta"]["success"]) == round(logged["success_rate"] * 12)
     assert all(len(line["meta"]["distance"]) == 12 for line in steps)
 

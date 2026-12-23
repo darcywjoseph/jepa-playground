@@ -62,7 +62,8 @@ def plan_episodes(
             image of kind "plan_goal" with every episode in a grid SHEET_COLUMNS wide; its meta holds the settings.
             Then one image of kind "plan" per step, whose meta holds for each episode: "success" so far,
             "distance", the cost of its current frame against the goal, and, on a step where plans were made,
-            "cost", the lowest cost among the candidates of each call the planner made.
+            "cost", the lowest cost among the candidates of each call the planner made, which is none for an episode
+            that had succeeded, since no plan is made for it.
 
     Returns:
         {"success_rate", "solved_at_start", "success_rate_unsolved"}: the fraction of the episodes that succeed, the
@@ -112,14 +113,15 @@ def plan_episodes(
             return
         meta = {"success": success.tolist(), "distance": rounded(replanner.distance(frames))}
         if searched:
-            meta["cost"] = rounded(torch.stack(searched, dim=1))
+            costs = iter(rounded(torch.stack(searched, dim=1)))
+            meta["cost"] = [[] if done else next(costs) for done in success]
         run.log_image(run_dir, "plan", step, sheet(frames), meta=meta)
 
     if run_dir is not None:
         meta = {**settings, "columns": SHEET_COLUMNS, "replan_every": replanner.interval}
         run.log_image(run_dir, "plan_goal", 0, sheet(pixels[:, -1]), meta=meta)
     for step in range(settings["eval_budget"]):
-        actions = replanner.act(observe)
+        actions = replanner.act(observe, ~success)
         log(step, replanner.searched)
         for index, single in enumerate(env.envs):
             # a finished environment is left alone: Gymnasium refuses to step it before a reset.
