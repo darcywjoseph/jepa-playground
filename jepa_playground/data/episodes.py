@@ -53,7 +53,6 @@ class Episodes(Dataset):
     episode. Each column keeps the row of each step except "action", which keeps every row, so a step carries the
     frameskip actions taken until the next one. An action the episode does not have is NaN: one stored so (the last
     of an episode in some files), and those the last step of a window would take from past the end of its episode.
-    stable-worldmodel makes no window that needs the latter, so it has up to frameskip - 1 fewer per episode.
     """
 
     def __init__(
