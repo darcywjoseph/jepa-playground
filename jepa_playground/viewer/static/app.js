@@ -275,7 +275,7 @@ function renderRollouts(el, names, name, d) {
   const head = () => {
     const wins = eps.filter(e => e.ok);
     $('#rate', el).textContent = Math.round(wins.length / n * 100) + '%';
-    $('#ratel', el).textContent = `of ${n} episodes reached the goal${done ? '' : ' so far'}${solved ? `, ${solved} started at it` : ''}`;
+    $('#ratel', el).textContent = `of ${n} episodes reached the goal${done ? '' : ' so far'}${solved ? ` [${solved} started at the goal]` : ''}`;
     $('#mean', el).textContent = wins.length ? (wins.reduce((a, e) => a + e.len, 0) / wins.length).toFixed(1) : 'none';
     scrub.max = d.steps.length - 1;
     for (const b of tiles) {
