@@ -100,3 +100,13 @@ def test_the_expert_brings_the_cube_to_its_goal(noise: float) -> None:
                 success[index] = batch.envs[index].step(action)[2]
 
     assert success.mean() >= 0.9
+
+
+@pytest.mark.parametrize("name", ["cube", "scene"])
+def test_no_episode_starts_at_its_goal(name: str) -> None:
+    env: Any = envs.make(name, 1).envs[0].unwrapped
+
+    # without drawing again, about 3 in 100 cube starts are at the goal.
+    for seed in range(200):
+        env.reset(seed=seed)
+        assert not env._at_goal()

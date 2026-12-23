@@ -62,14 +62,6 @@ class SceneEnv(CubeEnv):
     # OGBench's limits, less the places where the handle of an open drawer or of the window is in the gripper's way.
     CUBE_LIMITS = np.array([[0.3, -0.02, 0.02], [0.45, 0.14, 0.02]])
 
-    def reset(
-        self, *, seed: int | None = None, options: dict[str, Any] | None = None
-    ) -> tuple[np.ndarray, dict[str, Any]]:
-        """Draws a goal and a start from seed as CubeEnv does, and both again if the start is at the goal already."""
-
-        drawn = super().reset(seed=seed, options=options)
-        return self.reset() if self._at_goal() else drawn
-
     def unlocked(self) -> np.ndarray:
         """Returns whether the drawer and the window are unlocked, bool [2]."""
 
