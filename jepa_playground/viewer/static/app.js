@@ -28,7 +28,7 @@ const SHEET = [
 const planners = r => Object.keys(r.results).filter(k => k.startsWith('plan-') && typeof r.results[k].success_rate === 'number').map(k => k.slice(5)).sort();
 const PLAN_ROWS = [['planning success', 'success_rate', 'Episodes that reached the goal by planning. One that starts at it has to be there still after its first step.'], ['started at the goal', 'solved_at_start', 'Episodes that were at the goal before the first action.'], ['planning success on the rest', 'success_rate_unsolved', 'Success among the episodes that did not start at the goal.']];
 // [name, run => value, what it measures] for the default planner and each other one the runs have a result for. The last two rows of a planner are left out when no run has them.
-const planRows = runs => [...new Set(['', ...runs.flatMap(planners)])].sort().flatMap(p => PLAN_ROWS.map(([name, m, why]) => [name + (p && `, ${p}`), r => r.results['plan' + (p && '-' + p)]?.[m], why])).filter(([name, get]) => name === 'planning success' || runs.some(r => get(r) != null));
+const planRows = runs => [...new Set(['', ...runs.flatMap(planners)])].sort().flatMap(p => PLAN_ROWS.map(([name, m, why]) => [name + (p && ` [${p} planner]`), r => r.results['plan' + (p && '-' + p)]?.[m], why])).filter(([name, get]) => name === 'planning success' || runs.some(r => get(r) != null));
 const RESULTS = { knn: ['kNN accuracy', 'accuracy', pct], linear: ['Linear probe', 'accuracy', pct], plan: ['Planning success', 'success_rate', pct], state_probe: ['State probe R\u00b2', 'r2', v => v.toFixed(3)] };
 
 function ticks(lo, hi, n = 5) {
