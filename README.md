@@ -151,9 +151,9 @@ jepa-playground view runs/
 </table>
 </div>
 
-Environment steps per second on one core, 16 copies stepped together. "With images" also renders the 224 x 224 image of each step, as collecting data and planning do.
+Environment steps per second on one core, 16 copies stepped together. "Rendering" also draws the 224 x 224 image of each step, as collecting data and planning do.
 
-| Environment | RTX 5090, physics only | RTX 5090, with images | Apple M5, physics only | Apple M5, with images |
+| Environment | RTX 5090, no rendering | RTX 5090, rendering | Apple M5, no rendering | Apple M5, rendering |
 |---|---|---|---|---|
 | `pusht` | 5,300 | 450 | 22,000 | 1,400 |
 | `tworoom` | 10,300 | 530 | 60,600 | 1,200 |
