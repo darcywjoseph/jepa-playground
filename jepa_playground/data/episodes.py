@@ -49,9 +49,11 @@ class EpisodeDataset(Protocol):
 class Episodes(Dataset):
     """Windows over episodes whose steps are stored end to end, one row per step, in columns that share their rows.
 
-    A window covers num_steps * frameskip rows and starts at every row that leaves it inside its episode. Each column
-    keeps every frameskip-th row except "action", which keeps them all, so a step carries the frameskip actions taken
-    until the next one. A step with no action (the last of an episode in some files) is stored as NaN and returned so.
+    A window's steps are frameskip rows apart, and it starts at every row that leaves its last step inside its
+    episode. Each column keeps the row of each step except "action", which keeps every row, so a step carries the
+    frameskip actions taken until the next one. An action the episode does not have is NaN: one stored so (the last
+    of an episode in some files), and those the last step of a window would take from past the end of its episode.
+    stable-worldmodel makes no window that needs the latter, so it has up to frameskip - 1 fewer per episode.
     """
 
     def __init__(
@@ -77,11 +79,12 @@ class Episodes(Dataset):
         self.num_steps = num_steps
         self.frameskip = frameskip
         lengths = torch.as_tensor(lengths, dtype=torch.long)
-        windows = (lengths - num_steps * frameskip + 1).clamp(min=0)
+        windows = (lengths - (num_steps - 1) * frameskip).clamp(min=0)
         self.episodes = torch.arange(len(lengths))
         self.episode_ids = self.episodes.repeat_interleave(windows)
         within_episode = torch.arange(int(windows.sum())) - (windows.cumsum(0) - windows)[self.episode_ids]
         self._first_rows = (lengths.cumsum(0) - lengths)[self.episode_ids] + within_episode
+        self._episode_ends = lengths.cumsum(0)[self.episode_ids]  # the row after the episode of each window
 
         actions = torch.as_tensor(self._columns()["action"][:], dtype=torch.float32)
         actions = actions[~actions.isnan().any(dim=1)]
@@ -103,7 +106,8 @@ class Episodes(Dataset):
 
     def __getitem__(self, index: int) -> dict[str, Tensor]:
         first = int(self._first_rows[index])
-        stop = first + self.num_steps * self.frameskip
+        rows = self.num_steps * self.frameskip
+        stop = min(first + rows, int(self._episode_ends[index]))
         columns = self._columns()
         # only "action" keeps the rows between two steps, so the other columns are asked for the steps alone.
         window = {
@@ -111,7 +115,9 @@ class Episodes(Dataset):
             for key in self.keys
         }
         if "action" in window:
-            window["action"] = window["action"].float().reshape(self.num_steps, -1)
+            actions = window["action"].float()
+            past_the_end = actions.new_full((first + rows - stop, actions.size(1)), torch.nan)
+            window["action"] = torch.cat([actions, past_the_end]).reshape(self.num_steps, -1)
         return window
 
 
