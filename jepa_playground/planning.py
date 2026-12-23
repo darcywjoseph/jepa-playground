@@ -58,8 +58,8 @@ class Replanner:
 
     Attributes:
         interval: how many environment steps a plan is followed for.
-        searched: the lowest cost among the candidates, [N], of each call the planner made during the last act; empty
-            if that act needed no new plan.
+        searched: the lowest cost among the candidates of each call the planner made during the last act, one per
+            copy it planned for; empty if that act needed no new plan.
     """
 
     def __init__(
@@ -104,17 +104,22 @@ class Replanner:
         self._plans = self._first_plans
         self._actions: list[np.ndarray] = []  # what is left to do of the current plans, [N, A] each
 
-    def act(self, observe: Callable[[], tuple[Any, np.ndarray | None]]) -> np.ndarray:
+    def act(self, observe: Callable[[], tuple[Any, np.ndarray | None]], active: np.ndarray | None = None) -> np.ndarray:
         """Returns the next action of each copy, float32 [N, A].
 
         Args:
             observe: returns the current frames, uint8 [N, H, W, 3], and the proprioception, [N, P], or None for a
                 model that needs none. It is called only when new plans are due.
+            active: the copies to plan for, bool [N]; every copy when omitted. The others keep the plan they had,
+                so their actions mean nothing.
         """
 
         self.searched = []
         if not self._actions:
-            self._plans = self._search(*observe())
+            chosen = torch.ones(len(self._goal), dtype=torch.bool) if active is None else torch.as_tensor(active)
+            if chosen.any():
+                self._plans = self._plans.clone()
+                self._plans[chosen] = self._search(chosen, *observe())
             due = self._plans[:, : self._settings["receding_horizon"]]
             self._actions = list(due.reshape(len(due), self.interval, -1).transpose(0, 1).cpu().numpy())
         return self._actions.pop(0)
@@ -126,28 +131,36 @@ class Replanner:
         latents = encode(self._model, np.asarray(frames)[:, None], self._device)
         return self._model.cost(latents[:, None], self._goal)[:, 0]
 
-    def _search(self, frames: Any, proprio: np.ndarray | None) -> Tensor:
-        """Returns new plans, [N, horizon, action_block * A], searched from what is left of the current ones."""
+    def _search(self, chosen: Tensor, frames: Any, proprio: np.ndarray | None) -> Tensor:
+        """Returns new plans for the chosen copies, bool [N], searched from what is left of their current ones.
 
-        latents = encode(self._model, np.asarray(frames)[:, None], self._device)
-        state = None if proprio is None else torch.as_tensor(proprio, device=self._device)[:, None]
+        Returns:
+            [chosen.sum(), horizon, action_block * A].
+        """
+
+        latents = encode(self._model, np.asarray(frames)[chosen.numpy(), None], self._device)
+        state = None if proprio is None else torch.as_tensor(proprio[chosen.numpy()], device=self._device)[:, None]
+        goal = self._goal[chosen]
 
         def cost(candidates: Tensor) -> Tensor:
-            costs = self._model.cost(self._model.rollout(latents, candidates, state), self._goal)
+            costs = self._model.cost(self._model.rollout(latents, candidates, state), goal)
             self.searched.append(costs.detach().min(dim=1).values)
             return costs
 
-        start = self._first_plans
+        start = self._first_plans[chosen]
         # random plans are drawn around the first ones each time, or they would drift.
         if self._settings["planner"] != "random":
-            start = torch.cat([self._plans[:, self._settings["receding_horizon"] :], start], dim=1)
+            start = torch.cat([self._plans[chosen, self._settings["receding_horizon"] :], start], dim=1)
         horizon = self._settings["horizon"]
+        generator = self._generator
+        if generator is not None and not isinstance(generator, torch.Generator):
+            generator = [own for own, planned in zip(generator, chosen, strict=True) if planned]
         return PLANNERS[self._settings["planner"]](
             cost,
             horizon,
             *self._limits,
             start[:, :horizon],
-            self._generator,
+            generator,
             num_envs=len(start),
             **self._planner_settings,
         )
