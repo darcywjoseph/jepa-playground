@@ -55,6 +55,7 @@ def collect(
     A row holds what was seen before a step and the action then taken: "pixels", "action", the environment's state
     column, "proprio" if the environment reports it, and "seed", which resets the environment to the same layout. The
     last row of an episode holds what its last action led to, the goal if it was reached, and NaN for the action.
+    Episodes collected before that row existed lack it and are left as they are, so do not continue such a dataset.
 
     Args:
         out: The Lance dataset, created if missing.

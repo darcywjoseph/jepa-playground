@@ -84,6 +84,8 @@ def test_the_command_plans_with_a_trained_run_and_repeats_itself_even_when_stopp
     # the search starts from the spread of the data's actions, unclamped, and what is stored is still a legal action.
     limit = envs.make("toy", 1).single_action_space.high.max()  # type: ignore[attr-defined]
     assert all(window["action"].nan_to_num().abs().max() <= limit for window in whole)
+    # only the last row of each episode has no action.
+    assert sum(bool(window["action"].isnan().any()) for window in whole) == 5
 
 
 def test_the_command_refuses_a_run_that_is_not_a_world_model(
