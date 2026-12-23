@@ -92,6 +92,7 @@ def test_success_is_the_cube_the_locks_the_drawer_and_the_window_at_the_goal(
     env._set_state(START)
     env._set_goal_state(changed(START, **goal))
 
+    assert envs.find("scene").at_goal(env) is success
     assert env.step(STILL)[2] is success
 
 

@@ -40,8 +40,10 @@ class ToyEnv(gymnasium.Env):
 
     def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
         self.state = toy_env.step(self.state, torch.as_tensor(action, dtype=torch.float32))
-        success = bool((self.state - self.goal_state).norm() < SUCCESS_RADIUS)
-        return self.state.numpy(), 0.0, success, False, self._info()
+        return self.state.numpy(), 0.0, self._at_goal(), False, self._info()
+
+    def _at_goal(self) -> bool:
+        return bool((self.state - self.goal_state).norm() < SUCCESS_RADIUS)
 
     def _info(self) -> dict[str, Any]:
         return {"state": self.state.numpy(), "proprio": self.state.numpy()}

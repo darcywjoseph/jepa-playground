@@ -55,9 +55,31 @@ def test_planning_with_an_exact_model_reaches_goals_that_a_model_blind_to_action
     plan, settings = {**PLAN, "episodes": 16}, {"samples": 64, "topk": 8, "iterations": 5}
     exact = world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU)
     blind = world.plan_episodes(ExactToyModel(moves=False), episodes(26), plan, settings, CPU)
-    assert exact["success_rate"] == 1.0
+    assert exact["success_rate"] == exact["success_rate_unsolved"] == 1.0
     # a disc moved at random for 50 steps still passes within reach of many goals.
     assert blind["success_rate"] < 1.0
+
+
+@pytest.mark.parametrize(
+    ("at_goal", "expected"),
+    [
+        (3, {"success_rate": 0.375, "solved_at_start": 0.375, "success_rate_unsolved": 0.0}),
+        (8, {"success_rate": 1.0, "solved_at_start": 1.0}),
+    ],
+)
+def test_planning_that_never_moves_succeeds_only_where_the_start_is_at_the_goal(
+    at_goal: int, expected: dict[str, float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def still(cost_fn, horizon, low, high, init=None, generator=None, *, num_envs=1):  # type: ignore[no-untyped-def]
+        return torch.zeros_like(common.initial_plan(horizon, low, high, init, num_envs))
+
+    monkeypatch.setitem(planning.PLANNERS, "cem", still)
+    made = toy_env.episodes(8, 26, seed=1)  # each ends more than SUCCESS_RADIUS from its start
+    for episode in made[:at_goal]:
+        episode["state"][-1] = episode["state"][0]
+
+    plan = {**PLAN, "eval_budget": 3}
+    assert world.plan_episodes(ExactToyModel(), Episodes.from_episodes(made, 26), plan, {}, CPU) == expected
 
 
 def test_planning_logs_each_step_of_every_episode_for_the_viewer_without_changing_the_result(
@@ -186,7 +208,7 @@ def tiny_run(tmp_path: pathlib.Path) -> pathlib.Path:
 
 
 def test_the_eval_command_writes_results_the_table_can_read(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     path = tiny_run(tmp_path)
     # the run's method names its environment, so no task is told env=.
@@ -196,6 +218,10 @@ def test_the_eval_command_writes_results_the_table_can_read(
         monkeypatch.setattr(sys, "argv", ["eval", str(path), *task.split(), "--device", "cpu"])
         eval_cli.main()
 
+    printed = capsys.readouterr().out
+    for result in results.load_results([path]):
+        assert all(f"{key} {value:.4g}" in printed for key, value in result["metrics"].items())
+        assert ("solved_at_start" in result["metrics"]) == result["kind"].startswith("plan")
     rows = results.aggregate(results.load_results([path]))
     assert {row["kind"] for row in rows} == {"plan", "plan-random", "rollout", "state_probe"}
     assert (path / "result-plan-random.json").is_file()

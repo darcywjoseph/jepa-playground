@@ -73,6 +73,7 @@ def test_success_is_the_cube_within_four_centimetres_of_the_goal_at_any_angle(
     env._set_state(START)
     env._set_goal_state(goal)
 
+    assert envs.find("cube").at_goal(env) is success
     assert env.step(np.zeros(5, dtype=np.float32))[2] is success
 
 

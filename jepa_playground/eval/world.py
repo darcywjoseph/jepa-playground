@@ -65,7 +65,9 @@ def plan_episodes(
             "cost", the lowest cost among the candidates of each call the planner made.
 
     Returns:
-        {"success_rate"}, a fraction of the episodes.
+        {"success_rate", "solved_at_start", "success_rate_unsolved"}: the fraction of the episodes that succeed, the
+        fraction whose start is at the goal already, and the fraction of the others that succeed, which is left out
+        when there are no others. An episode at the goal at its start still has to be there after a step to succeed.
     """
 
     episodes = settings["episodes"]
@@ -78,10 +80,11 @@ def plan_episodes(
     env = envs.make(settings["env"], episodes, settings["seed"])
     if "seed" in windows[0]:
         env.reset(seed=[int(window["seed"][0]) for window in windows])
-    column = envs.ENVS[settings["env"]].state_column
+    entry = envs.ENVS[settings["env"]]
     for single, window in zip(env.envs, windows, strict=True):
-        single.unwrapped._set_state(window[column][0].numpy())  # type: ignore[attr-defined]
-        single.unwrapped._set_goal_state(window[column][-1].numpy())  # type: ignore[attr-defined]
+        single.unwrapped._set_state(window[entry.state_column][0].numpy())  # type: ignore[attr-defined]
+        single.unwrapped._set_goal_state(window[entry.state_column][-1].numpy())  # type: ignore[attr-defined]
+    solved = np.array([entry.at_goal(single.unwrapped) for single in env.envs])
 
     pixels = torch.stack([window["pixels"] for window in windows]).numpy()  # [B, T, H, W, C]
     frames = pixels[:, 0]
@@ -129,7 +132,10 @@ def plan_episodes(
         frames = np.stack(env.render())
     env.close()
     log(settings["eval_budget"], [])
-    return {"success_rate": float(success.mean())}
+    metrics = {"success_rate": float(success.mean()), "solved_at_start": float(solved.mean())}
+    if not solved.all():
+        metrics["success_rate_unsolved"] = float(success[~solved].mean())
+    return metrics
 
 
 @torch.no_grad()
