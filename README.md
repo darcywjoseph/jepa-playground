@@ -151,7 +151,7 @@ jepa-playground view runs/
 </table>
 </div>
 
-Environment steps per second on one core, 16 copies stepped together. "Rendering" also draws the 224 x 224 image of each step, as collecting data and planning do.
+Steps per second on one CPU core, without and with rendering each step's image:
 
 | Environment | RTX 5090<br>[no rendering] | RTX 5090<br>[rendering] | Apple M5<br>[no rendering] | Apple M5<br>[rendering] |
 |---|---|---|---|---|
@@ -161,7 +161,7 @@ Environment steps per second on one core, 16 copies stepped together. "Rendering
 | `cube` | 1,200 | 770 | 3,900 | 230 |
 | `scene` | 870 | 560 | 2,600 | 210 |
 
-The RTX 5090 machine runs Linux on an AMD EPYC 7V13. Physics runs on the CPU, and on Linux the MuJoCo environments (`reacher`, `cube`, `scene`) render on the GPU. Its `tworoom` figures are with `OMP_NUM_THREADS=1`; on a machine with many cores it renders far slower without it. One LeWM training step at batch size 128 takes 168 ms on an RTX 4090 and 106 ms on an RTX 5090.
+The RTX 5090 machine has an AMD EPYC 7V13. Its `tworoom` figures are with `OMP_NUM_THREADS=1`.
 
 ```bash
 jepa-playground bench-env cube    # measure it on your machine
