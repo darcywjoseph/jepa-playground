@@ -20,7 +20,7 @@ import yaml
 from torchvision.io import write_png
 
 from jepa_playground import runtime
-from jepa_playground.config import RESUME_MAY_CHANGE, load_config
+from jepa_playground.config import RESUME_MAY_CHANGE, compared, load_config
 
 PACKAGE_DIR = pathlib.Path(__file__).parent
 SCHEMA = "jepa.result/v1"
@@ -124,7 +124,7 @@ def _first_difference(config: dict[str, Any], saved: dict[str, Any], prefix: str
             found = _first_difference(value, saved_value, f"{key}.")
             if found is not None:
                 return found
-        elif value != saved_value and key not in RESUME_MAY_CHANGE:
+        elif compared(key, value) != compared(key, saved_value) and key not in RESUME_MAY_CHANGE:
             return key
     return None
 

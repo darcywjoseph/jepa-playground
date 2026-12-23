@@ -9,7 +9,7 @@ from typing import Any
 import yaml
 
 # settings that cannot change a result, so the seeds of one experiment may differ in them.
-SAME_RESULT = {"run.resume", "run.dir", "data.data_dir", "data.path", "logging.log_every"}
+SAME_RESULT = {"run.resume", "run.dir", "data.data_dir", "logging.log_every"}
 # what a resume may change. The ones outside SAME_RESULT let a run continue on another machine.
 RESUME_MAY_CHANGE = SAME_RESULT | {
     "runtime.device",
@@ -45,11 +45,21 @@ Loader.add_implicit_resolver(
 )
 
 
+def compared(key: str, setting: Any) -> Any:
+    """Returns setting as two runs are compared on it: a dataset by its file name, whichever folder holds it."""
+
+    return pathlib.PurePath(setting).name if key == "data.path" else setting
+
+
 def experiment_settings(config: dict[str, Any]) -> dict[str, Any]:
     """Returns config without `run` and the rest of SAME_RESULT: what the seeds of one experiment share."""
 
     return {
-        section: {name: setting for name, setting in value.items() if f"{section}.{name}" not in SAME_RESULT}
+        section: {
+            name: compared(f"{section}.{name}", setting)
+            for name, setting in value.items()
+            if f"{section}.{name}" not in SAME_RESULT
+        }
         if isinstance(value, dict)
         else value
         for section, value in config.items()
