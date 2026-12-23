@@ -143,6 +143,8 @@ jepa-playground view runs/
 <tr>
 <td align="center"><img src="docs/assets/pusht.gif" width="200"/><br><code>pusht</code></td>
 <td align="center"><img src="docs/assets/tworoom.gif" width="200"/><br><code>tworoom</code></td>
+</tr>
+<tr>
 <td align="center"><img src="docs/assets/cube.gif" width="200"/><br><code>cube</code></td>
 <td align="center"><img src="docs/assets/scene.gif" width="200"/><br><code>scene</code></td>
 </tr>
