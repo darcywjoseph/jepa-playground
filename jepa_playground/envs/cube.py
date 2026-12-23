@@ -172,11 +172,16 @@ class CubeEnv(gymnasium.Env):
     def reset(
         self, *, seed: int | None = None, options: dict[str, Any] | None = None
     ) -> tuple[np.ndarray, dict[str, Any]]:
-        """Draws a goal and a start from seed: the cube somewhere on the table and the arm above it, at rest."""
+        """Draws a goal and a start from seed: the cube somewhere on the table and the arm above it, at rest.
+
+        A start that is at the goal already is drawn again.
+        """
 
         super().reset(seed=seed)
         self._set_goal_state(self._draw_state())
         self._draw_state()
+        while self._at_goal():
+            self._draw_state()
         info = self._info()
         return info["observation"], info
 
