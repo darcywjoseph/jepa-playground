@@ -175,6 +175,7 @@ def test_a_lewm_run_names_its_environment_only_when_its_file_name_names_exactly_
     assert lewm_train.env({"data": {"path": "data/tworoom.lance"}}) == "tworoom"
     assert lewm_train.env(shipped_config("lewm/configs/reacher_LeWM.yaml", [])) == "reacher"
     assert lewm_train.env(shipped_config("lewm/configs/cube_LeWM.yaml", [])) == "cube"
+    assert lewm_train.env(shipped_config("lewm/configs/scene_LeWM.yaml", [])) == "scene"
     assert lewm_train.env({"data": {"path": "pusht/episodes.lance"}}) is None
     assert lewm_train.env({"data": {"path": "pusht_then_tworoom.lance"}}) is None
     assert lewm_train.env({"data": {"path": "data/pusht_expert_train.lance", "fake_data": True}}) is None
@@ -184,7 +185,7 @@ def test_a_lewm_run_names_its_environment_only_when_its_file_name_names_exactly_
     with pytest.raises(SystemExit):
         eval_cli.main()
     assert (
-        "does not name its environment; give env= one of: cube, pusht, reacher, toy, tworoom."
+        "does not name its environment; give env= one of: cube, pusht, reacher, scene, toy, tworoom."
         in capsys.readouterr().err
     )
 

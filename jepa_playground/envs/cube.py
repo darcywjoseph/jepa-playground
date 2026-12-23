@@ -12,12 +12,11 @@ from gymnasium import spaces
 from ogbench.manipspace.controllers import DiffIKController
 from ogbench.manipspace.envs import cube_env
 
-from jepa_playground.envs.canvas import SIZE, Canvas, texels
+from jepa_playground.envs.canvas import SIZE, canvas_of, texels
 
 PHYSICS_STEPS = 25  # of 0.002 s, per environment step
 SUCCESS_DISTANCE = 0.04  # how close the cube's centre must get to the goal's, in metres
 START = np.array([0.425, 0.0, 0.275])  # where the gripper starts, between its fingertips
-CUBE_LIMITS = np.array([[0.3, -0.3, 0.02], [0.55, 0.3, 0.02]])  # starts and goals are drawn within these, on the table
 CUBE = slice(14, 21)  # the cube's position and quaternion in qpos
 
 # the state holds (position - ORIGIN) * POSITION_SCALE, and how far the gripper is closed times CLOSED_SCALE.
@@ -122,11 +121,10 @@ def _flange(model: Any) -> tuple[np.ndarray, np.ndarray]:
     return flange
 
 
-@functools.cache
-def _model() -> Any:
-    """Returns the MuJoCo model, which nothing changes after this and every copy shares."""
+def ogbench_scene(env_class: Any, name: str) -> Any:
+    """Returns one of OGBench's environments, whose model has the colours and the floor of the published frames."""
 
-    scene = cube_env.CubeEnv("single", mode="data_collection", visualize_info=False, width=SIZE, height=SIZE)
+    scene = env_class(name, mode="data_collection", visualize_info=False, width=SIZE, height=SIZE)
     scene.reset(seed=0)  # compiles the model, sets the motors' gains and hides the marker of the goal
     model = scene.model
     for material in ("ur5e/robotiq/black", "ur5e/robotiq/pad_gray"):
@@ -136,12 +134,14 @@ def _model() -> Any:
     row, column = grid.shape[0] // 2 - 1, grid.shape[1] // 2 - 1
     grid[row] = grid[row - 1]
     grid[:, column] = grid[:, column - 1]
-    return model
+    return scene
 
 
 @functools.cache
-def _canvas() -> Canvas:
-    return Canvas(_model())
+def _model() -> Any:
+    """Returns the MuJoCo model, which nothing changes after this and every copy shares."""
+
+    return ogbench_scene(cube_env.CubeEnv, "single").model
 
 
 def _yaw(quaternion: np.ndarray) -> float:
@@ -159,12 +159,15 @@ class CubeEnv(gymnasium.Env):
 
     metadata = {"render_modes": ["rgb_array"]}
     render_mode = "rgb_array"
+    STATE_SIZE = Arm.POSE_SIZE + 9
+    CUBE_LIMITS = np.array([[0.3, -0.3, 0.02], [0.55, 0.3, 0.02]])  # starts and goals are drawn within these
 
     def __init__(self) -> None:
-        self.observation_space = spaces.Box(-np.inf, np.inf, (Arm.POSE_SIZE + 9,), np.float32)
+        self.observation_space = spaces.Box(-np.inf, np.inf, (self.STATE_SIZE,), np.float32)
         self.action_space = spaces.Box(-1.0, 1.0, (5,), np.float32)
-        self.data: Any = mujoco.MjData(_model())
-        self.arm = Arm(_model())
+        self.model = self._model_of(np.zeros(self.STATE_SIZE))
+        self.data: Any = mujoco.MjData(self.model)
+        self.arm = Arm(self.model)
 
     def reset(
         self, *, seed: int | None = None, options: dict[str, Any] | None = None
@@ -181,22 +184,21 @@ class CubeEnv(gymnasium.Env):
         """Sends the motors towards the place the action asks for and simulates PHYSICS_STEPS."""
 
         self.data.ctrl[:] = self.arm.control(self.data, action)
-        mujoco.mj_step(_model(), self.data, nstep=PHYSICS_STEPS)
-        mujoco.mj_rnePostConstraint(_model(), self.data)  # the force on the finger
-        success = bool(np.linalg.norm(self.cube_position() - self.goal_position()) <= SUCCESS_DISTANCE)
+        self._simulate()
         info = self._info()
-        return info["observation"], 0.0, success, False, info
+        return info["observation"], 0.0, self._at_goal(), False, info
 
     def render(self) -> np.ndarray:
         """Returns the frame, uint8 [SIZE, SIZE, 3]."""
 
-        return _canvas().draw(self.data, "front_pixels")
+        return canvas_of(self.model).draw(self.data, "front_pixels")
 
     def goal_frame(self) -> np.ndarray:
         """Returns the frame in the goal state, uint8 [SIZE, SIZE, 3]."""
 
-        canvas = _canvas()
-        self._place(canvas.data, self.goal_state)
+        model = self._model_of(self.goal_state)
+        canvas = canvas_of(model)
+        self._place(model, canvas.data, self.goal_state)
         return canvas.draw(canvas.data, "front_pixels")
 
     def proprio(self) -> np.ndarray:
@@ -226,6 +228,18 @@ class CubeEnv(gymnasium.Env):
 
         return _yaw(self.goal_state[Arm.POSE_SIZE :][3:7])
 
+    def _model_of(self, state: np.ndarray) -> Any:
+        """Returns the model that simulates and draws a state."""
+
+        return _model()
+
+    def _simulate(self) -> None:
+        mujoco.mj_step(self.model, self.data, nstep=PHYSICS_STEPS)
+        mujoco.mj_rnePostConstraint(self.model, self.data)  # the force on the finger
+
+    def _at_goal(self) -> bool:
+        return bool(np.linalg.norm(self.cube_position() - self.goal_position()) <= SUCCESS_DISTANCE)
+
     def _info(self) -> dict[str, Any]:
         state = self._state().astype(np.float32)
         return {"observation": state, "proprio": state[: Arm.POSE_SIZE]}
@@ -238,20 +252,26 @@ class CubeEnv(gymnasium.Env):
         """Moves to a random state with the arm at rest above the table, and returns it."""
 
         arm_yaw, cube_yaw = self.np_random.uniform(-np.pi, np.pi, 2)
-        mujoco.mj_resetData(_model(), self.data)
+        mujoco.mj_resetData(self.model, self.data)
         self.data.qpos[Arm.JOINTS] = self.arm.reach(START, arm_yaw, Arm.HOME)
-        self.data.qpos[CUBE] = *self.np_random.uniform(*CUBE_LIMITS), np.cos(cube_yaw / 2), 0, 0, np.sin(cube_yaw / 2)
-        mujoco.mj_forward(_model(), self.data)
+        position = self.np_random.uniform(*self.CUBE_LIMITS)
+        self.data.qpos[CUBE] = *position, np.cos(cube_yaw / 2), 0, 0, np.sin(cube_yaw / 2)
+        mujoco.mj_forward(self.model, self.data)
         return self._state()
 
-    def _place(self, data: Any, state: np.ndarray) -> None:
-        mujoco.mj_resetData(_model(), data)
+    def _place(self, model: Any, data: Any, state: np.ndarray) -> None:
+        """Puts a simulation of model in a state."""
+
+        mujoco.mj_resetData(model, data)
         self.arm.place(data, state[: Arm.POSE_SIZE])
-        data.qpos[CUBE] = *(state[Arm.POSE_SIZE :][:3] / POSITION_SCALE + ORIGIN), *state[Arm.POSE_SIZE :][3:7]
-        mujoco.mj_forward(_model(), data)
+        cube = state[Arm.POSE_SIZE :]
+        data.qpos[CUBE] = *(cube[:3] / POSITION_SCALE + ORIGIN), *cube[3:7]
+        mujoco.mj_forward(model, data)
 
     def _set_state(self, state: Any) -> None:
-        self._place(self.data, np.asarray(state, dtype=np.float64))
+        state = np.asarray(state, dtype=np.float64)
+        self.model = self._model_of(state)
+        self._place(self.model, self.data, state)
 
     def _set_goal_state(self, goal_state: Any) -> None:
         self.goal_state = np.asarray(goal_state, dtype=np.float64)

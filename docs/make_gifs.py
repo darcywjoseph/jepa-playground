@@ -21,6 +21,7 @@ GAP = 4  # white pixels between episodes
 EPISODES = 4
 HOLD = 8  # repeats of the last frame
 FRAME_MS = 100
+MAX_FRAMES = 40  # of the longest episode
 SEEDS = range(16)  # the expert plays these and the first EPISODES it wins are kept
 
 
@@ -61,6 +62,9 @@ def planned(run_dir: pathlib.Path) -> list[list[np.ndarray]]:
 def save(name: str, episodes: list[list[np.ndarray]]) -> None:
     """Writes episodes, each a list of [H, W, 3] frames, as one 2 x 2 GIF."""
 
+    # a long episode keeps every few frames and its last, so the file stays small.
+    stride = -(-max(len(frames) for frames in episodes) // MAX_FRAMES)
+    episodes = [[*frames[:-1:stride], frames[-1]] for frames in episodes]
     length = max(len(frames) for frames in episodes)
     sheets = []
     for step in range(length + HOLD):
@@ -68,9 +72,9 @@ def save(name: str, episodes: list[list[np.ndarray]]) -> None:
         for index, frames in enumerate(episodes):
             frame = Image.fromarray(frames[min(step, len(frames) - 1)]).resize((TILE, TILE), Image.Resampling.LANCZOS)
             sheet.paste(frame, (index % 2 * (TILE + GAP), index // 2 * (TILE + GAP)))
-        sheets.append(sheet.quantize(64))
+        sheets.append(sheet.quantize(64, method=Image.Quantize.FASTOCTREE))  # keeps the colour of small things
     sheets[0].save(OUT / f"{name}.gif", save_all=True, append_images=sheets[1:], duration=FRAME_MS, loop=0)
-    print(f"wrote {OUT / name}.gif, {length} steps")
+    print(f"wrote {OUT / name}.gif, {length} frames")
 
 
 if __name__ == "__main__":

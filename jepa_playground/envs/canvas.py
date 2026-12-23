@@ -1,5 +1,6 @@
 """What the MuJoCo environments share: frames of a simulation, and the pixels of a model's textures."""
 
+import functools
 import threading
 from typing import Any
 
@@ -26,6 +27,13 @@ class Canvas(threading.local):
         self._renderer.update_scene(data, camera=camera)
         frame: np.ndarray = self._renderer.render()
         return frame
+
+
+@functools.cache
+def canvas_of(model: Any) -> Canvas:
+    """Returns the canvas of a model, which every copy of an environment shares."""
+
+    return Canvas(model)
 
 
 def texels(model: Any, texture: str) -> np.ndarray:

@@ -30,19 +30,20 @@ class Env(NamedTuple):
 
 
 ARM_JOINTS = ("shoulder_pan", "shoulder_lift", "elbow", "wrist_1", "wrist_2", "wrist_3")
+CUBE_STATE = (
+    *ARM_JOINTS,
+    *(f"{joint}_velocity" for joint in ARM_JOINTS),
+    *("gripper_x", "gripper_y", "gripper_z", "gripper_yaw_cos", "gripper_yaw_sin"),
+    *("gripper_closed", "gripper_press"),
+    *("cube_x", "cube_y", "cube_z", "cube_quaternion_w", "cube_quaternion_x", "cube_quaternion_y"),
+    *("cube_quaternion_z", "cube_yaw_cos", "cube_yaw_sin"),
+)
 ENVS = {
     "cube": Env(
         "jepa_playground.envs.cube",
         "CubeEnv",
         "observation",
-        (
-            *ARM_JOINTS,
-            *(f"{joint}_velocity" for joint in ARM_JOINTS),
-            *("gripper_x", "gripper_y", "gripper_z", "gripper_yaw_cos", "gripper_yaw_sin"),
-            *("gripper_closed", "gripper_press"),
-            *("cube_x", "cube_y", "cube_z", "cube_quaternion_w", "cube_quaternion_x", "cube_quaternion_y"),
-            *("cube_quaternion_z", "cube_yaw_cos", "cube_yaw_sin"),
-        ),
+        CUBE_STATE,
         200,
     ),
     "pusht": Env(
@@ -60,6 +61,18 @@ ENVS = {
         "observation",
         ("shoulder", "wrist", "to_target_x", "to_target_y", "shoulder_velocity", "wrist_velocity"),
         200,
+    ),
+    "scene": Env(
+        "jepa_playground.envs.scene",
+        "SceneEnv",
+        "observation",
+        (
+            *CUBE_STATE,
+            *("drawer_locked", "drawer_unlocked", "drawer_button", "drawer_button_velocity"),
+            *("window_locked", "window_unlocked", "window_button", "window_button_velocity"),
+            *("drawer", "drawer_velocity", "window", "window_velocity"),
+        ),
+        300,
     ),
     "toy": Env("jepa_playground.envs.toy", "ToyEnv", "state", ("x", "y")),
     "tworoom": Env("jepa_playground.envs.two_room", "TwoRoomEnv", "proprio", ("agent_x", "agent_y")),

@@ -9,7 +9,7 @@ import numpy as np
 from dm_control.suite import reacher
 from gymnasium import spaces
 
-from jepa_playground.envs.canvas import Canvas, texels
+from jepa_playground.envs.canvas import canvas_of, texels
 
 PHYSICS_STEPS = 2  # of 0.02 s, per environment step
 POSE_LIMITS = np.array([np.pi, np.radians(160)])  # starts and goals are drawn within these; only the wrist has a stop
@@ -31,15 +31,10 @@ def _model() -> Any:
     return model
 
 
-@functools.cache
-def _canvas() -> Canvas:
-    return Canvas(_model())
-
-
 def draw(pose: np.ndarray) -> np.ndarray:
     """Returns the frame of the arm in a pose, [2] joint angles, as uint8 [SIZE, SIZE, 3]."""
 
-    canvas = _canvas()
+    canvas = canvas_of(_model())
     canvas.data.qpos[:] = pose
     mujoco.mj_fwdPosition(_model(), canvas.data)
     return canvas.draw(canvas.data, "fixed")

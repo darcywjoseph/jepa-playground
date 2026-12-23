@@ -10,9 +10,11 @@ from jepa_playground.policies.common import Policy
 if TYPE_CHECKING:
     from gymnasium.vector import SyncVectorEnv
 
-# of the cube expert, in metres.
+# of the cube and scene experts, in metres.
 CARRY_HEIGHT = 0.12  # of the cube's centre
+TRAVEL_HEIGHT = 0.28  # of the gripper, over the handle of the window
 NEAR = 0.02  # how far from a place still counts as there, half the cube's width
+PRESS_DEPTH = 0.03  # how far below its top a button is pushed
 
 
 def make(env_name: str) -> Policy:
@@ -29,8 +31,8 @@ def make(env_name: str) -> Policy:
     return play
 
 
-def _cube(env: Any) -> np.ndarray:
-    """Grasps the cube from above, carries it over the goal at CARRY_HEIGHT and lowers it there."""
+def _cube(env: Any, height: float = CARRY_HEIGHT) -> np.ndarray:
+    """Grasps the cube from above, carries it over the goal at a height and lowers it there."""
 
     cube, goal = env.cube_position(), env.goal_position()
     gripper, closed = env.arm.position(env.data), env.arm.closed(env.data)
@@ -43,13 +45,19 @@ def _cube(env: Any) -> np.ndarray:
         target = goal
     elif held:
         # rises before it moves sideways, so the cube is not dragged over the table.
-        target = np.array([*(goal if cube[2] > CARRY_HEIGHT / 2 else cube)[:2], CARRY_HEIGHT])
+        target = np.array([*(goal if cube[2] > height / 2 else cube)[:2], height])
     else:
-        target = cube if over_cube else np.array([*cube[:2], CARRY_HEIGHT])
+        target = cube if over_cube else np.array([*cube[:2], height])
     # the cube looks the same after a quarter turn, so the gripper never turns by more than an eighth.
     turn = (env.goal_yaw() if held else env.cube_yaw()) - env.arm.yaw(env.data)
     turn = (turn + np.pi / 4) % (np.pi / 2) - np.pi / 4
-    move = np.array([*(target - gripper), turn, 1.0 if at_cube else -1.0])
+    return _move(env, target, turn, close=bool(at_cube))
+
+
+def _move(env: Any, target: np.ndarray, turn: float, close: bool) -> np.ndarray:
+    """Returns the action that takes the gripper towards a target [3], turns it and closes or opens it."""
+
+    move = np.array([*(target - env.arm.position(env.data)), turn, 1.0 if close else -1.0])
     return np.clip(move / env.arm.ACTION_SCALE, -1, 1)
 
 
@@ -58,6 +66,34 @@ def _pusht(env: Any) -> np.ndarray:
     from jepa_playground.policies import pusht_expert
 
     return pusht_expert.act(env)
+
+
+def _scene(env: Any) -> np.ndarray:
+    """Sees to the drawer, then the window, then the cube. The first two are unlocked if need be and locked again."""
+
+    gripper = env.arm.position(env.data)
+    slide = np.abs(env.goal_slides() - env.slides()) > NEAR
+    press = np.where(slide, ~env.unlocked(), env.unlocked() != env.goal_unlocked())
+    index = next(iter(np.flatnonzero(slide | press)), None)
+    if index is None:
+        place = env.cube_position()
+    else:
+        place = env.button_position(index) if press[index] else env.handle_position(index)
+
+    over = np.linalg.norm((place - gripper)[:2]) <= 2 * NEAR
+    if not over and gripper[2] < TRAVEL_HEIGHT - NEAR:
+        # rises before it moves sideways, so it does not take a handle with it.
+        return _move(env, np.array([*gripper[:2], TRAVEL_HEIGHT]), 0.0, close=False)
+    if index is None:
+        return _cube(env, TRAVEL_HEIGHT)
+    above = np.array([*place[:2], TRAVEL_HEIGHT])
+    if press[index]:
+        return _move(env, place - [0, 0, PRESS_DEPTH] if over else above, 0.0, close=True)
+    held = bool(np.linalg.norm(place - gripper) < NEAR)
+    target = env.handle_goal(index) if held else place if over else above
+    # a handle looks the same after half a turn.
+    turn = (env.handle_yaw(index) - env.arm.yaw(env.data) + np.pi / 2) % np.pi - np.pi / 2
+    return _move(env, target, turn, close=held)
 
 
 def _toy(env: Any) -> np.ndarray:
@@ -80,4 +116,10 @@ def _two_room(env: Any) -> np.ndarray:
     return move / max(speed, np.linalg.norm(move))
 
 
-EXPERTS: dict[str, Callable[[Any], np.ndarray]] = {"cube": _cube, "pusht": _pusht, "toy": _toy, "tworoom": _two_room}
+EXPERTS: dict[str, Callable[[Any], np.ndarray]] = {
+    "cube": _cube,
+    "pusht": _pusht,
+    "scene": _scene,
+    "toy": _toy,
+    "tworoom": _two_room,
+}

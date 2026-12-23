@@ -66,7 +66,8 @@ def test_noise_is_a_share_of_the_action_range() -> None:
 def test_a_policy_that_cannot_be_made_is_refused_with_the_choices() -> None:
     with pytest.raises(ValueError, match=r"unknown policy 'clever'; choose from \['expert', 'planner', 'random'\]"):
         policies.make("clever", "toy")
-    with pytest.raises(ValueError, match=r"pong has no expert policy; .* \['cube', 'pusht', 'toy', 'tworoom'\]"):
+    choices = r"\['cube', 'pusht', 'scene', 'toy', 'tworoom'\]"
+    with pytest.raises(ValueError, match=rf"pong has no expert policy; .* {choices}"):
         policies.make("expert", "pong")
     for noise in (-0.1, float("nan"), float("inf")):
         with pytest.raises(ValueError, match="noise must be"):
