@@ -46,9 +46,9 @@ Loader.add_implicit_resolver(
 
 
 def compared(key: str, setting: Any) -> Any:
-    """Returns setting as two runs are compared on it: a dataset by its file name, whichever folder holds it."""
+    """Returns setting as two runs are compared on it: a dataset by its name, whichever folder and format hold it."""
 
-    return pathlib.PurePath(setting).name if key == "data.path" else setting
+    return pathlib.PurePath(setting).stem if key == "data.path" and isinstance(setting, str) else setting
 
 
 def experiment_settings(config: dict[str, Any]) -> dict[str, Any]:
