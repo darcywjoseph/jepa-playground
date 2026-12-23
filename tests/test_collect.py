@@ -67,6 +67,16 @@ def test_a_row_holds_what_was_seen_before_its_action(tmp_path: pathlib.Path, mon
         assert np.array_equal(env.render(), row["pixels"][0])  # type: ignore[arg-type]
 
 
+def test_the_last_row_of_an_episode_holds_where_it_ended_and_no_action(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dataset = run_collect(monkeypatch, tmp_path / "episodes.lance", episodes=1, policy="expert", max_steps=100)
+    *steps, last = (dataset[index] for index in range(len(dataset)))
+
+    assert last["action"].isnan().all() and not any(row["action"].isnan().any() for row in steps)
+    assert torch.equal(toy_env.step(steps[-1]["state"], steps[-1]["action"]), last["state"])
+
+
 def test_an_episode_ends_at_its_goal_or_at_the_step_limit(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -75,7 +85,8 @@ def test_an_episode_ends_at_its_goal_or_at_the_step_limit(
     assert "100% reached the goal" in capsys.readouterr().out
 
     cut = run_collect(monkeypatch, tmp_path / "cut.lance", policy="expert", max_steps=2)
-    assert lengths(cut) == [min(length, 2) for length in lengths(reached)]
+    # 2 steps and the row for where they led.
+    assert lengths(cut) == [min(length, 3) for length in lengths(reached)]
     assert "100% reached the goal" not in capsys.readouterr().out
 
 

@@ -53,7 +53,8 @@ def collect(
     change an action. Its data repeats exactly for the same episodes and num_envs, stopped or not.
 
     A row holds what was seen before a step and the action then taken: "pixels", "action", the environment's state
-    column, "proprio" if the environment reports it, and "seed", which resets the environment to the same layout.
+    column, "proprio" if the environment reports it, and "seed", which resets the environment to the same layout. The
+    last row of an episode holds what its last action led to, the goal if it was reached, and NaN for the action.
 
     Args:
         out: The Lance dataset, created if missing.
@@ -111,7 +112,8 @@ def play_episodes(
     """Plays one episode per seed, side by side, each until it succeeds or has taken max_steps.
 
     Returns:
-        For each seed, the episode as columns with a row per step, and whether it reached its goal.
+        For each seed, the episode as columns with a row per step and one more for where it ended, whose action is
+        NaN, and whether it reached its goal.
     """
 
     generators = [np.random.default_rng([seed, POLICY_STREAM]) for seed in seeds]
@@ -125,6 +127,11 @@ def play_episodes(
             _state(column, *single.reset(seed=seed, options=options))
             for single, seed in zip(env.envs, seeds, strict=True)
         ]
+
+        def add_row(index: int, action: np.ndarray) -> None:
+            pixels = env.envs[index].render()
+            rows[index].append({"pixels": pixels, "action": action, **seen[index], "seed": seeds[index]})
+
         played = policy(env, generators)
         for _ in range(max_steps):
             actions = next(played)
@@ -132,12 +139,13 @@ def play_episodes(
                 # a finished environment is left alone: Gymnasium refuses to step it before a reset.
                 if success[index]:
                     continue
-                before = {"pixels": single.render(), "action": actions[index], **seen[index], "seed": seeds[index]}
-                rows[index].append(before)
+                add_row(index, actions[index])
                 observation, _, success[index], _, info = single.step(actions[index])
                 seen[index] = _state(column, observation, info)
             if success.all():
                 break
+        for index in range(len(seeds)):
+            add_row(index, np.full_like(rows[index][-1]["action"], np.nan))
     episodes = [
         {key: torch.from_numpy(np.stack([row[key] for row in episode])) for key in episode[0]} for episode in rows
     ]

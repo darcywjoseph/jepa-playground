@@ -78,7 +78,6 @@ def test_a_collected_pusht_episode_ends_with_the_block_on_the_goal_its_frames_sh
     (episode, success), *_ = play_episodes("pusht", policies.make("expert", "pusht"), [0], envs.find("pusht").max_steps)
     single: Any = envs.make("pusht", 1).envs[0].unwrapped
     single._set_state(episode["state"][-1].numpy())
-    single.step(episode["action"][-1].numpy())
 
     assert success
     assert np.linalg.norm(np.asarray(single.block.position) - single.goal_pose[:2]) < 20
