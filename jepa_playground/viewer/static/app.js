@@ -26,9 +26,9 @@ const SHEET = [
 ];
 // the planners other than the default that the run has a planning result for.
 const planners = r => Object.keys(r.results).filter(k => k.startsWith('plan-') && typeof r.results[k].success_rate === 'number').map(k => k.slice(5)).sort();
-const PLAN_ROWS = [['planning success', 'success_rate', 'Episodes that reached the goal by planning, counting those that started at it.'], ['started at the goal', 'solved_at_start', 'Episodes that were at the goal before the first action.'], ['planning success on the rest', 'success_rate_unsolved', 'Success among the episodes that did not start at the goal.']];
-// [name, run => value, what it measures] for each planning number of each planner the runs have a result for, the default planner first.
-const planRows = runs => [...new Set(['', ...runs.flatMap(planners)])].sort().flatMap(p => PLAN_ROWS.map(([name, m, why]) => [name + (p && `, ${p}`), r => r.results['plan' + (p && '-' + p)]?.[m], why]));
+const PLAN_ROWS = [['planning success', 'success_rate', 'Episodes that reached the goal by planning. One that starts at it has to be there still after its first step.'], ['started at the goal', 'solved_at_start', 'Episodes that were at the goal before the first action.'], ['planning success on the rest', 'success_rate_unsolved', 'Success among the episodes that did not start at the goal.']];
+// [name, run => value, what it measures] for the default planner and each other one the runs have a result for. The last two rows of a planner are left out when no run has them.
+const planRows = runs => [...new Set(['', ...runs.flatMap(planners)])].sort().flatMap(p => PLAN_ROWS.map(([name, m, why]) => [name + (p && `, ${p}`), r => r.results['plan' + (p && '-' + p)]?.[m], why])).filter(([name, get]) => name === 'planning success' || runs.some(r => get(r) != null));
 const RESULTS = { knn: ['kNN accuracy', 'accuracy', pct], linear: ['Linear probe', 'accuracy', pct], plan: ['Planning success', 'success_rate', pct], state_probe: ['State probe R\u00b2', 'r2', v => v.toFixed(3)] };
 
 function ticks(lo, hi, n = 5) {
@@ -349,8 +349,8 @@ function renderRun(el, r) {
   const facts = [['Method', [r.variant, reg].filter(Boolean).join(', ')], ['Dataset', cfg.data?.dataset ?? cfg.data?.path?.split('/').pop()], ['Seed', r.seed], ['Device', meta.device_name ?? meta.device],
     ['Commit', meta.git_commit && meta.git_commit.slice(0, 7) + (meta.git_dirty ? ', with local changes' : '')], ['Started', meta.time?.slice(0, 16).replace('T', ' ')],
     ['Steps per second', r.steps_per_second && fmt(r.steps_per_second)],
-    ...Object.entries(RESULTS).filter(([kind, [, m]]) => kind !== 'plan' && typeof r.results[kind]?.[m] === 'number').map(([kind, [label, m, f]]) => [label, f(r.results[kind][m])]),
-    ...planRows([r]).map(([name, get]) => [name[0].toUpperCase() + name.slice(1), get(r) == null ? null : pct(get(r))])];
+    ...planRows([r]).map(([name, get]) => [name[0].toUpperCase() + name.slice(1), get(r) == null ? null : pct(get(r))]),
+    ...Object.entries(RESULTS).filter(([kind, [, m]]) => kind !== 'plan' && typeof r.results[kind]?.[m] === 'number').map(([kind, [label, m, f]]) => [label, f(r.results[kind][m])])];
   el.innerHTML = `<a class="back" href="#runs">All runs</a>
     <div class="runhead"><div><h1>${esc(r.name)}</h1><p id="status"></p>${r.rollouts ? `<a class="act" href="#rollouts/${encodeURIComponent(r.name)}">Rollouts</a>` : ''}</div><div><div class="big num" id="step"></div><div class="of" id="of"></div></div></div>
     <div class="sheet" tabindex="0" aria-label="Charts for ${esc(r.name)}. Arrow keys move one step cursor through every chart." id="sheet"></div>
