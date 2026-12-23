@@ -151,15 +151,17 @@ jepa-playground view runs/
 </table>
 </div>
 
-Environment steps per second on one core of an Apple M5, 16 copies stepped together:
+Environment steps per second on one core, 16 copies stepped together, on an Apple M5 and on a rented Linux machine (AMD EPYC 7V13, RTX 5090):
 
-| Environment | Steps per second | With a frame drawn each step |
-|---|---|---|
-| `pusht` | 22,000 | 1,400 |
-| `tworoom` | 60,600 | 1,200 |
-| `reacher` | 118,500 | 1,900 |
-| `cube` | 3,900 | 230 |
-| `scene` | 2,600 | 210 |
+| Environment | M5 | M5, a frame drawn each step | Linux | Linux, a frame drawn each step |
+|---|---|---|---|---|
+| `pusht` | 22,000 | 1,400 | 5,300 | 450 |
+| `tworoom` | 60,600 | 1,200 | 10,300 | 530 |
+| `reacher` | 118,500 | 1,900 | 35,600 | 2,900 |
+| `cube` | 3,900 | 230 | 1,200 | 770 |
+| `scene` | 2,600 | 210 | 870 | 560 |
+
+Stepping runs on the CPU. On Linux the MuJoCo environments (`reacher`, `cube`, `scene`) draw on the GPU. The `tworoom` figures on Linux are with `OMP_NUM_THREADS=1`; on a machine with many cores it draws far slower without it. One LeWM training step at batch size 128 takes 168 ms on an RTX 4090 and 106 ms on an RTX 5090.
 
 ```bash
 jepa-playground bench-env cube    # measure it on your machine
