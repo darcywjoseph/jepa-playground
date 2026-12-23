@@ -121,6 +121,18 @@ def test_a_part_downloaded_after_the_first_build_is_extracted_and_decoded(tmp_pa
     assert shades(tmp_path, "train", 8) == {0, 8}
 
 
+def test_a_part_downloaded_later_reaches_the_cache_of_every_frameskip(tmp_path: pathlib.Path) -> None:
+    def videos(frameskip: int) -> int:
+        video._read_cache.cache_clear()  # as a new process would start.
+        return len(video._read_cache(video.build_kinetics_cache(str(tmp_path), frameskip, SIZE))["frames"])
+
+    write_kinetics(tmp_path, [[("a", 10)]])
+    assert (videos(1), videos(2)) == (1, 1)
+    write_kinetics(tmp_path, [[("a", 10)], [("b", 20)]])
+
+    assert (videos(1), videos(2)) == (2, 2)
+
+
 def test_videos_extracted_before_the_archives_were_removed_still_build_a_cache(tmp_path: pathlib.Path) -> None:
     write_kinetics(tmp_path, [[("a", 10)], [("b", 20)]])
     assert shades(tmp_path, "train", 8) == {0, 8}

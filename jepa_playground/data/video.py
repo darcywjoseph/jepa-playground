@@ -98,7 +98,8 @@ def build_kinetics_cache(data_dir: str, frameskip: int, size: int) -> pathlib.Pa
         if extracted.exists():
             continue
         logger.info(f"extracting {part.name}")
-        cache.unlink(missing_ok=True)  # it lacks this part's videos.
+        for stale in root.glob("cache_*.pt"):  # every size and frameskip lacks this part's videos.
+            stale.unlink()
         # a folder of this run's own, so two runs started together do not extract into the same one.
         partial = pathlib.Path(tempfile.mkdtemp(dir=root, prefix="videos.partial."))
         try:
