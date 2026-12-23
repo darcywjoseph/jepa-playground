@@ -94,6 +94,7 @@ def test_planning_logs_each_step_of_every_episode_for_the_viewer_without_changin
 
     assert logged == world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU)
     assert (goal["kind"], goal["meta"]["episodes"], goal["meta"]["columns"]) == ("plan_goal", 12, world.SHEET_COLUMNS)
+    assert sum(goal["meta"]["solved"]) / 12 == logged["solved_at_start"]
     assert [(line["kind"], line["step"]) for line in steps] == [("plan", step) for step in range(8)]
     assert read_image(str(tmp_path / steps[0]["path"])).shape == (3, 2 * toy_env.SIZE, 10 * toy_env.SIZE)
     assert [step for step, line in enumerate(steps) if "cost" in line["meta"]] == [0, 3]

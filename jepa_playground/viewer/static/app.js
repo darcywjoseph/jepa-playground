@@ -26,6 +26,9 @@ const SHEET = [
 ];
 // the planners other than the default that the run has a planning result for.
 const planners = r => Object.keys(r.results).filter(k => k.startsWith('plan-') && typeof r.results[k].success_rate === 'number').map(k => k.slice(5)).sort();
+const PLAN_ROWS = [['planning success', 'success_rate', 'Episodes that reached the goal by planning. One that starts at it has to be there still after its first step.'], ['started at the goal', 'solved_at_start', 'Episodes that were at the goal before the first action.'], ['planning success on the rest', 'success_rate_unsolved', 'Success among the episodes that did not start at the goal.']];
+// [name, run => value, what it measures] for the default planner and each other one the runs have a result for. The last two rows of a planner are left out when no run has them.
+const planRows = runs => [...new Set(['', ...runs.flatMap(planners)])].sort().flatMap(p => PLAN_ROWS.map(([name, m, why]) => [name + (p && ` [${p} planner]`), r => r.results['plan' + (p && '-' + p)]?.[m], why])).filter(([name, get]) => name === 'planning success' || runs.some(r => get(r) != null));
 const RESULTS = { knn: ['kNN accuracy', 'accuracy', pct], linear: ['Linear probe', 'accuracy', pct], plan: ['Planning success', 'success_rate', pct], state_probe: ['State probe R\u00b2', 'r2', v => v.toFixed(3)] };
 
 function ticks(lo, hi, n = 5) {
@@ -236,7 +239,7 @@ function renderResults(host, all) {
 const R = { timer: null, etimer: null };
 
 function renderRollouts(el, names, name, d) {
-  const S = d.settings, n = S.episodes, cols = S.columns, budget = S.eval_budget, pad = v => String(v).padStart(2, '0');
+  const S = d.settings, n = S.episodes, solved = (S.solved ?? []).filter(Boolean).length, cols = S.columns, budget = S.eval_budget, pad = v => String(v).padStart(2, '0');
   const images = new Map(), load = path => images.get(path) || images.set(path, new Promise(done => { const im = new Image(); im.onload = () => done(im); im.src = fileUrl(name, path); })).get(path);
   const tile = (cv, im, i) => {
     const w = im.naturalWidth / cols, h = im.naturalHeight / Math.ceil(n / cols), c = cv.getContext('2d');
@@ -272,7 +275,7 @@ function renderRollouts(el, names, name, d) {
   const head = () => {
     const wins = eps.filter(e => e.ok);
     $('#rate', el).textContent = Math.round(wins.length / n * 100) + '%';
-    $('#ratel', el).textContent = `of ${n} episodes reached the goal${done ? '' : ' so far'}`;
+    $('#ratel', el).textContent = `of ${n} episodes reached the goal${done ? '' : ' so far'}${solved ? ` [${solved} started at the goal]` : ''}`;
     $('#mean', el).textContent = wins.length ? (wins.reduce((a, e) => a + e.len, 0) / wins.length).toFixed(1) : 'none';
     scrub.max = d.steps.length - 1;
     for (const b of tiles) {
@@ -346,8 +349,8 @@ function renderRun(el, r) {
   const facts = [['Method', [r.variant, reg].filter(Boolean).join(', ')], ['Dataset', cfg.data?.dataset ?? cfg.data?.path?.split('/').pop()], ['Seed', r.seed], ['Device', meta.device_name ?? meta.device],
     ['Commit', meta.git_commit && meta.git_commit.slice(0, 7) + (meta.git_dirty ? ', with local changes' : '')], ['Started', meta.time?.slice(0, 16).replace('T', ' ')],
     ['Steps per second', r.steps_per_second && fmt(r.steps_per_second)],
-    ...Object.entries(RESULTS).filter(([kind, [, m]]) => typeof r.results[kind]?.[m] === 'number').map(([kind, [label, m, f]]) => [label, f(r.results[kind][m])]),
-    ...planners(r).map(p => [`Planning success, ${p}`, pct(r.results['plan-' + p].success_rate)])];
+    ...planRows([r]).map(([name, get]) => [name[0].toUpperCase() + name.slice(1), get(r) == null ? null : pct(get(r))]),
+    ...Object.entries(RESULTS).filter(([kind, [, m]]) => kind !== 'plan' && typeof r.results[kind]?.[m] === 'number').map(([kind, [label, m, f]]) => [label, f(r.results[kind][m])])];
   el.innerHTML = `<a class="back" href="#runs">All runs</a>
     <div class="runhead"><div><h1>${esc(r.name)}</h1><p id="status"></p>${r.rollouts ? `<a class="act" href="#rollouts/${encodeURIComponent(r.name)}">Rollouts</a>` : ''}</div><div><div class="big num" id="step"></div><div class="of" id="of"></div></div></div>
     <div class="sheet" tabindex="0" aria-label="Charts for ${esc(r.name)}. Arrow keys move one step cursor through every chart." id="sheet"></div>
@@ -501,8 +504,7 @@ function renderAnalysis(el, data, chosen) {
         ${m.truth ? '<div class="frame" hidden></div>' : A.mode === 'state' ? `<dl class="r2">${A.axes.filter(Boolean).map(k => `<div><dt>R² ${esc(words(k))}</dt><dd class="num">${m.data.r2[k] == null ? 'none' : m.data.r2[k].toFixed(2)}</dd></div>`).join('')}</dl>` : ''}</div>`).join('')}</div></section>
     <section class="tool"><h2>Spectrum</h2><div class="spec"></div></section>
     <section class="tool"><h2>Numbers</h2><table class="nums"><thead><tr><th></th>${P.models.map(m => `<th class="n"><i class="key" style="background:${colour(m.name)}"></i> ${esc(m.name)}</th>`).join('')}<th>What it measures</th></tr></thead>
-      <tbody>${[['planning success', m => m.run.results.plan?.success_rate, pct, 'Episodes that reached the goal by planning.'],
-        ...[...new Set(P.models.flatMap(m => planners(m.run)))].sort().map(p => [`planning success, ${esc(p)}`, m => m.run.results['plan-' + p]?.success_rate, pct, `The same with the ${esc(p)} planner.`]),
+      <tbody>${[...planRows(P.models.map(m => m.run)).map(([name, get, why]) => [esc(name), m => get(m.run), pct, why]),
         ['state probe R²', m => m.data.metrics.r2, r2f, 'How well a linear map reads the state from the latent of a held-out frame. 1 is exact.'],
         ...horizons.flatMap(h => { const n = `${h} step${h === 1 ? '' : 's'}`; return [
           [`state probe R² after ${n}`, m => m.data.metrics['rollout_r2_h' + h], r2f, `The same probe on latents rolled out ${n}. It moves with the frames scored, so read the row below.`],
