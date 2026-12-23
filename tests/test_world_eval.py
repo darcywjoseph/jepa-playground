@@ -3,11 +3,12 @@
 import pathlib
 import sys
 
+import numpy as np
 import pytest
 import torch
 from torchvision.io import read_image
 
-from jepa_playground import planning, results, run
+from jepa_playground import envs, planning, results, run
 from jepa_playground.data.episodes import Episodes
 from jepa_playground.envs import toy_env
 from jepa_playground.eval import __main__ as eval_cli
@@ -103,6 +104,37 @@ def test_planning_logs_each_step_of_every_episode_for_the_viewer_without_changin
     assert [len(costs) for costs in steps[3]["meta"]["cost"]] == [0 if reached else 5 for reached in done]
     assert sum(steps[-1]["meta"]["success"]) == round(logged["success_rate"] * 12)
     assert all(len(line["meta"]["distance"]) == 12 for line in steps)
+
+
+class LeaningToyModel(ExactToyModel):
+    """Imagines the disc off its place by the proprioception, so a plan depends on it."""
+
+    def rollout(self, latents: torch.Tensor, actions: torch.Tensor, state: torch.Tensor | None = None) -> torch.Tensor:
+        assert state is not None
+        return super().rollout(latents + state - 0.5, actions)
+
+
+def test_a_copy_planned_beside_finished_ones_acts_as_it_does_alone() -> None:
+    def seen(seed: int) -> tuple[np.ndarray, np.ndarray]:
+        generator = torch.Generator().manual_seed(seed)
+        states = toy_env.MARGIN + torch.rand(3, 2, generator=generator) * (1 - 2 * toy_env.MARGIN)
+        frames = (toy_env.draw(states, torch.full((3, 1, 1), 0.45)) * 255).byte().movedim(-3, -1)
+        return frames.numpy(), torch.rand(3, 2, generator=generator).numpy()
+
+    def replanner(rows: list[int]) -> planning.Replanner:
+        settings = {**PLAN, "horizon": 4, "receding_horizon": 2}
+        search = {"samples": 16, "topk": 4, "iterations": 2}
+        generators = [torch.Generator().manual_seed(row) for row in rows]
+        space = envs.make("toy", 1).single_action_space
+        return planning.Replanner(LeaningToyModel(), seen(0)[0][rows], space, None, settings, search, generators, CPU)
+
+    whole, alone = replanner([0, 1, 2]), replanner([2])
+    for step in range(6):
+        frames, proprio = seen(step + 1)
+        # the middle copy has finished by the second plan.
+        together = whole.act(lambda: (frames, proprio), None if step < 2 else np.array([True, False, True]))  # noqa: B023
+        single = alone.act(lambda: (frames[2:], proprio[2:]))  # noqa: B023
+        assert np.array_equal(together[2], single[0])
 
 
 def test_planning_repeats_itself_and_leaves_the_global_random_state_alone() -> None:

@@ -300,7 +300,7 @@ function renderRollouts(el, names, name, d) {
     }
     escrub.value = k; $('#etv', el).textContent = `step ${pad(k)} of ${e.len}`;
     dl.rest = k / budget; dl.set(dl.x);
-    const plan = d.steps.findLastIndex((s, i) => i <= k && s.cost);
+    const plan = d.steps.findLastIndex((s, i) => i <= k && s.cost?.[ep].length);
     if (plan !== planned) {
       planned = plan; cl.charts = [];
       const y = plan < 0 ? [] : d.steps[plan].cost[ep];

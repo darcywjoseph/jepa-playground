@@ -48,8 +48,8 @@ def plan_episodes(
 ) -> dict[str, float]:
     """Plans from dataset states to the frame goal_offset_steps later, as the LeWM evaluation does.
 
-    Every `receding_horizon * model.action_block` environment steps, all environments are planned for in one batch.
-    An episode succeeds if the environment reports success at any step within eval_budget.
+    Every `receding_horizon * model.action_block` environment steps, all unfinished episodes are planned for in one
+    batch. An episode succeeds if the environment reports success at any step within eval_budget.
 
     Args:
         dataset: windows of goal_offset_steps + 1 steps at frameskip 1; the first step is the start, the last the goal.
@@ -62,7 +62,7 @@ def plan_episodes(
             image of kind "plan_goal" with every episode in a grid SHEET_COLUMNS wide; its meta holds the settings.
             Then one image of kind "plan" per step, whose meta holds for each episode: "success" so far,
             "distance", the cost of its current frame against the goal, and, on a step where plans were made,
-            "cost", the lowest cost among the candidates of each call the planner made, which is none for an episode
+            "cost", the lowest cost among the candidates of each call the planner made, which is empty for an episode
             that had succeeded, since no plan is made for it.
 
     Returns:
