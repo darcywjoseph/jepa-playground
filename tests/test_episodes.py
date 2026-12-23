@@ -55,7 +55,8 @@ WINDOWS = pytest.mark.parametrize(("num_steps", "frameskip"), [(3, 1), (2, 2), (
 def test_every_window_stays_inside_one_episode_and_none_is_missing(num_steps: int, frameskip: int) -> None:
     dataset = episodes.Episodes.from_episodes(make_episodes(), num_steps, frameskip)
     span = num_steps * frameskip
-    assert len(dataset) == sum(max(0, length - span + 1) for length in LENGTHS)
+    # a window starts wherever its last step is still a row of the episode.
+    assert len(dataset) == sum(max(0, length - (num_steps - 1) * frameskip) for length in LENGTHS)
 
     seen = set()
     for index in range(len(dataset)):
@@ -77,6 +78,15 @@ def test_a_step_holds_its_frame_and_the_actions_taken_until_the_next_step() -> N
     # the window ends on the last step of its episode, whose missing action is returned as stored.
     assert torch.equal(window["action"][1, :4], made[0]["action"][4:6].flatten())
     assert window["action"][1, 4:].isnan().all()
+
+
+def test_a_window_can_end_on_the_last_row_of_its_episode_and_takes_no_action_from_the_next() -> None:
+    made = make_episodes()
+    window = episodes.Episodes.from_episodes(made, num_steps=2, frameskip=3)[3]
+
+    assert torch.equal(window["pixels"], made[0]["pixels"][[3, 6]])
+    assert torch.equal(window["action"][0], made[0]["action"][3:6].flatten())
+    assert window["action"].shape == (2, 6) and window["action"][1].isnan().all()
 
 
 def test_action_statistics_are_those_of_every_step_that_has_an_action() -> None:

@@ -132,7 +132,7 @@ def ac_resume_overrides(tmp_path: pathlib.Path) -> list[str]:
 
 
 def lewm_overrides(tmp_path: pathlib.Path) -> list[str]:
-    """2 epochs of 15 steps: windows of the fake episodes in batches of 4, with half the episodes held out."""
+    """2 epochs of 18 steps: windows of the fake episodes in batches of 4, with half the episodes held out."""
 
     return as_overrides(
         {
@@ -246,7 +246,7 @@ def straight_run(tmp_path_factory: pytest.TempPathFactory) -> Callable[[str], pa
         ("vjepa2", ("cooldown", 1)),
         ("vjepa2", ("cooldown", 6)),
         ("vjepa2_ac", (None, 4)),
-        ("lewm", (None, 17)),
+        ("lewm", (None, 20)),
         ("vjepa_probe", (None, 6)),
         ("vjepa2_probe", ("cooldown", 1)),
         ("vjepa2_probe", ("cooldown", 6)),
