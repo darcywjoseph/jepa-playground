@@ -15,10 +15,9 @@ WEIGHTS = {"encoder.weight": torch.arange(6.0).view(2, 3), "encoder.count": torc
 
 
 def write_run(path: pathlib.Path, lines: list[dict[str, Any]], weights: dict[str, torch.Tensor]) -> pathlib.Path:
-    """Writes the files of a run that `compare_runs` reads, with an optimiser state that no two runs share."""
-
     path.mkdir()
     (path / "metrics.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
+    # The optimiser state is random because compare_runs should ignore it.
     torch.save({"model": weights, "optimizer": {"state": torch.rand(3)}, "step": 2}, path / "ckpt.pt")
     return path
 

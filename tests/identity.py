@@ -24,7 +24,6 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 Weight = tuple[torch.dtype, torch.Size, bytes]
 
-# What says where in a run a line of metrics was logged.
 POSITION = ("phase", "epoch", "step")
 
 LOAD_CONFIGS = """
@@ -45,9 +44,8 @@ VIDEO = f"""{CROP} data.augmentations.random_resized_crop.ratio=[0.8,1.3]
     model.image_size=65 model.patch_size=13 model.tubelet_size=9 model.embedding_dimension=48 model.depth=2
     model.num_heads=8 model.predictor_dimension=64 model.predictor_depth=5 eval.knn_every=10"""
 
-# What every run of a method is trained with: its shipped config, shrunk to a small model and a few epochs of made-up
-# data. A number stands for one setting only, and is not one that ships, so that code that reads another setting or a
-# default trains to other numbers. `ambiguous` holds every run to that.
+# The odd values are deliberate. No two settings in a run share a number and none has its shipped value, so code that
+# reads the wrong setting or falls back to a default trains differently. `ambiguous` checks this.
 JOBS = {
     "ijepa": f"""ijepa/cifar10_IJEPA {COMMON} {FAKE_DATA} {PROBES} {SCHEDULE} {CROP} data.batch_size=100
         mask.num_target_blocks=3 mask.target_scale=[0.12,0.18] mask.target_aspect_ratio=[0.7,1.6]
@@ -93,18 +91,17 @@ VICREG = "loss.regularizer=vicreg loss.regularizer_weight=0.13"
 PROJECTIONS = "loss.sigreg_projections=70"
 CLIP = "optimization.grad_clip=0.16"
 REAL_IMAGES = "data.fake_data=false data.data_dir={data}/.. optimization.max_steps=15"
-# Episodes keep the size their images were stored at. A patch this large makes that cheap to train on.
+# Episodes train at the size they were stored at, so the patches are huge to keep this cheap.
 REAL_EPISODES = f"""data.fake_data=false data.path={{data}} model.image_size=224 model.patch_size=56
     model.action_dimension=2 optimization.max_steps=15 {SIGREG} {PROJECTIONS} {CLIP}"""
 
-# The runs of each method, by the arguments they add: first the parts it ships with, then parts and settings that run
-# does not use, then real data. Only one run of a method has workers, since macOS waits five seconds for each to stop.
+# At most one run per method uses workers, because macOS takes five seconds to stop each one.
 RUNS = {
     "ijepa": {
         "shipped": f"{EMA} {WORKERS}",
         "sigreg": f"{SIGREG} loss.target=stopgrad loss.prediction=mse data.dataset=cifar100",
         "vicreg": f"{VICREG} loss.target=none data.dataset=imagenette",
-        # A context this small often has to be drawn again.
+        # Small enough that the context often has to be redrawn.
         "masks": f"{EMA} mask.min_keep=20 mask.context_scale=[0.42,0.62]",
         "cifar10": f"{EMA} {REAL_IMAGES} model.image_size=45 eval.knn_every=1",
         "cifar100": f"{EMA} {REAL_IMAGES} model.image_size=45 data.dataset=cifar100",
@@ -136,7 +133,7 @@ RUNS = {
     "vjepa2_ac": {"shipped": "", "smooth_l1": "loss.prediction=smooth_l1"},
 }
 
-# What the runs on real data need in the data folder. {data} in their arguments is the first.
+# Globs under --data that a run needs. The first one's match replaces {data} in its arguments.
 DATA = {
     "ijepa cifar10": ("cifar-10-batches-py",),
     "ijepa cifar100": ("cifar-100-python",),
@@ -147,8 +144,8 @@ DATA = {
 }
 KINETICS_VIDEOS = 24
 
-# Numbers a run needs although they ship or are 0 or 1: the size and actions of data as it is, the history TwoRoom ships
-# with, and a kNN check in a run too short for a second epoch.
+# Exempt from `ambiguous`. The data fixes image_size and action_dimension, TwoRoom ships with a history of 1, and the
+# CIFAR-10 run is too short for a second epoch, so kNN has to run on the first.
 NEEDED = {
     "ijepa cifar10": {"eval.knn_every"},
     "lewm vicreg": {"model.history_size"},
@@ -158,31 +155,26 @@ NEEDED = {
     "vjepa2_ac smooth_l1": {"model.image_size"},
 }
 
-# The settings that the train command refuses in a run that does not use them, with the key and values that do.
+# `train` refuses to change these unless the other key has one of the values listed.
 USED_WITH = {
     "optimization.ema": ("loss.target", ("ema",)),
     "loss.regularizer_weight": ("loss.regularizer", ("sigreg", "vicreg")),
     "loss.sigreg_projections": ("loss.regularizer", ("sigreg",)),
 }
 
-# Overrides for one side only, by method for all its runs or by one run, such as "ijepa sigreg". A branch that renames a
-# config key takes its override out of JOBS or RUNS, and puts the old name in the base's and the new one in the
-# branch's. After the merge the new name goes back.
+# Overrides for one side, keyed by method or by run ("ijepa sigreg"). If you rename a config key, move its override here
+# from JOBS or RUNS, old name under base and new name under branch. Move the new name back after the merge.
 ONLY: dict[str, dict[str, str]] = {"base": {}, "branch": {}}
 
-# The config sections whose order counts: augmentations are applied, and phases trained, one after the other.
+# Augmentations and phases run in the order the config lists them.
 ORDERED = {"data.augmentations", "phases"}
 
 
 def cases(methods: Iterable[str] = JOBS) -> list[tuple[str, str]]:
-    """Returns (method, run) for every run of methods."""
-
     return [(method, name) for method in methods for name in RUNS[method]]
 
 
 def arguments(method: str, name: str, side: str, data: object = None) -> list[str]:
-    """Returns the config and overrides one side trains a run with, on the seed that only this run has."""
-
     only = (ONLY[side].get(key, "") for key in (method, f"{method} {name}"))
     seed = f"run.seed={101 + cases().index((method, name))}"
     return [
@@ -197,8 +189,6 @@ def git(*args: str) -> str:
 
 @contextlib.contextmanager
 def checkout(ref: str, path: pathlib.Path) -> Iterator[None]:
-    """Holds ref checked out as a git worktree at path while open."""
-
     git("worktree", "add", "--quiet", "--detach", str(path), ref)
     try:
         yield
@@ -210,15 +200,12 @@ def python(tree: pathlib.Path, path: pathlib.Path, code: str, *args: str) -> sub
     """Runs code in a new process that imports the package from tree and works in the new directory path."""
 
     path.mkdir(parents=True)
-    # PYTHONPATH comes before the copy of the package installed in the environment. The runs share the cores, so each
-    # has one thread.
+    # PYTHONPATH wins over the installed package. One thread each, as the runs already fill the cores.
     env = {**os.environ, "PYTHONPATH": str(tree), "OMP_NUM_THREADS": "1"}
     return subprocess.run([sys.executable, "-c", code, *args], cwd=path, env=env, capture_output=True, text=True)
 
 
 def only_on_one_side(base: Set[str], branch: Set[str]) -> list[str]:
-    """Returns a line for each side that has names the other does not."""
-
     return [
         f"only on the {side}: {', '.join(sorted(names))}"
         for side, names in (("base", base - branch), ("branch", branch - base))
@@ -250,18 +237,9 @@ def numbers(config: dict[str, Any]) -> dict[str, float]:
 
 
 def ambiguous(config: dict[str, Any], shipped: Iterable[dict[str, Any]], needed: Collection[str] = ()) -> list[str]:
-    """Returns a line for each number of a run that code could get wrong and still train to the same numbers.
+    """Returns a line for each number in config that code could misread and still train the same, bar keys in needed."""
 
-    Those are two settings with one value, and a setting with a value that ships, which a default in the code is likely
-    to be, or with 0 or 1, which often do nothing.
-
-    Args:
-        config: the config the run was trained with.
-        shipped: the shipped configs.
-        needed: the keys that may have a value that ships, 0 or 1.
-    """
-
-    # The number of workers moves no number, by design.
+    # Results don't depend on the number of workers.
     found = {key: value for key, value in numbers(config).items() if key != "data.num_workers"}
     lines = [
         f"{key} and {other} are both {value}"
@@ -270,6 +248,7 @@ def ambiguous(config: dict[str, Any], shipped: Iterable[dict[str, Any]], needed:
     ]
     chosen = dict(settings(config))
     unused = {key for key, (chooser, choices) in USED_WITH.items() if chosen.get(chooser) not in choices}
+    # A shipped value may also be a default in the code, and 0 or 1 often does nothing.
     ships = {pair for other in shipped for pair in numbers(other).items()}
     return lines + [
         f"{key} is {value}, which is 0, 1 or a value that ships"
@@ -279,18 +258,14 @@ def ambiguous(config: dict[str, Any], shipped: Iterable[dict[str, Any]], needed:
 
 
 def compare_configs(base: dict[str, Any], branch: dict[str, Any]) -> tuple[bool, str, list[str]]:
-    """Returns whether every setting that both sides ship has one value, a line on it, and one per name not compared.
-
-    Args:
-        base, branch: each shipped config by its name.
-    """
+    """Returns whether the settings both sides ship are equal, a summary, and a line per setting only one side has."""
 
     shared = sorted(base.keys() & branch.keys())
     old, new = (
         {f"{name} {key}": value for name in shared for key, value in settings(side[name])} for side in (base, branch)
     )
     both = [key for key in old if key in new]
-    # Compared as text, since True equals 1 and NaN does not equal itself.
+    # repr, because True == 1 and NaN != NaN.
     differences = [
         f"{key} is {old[key]} on the base and {new[key]} on the branch"
         for key in both
@@ -317,21 +292,19 @@ def compare_configs(base: dict[str, Any], branch: dict[str, Any]) -> tuple[bool,
 
 
 def read_metrics(path: pathlib.Path, ignore: list[str]) -> list[dict[str, Any]]:
-    """Returns the lines of the metrics.jsonl under path, without the metrics a glob in ignore matches."""
-
     [file] = path.rglob("metrics.jsonl")
-    # NaN is read as a string, so that it equals itself.
+    # Keep NaN as a string so it equals itself.
     lines = [json.loads(line, parse_constant=str) for line in file.read_text().splitlines()]
     lines = [
         {key: value for key, value in line.items() if not any(fnmatch.fnmatchcase(key, glob) for glob in ignore)}
         for line in lines
     ]
-    # A line left with no metric goes too, or it would shift every line after it.
+    # Drop lines left with no metric, or they would shift the ones after them.
     return [line for line in lines if line.keys() - set(POSITION)]
 
 
 def compare_metrics(base: list[dict[str, Any]], branch: list[dict[str, Any]]) -> str | None:
-    """Returns the metrics only one side logs, or else the first value that differs, or None if all are equal."""
+    """Returns the metrics only one side logs, else the first value that differs, else None."""
 
     base_keys, branch_keys = ({key for line in lines for key in line} for lines in (base, branch))
     if base_keys != branch_keys:
@@ -351,7 +324,7 @@ def compare_metrics(base: list[dict[str, Any]], branch: list[dict[str, Any]]) ->
 
 
 def tensors(state: Any, name: tuple[Any, ...] = ()) -> Iterator[tuple[tuple[Any, ...], torch.Tensor]]:
-    """Yields (the keys that lead to it, tensor) for each tensor in state, except under a key named optimizer."""
+    """Yields (path of keys, tensor) for each tensor in state outside the optimizer."""
 
     if isinstance(state, torch.Tensor):
         yield name, state
@@ -365,8 +338,6 @@ def tensors(state: Any, name: tuple[Any, ...] = ()) -> Iterator[tuple[tuple[Any,
 
 
 def read_weights(path: pathlib.Path) -> dict[tuple[Any, ...], Weight]:
-    """Returns the weights in the checkpoints under path, by checkpoint file and name."""
-
     return {
         name: (tensor.dtype, tensor.shape, tensor.flatten().contiguous().view(torch.uint8).numpy().tobytes())
         for file in path.rglob("ckpt*.pt")
@@ -375,10 +346,7 @@ def read_weights(path: pathlib.Path) -> dict[tuple[Any, ...], Weight]:
 
 
 def compare_weights(base: dict[tuple[Any, ...], Weight], branch: dict[tuple[Any, ...], Weight]) -> tuple[bool, str]:
-    """Returns whether both sides hold the same weights, and how they were compared or how they differ.
-
-    They are compared by name if both sides have the same names. If not, a weight may have any name on the other side.
-    """
+    """Compares weights by name, or by value alone if the names differ, so that a rename passes."""
 
     if not base:
         return False, "the base saved no weights"
@@ -400,8 +368,6 @@ def compare_weights(base: dict[tuple[Any, ...], Weight], branch: dict[tuple[Any,
 
 
 def compare_runs(base: pathlib.Path, branch: pathlib.Path, ignore: list[str]) -> tuple[bool, str]:
-    """Returns whether the runs under base and branch hold the same numbers, and one line saying so or how not."""
-
     metrics = read_metrics(base, ignore)
     difference = compare_metrics(metrics, read_metrics(branch, ignore))
     same, weights = compare_weights(read_weights(base), read_weights(branch))
@@ -411,7 +377,7 @@ def compare_runs(base: pathlib.Path, branch: pathlib.Path, ignore: list[str]) ->
 
 
 def sample_kinetics(part: pathlib.Path, path: pathlib.Path) -> None:
-    """Makes path a Kinetics-400 folder, as the package reads one, of the first KINETICS_VIDEOS videos in part."""
+    """Makes path a small Kinetics-400 folder from the first videos in part."""
 
     (path / "targz").mkdir(parents=True)
     (path / "train.csv").symlink_to(part.parents[1] / "train.csv")
@@ -453,7 +419,7 @@ def main() -> None:
                 pool.shutdown(wait=False, cancel_futures=True)
                 sys.exit("Stopped.")
 
-            # Without a handler, a SIGTERM would leave the worktree behind.
+            # Otherwise SIGTERM leaves the worktree behind.
             signal.signal(signal.SIGTERM, stop)
 
             configs = {}
@@ -485,7 +451,7 @@ def main() -> None:
                 for side, tree in trees.items():
                     data = next(iter(found.values()), None)
                     if run == "vjepa kinetics" and data is not None:
-                        # The package writes what it decodes beside the videos, so each side has its own.
+                        # Decoded frames are cached beside the videos, so each side needs its own copy.
                         part, data = data, temporary / side / "kinetics"
                         sample_kinetics(part, data)
                     code = "from jepa_playground.cli import main; main()"

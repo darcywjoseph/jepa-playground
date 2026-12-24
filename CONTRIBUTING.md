@@ -27,23 +27,10 @@ should move no number:
 uv run python tests/identity.py
 ```
 
-It trains each method for a few steps on the CPU with the code of `origin/main` and with yours, once with the parts it
-ships with and again with other regularisers, targets and masks. It fails if a logged metric or a final weight differs,
-or if only one side logs a metric. Name a metric you add or remove on purpose with `--ignore`. Weights are matched by
-name, or by value alone if any was renamed, and each line says which.
-
-It also trains on CIFAR-10, CIFAR-100, Imagenette, Kinetics-400, PushT and TwoRoom if they are in `data/`, or in the
-folder `--data` gives. A run whose dataset is missing is skipped, which is no failure, and the last lines name it. The
-code that reads that dataset is then unchecked.
-
-It fails if a value in a shipped config differs. A config file or key that only one side has is no failure, but the
-last lines name it under `NOT COMPARED` with its value. Check those by hand.
-
-Fetch first, as it compares with the `origin/main` you have.
-
-If you add a run or a setting to the script, give every number of the run a value of its own, and not 0, 1 or one that
-ships. Otherwise code that reads the wrong setting trains to the same numbers. The script and its tests fail a run that
-breaks this.
+It trains each method for a few steps on the CPU with the code of `origin/main` and with yours, and fails if a shipped
+setting, a logged metric or a final weight differs. Fetch first, as it uses the `origin/main` you have. Name a metric you
+add or remove on purpose with `--ignore`, and check by hand anything listed as `SKIPPED` or `NOT COMPARED`. Runs on real
+data need the datasets in `data/`, or in the folder given by `--data`.
 
 Add a line under `## [Unreleased]` in `CHANGELOG.md` for any change a user would notice.
 
