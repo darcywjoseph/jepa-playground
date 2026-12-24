@@ -7,7 +7,8 @@ from typing import Any
 import pytest
 import torch
 
-from tests.identity import compare_configs, compare_runs
+from jepa_playground.config import config_files, load_config
+from tests.identity import DATA, NEEDED, RUNS, ambiguous, arguments, cases, compare_configs, compare_runs
 
 LINES = [{"step": 0, "loss": 0.5}, {"step": 1, "loss": 0.25}, {"step": 1, "knn_acc": 0.75}]
 WEIGHTS = {"encoder.weight": torch.arange(6.0).view(2, 3), "encoder.count": torch.tensor(3)}
@@ -109,8 +110,12 @@ CONFIG = {"optimization": {"lr": 0.1}, "data": {"augmentations": {"crop": {"p": 
     [
         ({"a/b": CONFIG}, True, "same, 4 settings in 1 files"),
         ({"a/b": {**CONFIG, "optimization": {"lr": 0.2}}}, False, "a/b optimization.lr is 0.1 on the base and 0.2 on"),
-        ({"a/b": {**CONFIG, "optimization": {"lr": 0.1, "ema": 1}}}, True, "only on the branch: a/b optimization.ema"),
-        ({"a/b": {"data": CONFIG["data"]}}, True, "only on the base: a/b optimization.lr"),
+        (
+            {"a/b": {**CONFIG, "optimization": {"lr": 0.1, "ema": 1}}},
+            True,
+            "only on the branch: a/b optimization.ema, 1",
+        ),
+        ({"a/b": {"data": CONFIG["data"]}}, True, "only on the base: a/b optimization.lr, 0.1"),
         ({"a/b": CONFIG, "a/c": CONFIG}, True, "only on the branch: a/c"),
         (
             {"a/b": {**CONFIG, "data": {"augmentations": {"flip": {"p": 0.5}, "crop": {"p": 0.5}}}}},
@@ -122,6 +127,55 @@ CONFIG = {"optimization": {"lr": 0.1}, "data": {"augmentations": {"crop": {"p": 
     ids=["equal", "value", "new-key", "key-gone", "new-file", "order", "file-renamed"],
 )
 def test_a_setting_both_sides_ship_must_be_equal(branch: dict[str, Any], same: bool, message: str) -> None:
-    result = compare_configs({"a/b": CONFIG}, branch)
+    result, line, alone = compare_configs({"a/b": CONFIG}, branch)
 
-    assert result[0] == same and message in result[1]
+    assert result == same and message in "; ".join([line, *alone])
+
+
+@pytest.mark.parametrize("run", [" ".join(case) for case in cases()])
+def test_no_run_could_train_the_same_from_the_wrong_setting(run: str) -> None:
+    method, name = run.split()
+    path, *overrides = arguments(method, name, "branch", "data")
+    config = load_config(path, overrides)
+
+    assert ambiguous(config, [load_config(name) for name in config_files()], NEEDED.get(run, ())) == []
+
+
+RUN: dict[str, dict[str, Any]] = {
+    "model": {"depth": 2, "predictor_depth": 5, "drop_path": 0.3},
+    "loss": {"target": "ema"},
+    "optimization": {"ema": [0.9, 0.97]},
+}
+SHIPS = {"model": {"depth": 6, "predictor_depth": 4}, "optimization": {"ema": [0.99, 1.0]}}
+
+
+@pytest.mark.parametrize(
+    ("section", "key", "value", "lines"),
+    [
+        ("model", "depth", 2, []),
+        ("model", "predictor_depth", 2, ["model.depth and model.predictor_depth are both 2"]),
+        ("optimization", "ema", [0.3, 0.97], ["model.drop_path and optimization.ema[0] are both 0.3"]),
+        ("model", "depth", 6, ["model.depth is 6, which is 0, 1 or a value that ships"]),
+        ("model", "depth", 1, ["model.depth is 1, which is 0, 1 or a value that ships"]),
+        ("model", "depth", True, []),
+        ("optimization", "ema", [0.99, 0.97], ["optimization.ema[0] is 0.99, which is 0, 1 or a value that ships"]),
+        ("model", "drop_path", 0.0, []),
+    ],
+    ids=["distinct", "alike", "alike-in-a-list", "ships", "one", "not-a-number", "ships-in-a-list", "needed"],
+)
+def test_a_number_that_two_settings_share_or_that_ships_is_ambiguous(
+    section: str, key: str, value: Any, lines: list[str]
+) -> None:
+    config = {**RUN, section: {**RUN[section], key: value}}
+
+    assert ambiguous(config, [SHIPS], ["model.drop_path"]) == lines
+
+
+def test_a_setting_the_run_does_not_use_may_ship() -> None:
+    config = {**RUN, "loss": {"target": "none"}, "optimization": SHIPS["optimization"]}
+
+    assert ambiguous(config, [SHIPS]) == []
+
+
+def test_every_run_named_beside_the_runs_exists() -> None:
+    assert {*DATA, *NEEDED} <= {f"{method} {name}" for method, names in RUNS.items() for name in names}

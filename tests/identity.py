@@ -12,11 +12,13 @@ import pathlib
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
-from collections.abc import Iterator, Set
+from collections.abc import Collection, Iterable, Iterator, Set
 from typing import Any
 
 import torch
+import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -31,72 +33,162 @@ from jepa_playground.config import config_files, load_config
 print(json.dumps({name: load_config(name) for name in config_files()}))
 """
 
-COMMON = "runtime.device=cpu logging.log_every=1"
-FAKE_DATA = "data.fake_data=true"
-PROBES = "eval.online_probe=true eval.knn_every=1"
-VIT = "model.embedding_dimension=24 model.depth=3 model.num_heads=2"
-PREDICTOR = "model.predictor_dimension=24 model.predictor_depth=3"
-# At least three steps of warmup, so that the shape of the ramp shows, and at least as many after it.
-SCHEDULE = "optimization.epochs=2 optimization.warmup_fraction=0.4"
+COMMON = "runtime.device=cpu logging.log_every=7"
+FAKE_DATA = "data.fake_data=true data.num_workers=0"
+PROBES = "eval.online_probe=true eval.probe_lr=0.02"
+RATES = "optimization.start_lr=3e-4 optimization.lr=3e-3 optimization.final_lr=2e-5 optimization.weight_decay=0.06"
+SCHEDULE = f"{RATES} optimization.warmup_fraction=0.23"
+CROP = "data.augmentations.random_resized_crop.scale=[0.35,0.93]"
+VIDEO = f"""{CROP} data.augmentations.random_resized_crop.ratio=[0.8,1.3]
+    data.augmentations.random_horizontal_flip.p=0.45 data.test_fraction=0.21 data.frameskip=20
+    mask.num_blocks=[15,3] mask.spatial_scales=[0.07,0.4] mask.aspect_ratio=[0.7,1.6] mask.min_keep=12
+    model.image_size=65 model.patch_size=13 model.tubelet_size=9 model.embedding_dimension=48 model.depth=2
+    model.num_heads=8 model.predictor_dimension=64 model.predictor_depth=5 eval.knn_every=10"""
 
-# The arguments each method is trained with: its shipped config, shrunk to two epochs of a few steps on made-up data.
-# A method that ships with data workers has two.
+# What every run of a method is trained with: its shipped config, shrunk to a small model and a few epochs of made-up
+# data. A number stands for one setting only, and is not one that ships, so that code that reads another setting or a
+# default trains to other numbers. `ambiguous` holds every run to that.
 JOBS = {
-    "ijepa": f"""ijepa/cifar10_IJEPA {COMMON} {FAKE_DATA} {PROBES} {VIT} {PREDICTOR} {SCHEDULE}
-        data.batch_size=64 data.num_workers=2""",
-    "vjepa": f"""vjepa/kinetics400_VJEPA {COMMON} {FAKE_DATA} {PROBES} {VIT} {PREDICTOR} {SCHEDULE}
-        data.batch_size=4 model.num_frames=4""",
-    "vjepa2": f"""vjepa2/kinetics400_VJEPA2 {COMMON} {FAKE_DATA} {PROBES} {VIT} {PREDICTOR}
-        phases.pretrain.num_frames=4 phases.pretrain.batch_size=4 phases.pretrain.epochs=2
-        phases.pretrain.warmup_fraction=0.4
-        phases.cooldown.num_frames=8 phases.cooldown.batch_size=4 phases.cooldown.epochs=2""",
-    "lejepa": f"""lejepa/cifar10_LeJEPA {COMMON} {FAKE_DATA} {PROBES} {VIT} {SCHEDULE}
-        data.batch_size=64 data.num_workers=2 model.head_dimension=24 model.projector_hidden=32""",
-    "lewm": f"""lewm/pusht_LeWM {COMMON} {FAKE_DATA} {VIT} {SCHEDULE}
-        data.batch_size=8 data.num_workers=2 data.test_fraction=0.5 model.image_size=28 model.projector_hidden=32
-        model.predictor_depth=3 model.predictor_heads=2 model.predictor_head_dimension=8
-        model.predictor_mlp_dimension=32""",
-    "vjepa2_ac": f"""vjepa2/toy_VJEPA2_AC {COMMON} {VIT} {PREDICTOR} {SCHEDULE} encoder_checkpoint=null
-        data.num_episodes=10 data.num_frames=4 data.batch_size=2 optimization.decay_fraction=0.4""",
+    "ijepa": f"""ijepa/cifar10_IJEPA {COMMON} {FAKE_DATA} {PROBES} {SCHEDULE} {CROP} data.batch_size=100
+        mask.num_target_blocks=3 mask.target_scale=[0.12,0.18] mask.target_aspect_ratio=[0.7,1.6]
+        mask.context_scale=[0.8,0.95] mask.min_keep=10
+        model.image_size=72 model.patch_size=9 model.embedding_dimension=24 model.depth=2 model.num_heads=8
+        model.predictor_dimension=32 model.predictor_depth=5
+        optimization.epochs=6 optimization.final_weight_decay=0.3 eval.knn_every=4""",
+    "vjepa": f"""vjepa/kinetics400_VJEPA {COMMON} {FAKE_DATA} {PROBES} {SCHEDULE} {VIDEO}
+        data.batch_size=4 model.num_frames=18
+        optimization.epochs=11 optimization.schedule_scale=1.4 optimization.final_weight_decay=0.3""",
+    "vjepa2": f"""vjepa2/kinetics400_VJEPA2 {COMMON} {FAKE_DATA} {PROBES} {RATES} {VIDEO}
+        phases.pretrain.num_frames=18 phases.pretrain.batch_size=4 phases.pretrain.epochs=11
+        phases.pretrain.warmup_fraction=0.23
+        phases.cooldown.num_frames=27 phases.cooldown.batch_size=6 phases.cooldown.epochs=14""",
+    "lejepa": f"""lejepa/cifar10_LeJEPA {COMMON} {FAKE_DATA} {PROBES} {SCHEDULE} {CROP}
+        data.batch_size=60 data.num_views=3
+        data.augmentations.color_jitter.brightness=0.7 data.augmentations.color_jitter.contrast=0.6
+        data.augmentations.color_jitter.saturation=0.5 data.augmentations.color_jitter.hue=0.15
+        data.augmentations.color_jitter.p=0.75 data.augmentations.random_grayscale.p=0.25
+        data.augmentations.gaussian_blur.kernel_size=9 data.augmentations.gaussian_blur.sigma=[0.4,1.7]
+        data.augmentations.gaussian_blur.p=0.55 data.augmentations.random_solarize.threshold=90
+        data.augmentations.random_solarize.p=0.33 data.augmentations.random_horizontal_flip.p=0.45
+        model.image_size=50 model.patch_size=10 model.embedding_dimension=24 model.depth=5 model.num_heads=8
+        model.drop_path=0.3 model.head_dimension=40 model.projector_hidden=36 model.projector_dimension=20
+        optimization.epochs=4 eval.knn_every=2""",
+    "lewm": f"""lewm/pusht_LeWM {COMMON} {FAKE_DATA} {SCHEDULE}
+        data.frameskip=6 data.test_fraction=0.31 data.batch_size=28
+        model.image_size=33 model.patch_size=11 model.embedding_dimension=24 model.depth=5 model.num_heads=8
+        model.norm_eps=1e-3 model.action_dimension=4 model.history_size=2 model.projector_hidden=36
+        model.predictor_depth=3 model.predictor_heads=9 model.predictor_head_dimension=10
+        model.predictor_mlp_dimension=48 model.predictor_dropout=0.2 optimization.epochs=12""",
+    "vjepa2_ac": f"""vjepa2/toy_VJEPA2_AC {COMMON} {SCHEDULE} encoder_checkpoint=null
+        data.num_episodes=25 data.num_frames=9 data.batch_size=8 data.held_out_episodes=13 data.held_out_frames=12
+        model.patch_size=16 model.tubelet_size=6 model.embedding_dimension=24 model.depth=2 model.num_heads=4
+        model.predictor_dimension=36 model.predictor_depth=5
+        loss.auto_steps=3 optimization.epochs=11 optimization.decay_fraction=0.41""",
 }
 
-# Further runs of a method, by the arguments they add: parts and settings its run above does not use. They load their
-# data without workers, since macOS waits five seconds for each worker to stop.
-NO_WORKERS = "data.num_workers=0"
-MORE = {
+WORKERS = "data.num_workers=2"
+EMA = "optimization.ema=[0.9,0.97]"
+SIGREG = "loss.regularizer=sigreg loss.regularizer_weight=0.13"
+VICREG = "loss.regularizer=vicreg loss.regularizer_weight=0.13"
+PROJECTIONS = "loss.sigreg_projections=70"
+CLIP = "optimization.grad_clip=0.16"
+REAL_IMAGES = "data.fake_data=false data.data_dir={data}/.. optimization.max_steps=15"
+# Episodes keep the size their images were stored at. A patch this large makes that cheap to train on.
+REAL_EPISODES = f"""data.fake_data=false data.path={{data}} model.image_size=224 model.patch_size=56
+    model.action_dimension=2 optimization.max_steps=15 {SIGREG} {PROJECTIONS} {CLIP}"""
+
+# The runs of each method, by the arguments they add: first the parts it ships with, then parts and settings that run
+# does not use, then real data. Only one run of a method has workers, since macOS waits five seconds for each to stop.
+RUNS = {
     "ijepa": {
-        "sigreg": f"{NO_WORKERS} loss.regularizer=sigreg loss.target=stopgrad loss.prediction=mse",
-        "vicreg": f"{NO_WORKERS} loss.regularizer=vicreg loss.target=none",
+        "shipped": f"{EMA} {WORKERS}",
+        "sigreg": f"{SIGREG} loss.target=stopgrad loss.prediction=mse data.dataset=cifar100",
+        "vicreg": f"{VICREG} loss.target=none data.dataset=imagenette",
         # A context this small often has to be drawn again.
-        "masks": f"{NO_WORKERS} mask.min_keep=20 mask.context_scale=[0.4,0.6]",
+        "masks": f"{EMA} mask.min_keep=20 mask.context_scale=[0.42,0.62]",
+        "cifar10": f"{EMA} {REAL_IMAGES} model.image_size=45 eval.knn_every=1",
+        "cifar100": f"{EMA} {REAL_IMAGES} model.image_size=45 data.dataset=cifar100",
     },
     "vjepa": {
-        "sigreg": "loss.regularizer=sigreg loss.target=none loss.prediction=mse",
-        "vicreg": "loss.regularizer=vicreg loss.target=stopgrad",
-        "masks": "mask.min_keep=24",
+        "shipped": EMA,
+        "sigreg": f"{SIGREG} loss.target=none loss.prediction=mse",
+        "vicreg": f"{VICREG} loss.target=stopgrad",
+        "kinetics": f"{EMA} data.fake_data=false data.data_dir={{data}} data.frameskip=6 optimization.max_steps=16",
     },
     "vjepa2": {
-        "sigreg": "loss.regularizer=sigreg loss.target=stopgrad",
-        "vicreg": "loss.regularizer=vicreg loss.target=none phases.cooldown.max_steps=5",
+        "shipped": "optimization.ema=0.9",
+        "sigreg": f"{SIGREG} loss.target=stopgrad phases.pretrain.max_steps=16",
+        "vicreg": f"{VICREG} loss.target=none phases.cooldown.max_steps=16",
     },
     "lejepa": {
-        "vicreg": f"{NO_WORKERS} loss.regularizer=vicreg model.class_token=false model.learned_positions=false",
-        "none": f"{NO_WORKERS} loss.regularizer=none optimization.max_steps=11",
+        "shipped": f"{SIGREG} {PROJECTIONS} {WORKERS}",
+        "vicreg": f"{VICREG} model.class_token=false model.learned_positions=false",
+        "none": "loss.regularizer=none optimization.max_steps=25",
+        "imagenette": f"{SIGREG} {PROJECTIONS} {REAL_IMAGES} data.dataset=imagenette",
     },
     "lewm": {
-        "vicreg": f"{NO_WORKERS} loss.regularizer=vicreg model.history_size=1",
-        "none": f"{NO_WORKERS} loss.regularizer=none optimization.grad_clip=null",
+        "shipped": f"{SIGREG} {PROJECTIONS} {CLIP} {WORKERS}",
+        "vicreg": f"{VICREG} {CLIP} model.history_size=1",
+        "none": "loss.regularizer=none optimization.grad_clip=null",
+        "pusht": f"{REAL_EPISODES} model.history_size=4",
+        "tworoom": f"{REAL_EPISODES} model.history_size=1",
     },
-    "vjepa2_ac": {"rollout": "loss.auto_steps=3 loss.prediction=smooth_l1"},
+    "vjepa2_ac": {"shipped": "", "smooth_l1": "loss.prediction=smooth_l1"},
+}
+
+# What the runs on real data need in the data folder. {data} in their arguments is the first.
+DATA = {
+    "ijepa cifar10": ("cifar-10-batches-py",),
+    "ijepa cifar100": ("cifar-100-python",),
+    "vjepa kinetics": ("kinetics400/targz/*.tar.gz", "kinetics400/train.csv"),
+    "lejepa imagenette": ("imagenette2-160",),
+    "lewm pusht": ("**/pusht_expert_train.lance",),
+    "lewm tworoom": ("**/tworoom.lance",),
+}
+KINETICS_VIDEOS = 24
+
+# Numbers a run needs although they ship or are 0 or 1: the size and actions of data as it is, the history TwoRoom ships
+# with, and a kNN check in a run too short for a second epoch.
+NEEDED = {
+    "ijepa cifar10": {"eval.knn_every"},
+    "lewm vicreg": {"model.history_size"},
+    "lewm pusht": {"model.image_size", "model.action_dimension"},
+    "lewm tworoom": {"model.image_size", "model.action_dimension", "model.history_size"},
+    "vjepa2_ac shipped": {"model.image_size"},
+    "vjepa2_ac smooth_l1": {"model.image_size"},
+}
+
+# The settings that the train command refuses in a run that does not use them, with the key and values that do.
+USED_WITH = {
+    "optimization.ema": ("loss.target", ("ema",)),
+    "loss.regularizer_weight": ("loss.regularizer", ("sigreg", "vicreg")),
+    "loss.sigreg_projections": ("loss.regularizer", ("sigreg",)),
 }
 
 # Overrides for one side only, by method for all its runs or by one run, such as "ijepa sigreg". A branch that renames a
-# config key takes its override out of JOBS or MORE, and puts the old name in the base's and the new one in the
+# config key takes its override out of JOBS or RUNS, and puts the old name in the base's and the new one in the
 # branch's. After the merge the new name goes back.
 ONLY: dict[str, dict[str, str]] = {"base": {}, "branch": {}}
 
 # The config sections whose order counts: augmentations are applied, and phases trained, one after the other.
 ORDERED = {"data.augmentations", "phases"}
+
+
+def cases(methods: Iterable[str] = JOBS) -> list[tuple[str, str]]:
+    """Returns (method, run) for every run of methods."""
+
+    return [(method, name) for method in methods for name in RUNS[method]]
+
+
+def arguments(method: str, name: str, side: str, data: object = None) -> list[str]:
+    """Returns the config and overrides one side trains a run with, on the seed that only this run has."""
+
+    only = (ONLY[side].get(key, "") for key in (method, f"{method} {name}"))
+    seed = f"run.seed={101 + cases().index((method, name))}"
+    return [
+        argument.replace("{data}", str(data))
+        for argument in " ".join([JOBS[method], RUNS[method][name], seed, *only]).split()
+    ]
 
 
 def git(*args: str) -> str:
@@ -147,8 +239,47 @@ def settings(config: dict[str, Any], prefix: str = "") -> Iterator[tuple[str, An
             yield key, value
 
 
-def compare_configs(base: dict[str, Any], branch: dict[str, Any]) -> tuple[bool, str]:
-    """Returns whether every setting that both sides ship has one value, and one line saying so or which differ.
+def numbers(config: dict[str, Any]) -> dict[str, float]:
+    """Returns every number in config by its dotted key, and those in a list by key[index]."""
+
+    found = {}
+    for key, value in settings(config):
+        items = [(f"{key}[{index}]", item) for index, item in enumerate(value)] if isinstance(value, list) else []
+        found.update({name: item for name, item in items or [(key, value)] if type(item) in (int, float)})
+    return found
+
+
+def ambiguous(config: dict[str, Any], shipped: Iterable[dict[str, Any]], needed: Collection[str] = ()) -> list[str]:
+    """Returns a line for each number of a run that code could get wrong and still train to the same numbers.
+
+    Those are two settings with one value, and a setting with a value that ships, which a default in the code is likely
+    to be, or with 0 or 1, which often do nothing.
+
+    Args:
+        config: the config the run was trained with.
+        shipped: the shipped configs.
+        needed: the keys that may have a value that ships, 0 or 1.
+    """
+
+    # The number of workers moves no number, by design.
+    found = {key: value for key, value in numbers(config).items() if key != "data.num_workers"}
+    lines = [
+        f"{key} and {other} are both {value}"
+        for (key, value), (other, same) in itertools.combinations(found.items(), 2)
+        if value == same
+    ]
+    chosen = dict(settings(config))
+    unused = {key for key, (chooser, choices) in USED_WITH.items() if chosen.get(chooser) not in choices}
+    ships = {pair for other in shipped for pair in numbers(other).items()}
+    return lines + [
+        f"{key} is {value}, which is 0, 1 or a value that ships"
+        for key, value in found.items()
+        if key.partition("[")[0] not in {*needed, *unused} and (value in (0, 1) or (key, value) in ships)
+    ]
+
+
+def compare_configs(base: dict[str, Any], branch: dict[str, Any]) -> tuple[bool, str, list[str]]:
+    """Returns whether every setting that both sides ship has one value, a line on it, and one per name not compared.
 
     Args:
         base, branch: each shipped config by its name.
@@ -168,9 +299,21 @@ def compare_configs(base: dict[str, Any], branch: dict[str, Any]) -> tuple[bool,
     if not both:
         differences.append("no setting in common")
 
-    notes = only_on_one_side(base.keys() | old.keys(), branch.keys() | new.keys())
-    result = ["differs", *differences] if differences else [f"same, {len(both)} settings in {len(shared)} files"]
-    return not differences, "; ".join([*result, *notes])
+    alone = [
+        f"only on the {side}: {name}"
+        for side, names, others in (("base", base, branch), ("branch", branch, base))
+        for name in names
+        if name not in others
+    ] + [
+        f"only on the {side}: {key}, {value}"
+        for side, values, others in (("base", old, new), ("branch", new, old))
+        for key, value in values.items()
+        if key not in others
+    ]
+    line = "; ".join(
+        ["differs", *differences] if differences else [f"same, {len(both)} settings in {len(shared)} files"]
+    )
+    return not differences, line, alone
 
 
 def read_metrics(path: pathlib.Path, ignore: list[str]) -> list[dict[str, Any]]:
@@ -267,6 +410,16 @@ def compare_runs(base: pathlib.Path, branch: pathlib.Path, ignore: list[str]) ->
     return False, "; ".join(["differs", *([difference] if difference else []), *([] if same else [weights])])
 
 
+def sample_kinetics(part: pathlib.Path, path: pathlib.Path) -> None:
+    """Makes path a Kinetics-400 folder, as the package reads one, of the first KINETICS_VIDEOS videos in part."""
+
+    (path / "targz").mkdir(parents=True)
+    (path / "train.csv").symlink_to(part.parents[1] / "train.csv")
+    with tarfile.open(part) as videos, tarfile.open(path / "targz" / part.name, "w:gz", compresslevel=1) as sample:
+        for video in itertools.islice((member for member in videos if member.isfile()), KINETICS_VIDEOS):
+            sample.addfile(video, videos.extractfile(video))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default="origin/main", help="the commit to compare with (default: %(default)s)")
@@ -274,13 +427,22 @@ def main() -> None:
     parser.add_argument(
         "--ignore", nargs="+", default=[], metavar="GLOB", help="metrics to leave out, e.g. one only the branch logs"
     )
+    parser.add_argument(
+        "--data",
+        type=pathlib.Path,
+        default=ROOT / "data",
+        metavar="DIR",
+        help="the folder of real datasets; a run whose dataset is not in it is skipped (default: %(default)s)",
+    )
     args = parser.parse_args()
     try:
         commit = git("rev-parse", "--verify", "--quiet", "--short", f"{args.base}^{{commit}}")
     except subprocess.CalledProcessError:
         parser.error(f"--base is {args.base}, which is not a commit here.")
 
-    failed = False
+    folder = args.data.resolve()
+    failed: list[str] = []
+    skipped: list[str] = []
     with tempfile.TemporaryDirectory(prefix="identity-") as directory:
         temporary = pathlib.Path(directory).resolve()
         trees = {"base": temporary / "tree", "branch": ROOT}
@@ -300,27 +462,43 @@ def main() -> None:
                 imported = python(tree, temporary / side / "import", code).stdout.strip()
                 if imported != str(tree / "jepa_playground" / "__init__.py"):
                     sys.exit(f"The {side} should import the package from {tree}, but imports {imported or 'nothing'}.")
-                print(f"{side:<18} {names[side]}, {imported}")
+                print(f"{side:<20} {names[side]}, {imported}")
                 loaded = python(tree, temporary / side / "configs", LOAD_CONFIGS)
                 if loaded.returncode:
                     sys.exit(f"The {side} cannot load the configs it ships.\n{loaded.stderr}")
                 configs[side] = json.loads(loaded.stdout)
 
-            same, line = compare_configs(configs["base"], configs["branch"])
-            failed |= not same
-            print(f"{'configs':<18} {line}", flush=True)
+            same, line, alone = compare_configs(configs["base"], configs["branch"])
+            if not same:
+                failed.append("configs")
+            print(f"{'configs':<20} {line}", flush=True)
 
-            code = "from jepa_playground.cli import main; main()"
-            cases = [(method, "shipped", "") for method in args.methods]
-            cases += [(method, *case) for method in args.methods for case in MORE[method].items()]
             runs = {}
-            for method, name, more in cases:
+            for method, name in cases(args.methods):
+                run = f"{method} {name}"
+                found = {pattern: min(folder.glob(pattern), default=None) for pattern in DATA.get(run, ())}
+                missing = [pattern for pattern, match in found.items() if match is None]
+                if missing:
+                    skipped.append(run)
+                    print(f"{run:<20} SKIPPED, there is no {' or '.join(missing)} in {folder}", flush=True)
+                    continue
                 for side, tree in trees.items():
-                    only = (ONLY[side].get(key, "") for key in (method, f"{method} {name}"))
-                    train = ("train", *" ".join([JOBS[method], more, *only]).split())
-                    runs[method, name, side] = pool.submit(python, tree, temporary / side / method / name, code, *train)
-            for method, name, _ in cases:
-                results = {side: runs[method, name, side].result() for side in trees}
+                    data = next(iter(found.values()), None)
+                    if run == "vjepa kinetics" and data is not None:
+                        # The package writes what it decodes beside the videos, so each side has its own.
+                        part, data = data, temporary / side / "kinetics"
+                        sample_kinetics(part, data)
+                    code = "from jepa_playground.cli import main; main()"
+                    path = temporary / side / method / name
+                    runs[run, side] = pool.submit(
+                        python, tree, path, code, "train", *arguments(method, name, side, data)
+                    )
+
+            for method, name in cases(args.methods):
+                run = f"{method} {name}"
+                if run in skipped:
+                    continue
+                results = {side: runs[run, side].result() for side in trees}
                 errors = {side: result.stderr for side, result in results.items() if result.returncode}
                 if errors:
                     same, line = False, f"did not train on the {' or the '.join(errors)}"
@@ -328,9 +506,24 @@ def main() -> None:
                 else:
                     base, branch = (temporary / side / method / name for side in trees)
                     same, line = compare_runs(base, branch, args.ignore)
-                failed |= not same
-                print(f"{f'{method} {name}':<18} {line}", flush=True)
-    sys.exit(failed)
+                    [trained] = branch.rglob("config.yaml")
+                    unclear = ambiguous(
+                        yaml.safe_load(trained.read_text()), configs["branch"].values(), NEEDED.get(run, ())
+                    )
+                    if unclear:
+                        same, line = False, f"{line}, but could have missed a change: {'; '.join(unclear)}"
+                if not same:
+                    failed.append(run)
+                print(f"{run:<20} {line}", flush=True)
+
+    print()
+    print(f"FAILED: {', '.join(failed)}." if failed else f"All {len(runs) // 2} runs are the same.")
+    if skipped:
+        print(f"SKIPPED {len(skipped)} runs, so nothing checked the code that reads their data: {', '.join(skipped)}.")
+    if alone:
+        print("NOT COMPARED, as one side lacks them. Check that its code does what the value on the other side says:")
+        print(*(f"    {name}" for name in alone), sep="\n")
+    sys.exit(bool(failed))
 
 
 if __name__ == "__main__":
