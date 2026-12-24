@@ -244,6 +244,14 @@ def tiny_run(tmp_path: pathlib.Path) -> pathlib.Path:
     return path
 
 
+def test_a_planning_log_of_few_episodes_says_how_many_are_across_its_images(tmp_path: pathlib.Path) -> None:
+    plan = {**PLAN, "episodes": 4, "horizon": 1, "receding_horizon": 1, "eval_budget": 1}
+    world.plan_episodes(ExactToyModel(), episodes(26), plan, {"samples": 4, "topk": 2, "iterations": 1}, CPU, tmp_path)
+    goal = read_jsonl(tmp_path / "media.jsonl")[0]
+
+    assert read_image(str(tmp_path / goal["path"])).shape[2] == goal["meta"]["columns"] * toy_env.SIZE
+
+
 def test_the_eval_command_names_a_missing_extra_in_one_line(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

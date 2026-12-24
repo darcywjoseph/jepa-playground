@@ -118,7 +118,9 @@ def plan_episodes(
         run.log_image(run_dir, "plan", step, sheet(frames), meta=meta)
 
     if run_dir is not None:
-        meta = {**settings, "columns": SHEET_COLUMNS, "replan_every": replanner.interval, "solved": solved.tolist()}
+        # a sheet of fewer episodes than SHEET_COLUMNS is only as wide as they are.
+        columns = min(SHEET_COLUMNS, episodes)
+        meta = {**settings, "columns": columns, "replan_every": replanner.interval, "solved": solved.tolist()}
         run.log_image(run_dir, "plan_goal", 0, sheet(pixels[:, -1]), meta=meta)
     for step in range(settings["eval_budget"]):
         actions = replanner.act(observe, ~success)
