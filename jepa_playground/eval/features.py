@@ -60,22 +60,18 @@ def _check_source(config: dict[str, Any], split: str) -> None:
 
 
 def checkpoint_features(
-    config: dict[str, Any], checkpoint: dict[str, Any], split: str = "train", device: torch.device | None = None
+    config: dict[str, Any], checkpoint: dict[str, Any], split: str, device: torch.device
 ) -> tuple[torch.Tensor, torch.Tensor, int]:
     """Returns (features [N, D], labels [N], class count of the data) of a loaded checkpoint's target encoder on split.
 
     Args:
         config: the config the checkpoint was trained with.
         checkpoint: holds the model's weights under "model".
-        device: where the encoder runs; None picks as runtime.device=auto does.
-    Raises:
-        ValueError: if split is not train or test, the config's variant has no feature extraction or split is empty.
+        device: where the encoder runs.
     """
 
-    _check_source(config, split)
     method, phase = variants.method(config), variants.final_phase(config)
     assert method.load_split is not None
-    device = device or runtime.pick_device("auto")
     model, _, train_loader, *_ = method.build(config, device, phase)
     model.load_state_dict(checkpoint["model"])
     dataset, num_classes = method.load_split(config, split, phase)
@@ -111,6 +107,7 @@ def run_features(
         if cached["checkpoint"] == stamp and "num_classes" in cached:
             return cached["features"], cached["labels"]
 
+    device = device or runtime.pick_device("auto")
     features, labels, num_classes = checkpoint_features(config, checkpoint, split, device)
     run.save(cache, {"features": features, "labels": labels, "num_classes": num_classes, "checkpoint": stamp})
     return features, labels

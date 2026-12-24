@@ -238,7 +238,6 @@ def log_neighbours(
     train_data: Dataset,
     test_data: Dataset,
     stats: tuple[tuple[float, ...], ...] = (),
-    queries: int = 4,
     k: int = 5,
 ) -> None:
     """Logs `neighbours` of test inputs spread evenly over the split and the k train inputs most like each.
@@ -259,7 +258,7 @@ def log_neighbours(
     first = test_data[0][0]
     if first.dim() not in (3, 4) or first.size(0) != 3:
         return
-    asked = spread(len(test[0]), min(queries, len(test[0])))
+    asked = spread(len(test[0]), min(4, len(test[0])))
     similarity = F.normalize(test[0][asked].float(), dim=1) @ F.normalize(train[0].float(), dim=1).T
     nearest = similarity.topk(min(k, len(train[0])), dim=1).indices
     found = pictures(train_data, nearest.flatten()).unflatten(0, nearest.shape)

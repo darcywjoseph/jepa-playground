@@ -9,7 +9,7 @@ from typing import Any
 import torch
 from torch import Tensor
 
-from jepa_playground import envs, run, runtime, variants
+from jepa_playground import envs, run, variants
 from jepa_playground.data.episodes import EpisodeDataset, EpisodeSubset
 from jepa_playground.eval import diagnostics, dynamics, latents, world
 from jepa_playground.eval.dynamics import fit_probe, r_squared
@@ -213,9 +213,9 @@ def surprise(model: WorldModel, windows: EpisodeDataset, count: int, seed: int, 
 
 def run_analysis(
     run_dir: pathlib.Path,
-    settings: dict[str, Any] | None = None,
-    device: torch.device | None = None,
-    trained: tuple[dict[str, Any], dict[str, Any]] | None = None,
+    settings: dict[str, Any],
+    device: torch.device,
+    trained: tuple[dict[str, Any], dict[str, Any]],
 ) -> dict[str, Any]:
     """Runs `analyse`, `probe_by_horizon` and `surprise` on a run's cached latents and writes FILE to run_dir.
 
@@ -225,7 +225,7 @@ def run_analysis(
             horizons and windows go to `probe_by_horizon`, on the test episodes; a horizon longer than every one
             of them is left out with a warning. windows and seed also go to `surprise`, on the test episodes.
         device: for encoding, if the latents are not cached, and for the world model.
-        trained: the run's config and checkpoint, if `run.load_trained` has already read them.
+        trained: the run's config and checkpoint, from `run.load_trained`.
 
     Returns:
         What FILE holds: "env", "settings" as resolved, and the output of `analyse`, whose metrics gain
@@ -233,16 +233,13 @@ def run_analysis(
         or more windows of 2 steps.
 
     Raises:
-        FileNotFoundError: if run_dir has no config.yaml or ckpt.pt.
-        ValueError: for an unknown env, a run that is not a world model, data without the state column, a stride
+        ValueError: for a run that is not a world model, data without the state column, a stride
             or goal_offset below 1, or a horizon below 1.
     """
 
-    settings = {**SETTINGS, **(settings or {})}
-    if settings["env"] not in envs.ENVS:
-        raise ValueError(f"env is {settings['env']!r}; give env= one of: {', '.join(envs.ENVS)}.")
+    settings = {**SETTINGS, **settings}
     env = envs.ENVS[settings["env"]]
-    config, checkpoint = trained = trained or run.load_trained(run_dir)
+    config, checkpoint = trained
     columns = latents.run_latents(run_dir, {key: settings[key] for key in latents.SETTINGS}, device, trained)
     if env.state_column not in columns:
         raise ValueError(f"the run's data has no {env.state_column} column, which {settings['env']} needs.")
@@ -252,7 +249,6 @@ def run_analysis(
         raise ValueError(f"horizons is {horizons!r}; give whole numbers of model steps from 1, such as horizons=1,16.")
     method = variants.method(config)
     assert method.load_world_model is not None and method.held_out_episodes is not None
-    device = device or runtime.pick_device("auto")
     model = method.load_world_model(config, checkpoint, device)
     if settings["stride"] is None:
         settings["stride"] = model.action_block

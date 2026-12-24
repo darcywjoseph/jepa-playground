@@ -4,8 +4,9 @@ import argparse
 import importlib
 import importlib.metadata
 import os
-import pathlib
 import sys
+
+from jepa_playground.config import config_files
 
 COMMANDS = {
     "config": "list the shipped configs, or print one",
@@ -29,19 +30,11 @@ MODULES = {
     "view": "jepa_playground.viewer.server",
 }
 
-CONFIGS = pathlib.Path(__file__).parent / "variants"
-
-
-def shipped_configs() -> dict[str, pathlib.Path]:
-    """Returns each shipped config by its short name, e.g. ijepa/cifar10_IJEPA."""
-
-    return {f"{path.parts[-3]}/{path.stem}": path for path in sorted(CONFIGS.glob("*/configs/*.yaml"))}
-
 
 def config_main(prog: str, args: list[str]) -> None:
     """Prints the names of the shipped configs, or the YAML of the one named."""
 
-    configs = shipped_configs()
+    configs = config_files()
     parser = argparse.ArgumentParser(prog=prog, description="Lists the shipped configs, or prints the one named.")
     parser.add_argument("name", nargs="?", help="a config name from the list, e.g. ijepa/cifar10_IJEPA")
     parsed = parser.parse_args(args)

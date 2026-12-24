@@ -123,14 +123,20 @@ def load_config(path: str, overrides: Sequence[str] = (), check_shipped: bool = 
     return config
 
 
+def config_files() -> dict[str, pathlib.Path]:
+    """Returns each shipped config by its short name, e.g. ijepa/cifar10_IJEPA."""
+
+    package = pathlib.Path(__file__).parent
+    return {f"{path.parts[-3]}/{path.stem}": path for path in sorted(package.glob("variants/*/configs/*.yaml"))}
+
+
 def _file(path: str) -> pathlib.Path:
     """Returns the file at path, or the shipped config path names when there is no such file."""
 
-    variant, _, name = path.partition("/")
-    shipped = pathlib.Path(__file__).parent / "variants" / variant / "configs" / f"{name}.yaml"
     if pathlib.Path(path).is_file():
         return pathlib.Path(path)
-    if not shipped.is_file():
+    shipped = config_files().get(path)
+    if shipped is None:
         raise FileNotFoundError(
             f"{path} is neither a file nor the name of a shipped config. `jepa-playground config` lists the names."
         )
@@ -143,7 +149,7 @@ def shipped_configs() -> dict[str, tuple[str, dict[str, Any]]]:
 
     package = pathlib.Path(__file__).parent
     shipped: dict[str, tuple[str, dict[str, Any]]] = {}
-    for path in sorted(package.glob("variants/*/configs/*.yaml")):
+    for path in config_files().values():
         with open(path) as file:
             config = yaml.load(file, Loader)
         shipped.setdefault(config["variant"], (path.relative_to(package.parent).as_posix(), config))
