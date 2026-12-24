@@ -88,14 +88,16 @@ def test_the_goal_frame_shows_the_goal_state_and_other_frames_do_not_show_the_go
     assert not np.array_equal(goal_frame, before)
 
 
-# measured over 1000 episodes: 1.00 with noise up to 0.2, 0.94 with 0.3. Nothing is drawn here, which would be slow.
+# measured over 1000 episodes. Cube: 1.00 with noise up to 0.2, 0.94 with 0.3. Scene: 1.00 without noise, 0.99 with
+# 0.1 and 0.88 with 0.2. Nothing is drawn here, which would be slow.
+@pytest.mark.parametrize("name", ["cube", "scene"])
 @pytest.mark.parametrize("noise", [0.0, 0.1])
-def test_the_expert_brings_the_cube_to_its_goal(noise: float) -> None:
+def test_the_expert_brings_everything_to_its_goal(name: str, noise: float) -> None:
     episodes = 20
-    batch = envs.make("cube", episodes, seed=100)
-    acting = policies.make("expert", "cube", noise)(batch, [np.random.default_rng(seed) for seed in range(episodes)])
+    batch = envs.make(name, episodes, seed=100)
+    acting = policies.make("expert", name, noise)(batch, [np.random.default_rng(seed) for seed in range(episodes)])
     success = np.zeros(episodes, dtype=bool)
-    for _ in range(envs.find("cube").max_steps):
+    for _ in range(envs.find(name).max_steps):
         for index, action in enumerate(next(acting)):
             if not success[index]:
                 success[index] = batch.envs[index].step(action)[2]

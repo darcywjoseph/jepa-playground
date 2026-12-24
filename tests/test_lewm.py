@@ -247,3 +247,26 @@ def test_weights_under_the_published_names_load_into_the_model_and_predict_the_s
     fresh.load_state_dict({**statistics, **from_official(published)}, strict=True)
 
     torch.testing.assert_close(fresh.encode(frames), model.encode(frames), atol=1e-4, rtol=0)
+
+
+@pytest.mark.parametrize(
+    ("name", "model"),
+    [
+        ("cube", {"action_dimension": 5}),
+        ("reacher", {}),
+        ("scene", {"action_dimension": 5}),
+        ("tworoom", {"history_size": 1}),
+    ],
+)
+def test_a_lewm_config_differs_from_the_pusht_one_only_in_its_run_its_data_and_what_its_environment_needs(
+    name: str, model: dict[str, int]
+) -> None:
+    pusht, other = (
+        shipped_config("lewm/configs/pusht_LeWM.yaml", []),
+        shipped_config(f"lewm/configs/{name}_LeWM.yaml", []),
+    )
+
+    assert other["run"]["name"] == f"lewm_{name}" and other["data"]["path"] != pusht["data"]["path"]
+    pusht["run"]["name"], pusht["data"]["path"] = other["run"]["name"], other["data"]["path"]
+    pusht["model"].update(model)
+    assert other == pusht
