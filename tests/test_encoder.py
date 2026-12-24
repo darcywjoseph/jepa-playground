@@ -12,7 +12,7 @@ from jepa_playground import losses
 from jepa_playground.encoder import Block, PatchEmbedding, VisionTransformer, gather_tokens
 from jepa_playground.predictor import Predictor
 from jepa_playground.variants.vjepa.model import VJEPA
-from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
+from jepa_playground.variants.vjepa2.model_ac import ACPredictor
 
 # image 8, patch 2: a 4x4 grid of 16 patches.
 KEEP_IDX = torch.tensor([[0, 3, 5, 6, 9, 15], [1, 2, 4, 8, 13, 14]])
