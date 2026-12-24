@@ -9,7 +9,7 @@ import torch
 
 from jepa_playground import envs, policies
 from jepa_playground.data import collect, episodes
-from jepa_playground.envs import toy_env
+from jepa_playground.envs import toy_world
 from jepa_playground.eval import world
 from tests.conftest import run_cli
 from tests.test_episodes import assert_same_windows, make_episodes
@@ -60,7 +60,7 @@ def test_a_row_holds_what_was_seen_before_its_action(tmp_path: pathlib.Path, mon
 
     assert len(rows) > 1
     for row, after in zip(rows, rows[1:], strict=False):
-        assert torch.equal(toy_env.step(row["state"], row["action"]), after["state"])
+        assert torch.equal(toy_world.step(row["state"], row["action"]), after["state"])
     env = envs.make("toy", 1, seed=0).envs[0].unwrapped
     for row in rows:
         env._set_state(row["state"][0])  # type: ignore[attr-defined]
@@ -74,7 +74,7 @@ def test_the_last_row_of_an_episode_holds_where_it_ended_and_no_action(
     *steps, last = (dataset[index] for index in range(len(dataset)))
 
     assert last["action"].isnan().all() and not any(row["action"].isnan().any() for row in steps)
-    assert torch.equal(toy_env.step(steps[-1]["state"], steps[-1]["action"]), last["state"])
+    assert torch.equal(toy_world.step(steps[-1]["state"], steps[-1]["action"]), last["state"])
 
 
 def test_an_episode_ends_at_its_goal_or_at_the_step_limit(

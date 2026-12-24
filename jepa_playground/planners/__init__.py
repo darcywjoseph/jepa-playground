@@ -4,12 +4,12 @@ from collections.abc import Callable
 
 from torch import Tensor
 
-from jepa_playground.planners import cem, grad, icem, mppi, random_policy
+from jepa_playground.planners import cem, grad, icem, mppi, random_plan
 
 PLANNERS: dict[str, Callable[..., Tensor]] = {
     "cem": cem.plan,
     "icem": icem.plan,
     "mppi": mppi.plan,
     "grad": grad.plan,
-    "random": random_policy.plan,
+    "random": random_plan.plan,
 }
