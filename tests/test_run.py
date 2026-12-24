@@ -197,7 +197,7 @@ def test_a_new_run_in_a_directory_without_a_checkpoint_drops_the_media_left_ther
 def test_log_image_writes_a_png_that_decodes_to_the_image_and_an_index_line(tmp_path: pathlib.Path) -> None:
     image = torch.rand(3, 9, 12)
 
-    run.log_image(tmp_path, "masks", 50, image, caption="context and targets", meta={"index": 4})
+    run.log_image(tmp_path, "masks", 50, image, meta={"index": 4})
     run.log_image(tmp_path, "masks", 100, (image[:1] * 255).to(torch.uint8))
 
     first, second = read_jsonl(tmp_path / "media.jsonl")
@@ -205,13 +205,11 @@ def test_log_image_writes_a_png_that_decodes_to_the_image_and_an_index_line(tmp_
         "step": 50,
         "kind": "masks",
         "path": "media/masks/00000050.png",
-        "caption": "context and targets",
         "meta": {"index": 4},
     }
-    assert (second["step"], second["path"], second["caption"], second["meta"]) == (
+    assert (second["step"], second["path"], second["meta"]) == (
         100,
         "media/masks/00000100.png",
-        "",
         {},
     )
     decoded = decode_image(str(tmp_path / first["path"]))
@@ -222,12 +220,12 @@ def test_log_image_writes_a_png_that_decodes_to_the_image_and_an_index_line(tmp_
 def test_an_image_logged_again_replaces_its_index_line(tmp_path: pathlib.Path) -> None:
     image = torch.rand(3, 9, 12)
 
-    run.log_image(tmp_path, "plan", 0, image, caption="first")
+    run.log_image(tmp_path, "plan", 0, image, meta={"try": 1})
     run.log_image(tmp_path, "plan", 5, image)
-    run.log_image(tmp_path, "plan", 0, image, caption="again")
+    run.log_image(tmp_path, "plan", 0, image, meta={"try": 2})
 
     records = read_jsonl(tmp_path / "media.jsonl")
-    assert [(record["step"], record["caption"]) for record in records] == [(5, ""), (0, "again")]
+    assert [(record["step"], record["meta"]) for record in records] == [(5, {}), (0, {"try": 2})]
 
 
 def test_write_result_leaves_only_the_whole_file(tmp_path: pathlib.Path) -> None:
