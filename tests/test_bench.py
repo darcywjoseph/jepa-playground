@@ -180,7 +180,7 @@ def test_bench_result_reports_every_metric_and_round_trips_through_json(
     assert set(result["metrics"]) == METRICS  # no memory metric on CPU
     for name, value in result["metrics"].items():
         assert isinstance(value, int | float) and not isinstance(value, bool), name
-        # a log step's extra time is a difference of two timings, so noise can take it below 0.
+        # noise can take a log step's extra time below 0.
         assert math.isfinite(value) and (value > 0 or name.startswith("log_step")), name
     # LeJEPA and LeWM alone have no frozen copy of their encoder.
     frozen = result["metrics"]["parameters_total"] - result["metrics"]["parameters_trainable"]
@@ -207,8 +207,6 @@ def test_bench_result_reports_every_metric_and_round_trips_through_json(
 def test_the_cost_of_a_log_step_is_what_the_methods_own_loop_spends_on_logging(
     variant: str, phase: str | None, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, clock: list[float]
 ) -> None:
-    """On the fake clock every optimiser step takes 100 ms, and writing a metrics record takes 250 ms."""
-
     def taking(seconds: float, function: Any) -> Any:
         def slow(*args: Any, **kwargs: Any) -> Any:
             clock[0] += seconds

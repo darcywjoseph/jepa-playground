@@ -7,12 +7,12 @@ Model step:
     One fixed batch of fake data, reused for every step, so no data loading is timed.
 
 Log step:
-    What a step that logs takes on top of one that does not. The method's own training loop runs on the fixed batch
-    and logs every second step, into a temporary run directory. Each log step is compared with the plain step after it.
-    A p10 below 0 means that the timings varied by more than logging costs.
+    The extra time of a step that logs. The method's own training loop runs on the fixed batch, logging every second
+    step, and each log step is compared with the plain step after it. A p10 below 0 means the noise is larger than
+    the cost.
 
-    The share of training is that cost at the config's logging.log_every, beside the loop's plain steps. It leaves out
-    waiting for data, checkpoints, the kNN check and the images of logging.media_every.
+    The share of training assumes the config's logging.log_every. It leaves out waiting for data, checkpoints, the
+    kNN check and the images of logging.media_every.
 
 Data:
     The loader as configured, with no model. `--data-batches 0` skips it.
@@ -187,9 +187,8 @@ def time_log_steps(
         device: the device the config trains on.
 
     Returns:
-        (seconds of each log step, seconds of the plain step after each), or None for a method that has no train, no
-        logging.log_every or a loop that is not over training.steps, which is stopped at its first optimiser step, and
-        for a phase that train skips.
+        (seconds of each log step, seconds of the plain step after each), or None if there is no train or
+        logging.log_every, train skips the phase, or its loop is not over training.steps.
     """
 
     train = variants.method(config).train
@@ -228,8 +227,8 @@ def time_log_steps(
     config["data"]["fake_data"] = True
     config["logging"].update(log_every=2, media_every=None)
     disabled = logging.root.manager.disable
-    # train takes only a config, so the batches and the clock reach its loop through the function it iterates over.
-    # total_steps is replaced too because fake data can be smaller than one batch, which it refuses.
+    # train takes only a config, so patching is the only way into its loop. The real total_steps raises when the
+    # dataset is smaller than a batch, and fake data can be.
     with (
         tempfile.TemporaryDirectory() as directory,
         mock.patch.multiple(training, steps=timed_steps, total_steps=lambda *_, **__: total),
@@ -237,7 +236,7 @@ def time_log_steps(
         register_optimizer_step_pre_hook(stop) as untimed,
     ):
         config["run"]["dir"] = directory
-        logging.disable(logging.WARNING)  # a line per log step, and the warnings runtime.setup has already given
+        logging.disable(logging.WARNING)  # runtime.setup would repeat its warnings
         try:
             train(config)
         finally:
@@ -297,7 +296,7 @@ def run_bench(
 
     Returns:
         {"schema", "kind": "bench", "metrics", "config", "data", "meta"}. metrics holds numbers only.
-        It has no log-step numbers for a method time_log_steps cannot time.
+        The log-step ones are missing when time_log_steps returns None.
 
     Raises:
         ValueError: if the variant or phase is wrong (see resolve_variant), or the loader is too short to time.
@@ -326,7 +325,7 @@ def run_bench(
     metrics["parameters_total"] = sum(p.numel() for p in setup.model.parameters())
 
     batch_size, real_loader = setup.batch_size, setup.real_loader
-    del setup  # frees the model before the training loop builds its own
+    del setup  # or its model stays in memory beside the training loop's
 
     timed = time_log_steps(config, phase, warmup, steps, device)
     if timed is not None:
