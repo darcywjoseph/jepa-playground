@@ -16,7 +16,7 @@ COMMANDS = {
     "train": ("train the method the config's variant key names", "jepa_playground.training"),
     "sweep": ("train every combination of a grid of settings and seeds", "jepa_playground.sweep"),
     "eval": ("evaluate a run: probes, planning, rollouts, latent analysis", "jepa_playground.eval.__main__"),
-    "bench": ("time the model step and the data loader", "jepa_playground.bench"),
+    "bench": ("time the model step, a log step and the data loader", "jepa_playground.bench"),
     "bench-env": ("time environment steps, with and without rendering", "jepa_playground.envs.bench"),
     "results": ("print the table of result files", "jepa_playground.results"),
     "view": ("open the web viewer on a directory of runs", "jepa_playground.viewer.server"),
