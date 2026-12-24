@@ -23,7 +23,7 @@ data:
     color_jitter: {brightness: 0.8, contrast: 0.8, saturation: 0.8, hue: 0.2, p: 0.8}
     random_grayscale: {p: 0.2}
     gaussian_blur: {kernel_size: 7, sigma: [0.1, 2.0], p: 0.5}
-    random_solarize: {threshold: 128, p: 0.2}
+    random_solarize: {threshold: 128, p: 0.1} # the authors apply it 0.2 of the time, and it then solarises half
     random_horizontal_flip: {p: 0.5}
   num_workers: 4
   fake_data: false
