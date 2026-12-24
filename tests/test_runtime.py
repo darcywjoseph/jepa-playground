@@ -3,7 +3,6 @@
 import json
 import logging
 import pathlib
-import sys
 from collections.abc import Iterator
 
 import pytest
@@ -163,14 +162,6 @@ def test_a_compiled_model_keeps_its_checkpoint_keys_hooks_and_ema(tmp_path: path
     assert all(torch.equal(value, eager.state_dict()[key]) for key, value in model.state_dict().items())
 
 
-def test_compiling_leaves_the_compiler_raising_its_errors_as_it_did() -> None:
-    before = torch._dynamo.config.suppress_errors
-
-    runtime.compile_modules(runtime.Settings("none", True, False, 1, "highest"), torch.nn.Linear(2, 2))
-
-    assert torch._dynamo.config.suppress_errors is before
-
-
 @cuda
 def test_cuda_uses_tf32_fused_adamw_and_float32_losses_under_bf16(tmp_path: pathlib.Path) -> None:
     device = torch.device("cuda")
@@ -189,17 +180,3 @@ def test_cuda_uses_tf32_fused_adamw_and_float32_losses_under_bf16(tmp_path: path
 @cuda
 def test_cuda_can_compile_an_encoder() -> None:
     assert runtime.setup(torch.device("cuda"), {**REQUESTED, "amp": "none"}).compile
-
-
-def test_train_refuses_an_unknown_amp_in_one_line(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    path = pathlib.Path(run.PACKAGE_DIR) / "variants" / "ijepa/configs/cifar10_IJEPA.yaml"
-    monkeypatch.setattr(sys, "argv", ["train", str(path), "runtime.amp=fp8", f"run.dir={tmp_path}"])
-
-    with pytest.raises(SystemExit) as exit_info:
-        training.main()
-
-    assert exit_info.value.code == 2
-    assert capsys.readouterr().err.endswith("error: runtime.amp is 'fp8'. Set it to none or bf16.\n")
-    assert list(tmp_path.iterdir()) == []

@@ -620,6 +620,7 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
         (IJEPA_CONFIG, ["runtime.device=cuda"], "runtime.device is 'cuda', which is not available here"),
         (IJEPA_CONFIG, ["variant=my.methd.train"], "there is no module named 'my'"),
         (IJEPA_CONFIG, ["model.num_heads=5"], "model.num_heads is 5, which does not divide"),
+        (IJEPA_CONFIG, ["runtime.amp=fp8"], "runtime.amp is 'fp8'. Set it to none or bf16."),
         ("ijepa/configs/missing.yaml", [], "is neither a file nor the name of a shipped config"),
     ],
 )

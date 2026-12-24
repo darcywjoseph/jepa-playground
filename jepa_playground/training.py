@@ -77,12 +77,12 @@ def main(description: str | None = "Trains the method the config's variant key n
 
     try:
         config = load_config(args.config, args.overrides)
-        variants.method(config).resolve(config)
+        method = variants.method(config)
+        method.resolve(config)
         check(config, args.overrides, resume=True)
     except (OSError, ValueError, RuntimeError) as error:
         parser.error(str(error))
 
-    method = variants.method(config)
     if method.train is None:
         parser.error(f"variant {config['variant']!r} registers no train(config), so there is nothing to run.")
     errors: tuple[type[Exception], ...] = (

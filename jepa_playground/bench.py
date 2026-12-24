@@ -38,21 +38,15 @@ class Setup(NamedTuple):
         step: runs one training step on the fixed batch, as the variant's training loop does.
         batch_size: samples per step (for V-JEPA 2-AC, episodes).
         optimizer: the optimiser the step uses; its parameters are the trainable ones.
-        modules: every module the step uses, for the total parameter count.
+        model: the model the step trains, for the total parameter count.
         real_loader: builds the loader exactly as configured, real data included. Called only for the data half.
     """
 
     step: Callable[[], None]
     batch_size: int
     optimizer: torch.optim.Optimizer
-    modules: tuple[nn.Module, ...]
+    model: nn.Module
     real_loader: Callable[[], DataLoader]
-
-
-def with_fake_data(config: dict[str, Any]) -> dict[str, Any]:
-    """Returns a copy of config with data.fake_data set, so building it reads nothing from disk."""
-
-    return {**config, "data": {**config["data"], "fake_data": True}}
 
 
 def fixed_batch(loader: DataLoader) -> tuple[Any, int]:
@@ -79,7 +73,8 @@ def make_setup(config: dict[str, Any], phase: str | None, device: torch.device, 
     """Builds the config's variant on fake data and returns its training step on one fixed batch."""
 
     module = variants.method(config)
-    model, optimizer, loader, *_ = module.build(with_fake_data(config), device, phase)
+    fake = {**config, "data": {**config["data"], "fake_data": True}}  # building it reads nothing from disk.
+    model, optimizer, loader, *_ = module.build(fake, device, phase)
     batch, batch_size = fixed_batch(loader)
     batch = training.to_device(batch, device)
     training.set_lr_and_weight_decay(optimizer, config["optimization"]["lr"], config["optimization"]["weight_decay"])
@@ -94,7 +89,7 @@ def make_setup(config: dict[str, Any], phase: str | None, device: torch.device, 
         if update_target is not None:
             update_target(EMA_MOMENTUM)
 
-    return Setup(step, batch_size, optimizer, (model,), lambda: module.build(config, CPU, phase)[2])
+    return Setup(step, batch_size, optimizer, model, lambda: module.build(config, CPU, phase)[2])
 
 
 def resolve_variant(config: dict[str, Any], phase: str | None) -> str:
@@ -123,12 +118,6 @@ def resolve_variant(config: dict[str, Any], phase: str | None) -> str:
         raise ValueError(f"--phase {phase} is not in the config. Phases: {', '.join(phases)}.")
 
     return variant
-
-
-def bottleneck(model_samples_per_second: float, data_samples_per_second: float) -> str:
-    """Returns "data" if the data pipeline delivers fewer samples per second than the model step uses, else "model"."""
-
-    return "data" if data_samples_per_second < model_samples_per_second else "model"
 
 
 def time_model_steps(
@@ -240,13 +229,13 @@ def run_bench(
     if memory is not None:
         metrics["peak_memory_mb"] = memory / 2**20
     metrics["parameters_trainable"] = sum(p.numel() for group in setup.optimizer.param_groups for p in group["params"])
-    metrics["parameters_total"] = sum(p.numel() for module in setup.modules for p in module.parameters())
+    metrics["parameters_total"] = sum(p.numel() for p in setup.model.parameters())
 
     batches_timed, verdict = 0, None
     if data_batches > 0:
         data_rate, batches_timed = time_data(setup.real_loader(), data_batches)
         metrics["data_samples_per_second"] = data_rate
-        verdict = bottleneck(model_rate, data_rate)
+        verdict = "data" if data_rate < model_rate else "model"
 
     return {
         "schema": run.SCHEMA,
