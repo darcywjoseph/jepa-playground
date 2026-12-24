@@ -7,8 +7,10 @@ as per the paper section 2 we implement a two stage training.
 1. main phase training on shorter clips with a warmup-constant learning rate schedule
 2. finetuning phase training on longer clips with a cooldown learning rate schedule
 
-Differences per the paper:
-- cooldown changes clip length only not resolution
+Differences from the official code:
+- the cooldown starts with a new optimiser state; the official one carries it over from pretraining
+- clips take every data.frameskip-th frame; the official code samples 4 frames per second
+- the cooldown's learning rate falls to its final value; the official schedule is stretched by 1.25 and ends above it
 """
 
 import functools

@@ -1,7 +1,7 @@
 """Evaluates a run and writes result-<kind>.json into its run directory.
 
 Usage:
-    jepa-playground eval <run_dir> [probe=knn,linear] [k=20 epochs=100 ...] [--device auto|cuda|mps|cpu]
+    jepa-playground eval <run_dir> [probe=knn,linear [k=20 epochs=100 ...]] [--device auto|cuda|mps|cpu]
     jepa-playground eval <run_dir> plan [planner=cem episodes=50 samples=300 env=pusht ...]
     jepa-playground eval <run_dir> rollout [horizon=5 ...]
     jepa-playground eval <run_dir> state_probe [ridge=1.0 env=pusht ...]
