@@ -69,7 +69,7 @@ def test_weights_that_are_not_finite_at_the_end_of_an_epoch_stop_training_and_ke
 ) -> None:
     step_of = toy.training_step
 
-    def training_step(model: torch.nn.Module, batch: Any, step: int) -> dict[str, torch.Tensor]:
+    def training_step(model: toy.Toy, batch: Any, step: int) -> dict[str, torch.Tensor]:
         terms = step_of(model, batch, step)
         if step == 15:  # the last step of the second epoch: its loss is finite and its gradient is not.
             terms["loss"].register_hook(lambda gradient: gradient * float("inf"))
