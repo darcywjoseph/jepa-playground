@@ -34,7 +34,7 @@ class TooLittleData(ValueError):
 
 
 class NonFiniteLoss(ArithmeticError):
-    """A training step's loss is NaN or infinite."""
+    """A training step's loss, or the weights an epoch leaves, are NaN or infinite."""
 
 
 def check(config: dict[str, Any], overrides: Sequence[str] = (), resume: bool = False) -> None:
@@ -232,10 +232,14 @@ def steps(
                 break
             yield epoch, step, to_device(batch, device)
             step += 1
+        state = {key: part.state_dict() for key, part in parts.items()}
+        # a gradient that is not finite leaves weights that are not, and the checkpoint before them is the one to keep.
+        weights = (value for part in state.values() for value in part.values() if isinstance(value, torch.Tensor))
+        if not all(value.isfinite().all() for value in weights):
+            raise NonFiniteLoss(f"the weights are not finite after epoch {epoch}, so training stopped.")
         if end_epoch is not None:
             end_epoch(epoch, step)
         phased = {} if phase is None else {"phase": phase}
-        state = {key: part.state_dict() for key, part in parts.items()}
         run.save_checkpoint(path, {**state, "epoch": epoch, "step": step, **phased, "config": config}, name)
 
 
