@@ -12,7 +12,8 @@ planning reaches a goal taken from held-out episodes and how many starts are the
 imagined latents by horizon, and state_probe how well a linear map reads the state from a latent. analysis writes state
 probes and PCA of the latents for the viewer. Any setting of the task or of its planner can be replaced. env= is needed
 only when the run's config does not name its environment. A planner other than the default writes
-result-plan-<planner>.json.
+result-plan-<planner>.json. planner=grad keeps the gradients of every candidate in memory, so lower samples= or
+episodes= if it runs out.
 """
 
 import argparse
@@ -236,13 +237,18 @@ def main() -> None:
     }
     step = checkpoint["step"]
     run.log_image(args.run_dir, "projection", step, visualize.projection(*test))
-    try:
-        run.log_image(args.run_dir, "tsne", step, visualize.tsne(*test))
-    except ImportError:
-        logger.warning("no t-SNE image without scikit-learn; install the tsne extra for one")
-    drawn = run.media_file(args.run_dir, "neighbours", step)
-    # the data is read only to draw this image. Skip it when the checkpoint's image is already drawn.
-    if not drawn.is_file() or drawn.stat().st_mtime_ns < (args.run_dir / "ckpt.pt").stat().st_mtime_ns:
+
+    def drawn(kind: str) -> bool:
+        file = run.media_file(args.run_dir, kind, step)
+        return file.is_file() and file.stat().st_mtime_ns >= (args.run_dir / "ckpt.pt").stat().st_mtime_ns
+
+    # t-SNE is slow and the neighbours image reads the data, so each is skipped when the checkpoint's is drawn.
+    if not drawn("tsne"):
+        try:
+            run.log_image(args.run_dir, "tsne", step, visualize.tsne(*test))
+        except ImportError:
+            logger.warning("no t-SNE image without scikit-learn; install the tsne extra for one")
+    if not drawn("neighbours"):
         log_neighbours(args.run_dir, config, step, train, test)
     visualize.log_spectrum(args.run_dir, step, test[0], "test_spectrum")
     for name in names:
