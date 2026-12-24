@@ -20,6 +20,16 @@ uv run pytest -q --cov
 
 Coverage must stay at 85% or above. CI also builds the wheel and runs the command and the smoke tests against it.
 
+CI does not check that a refactor leaves training as it was. Run this before opening one, or any other change that
+should move no number:
+
+```
+uv run python tests/identity.py
+```
+
+It trains each method for a few steps on the CPU with the code of `origin/main` and with yours, and fails if a logged
+metric or a final weight differs. Fetch first, as it compares with the `origin/main` you have.
+
 Add a line under `## [Unreleased]` in `CHANGELOG.md` for any change a user would notice.
 
 ## Release
