@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from jepa_playground import envs, policies
-from jepa_playground.data.collect import play_episodes
+from jepa_playground.collect import play_episodes
 from jepa_playground.policies.expert import EXPERTS
 
 NUM_ENVS = 4

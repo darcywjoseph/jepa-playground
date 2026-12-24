@@ -8,26 +8,17 @@ import sys
 
 from jepa_playground.config import config_files
 
+# each command's line of help and the module whose main() runs it.
 COMMANDS = {
-    "config": "list the shipped configs, or print one",
-    "collect": "play episodes of an environment into a Lance dataset",
-    "convert": "turn an HDF5 episode file into a Lance dataset",
-    "train": "train the method the config's variant key names",
-    "eval": "evaluate a run: probes, planning, rollouts, latent analysis",
-    "bench": "time the model step and the data loader",
-    "bench-env": "time environment steps, with and without rendering",
-    "results": "print the table of result files",
-    "view": "open the web viewer on a directory of runs",
-}
-MODULES = {
-    "collect": "jepa_playground.data.collect",
-    "convert": "jepa_playground.data.convert",
-    "train": "jepa_playground.training",
-    "eval": "jepa_playground.eval.__main__",
-    "bench": "jepa_playground.bench",
-    "bench-env": "jepa_playground.envs.bench",
-    "results": "jepa_playground.results",
-    "view": "jepa_playground.viewer.server",
+    "config": ("list the shipped configs, or print one", ""),
+    "collect": ("play episodes of an environment into a Lance dataset", "jepa_playground.collect"),
+    "convert": ("turn an HDF5 episode file into a Lance dataset", "jepa_playground.data.convert"),
+    "train": ("train the method the config's variant key names", "jepa_playground.training"),
+    "eval": ("evaluate a run: probes, planning, rollouts, latent analysis", "jepa_playground.eval.__main__"),
+    "bench": ("time the model step and the data loader", "jepa_playground.bench"),
+    "bench-env": ("time environment steps, with and without rendering", "jepa_playground.envs.bench"),
+    "results": ("print the table of result files", "jepa_playground.results"),
+    "view": ("open the web viewer on a directory of runs", "jepa_playground.viewer.server"),
 }
 
 
@@ -53,7 +44,7 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         prog="jepa-playground",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="\n".join(f"  {name:<{width}}{text}" for name, text in COMMANDS.items()),
+        epilog="\n".join(f"  {name:<{width}}{text}" for name, (text, _) in COMMANDS.items()),
     )
     parser.add_argument("--version", action="version", version=importlib.metadata.version("jepa-playground"))
     parser.add_argument("command", choices=COMMANDS, metavar="command", help="one of the commands below")
@@ -67,7 +58,7 @@ def main(argv: list[str] | None = None) -> None:
     if parsed.command == "config":
         config_main(prog, parsed.args)
         return
-    run = importlib.import_module(MODULES[parsed.command]).main
+    run = importlib.import_module(COMMANDS[parsed.command][1]).main
     # each main() reads sys.argv, so hand it the subcommand's arguments.
     sys.argv = [prog, *parsed.args]
     run()
