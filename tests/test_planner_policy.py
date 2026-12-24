@@ -94,6 +94,17 @@ def test_the_command_plans_with_a_trained_run_and_repeats_itself_even_when_stopp
     assert sum(bool(window["action"].isnan().any()) for window in whole) == 5
 
 
+def test_the_command_refuses_a_run_trained_on_another_environment(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run, out = tiny_run(tmp_path / "data"), tmp_path / "x.lance"
+    with pytest.raises(SystemExit) as exit_info:
+        run_cli(monkeypatch, collect.main, "env=tworoom", "policy=planner", f"run={run}", f"out={out}", "episodes=1")
+    assert exit_info.value.code == 2 and not out.exists()
+    expected = f"main: error: the model of {run} was trained on toy, so it cannot plan in tworoom"
+    assert capsys.readouterr().err.splitlines()[-1] == expected
+
+
 def test_the_command_refuses_a_run_that_is_not_a_world_model(
     run_dir: pathlib.Path, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
