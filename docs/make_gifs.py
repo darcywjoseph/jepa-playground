@@ -12,7 +12,7 @@ import numpy as np
 from PIL import Image
 
 from jepa_playground import envs, policies
-from jepa_playground.data.collect import play_episodes
+from jepa_playground.collect import play_episodes
 from jepa_playground.eval.world import SHEET_COLUMNS
 
 OUT = pathlib.Path(__file__).parent / "assets"
