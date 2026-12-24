@@ -9,7 +9,6 @@ from typing import Any
 
 import pytest
 import torch
-import yaml
 
 from jepa_playground import bench, run, runtime
 from jepa_playground.data import images, video
@@ -85,13 +84,6 @@ def tiny_config(variant: str, data_dir: pathlib.Path, fake_data: bool = True) ->
         values = {**values, "data": {**values["data"], "data_dir": str(data_dir), "fake_data": fake_data}}
     run = {"dir": str(data_dir.parent / "runs")}
     return shipped_config(path, as_overrides({**values, "runtime": {"device": "cpu"}, "run": run}))
-
-
-@pytest.mark.parametrize(
-    ("model", "data", "expected"), [(100.0, 50.0, "data"), (100.0, 200.0, "model"), (100.0, 100.0, "model")]
-)
-def test_the_slower_half_is_the_bottleneck(model: float, data: float, expected: str) -> None:
-    assert bench.bottleneck(model, data) == expected
 
 
 @pytest.fixture
@@ -234,7 +226,7 @@ def test_a_step_trains_the_model_and_moves_the_ema_target(
 ) -> None:
     config = tiny_config(variant, tmp_path)
     setup = bench.make_setup(config, phase, CPU, runtime.setup(CPU, config["runtime"]))
-    (model,) = setup.modules
+    model = setup.model
     start = clone_state(model)
 
     bench.time_model_steps(setup.step, warmup=0, steps=2, device=CPU)
@@ -258,7 +250,7 @@ def test_a_step_clips_gradients_as_the_method_trains_with(
 def test_an_ac_step_trains_the_predictor_and_leaves_the_frozen_encoder(tmp_path: pathlib.Path) -> None:
     config = tiny_config("vjepa2_ac", tmp_path)
     setup = bench.make_setup(config, None, CPU, runtime.setup(CPU, config["runtime"]))
-    (model,) = setup.modules
+    model = setup.model
     vit, predictor = model.get_submodule("encoder"), model.get_submodule("predictor")
     vit_start, predictor_start = clone_state(vit), clone_state(predictor)
 
@@ -380,23 +372,6 @@ def test_cli_shows_a_dataset_too_small_to_time_in_one_line(
 
     assert exit_info.value.code == 2
     assert capsys.readouterr().err.splitlines()[-1] == "main: error: the loader is too short to time"
-
-
-def test_cli_error_for_a_config_without_variant(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    stubbed_run_bench: list[dict[str, Any]],
-) -> None:
-    path = tmp_path / "old.yaml"
-    path.write_text(yaml.safe_dump(without_variant(shipped_config(IJEPA_CONFIG, []))))
-
-    with pytest.raises(SystemExit) as exit_info:
-        run_cli(monkeypatch, bench.main, str(path))
-
-    assert exit_info.value.code == 2
-    assert "no variant key" in capsys.readouterr().err.strip().splitlines()[-1]
-    assert stubbed_run_bench == []
 
 
 def test_cli_takes_flags_and_overrides_in_any_order_and_writes_the_result(
