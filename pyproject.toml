@@ -92,6 +92,10 @@ source = ["jepa_playground"]
 [tool.coverage.report]
 fail_under = 85 # main was at 89 when the floor was set; raise it as coverage grows
 
+[tool.hatch.build.targets.sdist]
+# Without this list a build from a working copy packs every untracked file that is not ignored.
+include = ["/jepa_playground", "/tests", "/docs", "/CHANGELOG.md", "/CONTRIBUTING.md", "/uv.lock"]
+
 [tool.uv]
 # dm_control needs labmaze only for its maze arenas, and labmaze has no wheel for Python 3.13 (building it needs Bazel).
 override-dependencies = ["labmaze; python_version < '3.13'"]
