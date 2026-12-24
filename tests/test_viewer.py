@@ -112,6 +112,18 @@ def test_a_half_written_last_line_waits_and_values_that_are_not_finite_numbers_a
     assert get(viewer, "/api/runs/first")["status"] == "finished"
 
 
+def test_a_number_that_is_not_finite_in_a_config_or_a_result_reaches_the_browser_as_null(viewer: server.Viewer) -> None:
+    run = viewer.root / "first"
+    (run / "config.yaml").write_text("variant: lejepa\noptimization: {epochs: 2, grad_clip: .inf}\n")
+    (run / "result-probe.json").write_text('{"kind": "probe", "metrics": {"probe_acc": NaN}}')
+
+    with urllib.request.urlopen(f"http://127.0.0.1:{viewer.server_port}/api/runs", timeout=5) as response:
+        (listed,) = json.loads(response.read(), parse_constant=pytest.fail)["runs"]
+
+    assert listed["config"]["optimization"]["grad_clip"] is None
+    assert listed["results"] == {"probe": {"probe_acc": None}}
+
+
 def test_a_long_series_is_thinned_and_keeps_its_latest_point(viewer: server.Viewer) -> None:
     log(viewer, "".join(json.dumps({"step": step, "loss": float(step)}) + "\n" for step in range(1001)))
 

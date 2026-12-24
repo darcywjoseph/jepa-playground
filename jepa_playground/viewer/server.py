@@ -340,7 +340,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, file.read_bytes(), MEDIA_TYPES[file.suffix])
 
     def send_json(self, value: Any) -> None:
-        self.send(200, json.dumps(value).encode(), "application/json")
+        # a browser refuses NaN and Infinity, which a config or a result file can hold, so they go as null.
+        finite = json.loads(json.dumps(value), parse_constant=lambda _: None)
+        self.send(200, json.dumps(finite).encode(), "application/json")
 
     def stream(self, name: str, offset: int) -> None:
         """Sends server-sent events until the reader leaves: the records after byte `offset`, then each new batch.
