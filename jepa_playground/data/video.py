@@ -162,15 +162,12 @@ def build_kinetics_cache(data_dir: str, frameskip: int, size: int) -> pathlib.Pa
     return cache
 
 
-def held_out(names: Sequence[str], labels: torch.Tensor, test_fraction: float | None) -> torch.Tensor:
-    """Returns a bool mask [N] that holds out about test_fraction of the videos, each chosen by its name alone.
+def split_videos(names: Sequence[str], labels: torch.Tensor, test_fraction: float | None) -> dict[str, torch.Tensor]:
+    """Returns for each of SPLITS a bool mask [N] of its videos, each video placed by its name alone.
 
-    A video stays on its side when videos are added, so a run trained before a part was downloaded is still tested
-    on videos it never saw.
-
-    Returns:
-        True for a held-out video. A class whose videos would all be held out trains on one of them, so every test
-        class is also trained on. That one video moves to the test split once the class has another to train on.
+    About test_fraction of the videos are kept from training. A video stays on its side when videos are added, so a
+    run trained before a part was downloaded is still tested on videos it never saw. A video kept from training
+    whose class has no video to train on is in neither split, so every test class is also trained on.
     """
 
     # a number in [0, 1) from the name, the same in every process.
@@ -178,12 +175,8 @@ def held_out(names: Sequence[str], labels: torch.Tensor, test_fraction: float | 
         [int.from_bytes(hashlib.sha256(name.encode()).digest()[:8], "big") / 2**64 for name in names],
         dtype=torch.float64,
     )
-    test = draws < (test_fraction or 0)
-    for label in labels.unique():
-        members = (labels == label).nonzero().flatten()
-        if test[members].all():
-            test[members[draws[members].argmax()]] = False
-    return test
+    train = draws >= (test_fraction or 0)
+    return {"train": train, "test": ~train & torch.isin(labels, labels[train])}
 
 
 @functools.lru_cache(maxsize=2)
@@ -214,11 +207,9 @@ class VideoClips(Dataset):
 
         # a dict is a cache already in memory: its "frames", "labels", "names" and "classes".
         data = cache if isinstance(cache, dict) else _read_cache(cache)
-        test = held_out(data["names"], data["labels"], test_fraction).tolist()
-        # skip videos too short for one clip, and those of the other split
-        keep = [
-            i for i, frames in enumerate(data["frames"]) if len(frames) >= num_frames and test[i] == (split == "test")
-        ]
+        chosen = split_videos(data["names"], data["labels"], test_fraction)[split].tolist()
+        # skip videos too short for one clip, and those outside the split
+        keep = [i for i, frames in enumerate(data["frames"]) if len(frames) >= num_frames and chosen[i]]
         self.frames: list[torch.Tensor] = [data["frames"][i] for i in keep]
         self.labels: torch.Tensor = data["labels"][keep]
         self.classes: list[str] = data["classes"]

@@ -35,27 +35,36 @@ def fake_split(split: str, test_fraction: float | None = 0.1, random_start: bool
 def test_about_the_share_asked_for_is_held_out_and_nothing_at_a_share_of_zero() -> None:
     names = [f"video_{index}" for index in range(2000)]
     labels = torch.arange(2000) % 10
+    splits = video.split_videos(names, labels, 0.25)
 
-    assert 0.2 < float(video.held_out(names, labels, 0.25).float().mean()) < 0.3
-    assert not video.held_out(names, labels, 0).any() and not video.held_out(names, labels, None).any()
+    assert 0.2 < float(splits["test"].float().mean()) < 0.3
+    assert torch.equal(splits["train"], ~splits["test"])
+    for nothing in (0, None):
+        assert video.split_videos(names, labels, nothing)["train"].all()
 
 
 @pytest.mark.parametrize("test_fraction", [0.6, 0.9])
-def test_every_class_keeps_a_video_to_train_on_however_large_the_share_held_out(test_fraction: float) -> None:
-    test = video.held_out(NAMES, LABELS, test_fraction)
+def test_a_class_with_no_video_to_train_on_is_not_tested_on(test_fraction: float) -> None:
+    splits = video.split_videos(NAMES, LABELS, test_fraction)
 
-    assert all((~test[LABELS == label]).any() for label in LABELS.unique())
-    assert test.any()
+    assert splits["test"].any() and not (splits["train"] & splits["test"]).any()
+    assert set(LABELS[splits["test"]].tolist()) <= set(LABELS[splits["train"]].tolist())
+    # the one-video class and others are left out of both splits.
+    assert not (splits["train"] | splits["test"]).all()
 
 
-def test_a_video_stays_on_its_side_when_videos_are_added_and_under_any_seed() -> None:
+def test_no_video_changes_from_training_to_test_when_videos_are_added_in_any_order_under_any_seed() -> None:
     names = [f"video_{index}" for index in range(400)]
-    labels = torch.arange(400) % 4
+    labels = torch.arange(400) % 150
+    kept = torch.randperm(400, generator=torch.Generator().manual_seed(0))[:100].tolist()
     torch.manual_seed(0)
-    first = video.held_out(names[:200], labels[:200], 0.25)
+    few = video.split_videos([names[index] for index in kept], labels[kept], 0.25)
     torch.manual_seed(1)  # as another run.seed would
+    every = video.split_videos(names, labels, 0.25)
 
-    assert first.any() and torch.equal(video.held_out(names, labels, 0.25)[:200], first)
+    assert few["test"].any() and not (few["train"] | few["test"]).all()
+    for split in ("train", "test"):
+        assert every[split][kept][few[split]].all()
 
 
 def test_the_train_and_test_splits_part_the_videos_the_same_way_under_any_seed() -> None:

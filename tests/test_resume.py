@@ -83,7 +83,7 @@ def lejepa_probe_overrides(tmp_path: pathlib.Path) -> list[str]:
 
 
 def vjepa_overrides(tmp_path: pathlib.Path) -> list[str]:
-    """2 epochs of 4 steps: 18 fake training videos in batches of 4."""
+    """2 epochs of 4 steps: 17 fake training videos in batches of 4."""
 
     return as_overrides(
         {
