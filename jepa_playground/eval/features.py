@@ -112,7 +112,7 @@ def run_features(
             return cached["features"], cached["labels"]
 
     features, labels, num_classes = checkpoint_features(config, checkpoint, split, device)
-    torch.save({"features": features, "labels": labels, "num_classes": num_classes, "checkpoint": stamp}, cache)
+    run.save(cache, {"features": features, "labels": labels, "num_classes": num_classes, "checkpoint": stamp})
     return features, labels
 
 

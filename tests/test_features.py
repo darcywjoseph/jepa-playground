@@ -53,6 +53,23 @@ def forbid_encoding(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(encoder.VisionTransformer, "forward", lambda *args: pytest.fail("the encoder ran"))
 
 
+def test_features_stopped_while_their_cache_is_written_are_extracted_again(
+    run_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    save = torch.save
+
+    def interrupted(state: object, file: str | pathlib.Path) -> None:
+        pathlib.Path(file).write_bytes(b"half a cache")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(torch, "save", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        features.run_features(run_dir, "train", CPU)
+    monkeypatch.setattr(torch, "save", save)
+
+    assert features.run_features(run_dir, "train", CPU)[0].shape[0] == FAKE_IMAGES
+
+
 def test_run_features_extracts_the_target_encoder_features_then_reads_them_from_the_cache(
     run_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

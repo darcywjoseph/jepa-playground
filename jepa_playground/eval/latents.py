@@ -106,5 +106,5 @@ def run_latents(
     test_episodes = split_episodes(dataset, settings["test_fraction"], settings["seed"])[1].episodes
     columns = extract_latents(model, dataset, device)
     columns["test"] = torch.isin(columns["episode"], test_episodes)
-    torch.save({"columns": columns, "settings": settings, "checkpoint": stamp}, cache)
+    run.save(cache, {"columns": columns, "settings": settings, "checkpoint": stamp})
     return columns
