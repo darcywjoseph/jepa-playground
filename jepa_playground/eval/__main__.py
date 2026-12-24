@@ -198,7 +198,7 @@ def main() -> None:
     if args.task[0] in WORLD_TASKS:
         try:
             result = world_task(args.run_dir, args.task[0], args.task[1:], device)
-        except (FileNotFoundError, ValueError) as error:
+        except (FileNotFoundError, ImportError, ValueError) as error:  # ImportError: an extra is not installed
             parser.error(str(error))
         path = args.run_dir / f"result-{result['kind']}.json"
         run.write_result(result, path)
@@ -222,7 +222,7 @@ def main() -> None:
         config, checkpoint = trained = run.load_trained(args.run_dir)
         test = features.run_features(args.run_dir, "test", device, trained)
         train = features.run_features(args.run_dir, "train", device, trained)
-    except (FileNotFoundError, ValueError) as error:
+    except (FileNotFoundError, ImportError, ValueError) as error:
         parser.error(str(error))
 
     num_classes = features.run_num_classes(args.run_dir)

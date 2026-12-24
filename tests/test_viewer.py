@@ -247,3 +247,15 @@ def test_a_run_directory_is_viewed_from_the_directory_that_holds_it_on_its_own_p
 
     assert server.root_and_page(run) == (run.parent.resolve(), "#run/my%20run")
     assert server.root_and_page(run.parent) == (run.parent.resolve(), "")
+
+
+def test_a_port_that_is_taken_is_refused_in_one_line(
+    viewer: server.Viewer, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("sys.argv", ["view", str(viewer.root), "--port", str(viewer.server_port), "--no-browser"])
+
+    with pytest.raises(SystemExit) as exit_info:
+        server.main()
+
+    assert exit_info.value.code == 2
+    assert f"view: error: cannot listen on 127.0.0.1:{viewer.server_port}: " in capsys.readouterr().err.splitlines()[-1]
