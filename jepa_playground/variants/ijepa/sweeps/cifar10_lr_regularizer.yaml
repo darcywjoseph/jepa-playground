@@ -1,0 +1,10 @@
+# 2 learning rates x 2 regularizers x 3 seeds = 12 runs.
+
+config: ijepa/cifar10_IJEPA
+
+settings:
+  optimization.lr: [1.0e-3, 3.0e-4]
+  loss.regularizer: [none, sigreg]
+  optimization.epochs: [100] # the same in every run, so not in the run names
+
+seeds: [0, 1, 2]

@@ -2,6 +2,7 @@
 
 import pathlib
 import re
+import shlex
 import subprocess
 import sys
 
@@ -30,7 +31,7 @@ def test_train_runs_a_shipped_config_by_the_name_config_lists(
     assert capsys.readouterr().out.splitlines()[-1] == f"saved {tmp_path / 'runs' / 'ijepa_cifar10' / 'ckpt.pt'}"
 
 
-def test_config_lists_every_shipped_config_and_prints_the_one_named(
+def test_config_lists_every_shipped_config_and_grid_and_prints_the_one_named(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(sys, "argv", ["jepa-playground"])
@@ -39,9 +40,37 @@ def test_config_lists_every_shipped_config_and_prints_the_one_named(
     names = capsys.readouterr().out.split()
     cli.main(["config", "ijepa/cifar10_IJEPA"])
 
-    assert names == sorted(f"{path.parts[-3]}/{path.stem}" for path in VARIANTS.glob("*/configs/*.yaml"))
+    configs = sorted(f"{path.parts[-3]}/{path.stem}" for path in VARIANTS.glob("*/configs/*.yaml"))
+    assert names == [*configs, "ijepa/sweeps/cifar10_lr_regularizer"]
     assert "ijepa/cifar10_IJEPA" in names and "vjepa2/toy_VJEPA2_AC" in names
     assert capsys.readouterr().out == (VARIANTS / IJEPA_CONFIG).read_text()
+
+
+def test_the_example_grid_expands_to_its_runs_by_name_and_as_a_copy(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["jepa-playground"])
+    example = "ijepa/sweeps/cifar10_lr_regularizer"
+
+    cli.main(["sweep", example, "--print"])
+    printed = capsys.readouterr().out
+    cli.main(["config", example])
+    pathlib.Path("grid.yaml").write_text(capsys.readouterr().out)
+    cli.main(["sweep", "grid.yaml", "--print"])
+
+    assert capsys.readouterr().out == printed
+    assert [shlex.split(line) for line in printed.splitlines()] == [
+        [
+            *("jepa-playground", "train", "ijepa/cifar10_IJEPA"),
+            *(f"optimization.lr={lr}", f"loss.regularizer={regularizer}", "optimization.epochs=100"),
+            *(f"run.seed={seed}", f"run.name=ijepa_cifar10_regularizer={regularizer}_lr={lr}_s{seed}"),
+            "run.resume=true",
+        ]
+        for seed in (0, 1, 2)
+        for lr in (0.001, 0.0003)
+        for regularizer in ("none", "sigreg")
+    ]
 
 
 def test_help_lists_every_command_apart_from_its_description(capsys: pytest.CaptureFixture[str]) -> None:
@@ -57,6 +86,10 @@ def test_help_lists_every_command_apart_from_its_description(capsys: pytest.Capt
     ("args", "error"),
     [
         (["train", "missing.yaml"], "jepa-playground train: error: missing.yaml is neither a file nor the name of a"),
+        (
+            ["sweep", "missing.yaml"],
+            "jepa-playground sweep: error: missing.yaml is neither a file nor the name of a shipped grid.",
+        ),
         (["results", "missing"], "jepa-playground results: error: [Errno 2] No such file or directory"),
         (
             ["convert", "missing.h5", "x.lance"],

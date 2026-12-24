@@ -40,7 +40,7 @@ class NonFiniteLoss(ArithmeticError):
 def check(config: dict[str, Any], overrides: Sequence[str] = (), resume: bool = False) -> None:
     """Raises, in one line, for a setting that cannot work.
 
-    Checked in order: the parts the config names, runtime, with resume a run that differs from the config (see
+    Checked in order: the parts the config names, run.seed, runtime, with resume a run that differs from the config (see
     `run.check_resume`), then what the config's method refuses.
 
     Raises:
@@ -50,11 +50,30 @@ def check(config: dict[str, Any], overrides: Sequence[str] = (), resume: bool = 
 
     method = variants.method(config)
     components.check(config, overrides)
+    run.check_seed(config["run"]["seed"])
     runtime.check(config["runtime"])
     runtime.pick_device(config["runtime"]["device"])
     if resume:
         run.check_resume(config)
     method.check(config)
+
+
+def read_config(path: str, overrides: Sequence[str] = ()) -> dict[str, Any]:
+    """Returns the config that training path with overrides uses: loaded, resolved by its method and checked.
+
+    Raises:
+        OSError: if there is no such config.
+        ValueError: for a setting `load_config` or `check` refuses, or a method that has no train(config).
+        RuntimeError: if runtime.device is not available here.
+    """
+
+    config = load_config(path, overrides)
+    method = variants.method(config)
+    method.resolve(config)
+    check(config, overrides, resume=True)
+    if method.train is None:
+        raise ValueError(f"variant {config['variant']!r} registers no train(config), so there is nothing to run.")
+    return config
 
 
 def main(description: str | None = "Trains the method the config's variant key names.") -> None:
@@ -76,15 +95,12 @@ def main(description: str | None = "Trains the method the config's variant key n
     args = parser.parse_args()
 
     try:
-        config = load_config(args.config, args.overrides)
-        method = variants.method(config)
-        method.resolve(config)
-        check(config, args.overrides, resume=True)
+        config = read_config(args.config, args.overrides)
     except (OSError, ValueError, RuntimeError) as error:
         parser.error(str(error))
 
-    if method.train is None:
-        parser.error(f"variant {config['variant']!r} registers no train(config), so there is nothing to run.")
+    method = variants.method(config)
+    assert method.train is not None
     errors: tuple[type[Exception], ...] = (
         FileExistsError,
         FileNotFoundError,
@@ -241,6 +257,19 @@ def steps(
             end_epoch(epoch, step)
         phased = {} if phase is None else {"phase": phase}
         run.save_checkpoint(path, {**state, "epoch": epoch, "step": step, **phased, "config": config}, name)
+
+
+def finished(config: dict[str, Any]) -> bool:
+    """Returns whether the config's run has saved the checkpoint of its last step."""
+
+    file = run.run_dir(config) / "ckpt.pt"
+    if not file.is_file():
+        return False
+    phase = variants.final_phase(config)
+    section = config["optimization"] if phase is None else config["phases"][phase]
+    state = torch.load(file, map_location="cpu", mmap=True)
+    at_max_steps = section["max_steps"] is not None and state["step"] >= section["max_steps"]
+    return at_max_steps or state["epoch"] + 1 >= section["epochs"]
 
 
 def sort_parameter_groups(*modules: nn.Module) -> list[dict]:

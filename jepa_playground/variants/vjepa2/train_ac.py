@@ -190,11 +190,20 @@ def train(config: dict[str, Any]) -> ACPredictor:
 
 
 def resolve(config: dict[str, Any]) -> None:
-    """Sets, in place, the encoder's settings in model to those of the run that saved encoder_checkpoint."""
+    """Sets, in place, the encoder's settings in model to those of the run that saved encoder_checkpoint.
+
+    Raises:
+        ValueError: if encoder_checkpoint is neither a file nor null.
+    """
 
     checkpoint, model_config = config["encoder_checkpoint"], config["model"]
-    if checkpoint is None or not pathlib.Path(checkpoint).is_file():
+    if checkpoint is None:
         return
+    if not pathlib.Path(checkpoint).is_file():
+        raise ValueError(
+            f"encoder_checkpoint is {checkpoint!r}, which is not a file. Train V-JEPA 2 first, or set "
+            "encoder_checkpoint=null for a random frozen encoder."
+        )
     saved = torch.load(checkpoint, map_location="cpu", mmap=True).get("config", {}).get("model", {})
     for key in ENCODER_KEYS:
         if key in saved and saved[key] != model_config[key]:
@@ -203,10 +212,7 @@ def resolve(config: dict[str, Any]) -> None:
 
 
 def check(config: dict[str, Any]) -> None:
-    """Raises ValueError, in one line, unless the clips hold the rollout and encoder_checkpoint is a file or null.
-
-    The warmup and the decay must also fit in the run together.
-    """
+    """Raises ValueError, in one line, unless the clips hold the rollout and the warmup and the decay fit in the run."""
 
     check_auto_steps(config["loss"]["auto_steps"], config["data"]["num_frames"])
     warmup, decay = (config["optimization"][key] for key in ("warmup_fraction", "decay_fraction"))
@@ -214,12 +220,6 @@ def check(config: dict[str, Any]) -> None:
         raise ValueError(
             f"optimization.warmup_fraction is {warmup} and optimization.decay_fraction is {decay}, but they are "
             "shares of one run: set each from 0 and both to at most 1 together."
-        )
-    checkpoint = config["encoder_checkpoint"]
-    if checkpoint is not None and not pathlib.Path(checkpoint).is_file():
-        raise ValueError(
-            f"encoder_checkpoint is {checkpoint!r}, which is not a file. Train V-JEPA 2 first, or set "
-            "encoder_checkpoint=null for a random frozen encoder."
         )
 
 

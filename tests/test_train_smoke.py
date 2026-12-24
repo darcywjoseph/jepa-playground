@@ -700,6 +700,7 @@ def test_a_taken_run_name_exits_with_one_line_naming_the_run_directory(
         (training.main, LEWM_CONFIG, ["data.fake_data=false", "data.path={tmp}/missing.lance"], "data.path"),
         (training.main, AC_CONFIG, ["encoder_checkpoint={tmp}/missing.pt"], "encoder_checkpoint"),
         (training.main, VJEPA2_CONFIG, ["pretrain_checkpoint={tmp}/missing.pt"], "pretrain_checkpoint"),
+        (training.main, IJEPA_CONFIG, ["run.seed=-1"], "run.seed"),
     ],
 )
 def test_a_setting_that_cannot_work_exits_before_the_run_directory_is_made(

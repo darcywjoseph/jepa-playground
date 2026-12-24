@@ -165,7 +165,8 @@ def test_the_ac_cli_refuses_an_unknown_prediction_loss_before_starting_a_run(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(SystemExit):
-        run_main(monkeypatch, training.main, AC_CONFIG, ["loss.prediction=huber", f"run.dir={tmp_path}"])
+        overrides = ["loss.prediction=huber", "encoder_checkpoint=null", f"run.dir={tmp_path}"]
+        run_main(monkeypatch, training.main, AC_CONFIG, overrides)
 
     assert "loss.prediction is 'huber'; use one of: smooth_l1, l1, mse." in capsys.readouterr().err
     assert list(tmp_path.iterdir()) == []
