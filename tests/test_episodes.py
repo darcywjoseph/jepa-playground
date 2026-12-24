@@ -232,15 +232,18 @@ def test_an_episode_that_does_not_fit_is_refused_and_nothing_is_added(
     assert len(episodes.load_episodes(path, num_steps=1)) == sum(LENGTHS)
 
 
-def test_an_append_whose_episodes_fail_midway_leaves_the_dataset_as_it_was(tmp_path: pathlib.Path) -> None:
+@pytest.mark.parametrize("error", [RuntimeError, KeyboardInterrupt])
+def test_an_append_whose_episodes_fail_or_are_interrupted_midway_leaves_the_dataset_as_it_was(
+    error: type[BaseException], tmp_path: pathlib.Path
+) -> None:
     path = write_lance(tmp_path / "episodes.lance")
     version = lance.dataset(path).version
 
     def failing() -> Iterator[dict[str, torch.Tensor]]:
         yield from make_episodes()
-        raise RuntimeError("the simulator stopped")
+        raise error("the simulator stopped")
 
-    with pytest.raises(RuntimeError, match="^the simulator stopped$"):
+    with pytest.raises(error, match="^the simulator stopped$"):
         episodes.append_episodes(path, failing())
     assert lance.dataset(path).version == version
     in_memory = episodes.Episodes.from_episodes(make_episodes(), num_steps=1)
