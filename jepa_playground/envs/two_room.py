@@ -280,6 +280,13 @@ class TwoRoomEnv(gym.Env):
         info['distance_to_target'] = dist
         return obs, reward, terminated, truncated, info
 
+    def goal_frame(self):
+        # the frame with the agent at the target, HWC uint8 numpy
+        return self._target_img.numpy().transpose(1, 2, 0)
+
+    def proprio(self):
+        return self.agent_position.numpy()
+
     def render(self):
         # returns HWC uint8 numpy for compatibility with PIL/wrappers
         img_chw = (

@@ -30,7 +30,7 @@ def exact_planner(name: str = "cem") -> policies.Policy:
     """A policy that plans with a model that knows the toy world exactly."""
 
     settings = {**planning.SETTINGS, "planner": name, "receding_horizon": 3}
-    return planner.plan_with(ExactToyModel(), "toy", None, settings, SMALL[name], CPU)
+    return planner.plan_with(ExactToyModel(), None, settings, SMALL[name], CPU)
 
 
 def success_rate(policy: policies.Policy) -> float:
@@ -116,22 +116,16 @@ def test_the_command_refuses_a_run_that_is_not_a_world_model(
     assert capsys.readouterr().err.splitlines()[-1] == expected
 
 
-def test_an_environment_without_a_goal_frame_is_refused() -> None:
-    choices = r"\['cube', 'pusht', 'reacher', 'scene', 'toy', 'tworoom'\]"
-    with pytest.raises(ValueError, match=rf"pong has no goal frame to plan to; .* {choices}"):
-        planner.plan_with(ExactToyModel(), "pong", None, planning.SETTINGS, {}, CPU)
-
-
-@pytest.mark.parametrize("env_name", sorted(planner.VIEWS))
-def test_a_view_shows_the_environment_at_its_goal_and_its_proprioception_and_leaves_it_alone(env_name: str) -> None:
+@pytest.mark.parametrize("env_name", sorted(envs.ENVS))
+def test_an_environment_shows_itself_at_its_goal_and_its_proprioception_and_stays_as_it_was(env_name: str) -> None:
     single = envs.make(env_name, 1).envs[0]
     env: Any = single.unwrapped
     observation, info = single.reset(seed=3)
-    view, before = planner.VIEWS[env_name], single.render()
+    before = single.render()
 
-    goal_frame = view.goal_frame(env)
+    goal_frame = env.goal_frame()
     reported = (observation if isinstance(observation, dict) else info)["proprio"]
-    np.testing.assert_array_equal(view.proprio(env), reported)
+    np.testing.assert_array_equal(env.proprio(), reported)
     np.testing.assert_array_equal(single.render(), before)
 
     env._set_state(np.asarray(env.target_position if env_name == "tworoom" else env.goal_state))

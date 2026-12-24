@@ -358,6 +358,14 @@ class PushT(gym.Env):
     def render(self):
         return self._render_frame(self.render_mode)
 
+    def goal_frame(self):
+        # the frame at the goal the last reset chose
+        return self._goal
+
+    def proprio(self):
+        # agent position and velocity, as the datasets hold it
+        return self._get_obs()[[0, 1, -2, -1]]
+
     def _get_obs(self):
         obs = (
             tuple(self.agent.position)
