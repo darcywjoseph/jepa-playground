@@ -133,6 +133,20 @@ def test_a_part_downloaded_later_reaches_the_cache_of_every_frameskip(tmp_path: 
     assert (videos(1), videos(2)) == (2, 2)
 
 
+def test_a_part_downloaded_later_moves_no_video_from_the_training_split_to_the_test_split(
+    tmp_path: pathlib.Path,
+) -> None:
+    first = [(label, 10) for label in ("a", "b") for _ in range(6)]
+    write_kinetics(tmp_path, [first])
+    train, test = (shades(tmp_path, split, 8, 0.5) for split in ("train", "test"))
+    write_kinetics(tmp_path, [first, first])
+    video._read_cache.cache_clear()  # as a new process would start.
+
+    assert test and train
+    assert shades(tmp_path, "test", 8, 0.5) > test
+    assert not shades(tmp_path, "test", 8, 0.5) & train
+
+
 def test_videos_extracted_before_the_archives_were_removed_still_build_a_cache(tmp_path: pathlib.Path) -> None:
     write_kinetics(tmp_path, [[("a", 10)], [("b", 20)]])
     assert shades(tmp_path, "train", 8) == {0, 8}
