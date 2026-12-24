@@ -268,7 +268,9 @@ def test_the_eval_command_writes_results_the_table_can_read(
     plan = "plan episodes=2 horizon=1 receding_horizon=1 goal_offset_steps=2 eval_budget=2"
     tasks = (f"{plan} samples=4 topk=2 iterations=1", f"{plan} planner=random", "rollout horizon=2 windows=4")
     for task in (*tasks, "state_probe"):
-        monkeypatch.setattr(sys, "argv", ["eval", str(path), *task.split(), "--device", "cpu"])
+        # settings may come before or after --device.
+        first, *rest = task.split()
+        monkeypatch.setattr(sys, "argv", ["eval", str(path), first, *rest[:1], "--device", "cpu", *rest[1:]])
         eval_cli.main()
 
     printed = capsys.readouterr().out

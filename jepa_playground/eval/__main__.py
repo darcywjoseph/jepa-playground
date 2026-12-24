@@ -188,7 +188,7 @@ def main() -> None:
     parser.add_argument(
         "--device", choices=("auto", "cuda", "mps", "cpu"), default="auto", help="where the probes run (default auto)"
     )
-    args = parser.parse_args()
+    args = parser.parse_intermixed_args()  # so that settings may follow --device
 
     try:
         device = runtime.pick_device(args.device)
