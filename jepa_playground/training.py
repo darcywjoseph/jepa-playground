@@ -40,7 +40,7 @@ class NonFiniteLoss(ArithmeticError):
 def check(config: dict[str, Any], overrides: Sequence[str] = (), resume: bool = False) -> None:
     """Raises, in one line, for a setting that cannot work.
 
-    Checked in order: the parts the config names, runtime, with resume a run that differs from the config (see
+    Checked in order: the parts the config names, run.seed, runtime, with resume a run that differs from the config (see
     `run.check_resume`), then what the config's method refuses.
 
     Raises:
@@ -50,6 +50,7 @@ def check(config: dict[str, Any], overrides: Sequence[str] = (), resume: bool = 
 
     method = variants.method(config)
     components.check(config, overrides)
+    run.check_seed(config["run"]["seed"])
     runtime.check(config["runtime"])
     runtime.pick_device(config["runtime"]["device"])
     if resume:

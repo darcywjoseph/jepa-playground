@@ -103,7 +103,7 @@ def load_config(path: str, overrides: Sequence[str] = (), check_shipped: bool = 
             or gives a value of the wrong type.
     """
 
-    with open(_file(path)) as file:
+    with open(config_file(path)) as file:
         config = yaml.load(file, Loader)
 
     if not isinstance(config, dict):
@@ -130,8 +130,12 @@ def config_files() -> dict[str, pathlib.Path]:
     return {f"{path.parts[-3]}/{path.stem}": path for path in sorted(package.glob("variants/*/configs/*.yaml"))}
 
 
-def _file(path: str) -> pathlib.Path:
-    """Returns the file at path, or the shipped config path names when there is no such file."""
+def config_file(path: str) -> pathlib.Path:
+    """Returns the file at path, or the shipped config path names when there is no such file.
+
+    Raises:
+        FileNotFoundError: if there is neither.
+    """
 
     if pathlib.Path(path).is_file():
         return pathlib.Path(path)

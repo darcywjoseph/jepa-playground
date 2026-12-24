@@ -1,10 +1,15 @@
 """The sweep command: which runs a grid makes, skips and prints, and which grids it refuses."""
 
+import os
 import pathlib
 import re
 import shlex
 import shutil
+import signal
+import subprocess
 import sys
+import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -18,6 +23,7 @@ from tests.conftest import Crash, read_jsonl
 ROOT = pathlib.Path(__file__).parents[1]
 TOY = str(ROOT / "tests" / "toy_method" / "config.yaml")
 IJEPA = "ijepa/cifar10_IJEPA"
+AC = "vjepa2/toy_VJEPA2_AC"
 
 Sweep = Callable[..., None]
 
@@ -191,6 +197,7 @@ def grid(settings: str = "{}", seeds: str = "[0]", config: str = IJEPA) -> str:
         (grid("{loss.regularizer_weight: [0.1]}"), "loss.regularizer_weight is only used when loss.regularizer is "),
         (grid("{model.num_heads: [3, 5]}"), "model.num_heads is 5, which does not divide"),
         (grid("{data.dataset: [cifar10, mnist]}"), "data.dataset is 'mnist'"),
+        (grid("{data.data_dir=x: [y]}"), "data.data_dir=x is not a config key. Write its values in a list, e.g. "),
         (grid("{run.seed: [0, 1]}"), "run.seed cannot be in the grid's settings"),
         (grid(seeds="[]"), "seeds is an empty list"),
         (grid(seeds="[1, 1]"), "seeds has two values that would give the same run name, 1: [1, 1]."),
@@ -211,6 +218,99 @@ def test_a_bad_grid_is_refused_with_one_line_before_any_run_starts(
     assert exit_info.value.code == 2
     assert capfd.readouterr().err.splitlines()[-1].startswith(f"jepa-playground sweep: error: {error}")
     assert not pathlib.Path("runs").exists()
+
+
+@pytest.mark.parametrize("flags", [[], ["--print"]], ids=["train", "print"])
+@pytest.mark.parametrize("seed", [-1, 2**32])
+def test_a_seed_no_run_can_train_with_is_refused_before_any_run_starts(
+    seed: int, flags: list[str], sweep: Sweep, capfd: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        sweep({"config": TOY, "seeds": [0, seed]}, *flags)
+
+    assert exit_info.value.code == 2
+    captured = capfd.readouterr()
+    error = f"jepa-playground sweep: error: run.seed is {seed}. Set it from 0 to 4294967295."
+    assert captured.err.splitlines()[-1] == error
+    assert captured.out == "" and not pathlib.Path("runs").exists()
+
+
+@pytest.mark.parametrize("flags", [[], ["--print"]], ids=["train", "print"])
+def test_a_grid_over_a_setting_the_checkpoint_replaces_is_refused_before_any_run_starts(
+    flags: list[str], sweep: Sweep, capfd: pytest.CaptureFixture[str]
+) -> None:
+    torch.save({"config": {"model": {"depth": 1}}}, "encoder.pt")
+    settings = {"encoder_checkpoint": ["encoder.pt"], "runtime.device": ["cpu"]}
+
+    with pytest.raises(SystemExit) as exit_info:
+        sweep({"config": AC, "settings": {**settings, "model.depth": [1, 2]}, "seeds": [0]}, *flags)
+    assert exit_info.value.code == 2
+    captured = capfd.readouterr()
+    assert captured.err.splitlines()[-1].startswith(
+        "jepa-playground sweep: error: model.depth is 2 in the grid, but vjepa2_ac replaces it with 1, "
+    )
+    assert captured.out == "" and not pathlib.Path("runs").exists()
+
+    sweep({"config": AC, "settings": {**settings, "model.predictor_depth": [1, 2]}, "seeds": [0]}, "--print")
+    assert len(printed_names(capfd.readouterr().out)) == 2
+
+
+def test_no_command_is_printed_when_the_checkpoint_that_may_replace_a_setting_is_not_here(
+    sweep: Sweep, capfd: pytest.CaptureFixture[str]
+) -> None:
+    settings = {"encoder_checkpoint": ["elsewhere.pt"], "model.depth": [1, 2]}
+
+    with pytest.raises(SystemExit) as exit_info:
+        sweep({"config": AC, "settings": settings, "seeds": [0]}, "--print")
+
+    assert exit_info.value.code == 2
+    captured = capfd.readouterr()
+    assert "error: encoder_checkpoint is 'elsewhere.pt', which is not a file." in captured.err.splitlines()[-1]
+    assert captured.out == ""
+
+
+def test_an_edit_of_the_config_file_during_a_sweep_does_not_reach_its_later_runs(sweep: Sweep) -> None:
+    base = pathlib.Path("base.yaml")
+    text = pathlib.Path(TOY).read_text()
+    base.write_text(text)
+    edited = threading.Event()
+
+    def edit_once_the_first_run_has_started() -> None:
+        while not pathlib.Path("runs/toy_lr=0.01_s0/config.yaml").exists():
+            time.sleep(0.01)
+        base.write_text(text.replace("weight_decay: 0.0", "weight_decay: 0.7"))
+        edited.set()
+
+    threading.Thread(target=edit_once_the_first_run_has_started, daemon=True).start()
+    sweep({"config": "base.yaml", "settings": {"optimization.lr": [0.01, 0.001]}, "seeds": [0]})
+
+    assert edited.is_set() and "weight_decay: 0.7" in base.read_text()
+    configs = [yaml.safe_load(path.read_text()) for path in pathlib.Path("runs").glob("*/config.yaml")]
+    assert [config["optimization"]["weight_decay"] for config in configs] == [0.0, 0.0]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Ctrl-C reaches a process group by a POSIX signal")
+def test_ctrl_c_stops_the_sweep_with_one_line_that_names_the_run(sweep: Sweep) -> None:
+    grid = {"config": TOY, "settings": {"optimization.epochs": [10**6]}, "seeds": [0, 1]}
+    pathlib.Path("grid.yaml").write_text(yaml.safe_dump(grid))
+    command = [sys.executable, "-m", "jepa_playground.cli", "sweep", "grid.yaml"]
+    process = subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True
+    )
+    try:
+        while not pathlib.Path("runs/toy_s0/ckpt.pt").exists():
+            assert process.poll() is None
+            time.sleep(0.05)
+        os.killpg(process.pid, signal.SIGINT)
+        output, _ = process.communicate(timeout=60)
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGKILL)
+
+    assert process.returncode == 130
+    assert output.splitlines()[-1] == "[1/2] toy_s0 was interrupted. Run the same command again to go on from there."
+    assert "Traceback" not in output
+    assert run_names() == ["toy_s0"]
 
 
 def test_a_sweep_refuses_the_runs_of_a_grid_whose_other_settings_have_changed(

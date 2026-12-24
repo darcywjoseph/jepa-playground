@@ -10,14 +10,18 @@ import operator
 import pathlib
 import re
 import shlex
+import shutil
+import signal
 import subprocess
 import sys
+import tempfile
+from collections.abc import Iterable
 from typing import Any
 
 import yaml
 
-from jepa_playground import components, training, variants
-from jepa_playground.config import Loader, apply_override, compared, load_config
+from jepa_playground import components, run, training, variants
+from jepa_playground.config import Loader, apply_override, compared, config_file, load_config
 
 GRID_KEYS = ("config", "settings", "seeds")
 SET_BY_SWEEP = ("run.name", "run.seed", "run.resume")
@@ -67,6 +71,10 @@ def read_grid(path: pathlib.Path) -> tuple[str, dict[str, list[Any]], list[Any]]
             raise ValueError(f"{key} is {values!r} in the grid, but it takes a list of values, e.g. [{values}].")
         if not values:
             raise ValueError(f"{key} is an empty list in the grid, so there is nothing to run. Give it a value.")
+    for key in map(str, settings):
+        name, equals, value = key.partition("=")
+        if equals:
+            raise ValueError(f"{key} is not a config key. Write its values in a list, e.g. {name}: [{value}].")
     for key in SET_BY_SWEEP:
         if key in settings:
             raise ValueError(f"{key} cannot be in the grid's settings: a sweep sets it. List the seeds under seeds.")
@@ -80,6 +88,12 @@ def _override(key: str, value: Any) -> str:
     return f"{key}={text.strip()}"
 
 
+def _setting(config: dict[str, Any], key: str) -> Any:
+    """Returns the value of the dotted key in config."""
+
+    return functools.reduce(operator.getitem, key.split("."), config)
+
+
 def _labels(base: dict[str, Any], key: str, values: list[Any], shown: str) -> list[str]:
     """Returns how a run name shows each value of key, once converted to the type it has in the config base.
 
@@ -91,7 +105,7 @@ def _labels(base: dict[str, Any], key: str, values: list[Any], shown: str) -> li
     for value in values:
         config = copy.deepcopy(base)
         apply_override(config, _override(key, value))
-        setting = compared(key, functools.reduce(operator.getitem, key.split("."), config))
+        setting = compared(key, _setting(config, key))
         text = json.dumps(setting, ensure_ascii=False).strip('[]"')
         label = re.sub(r"[^\w.+-]+", "-", text)
         # on macOS two names that differ only in case are one directory.
@@ -140,6 +154,52 @@ def expand(config: str, settings: dict[str, list[Any]], seeds: list[Any]) -> dic
     return runs
 
 
+def _run_config(base: str, overrides: list[str], keys: Iterable[str], elsewhere: bool) -> dict[str, Any]:
+    """Returns the config that training base with overrides uses, as `training.read_config` does.
+
+    Args:
+        keys: the settings of the grid, which the run must train with as the overrides give them.
+        elsewhere: whether another machine trains the run, and checks its own device, data and run directory.
+
+    Raises:
+        OSError, ValueError, RuntimeError: as `training.read_config`; also ValueError if the config's method replaces
+            the value of one of the keys, as one that takes it from a checkpoint does.
+    """
+
+    asked = load_config(base, overrides)
+    if elsewhere:
+        config = copy.deepcopy(asked)
+        variants.method(config).resolve(config)
+        components.check(config, overrides)
+        run.check_seed(config["run"]["seed"])
+    else:
+        config = training.read_config(base, overrides)
+    for key in keys:
+        value, used = _setting(asked, key), _setting(config, key)
+        if used != value:
+            raise ValueError(
+                f"{key} is {value!r} in the grid, but {config['variant']} replaces it with {used!r}, so the run would "
+                f"not be what the grid says. Take {key} out of the grid."
+            )
+    return config
+
+
+def _train(command: list[str]) -> int:
+    """Returns the exit status of command. A Ctrl-C kills it, without a traceback of its own."""
+
+    handler = signal.signal(signal.SIGINT, signal.SIG_IGN)  # the process inherits this
+    try:
+        process = subprocess.Popen(command)
+    finally:
+        signal.signal(signal.SIGINT, handler)
+    try:
+        return process.wait()
+    except KeyboardInterrupt:
+        process.kill()
+        process.wait()
+        raise
+
+
 def main() -> None:
     """Trains the runs of a grid file that have not finished, or prints the command that trains each run."""
 
@@ -152,43 +212,46 @@ def main() -> None:
     parser.add_argument(
         "--print",
         action="store_true",
-        help="print the train command of every run, one per line, instead of training, to share them between machines",
+        help="print the train command of every run, one per line, instead of training, to share them between machines; "
+        "a checkpoint the config takes settings from must be on this one",
     )
     args = parser.parse_args()
 
-    try:
-        config, settings, seeds = read_grid(args.grid)
-        runs = expand(config, settings, seeds)
+    with tempfile.TemporaryDirectory(prefix="jepa-playground-sweep-") as directory:
+        try:
+            config, settings, seeds = read_grid(args.grid)
+            load_config(config)  # so that an error names the file, not the copy
+            # every run reads this copy, so an edit of the file while the sweep runs does not reach the later ones.
+            base = shutil.copy(config_file(config), directory)
+            runs = expand(base, settings, seeds)
+            configs = {name: _run_config(base, overrides, settings, args.print) for name, overrides in runs.items()}
+        except (OSError, ValueError, RuntimeError) as error:
+            parser.error(str(error))
+
         if args.print:
-            # the machine that trains a run checks its own device, data and checkpoints.
             for overrides in runs.values():
-                printed = load_config(config, overrides)
-                variants.method(printed)
-                components.check(printed, overrides)
-        else:
-            configs = {name: training.read_config(config, overrides) for name, overrides in runs.items()}
-    except (OSError, ValueError, RuntimeError) as error:
-        parser.error(str(error))
+                print(shlex.join(["jepa-playground", "train", config, *overrides]))
+            return
 
-    if args.print:
-        for overrides in runs.values():
-            print(shlex.join(["jepa-playground", "train", config, *overrides]))
-        return
-
-    finished, failed = 0, []
-    for number, (name, overrides) in enumerate(runs.items(), 1):
-        title = f"[{number}/{len(runs)}] {name}"
-        if training.finished(configs[name]):
-            print(f"{title} has finished, skipped", flush=True)
-            finished += 1
-            continue
-        print(title, flush=True)
-        # a process of its own, so that a run out of memory or killed does not take the sweep with it. -P keeps a
-        # checkout in the working directory from being imported in place of the installed package.
-        command = [sys.executable, "-P", "-m", "jepa_playground.cli", "train", config, *overrides]
-        if subprocess.run(command).returncode != 0:
-            print(f"{title} failed", flush=True)
-            failed.append(name)
+        finished, failed = 0, []
+        for number, (name, overrides) in enumerate(runs.items(), 1):
+            title = f"[{number}/{len(runs)}] {name}"
+            if training.finished(configs[name]):
+                print(f"{title} has finished, skipped", flush=True)
+                finished += 1
+                continue
+            print(title, flush=True)
+            # a process of its own, so that a run out of memory or killed does not take the sweep with it. -P keeps a
+            # checkout in the working directory from being imported in place of the installed package.
+            command = [sys.executable, "-P", "-m", "jepa_playground.cli", "train", base, *overrides]
+            try:
+                status = _train(command)
+            except KeyboardInterrupt:
+                print(f"{title} was interrupted. Run the same command again to go on from there.", flush=True)
+                sys.exit(130)
+            if status != 0:
+                print(f"{title} failed", flush=True)
+                failed.append(name)
 
     trained = len(runs) - finished - len(failed)
     print(f"{len(runs)} runs: {trained} trained, {finished} skipped, {len(failed)} failed", flush=True)

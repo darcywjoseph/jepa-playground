@@ -28,7 +28,8 @@ class Method:
         held_out_episodes: held_out_episodes(config, num_steps, frameskip) returns windows of episodes training never
             drew; None for a method that is not a world model.
         resolve: resolve(config) sets, in place, the settings the config takes from elsewhere, such as a checkpoint.
-            It runs before check and before the config is compared with a run to resume.
+            It runs before check and before the config is compared with a run to resume. It raises ValueError, in one
+            line, if it cannot read them.
         check: check(config) raises ValueError, in one line, for a setting of the method's that cannot work.
         env: env(config) returns the name of the environment the config's episodes come from, which the evaluation
             then need not be told; None if the config does not say.

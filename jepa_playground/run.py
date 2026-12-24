@@ -34,6 +34,13 @@ def run_dir(config: dict[str, Any]) -> pathlib.Path:
     return pathlib.Path(config["run"]["dir"]) / config["run"]["name"]
 
 
+def check_seed(seed: int) -> None:
+    """Raises ValueError, in one line, for a run.seed that NumPy, whose seeds are 32-bit, does not take."""
+
+    if not 0 <= seed < 2**32:
+        raise ValueError(f"run.seed is {seed}. Set it from 0 to {2**32 - 1}.")
+
+
 def seed_everything(seed: int) -> None:
     """Seeds Python `random`, NumPy and torch."""
 
