@@ -244,6 +244,22 @@ def tiny_run(tmp_path: pathlib.Path) -> pathlib.Path:
     return path
 
 
+def test_the_eval_command_names_a_missing_extra_in_one_line(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def without_the_extra(*args: object) -> None:
+        raise ImportError("toy needs the envs extra")
+
+    monkeypatch.setattr(eval_cli, "world_task", without_the_extra)
+    monkeypatch.setattr(sys, "argv", ["eval", str(tmp_path), "plan", "--device", "cpu"])
+
+    with pytest.raises(SystemExit) as exit_info:
+        eval_cli.main()
+
+    assert exit_info.value.code == 2
+    assert capsys.readouterr().err.splitlines()[-1] == "eval: error: toy needs the envs extra"
+
+
 def test_the_eval_command_writes_results_the_table_can_read(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

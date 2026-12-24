@@ -401,7 +401,10 @@ def main() -> None:
         parser.error(f"{args.runs} is not a directory.")
 
     root, page = root_and_page(args.runs)
-    server = Viewer((args.host, args.port), root)
+    try:
+        server = Viewer((args.host, args.port), root)
+    except (OSError, OverflowError) as error:  # the port is taken or is no port
+        parser.error(f"cannot listen on {args.host}:{args.port}: {error}")
     url = f"http://{args.host}:{server.server_port}/{page}"
     print(f"viewing {args.runs} at {url} (Ctrl+C to stop)")
     if not args.no_browser:
