@@ -44,6 +44,8 @@ def plan(
         The final weighted mean, [B, H, A].
     """
 
+    if temperature <= 0:
+        raise ValueError(f"temperature is {temperature}. Set it above 0; a small one weighs the best plan alone.")
     mean = common.initial_plan(horizon, action_low, action_high, init, num_envs)
     spread = common.initial_std(action_low, action_high, std)
     for _ in range(iterations):
