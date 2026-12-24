@@ -1,4 +1,4 @@
-"""The jepa-playground command: config, collect, convert, train, eval, bench, bench-env, results and view."""
+"""The jepa-playground command: config, collect, convert, train, sweep, eval, bench, bench-env, results and view."""
 
 import argparse
 import importlib
@@ -14,6 +14,7 @@ COMMANDS = {
     "collect": ("play episodes of an environment into a Lance dataset", "jepa_playground.collect"),
     "convert": ("turn an HDF5 episode file into a Lance dataset", "jepa_playground.data.convert"),
     "train": ("train the method the config's variant key names", "jepa_playground.training"),
+    "sweep": ("train every combination of a grid of settings and seeds", "jepa_playground.sweep"),
     "eval": ("evaluate a run: probes, planning, rollouts, latent analysis", "jepa_playground.eval.__main__"),
     "bench": ("time the model step and the data loader", "jepa_playground.bench"),
     "bench-env": ("time environment steps, with and without rendering", "jepa_playground.envs.bench"),
@@ -62,3 +63,7 @@ def main(argv: list[str] | None = None) -> None:
     # each main() reads sys.argv, so hand it the subcommand's arguments.
     sys.argv = [prog, *parsed.args]
     run()
+
+
+if __name__ == "__main__":
+    main()

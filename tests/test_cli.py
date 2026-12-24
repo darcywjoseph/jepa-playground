@@ -57,6 +57,10 @@ def test_help_lists_every_command_apart_from_its_description(capsys: pytest.Capt
     ("args", "error"),
     [
         (["train", "missing.yaml"], "jepa-playground train: error: missing.yaml is neither a file nor the name of a"),
+        (
+            ["sweep", "missing.yaml"],
+            "jepa-playground sweep: error: [Errno 2] No such file or directory: 'missing.yaml'",
+        ),
         (["results", "missing"], "jepa-playground results: error: [Errno 2] No such file or directory"),
         (
             ["convert", "missing.h5", "x.lance"],

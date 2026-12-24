@@ -275,9 +275,12 @@ def test_a_run_crashed_mid_epoch_and_resumed_ends_exactly_as_an_uninterrupted_ru
     with pytest.raises(Crash):
         run_script(script, tmp_path, "crashed", crash_at=crash_at)
     saved = saved_steps(crashed)
+    config = load_config(str(crashed / "config.yaml"))
+    assert not training.finished(config)
 
     output = run_script(script, tmp_path, "crashed", *RESUME)
 
+    assert training.finished(config)
     assert_same_run(crashed, straight)
     expected = [(record.get("phase"), record["step"]) for record in records(straight) if "knn_acc" not in record]
     assert printed_steps(output) == [(phase, step) for phase, step in expected if step >= saved.get(phase, 0)]
