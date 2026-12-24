@@ -1,6 +1,7 @@
 """Policies that act in an environment to collect episodes, made by name."""
 
 from collections.abc import Callable, Sequence
+from typing import Any
 
 from jepa_playground.policies import expert, planner, random_policy
 from jepa_playground.policies.common import Policy, add_noise
@@ -13,6 +14,12 @@ POLICIES: dict[str, Callable[..., Policy]] = {
 }
 # the policies that have settings of their own, which they take next, as key=value strings.
 CONFIGURABLE = ("planner",)
+
+
+def chosen_settings(name: str, overrides: Sequence[str] = ()) -> dict[str, Any]:
+    """Returns the settings of its own that the named policy acts on, the defaults among them."""
+
+    return planner.chosen_settings(overrides) if name in CONFIGURABLE else {}
 
 
 def make(name: str, env_name: str, noise: float = 0.0, overrides: Sequence[str] = ()) -> Policy:

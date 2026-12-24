@@ -18,6 +18,7 @@ from torch.utils.data import Dataset, Subset
 from torchvision import io
 
 INDEX_COLUMNS = ("episode_idx", "step_idx")
+NOTE = "note"  # the key of a dataset's note in its schema
 IMAGE_ENCODERS: dict[str, Callable[[Tensor], Tensor]] = {"png": io.encode_png, "jpeg": io.encode_jpeg}
 # Lance cannot be read in a forked loader worker, which is what Linux starts by default before Python 3.14.
 WORKER_START_METHOD = "forkserver" if "forkserver" in multiprocessing.get_all_start_methods() else "spawn"
@@ -194,8 +195,18 @@ def open_lance(path: str | pathlib.Path) -> Any:
     return lance.dataset(str(path)) if (pathlib.Path(path) / "_versions").exists() else None
 
 
+def note_of(dataset: Any) -> str | None:
+    """Returns the note the Lance dataset was created with, or None if it has none."""
+
+    found = (dataset.schema.metadata or {}).get(NOTE.encode())
+    return None if found is None else found.decode()
+
+
 def append_episodes(
-    path: str | pathlib.Path, episodes: Iterable[Mapping[str, Tensor]], image_format: Literal["png", "jpeg"] = "png"
+    path: str | pathlib.Path,
+    episodes: Iterable[Mapping[str, Tensor]],
+    image_format: Literal["png", "jpeg"] = "png",
+    note: str | None = None,
 ) -> None:
     """Adds episodes after those of the Lance dataset at path, which is created if missing.
 
@@ -208,6 +219,7 @@ def append_episodes(
         episodes: One dict of columns per episode of L steps: images (uint8 [L, H, W, C], C 1 or 3), vectors
             ([L, D]) or numbers ([L]).
         image_format: How images are encoded. "png" keeps every pixel as it is, "jpeg" is smaller.
+        note: Kept with a dataset that is created here, and given back by `note_of`.
 
     Raises:
         ValueError: if a column has another shape or length, or the episodes and the dataset differ in their columns.
@@ -224,7 +236,7 @@ def append_episodes(
     else:
         types = {field.name: field.type for field in dataset.schema}
         first_episode = int(LanceColumn(dataset, "episode_idx")[:].max()) + 1
-    schema = arrow.schema(list(types.items()))
+    schema = arrow.schema(list(types.items()), metadata=None if note is None else {NOTE: note})
 
     def batches(pool: ThreadPoolExecutor) -> Iterator[Any]:
         for index, episode in enumerate(itertools.chain([first], remaining), first_episode):

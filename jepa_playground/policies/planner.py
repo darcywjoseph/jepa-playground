@@ -35,6 +35,17 @@ VIEWS = {
 }
 
 
+def chosen_settings(overrides: Sequence[str]) -> dict[str, Any]:
+    """Returns what decides the actions of the policy `make` gives: its settings, the defaults among them.
+
+    The device is left out, as a collection may continue on another, and the run is given as its full path.
+    """
+
+    settings, planner_settings = planning.read_settings(SETTINGS, overrides)
+    del settings["device"]
+    return {**settings, **planner_settings, "run": str(pathlib.Path(settings["run"]).resolve())}
+
+
 def make(env_name: str, overrides: Sequence[str] = ()) -> Policy:
     """Returns the policy that plans with the world model of a run.
 
