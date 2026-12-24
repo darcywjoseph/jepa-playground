@@ -21,6 +21,7 @@ The bottleneck is whichever half delivers fewer samples per second.
 """
 
 import argparse
+import contextlib
 import copy
 import logging
 import pathlib
@@ -33,6 +34,7 @@ from unittest import mock
 import numpy as np
 import torch
 from torch import nn
+from torch.optim.optimizer import register_optimizer_step_pre_hook
 from torch.utils.data import DataLoader
 
 from jepa_playground import configure_logging, run, runtime, training, variants
@@ -41,6 +43,10 @@ from jepa_playground.config import load_config
 SKIPPED_BATCHES = 2  # worker start-up and first touch of the data
 EMA_MOMENTUM = 0.996  # the target update costs the same at any momentum
 CPU = torch.device("cpu")
+
+
+class UntimedStep(Exception):
+    """A method's train took an optimiser step outside the loop bench times."""
 
 
 class Setup(NamedTuple):
@@ -182,7 +188,8 @@ def time_log_steps(
 
     Returns:
         (seconds of each log step, seconds of the plain step after each), or None for a method that has no train, no
-        logging.log_every or a loop that is not over training.steps.
+        logging.log_every or a loop that is not over training.steps, which is stopped at its first optimiser step, and
+        for a phase that train skips.
     """
 
     train = variants.method(config).train
@@ -205,6 +212,7 @@ def time_log_steps(
     ) -> Iterator[tuple[int, int, Any]]:
         if phase != measured_phase:
             return
+        untimed.remove()
         batch = training.to_device(fixed_batch(loader)[0], device)
         for step in range(total):
             runtime.synchronize(device)
@@ -212,6 +220,9 @@ def time_log_steps(
             yield 0, step, batch
             runtime.synchronize(device)
             seconds.append(time.perf_counter() - start)
+
+    def stop(*_: Any) -> None:
+        raise UntimedStep
 
     config = copy.deepcopy(config)
     config["data"]["fake_data"] = True
@@ -222,6 +233,8 @@ def time_log_steps(
     with (
         tempfile.TemporaryDirectory() as directory,
         mock.patch.multiple(training, steps=timed_steps, total_steps=lambda *_, **__: total),
+        contextlib.suppress(UntimedStep),
+        register_optimizer_step_pre_hook(stop) as untimed,
     ):
         config["run"]["dir"] = directory
         logging.disable(logging.WARNING)  # a line per log step, and the warnings runtime.setup has already given
@@ -360,8 +373,10 @@ def summary(result: dict[str, Any]) -> str:
             f"on a {metrics['loop_step_ms_median']:.1f} ms step of the training loop, "
             f"{metrics['log_step_share']:.2%} of training at log_every {result['config']['logging']['log_every']}"
         )
+    elif meta["phase"] == "pretrain" and result["config"].get("pretrain_checkpoint") is not None:
+        log_line = "not measured (pretrain_checkpoint is set, so training skips the pretrain phase)"
     else:
-        log_line = "not measured (the method has no training loop that logs every logging.log_every steps)"
+        log_line = "not measured (it needs logging.log_every in the config and a train that loops over training.steps)"
 
     if "data_samples_per_second" in metrics:
         data_line = (

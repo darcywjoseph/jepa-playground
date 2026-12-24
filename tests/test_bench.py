@@ -1,5 +1,6 @@
 """Tests for jepa_playground.bench and jepa_playground.runtime, on tiny fake-data configs on CPU."""
 
+import dataclasses
 import json
 import math
 import pathlib
@@ -10,8 +11,9 @@ from typing import Any
 import pytest
 import torch
 
-from jepa_playground import bench, run, runtime, training
+from jepa_playground import bench, run, runtime, training, variants
 from jepa_playground.data import images, video
+from jepa_playground.variants.ijepa import train as ijepa_train
 from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, VARIANTS, as_overrides, run_cli, shipped_config
 from tests.test_train_smoke import (
     AC_CONFIG,
@@ -225,6 +227,50 @@ def test_the_cost_of_a_log_step_is_what_the_methods_own_loop_spends_on_logging(
     assert metrics["loop_step_ms_median"] == pytest.approx(100)
     assert metrics["log_step_extra_ms_median"] == pytest.approx(250)
     assert metrics["log_step_share"] == pytest.approx(250 / (5 * 100 + 250))
+
+
+@pytest.mark.parametrize("shared_optimize", [True, False])
+def test_a_method_with_its_own_training_loop_is_stopped_and_its_log_step_not_measured(
+    shared_optimize: bool, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trained: list[int] = []
+
+    def train(config: dict[str, Any]) -> None:
+        device, settings, _ = training.start(config)
+        model, optimizer, loader, _ = ijepa_train.build(config, device)
+        training.set_lr_and_weight_decay(optimizer, 1e-3, 0.0)
+        for step, batch in zip(range(5), loader, strict=False):
+            if shared_optimize:
+                training.optimize(model, optimizer, ijepa_train.training_step, batch, step, device, settings)
+            else:
+                ijepa_train.training_step(model, batch, step)["loss"].backward()
+                optimizer.step()
+            trained.append(step)
+
+    monkeypatch.setitem(variants.METHODS, "own", dataclasses.replace(variants.METHODS["ijepa"], train=train))
+    config = {**tiny_config("ijepa", tmp_path / "no-data"), "variant": "own"}
+
+    result = bench.run_bench(config, warmup=1, steps=2, data_batches=0)
+
+    assert trained == []
+    assert "log_step_share" not in result["metrics"]
+    assert "log step    not measured (it needs " in bench.summary(result)
+
+    train(config)
+    assert trained == [0, 1, 2, 3, 4], "bench still stops training after it has returned"
+
+
+def test_a_pretrain_phase_that_training_skips_is_reported_as_skipped(tmp_path: pathlib.Path) -> None:
+    config = tiny_config("vjepa2", tmp_path / "no-data")
+    model = variants.method(config).build(config, CPU, "pretrain")[0]
+    config["pretrain_checkpoint"] = str(tmp_path / "ckpt-pretrain.pt")
+    torch.save({"model": model.state_dict()}, config["pretrain_checkpoint"])
+
+    skipped = bench.run_bench(config, "pretrain", warmup=1, steps=2, data_batches=0)
+    trained = bench.run_bench(config, "cooldown", warmup=1, steps=2, data_batches=0)
+
+    assert "not measured (pretrain_checkpoint is set, so training skips the pretrain phase)" in bench.summary(skipped)
+    assert "log_step_share" in trained["metrics"]
 
 
 @pytest.mark.parametrize(
