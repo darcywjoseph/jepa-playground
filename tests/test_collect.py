@@ -122,7 +122,7 @@ def test_a_stopped_collection_continues_to_the_same_dataset(
     capsys.readouterr()
 
     stopped = tmp_path / "stopped.lance"
-    made = {"policy": "random", "noise": 0.0, "policy_settings": []}
+    made = {"policy": "random", "noise": 0.0}
     progress = collect.collect(stopped, "toy", policies.make("random", "toy"), 5, max_steps=6, policy_settings=made)
     assert [(step.done, step.total) for step in (next(progress), next(progress))] == [(0, 5), (2, 5)]
     progress.close()

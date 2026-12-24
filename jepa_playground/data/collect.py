@@ -69,7 +69,8 @@ def collect(
         num_envs: Episodes played side by side and held in memory at once.
         max_steps: Ends an episode that has not reached its goal. The environment's own limit when omitted.
         image_format: How images are encoded. "png" keeps every pixel as it is, "jpeg" is smaller.
-        policy_settings: What made the policy, such as its name and noise, to keep with the other settings.
+        policy_settings: What made the policy, such as its name and noise, to keep with the other settings. When
+            omitted, the policy is not compared with the one out was begun with.
 
     Yields:
         The progress, once before the first commit and after each one.
@@ -182,8 +183,8 @@ def _count_collected(out: pathlib.Path, seed: int, note: str) -> int:
         raise ValueError(f"{out} was not made by this command: it has no column {sorted(missing)}")
     if (found := note_of(dataset)) is None:
         raise ValueError(f"{out} was collected by an older version and cannot be continued: give another out")
-    if found != note:
-        held, given = json.loads(found), json.loads(note)
+    held, given = json.loads(found), json.loads(note)
+    if held != given:
         differing = (key for key in sorted({*held, *given}) if held.get(key) != given.get(key))
         differs = "; ".join(f"{key}={held.get(key)}, not {given.get(key)}" for key in differing)
         raise ValueError(f"{out} was collected with {differs}: give the same settings or another out")
@@ -275,9 +276,7 @@ def main() -> None:
         env_name, policy_name, noise = settings.pop("env"), settings.pop("policy"), settings.pop("noise")
         envs.find(env_name)
         policy = policies.make(policy_name, env_name, noise, policy_settings)
-        # the device changes no data but a planner's rounding, so a collection may continue on another.
-        kept = sorted(setting for setting in policy_settings if not setting.startswith("device="))
-        made = {"policy": policy_name, "noise": noise, "policy_settings": kept}
+        made = {"policy": policy_name, "noise": noise, **policies.chosen_settings(policy_name, policy_settings)}
         progress = collect(env_name=env_name, policy=policy, policy_settings=made, **settings)
         held = next(progress).done
         if held == episodes:
