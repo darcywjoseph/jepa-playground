@@ -1,4 +1,4 @@
-# train V-JEPA 2-AC on toy_env episodes, on top of the frozen V-JEPA 2 encoder.
+# train V-JEPA 2-AC on toy_world episodes, on top of the frozen V-JEPA 2 encoder.
 
 variant: vjepa2_ac # picks the train module in jepa_playground.variants
 

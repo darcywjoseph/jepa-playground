@@ -19,7 +19,7 @@ from torchvision.utils import make_grid
 from jepa_playground import components, encoder, losses, run, runtime, training, variants
 from jepa_playground.data import normalised, to_pixels
 from jepa_playground.data.episodes import Episodes
-from jepa_playground.envs import toy_env
+from jepa_playground.envs import toy_world
 from jepa_playground.eval import visualize
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
 
@@ -207,7 +207,7 @@ def build(
     ).to(device)
 
     seed = config["run"]["seed"]
-    dataset = toy_env.Trajectories(
+    dataset = toy_world.Trajectories(
         data_config["num_episodes"], data_config["num_frames"], seed + (seed >= HELD_OUT_SEED)
     )
     loader = training.train_loader(dataset, data_config)
@@ -216,7 +216,7 @@ def build(
 
     loss_config = config["loss"]
     prediction_loss = components.lookup(components.PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction")
-    model = VJEPA2AC(vit, predictor, toy_env.step, loss_config["auto_steps"], prediction_loss)
+    model = VJEPA2AC(vit, predictor, toy_world.step, loss_config["auto_steps"], prediction_loss)
     return model, optimizer, loader
 
 
@@ -234,7 +234,7 @@ def held_out_episodes(config: dict[str, Any], num_steps: int, frameskip: int = 1
     """Returns windows over toy episodes that training never drew."""
 
     data_config = config["data"]
-    episodes = toy_env.episodes(data_config["held_out_episodes"], data_config["held_out_frames"], HELD_OUT_SEED)
+    episodes = toy_world.episodes(data_config["held_out_episodes"], data_config["held_out_frames"], HELD_OUT_SEED)
     return Episodes.from_episodes(episodes, num_steps, frameskip)
 
 

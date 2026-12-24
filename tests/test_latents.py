@@ -6,7 +6,7 @@ import pytest
 import torch
 
 from jepa_playground.data.episodes import Episodes
-from jepa_playground.envs import toy_env
+from jepa_playground.envs import toy_world
 from jepa_playground.eval import latents
 from tests.test_world_eval import ExactToyModel, tiny_run
 
@@ -14,12 +14,12 @@ CPU = torch.device("cpu")
 
 
 def frames(num_episodes: int = 6, num_frames: int = 9) -> Episodes:
-    return Episodes.from_episodes(toy_env.episodes(num_episodes, num_frames, seed=1), 1)
+    return Episodes.from_episodes(toy_world.episodes(num_episodes, num_frames, seed=1), 1)
 
 
 def test_each_latent_sits_beside_the_state_episode_and_step_of_its_own_frame() -> None:
     columns = latents.extract_latents(ExactToyModel(), frames(), CPU)
-    episodes = toy_env.episodes(6, 9, seed=1)
+    episodes = toy_world.episodes(6, 9, seed=1)
 
     # the exact model's latent is the disc's position, which is the toy world's state.
     assert torch.allclose(columns["latents"], columns["state"], atol=0.02)
@@ -42,7 +42,7 @@ def test_a_latent_with_tokens_is_averaged_over_them() -> None:
 
 
 def test_windows_of_more_than_one_step_are_refused() -> None:
-    windows = Episodes.from_episodes(toy_env.episodes(2, 9, seed=1), 3)
+    windows = Episodes.from_episodes(toy_world.episodes(2, 9, seed=1), 3)
     with pytest.raises(ValueError, match="hold 3 steps"):
         latents.extract_latents(ExactToyModel(), windows, CPU)
 
