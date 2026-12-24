@@ -197,16 +197,23 @@ class Viewer(ThreadingHTTPServer):
             series = {key.removeprefix(prefix): value for key, value in metrics.series(listed, points).items()}
             step, epoch = max((steps[-1] for steps, _ in metrics.columns.values()), default=None), metrics.last("epoch")
             offset, modified = metrics.offset, metrics.modified
+        # training saves its checkpoint after the last record of an epoch, and of the run.
+        checkpoint = path / "ckpt.pt"
+        saved = checkpoint.is_file() and checkpoint.stat().st_mtime >= modified
         started = (file.stat().st_mtime for file in path.glob("*") if file.name in ("meta.json", "config.yaml"))
         modified = max([modified, *started])
 
         optimization = config.get("optimization") or {}
         epochs, max_steps = optimization.get("epochs"), optimization.get("max_steps")
-        # shortcut: a run with phases only counts as finished once it has a result file.
-        finished = bool(results) or (
-            step is not None
-            and bool((epochs and epoch is not None and epoch + 1 >= epochs) or (max_steps and step + 1 >= max_steps))
-        )
+        log_every = (config.get("logging") or {}).get("log_every") or 1
+        # shortcut: a run with phases, or with no metrics, counts as finished once it has a result file.
+        if step is None or config.get("phases"):
+            finished = bool(results)
+        else:
+            at_end = (epochs and epoch is not None and epoch + 1 >= epochs) or (
+                max_steps and step + log_every >= max_steps
+            )
+            finished = bool(saved and at_end)
         age = time.time() - modified
         summary = {
             "name": name,

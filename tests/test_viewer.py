@@ -106,7 +106,10 @@ def test_a_half_written_last_line_waits_and_values_that_are_not_finite_numbers_a
 
     run = get(viewer, "/api/runs/first")
     assert run["series"]["loss"] == [[0, 2], [2.0, 1.0]]
-    assert run["status"] == "finished"
+    # the last epoch has begun, and the run is finished only once its checkpoint is saved after the last record.
+    assert run["status"] == "running"
+    (viewer.root / "first" / "ckpt.pt").touch()
+    assert get(viewer, "/api/runs/first")["status"] == "finished"
 
 
 def test_a_long_series_is_thinned_and_keeps_its_latest_point(viewer: server.Viewer) -> None:
