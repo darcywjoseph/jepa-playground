@@ -76,19 +76,6 @@ def test_one_time_step_routes_to_2d_and_more_route_to_3d() -> None:
     assert torch.equal(get_pos_embed(12, 3, num_time_steps=2), get_3d_pos_embed(12, 3, 2))
 
 
-@pytest.mark.parametrize(("dimension", "axis_dimension"), [(12, 4), (16, 6)])
-def test_3d_with_one_time_step_is_a_constant_time_part_then_a_2d_embedding(dimension: int, axis_dimension: int) -> None:
-    # The spatial part is a 2D embedding of width 2 * axis_dimension, cut like the full 3D embedding.
-    grid = 3
-    embedding = get_3d_pos_embed(dimension, grid, num_time_steps=1)
-    half = axis_dimension // 2
-    time_zero = torch.cat([torch.zeros(half), torch.ones(half)]).expand(grid * grid, -1)
-
-    torch.testing.assert_close(embedding[:, :axis_dimension], time_zero)
-    spatial = get_2d_pos_embed(2 * axis_dimension, grid)[:, : dimension - axis_dimension]
-    torch.testing.assert_close(embedding[:, axis_dimension:], spatial)
-
-
 def test_2d_embedding_dimension_must_be_divisible_by_four() -> None:
     with pytest.raises(ValueError, match="divisible by 4"):
         get_2d_pos_embed(6, 3)

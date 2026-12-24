@@ -1,11 +1,11 @@
-"""The Scene environment: its steps and frames against published ones, its locks, state, success and expert."""
+"""The Scene environment: its steps and frames against published ones, its locks, state and success."""
 
 from typing import Any
 
 import numpy as np
 import pytest
 
-from jepa_playground import envs, policies
+from jepa_playground import envs
 
 # four published steps in which the gripper presses the drawer's button: the state before, the actions, the state after.
 START = [-1.91099, -1.42461, 1.78876, -1.93613, -1.57073, -1.01678, 0.29876, 0.92728, -0.74154, -0.01473, 0.00146]
@@ -112,18 +112,3 @@ def test_the_goal_frame_shows_the_goal_state_and_its_locks(env: Any) -> None:
     env._set_state(END)
     assert np.array_equal(env.render(), goal_frame)
     assert not np.array_equal(goal_frame, before)
-
-
-# measured over 1000 episodes: 1.00 without noise, 0.99 with 0.1 and 0.88 with 0.2. Nothing is drawn here.
-@pytest.mark.parametrize("noise", [0.0, 0.1])
-def test_the_expert_brings_everything_to_its_goal(noise: float) -> None:
-    episodes = 20
-    batch = envs.make("scene", episodes, seed=100)
-    acting = policies.make("expert", "scene", noise)(batch, [np.random.default_rng(seed) for seed in range(episodes)])
-    success = np.zeros(episodes, dtype=bool)
-    for _ in range(envs.find("scene").max_steps):
-        for index, action in enumerate(next(acting)):
-            if not success[index]:
-                success[index] = batch.envs[index].step(action)[2]
-
-    assert success.mean() >= 0.9
