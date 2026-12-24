@@ -181,7 +181,8 @@ def test_bench_result_reports_every_metric_and_round_trips_through_json(
     assert result["data"]["batches_timed"] == 1
     assert result["meta"]["variant"] == variant
     assert result["meta"]["phase"] == phase
-    assert result["meta"]["bottleneck"] in {"data", "model"}
+    slower_data = result["metrics"]["data_samples_per_second"] < result["metrics"]["model_samples_per_second"]
+    assert result["meta"]["bottleneck"] == ("data" if slower_data else "model")
     assert result["meta"]["device"] == "cpu"
     assert (result["meta"]["runtime"]["amp"], result["meta"]["runtime"]["compile"]) == ("none", False)
     assert (result["meta"]["warmup"], result["meta"]["steps"]) == (1, 2)
