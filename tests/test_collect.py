@@ -7,8 +7,8 @@ import numpy as np
 import pytest
 import torch
 
-from jepa_playground import envs, policies
-from jepa_playground.data import collect, episodes
+from jepa_playground import collect, envs, policies
+from jepa_playground.data import episodes
 from jepa_playground.envs import toy_env
 from jepa_playground.eval import world
 from tests.conftest import run_cli

@@ -49,7 +49,7 @@ def test_help_lists_every_command_apart_from_its_description(capsys: pytest.Capt
         cli.main(["--help"])
 
     lines = capsys.readouterr().out.splitlines()
-    for name, text in cli.COMMANDS.items():
+    for name, (text, _) in cli.COMMANDS.items():
         assert any(re.fullmatch(rf"  {name} +{re.escape(text)}", line) for line in lines), name
 
 
