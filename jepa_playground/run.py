@@ -253,10 +253,15 @@ def save_checkpoint(path: pathlib.Path, state: dict[str, Any], name: str = "ckpt
 
     media = path / "media.jsonl"
     media_records = media.read_bytes().count(b"\n") if media.exists() else 0
-    file = path / name
-    partial = file.with_suffix(".pt.partial")
-    torch.save({**state, "media_records": media_records}, partial)
-    os.replace(partial, file)  # a crash mid-save leaves the previous checkpoint whole
+    save(path / name, {**state, "media_records": media_records})
+
+
+def save(file: pathlib.Path, state: Any) -> None:
+    """Saves state to file through a rename, so a stop mid-save leaves the file as it was, never half of one."""
+
+    partial = file.with_name(file.name + ".partial")
+    torch.save(state, partial)
+    os.replace(partial, file)
 
 
 def log(path: pathlib.Path, record: dict[str, Any]) -> None:
