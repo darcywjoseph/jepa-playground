@@ -10,7 +10,7 @@ from torchvision.io import read_image
 
 from jepa_playground import envs, planning, results, run
 from jepa_playground.data.episodes import Episodes
-from jepa_playground.envs import toy_env
+from jepa_playground.envs import toy_world
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.eval import world
 from jepa_playground.planners import common
@@ -33,14 +33,14 @@ class ExactToyModel:
 
     def encode(self, frames: torch.Tensor) -> torch.Tensor:
         red = ((frames[..., 0, :, :] > 200) & (frames[..., 1, :, :] < 60)).float()  # [B, T, H, W]
-        pixel = (torch.arange(toy_env.SIZE) + 0.5) / toy_env.SIZE
+        pixel = (torch.arange(toy_world.SIZE) + 0.5) / toy_world.SIZE
         area = red.sum(dim=(-1, -2))
         return torch.stack([(red.sum(dim=-2) * pixel).sum(-1) / area, (red.sum(dim=-1) * pixel).sum(-1) / area], -1)
 
     def rollout(self, latents: torch.Tensor, actions: torch.Tensor, state: torch.Tensor | None = None) -> torch.Tensor:
         position, steps = latents[:, None, -1], []
         for action in actions.unbind(2):
-            position = toy_env.step(position, action) if self.moves else position.expand(-1, actions.size(1), -1)
+            position = toy_world.step(position, action) if self.moves else position.expand(-1, actions.size(1), -1)
             steps.append(position)
         return torch.stack(steps, dim=2)
 
@@ -49,7 +49,7 @@ class ExactToyModel:
 
 
 def episodes(num_steps: int) -> Episodes:
-    return Episodes.from_episodes(toy_env.episodes(20, 32, seed=1), num_steps)
+    return Episodes.from_episodes(toy_world.episodes(20, 32, seed=1), num_steps)
 
 
 def test_planning_with_an_exact_model_reaches_goals_that_a_model_blind_to_actions_does_not() -> None:
@@ -75,7 +75,7 @@ def test_planning_that_never_moves_succeeds_only_where_the_start_is_at_the_goal(
         return torch.zeros_like(common.initial_plan(horizon, low, high, init, num_envs))
 
     monkeypatch.setitem(planning.PLANNERS, "cem", still)
-    made = toy_env.episodes(8, 26, seed=1)  # each ends more than SUCCESS_RADIUS from its start
+    made = toy_world.episodes(8, 26, seed=1)  # each ends more than SUCCESS_RADIUS from its start
     for episode in made[:at_goal]:
         episode["state"][-1] = episode["state"][0]
 
@@ -96,7 +96,7 @@ def test_planning_logs_each_step_of_every_episode_for_the_viewer_without_changin
     assert (goal["kind"], goal["meta"]["episodes"], goal["meta"]["columns"]) == ("plan_goal", 12, world.SHEET_COLUMNS)
     assert sum(goal["meta"]["solved"]) / 12 == logged["solved_at_start"]
     assert [(line["kind"], line["step"]) for line in steps] == [("plan", step) for step in range(8)]
-    assert read_image(str(tmp_path / steps[0]["path"])).shape == (3, 2 * toy_env.SIZE, 10 * toy_env.SIZE)
+    assert read_image(str(tmp_path / steps[0]["path"])).shape == (3, 2 * toy_world.SIZE, 10 * toy_world.SIZE)
     assert [step for step, line in enumerate(steps) if "cost" in line["meta"]] == [0, 3]
     assert torch.tensor(steps[0]["meta"]["cost"]).shape == (12, 5)
     # no plan is made for an episode that has succeeded, nor any once all have.
@@ -118,8 +118,8 @@ class LeaningToyModel(ExactToyModel):
 def test_a_copy_planned_beside_finished_ones_acts_as_it_does_alone() -> None:
     def seen(seed: int) -> tuple[np.ndarray, np.ndarray]:
         generator = torch.Generator().manual_seed(seed)
-        states = toy_env.MARGIN + torch.rand(3, 2, generator=generator) * (1 - 2 * toy_env.MARGIN)
-        frames = (toy_env.draw(states, torch.full((3, 1, 1), 0.45)) * 255).byte().movedim(-3, -1)
+        states = toy_world.MARGIN + torch.rand(3, 2, generator=generator) * (1 - 2 * toy_world.MARGIN)
+        frames = (toy_world.draw(states, torch.full((3, 1, 1), 0.45)) * 255).byte().movedim(-3, -1)
         return frames.numpy(), torch.rand(3, 2, generator=generator).numpy()
 
     def replanner(rows: list[int]) -> planning.Replanner:
@@ -178,7 +178,7 @@ def test_planning_refuses_data_with_too_few_starting_points() -> None:
 
 
 def test_planning_starts_from_every_starting_point_when_there_are_as_many_as_episodes() -> None:
-    eight = Episodes.from_episodes(toy_env.episodes(8, 26, seed=1), 26)
+    eight = Episodes.from_episodes(toy_world.episodes(8, 26, seed=1), 26)
     settings = {"samples": 64, "topk": 8, "iterations": 5}
     assert world.plan_episodes(ExactToyModel(), eight, PLAN, settings, CPU)["success_rate"] == 1.0
 
@@ -213,7 +213,7 @@ def test_the_state_probe_reads_the_position_from_a_latent_that_holds_it() -> Non
 
 
 def test_the_state_probe_leaves_a_state_dimension_that_never_varies_out_of_its_score() -> None:
-    made = toy_env.episodes(20, 2, seed=1)
+    made = toy_world.episodes(20, 2, seed=1)
     for episode in made:
         episode["state"] = torch.cat([episode["state"], torch.full((2, 1), 0.1)], dim=1)
     settings = {"env": "toy", "windows": 200, "test_fraction": 0.2, "ridge": 1.0, "seed": 0}
@@ -221,7 +221,7 @@ def test_the_state_probe_leaves_a_state_dimension_that_never_varies_out_of_its_s
 
 
 def test_the_world_tasks_refuse_held_out_episodes_too_short_for_a_window() -> None:
-    short = Episodes.from_episodes(toy_env.episodes(4, 3, seed=1), 4)
+    short = Episodes.from_episodes(toy_world.episodes(4, 3, seed=1), 4)
     with pytest.raises(ValueError, match="no window"):
         world.rollout_error(ExactToyModel(), short, {"windows": 10, "seed": 0}, CPU)
 
@@ -229,7 +229,7 @@ def test_the_world_tasks_refuse_held_out_episodes_too_short_for_a_window() -> No
 def test_the_state_probe_reads_the_state_column_of_its_environment() -> None:
     # TwoRoom data has the agent's position as "proprio" and no "state" column.
     two_room = [
-        {key: episode[key] for key in ("pixels", "action", "proprio")} for episode in toy_env.episodes(20, 2, 1)
+        {key: episode[key] for key in ("pixels", "action", "proprio")} for episode in toy_world.episodes(20, 2, 1)
     ]
     settings = {"env": "tworoom", "windows": 200, "test_fraction": 0.2, "ridge": 1.0, "seed": 0}
     assert world.state_probe(ExactToyModel(), Episodes.from_episodes(two_room, 1), settings, CPU)["r2"] > 0.99
@@ -249,7 +249,7 @@ def test_a_planning_log_of_few_episodes_says_how_many_are_across_its_images(tmp_
     world.plan_episodes(ExactToyModel(), episodes(26), plan, {"samples": 4, "topk": 2, "iterations": 1}, CPU, tmp_path)
     goal = read_jsonl(tmp_path / "media.jsonl")[0]
 
-    assert read_image(str(tmp_path / goal["path"])).shape[2] == goal["meta"]["columns"] * toy_env.SIZE
+    assert read_image(str(tmp_path / goal["path"])).shape[2] == goal["meta"]["columns"] * toy_world.SIZE
 
 
 def test_the_eval_command_names_a_missing_extra_in_one_line(

@@ -11,7 +11,7 @@ import torch
 
 from jepa_playground import results, run
 from jepa_playground.data.episodes import Episodes, EpisodeSubset
-from jepa_playground.envs import toy_env
+from jepa_playground.envs import toy_world
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.eval import analysis, diagnostics, latents
 from tests.test_world_eval import ExactToyModel, tiny_run
@@ -98,7 +98,7 @@ def test_a_state_that_never_varies_is_refused() -> None:
 def probe_by_horizon(model: ExactToyModel, horizons: tuple[int, ...], long: int = 10) -> dict[int, tuple[float, float]]:
     """Fits on 30 toy episodes of 40 frames and rolls out from the other 10, of which only `long` keep every frame."""
 
-    made = toy_env.episodes(40, 40, seed=1)
+    made = toy_world.episodes(40, 40, seed=1)
     # cut the other test episodes too short to hold a window.
     made[30 + long :] = [{key: column[:5] for key, column in episode.items()} for episode in made[30 + long :]]
     columns = latents.extract_latents(model, Episodes.from_episodes(made, 1), CPU)
@@ -124,7 +124,7 @@ def test_the_state_probe_reads_less_the_further_a_model_blind_to_actions_rolls_o
 
 def test_a_horizon_is_scored_against_the_spread_of_the_whole_test_set() -> None:
     # read the first frame's state for every horizon, as a model blind to actions does, on one episode's windows.
-    made = toy_env.episodes(40, 40, seed=1)
+    made = toy_world.episodes(40, 40, seed=1)
     state = torch.stack([made[30]["state"][start : start + 33] for start in range(8)]).double()  # [8, 33, 2]
     spread = torch.cat([episode["state"] for episode in made[30:31]] + [e["state"][:5] for e in made[31:]])
     expected = 1 - (state[:, 0] - state[:, 32]).square().mean(dim=0) / spread.double().var(dim=0, correction=0)
@@ -142,7 +142,7 @@ def test_the_probe_warns_when_few_test_episodes_are_long_enough(caplog: pytest.L
 def surprise(model: ExactToyModel, count: int = 500) -> float:
     """Scores the model on windows of 2 steps from 10 toy episodes of 40 frames."""
 
-    windows = Episodes.from_episodes(toy_env.episodes(10, 40, seed=1), 2)
+    windows = Episodes.from_episodes(toy_world.episodes(10, 40, seed=1), 2)
     return analysis.surprise(model, windows, count, 0, CPU)
 
 

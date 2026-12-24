@@ -6,7 +6,7 @@ import pytest
 import torch
 from torch.nn import functional as F
 
-from jepa_playground.envs import toy_env
+from jepa_playground.envs import toy_world
 from jepa_playground.variants.vjepa2 import train_ac
 from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
 from jepa_playground.world_model import WorldModel
@@ -21,9 +21,9 @@ def build(tmp_path: pathlib.Path) -> tuple[train_ac.VJEPA2AC, torch.Tensor, torc
 
     torch.manual_seed(0)
     model = train_ac.build(tiny_config("vjepa2_ac", tmp_path), CPU)[0]
-    states = toy_env.MARGIN + torch.rand(ENVIRONMENTS, 1, 2) * (1 - 2 * toy_env.MARGIN)
-    latents = model.encode(toy_env.render(states, toy_env.random_background(torch.Generator().manual_seed(0))))
-    actions = (torch.rand(ENVIRONMENTS, SAMPLES, HORIZON, 2) * 2 - 1) * toy_env.MAX_STEP
+    states = toy_world.MARGIN + torch.rand(ENVIRONMENTS, 1, 2) * (1 - 2 * toy_world.MARGIN)
+    latents = model.encode(toy_world.render(states, toy_world.random_background(torch.Generator().manual_seed(0))))
+    actions = (torch.rand(ENVIRONMENTS, SAMPLES, HORIZON, 2) * 2 - 1) * toy_world.MAX_STEP
     return model, latents, states, actions
 
 
@@ -56,7 +56,7 @@ def test_vjepa2_ac_is_a_world_model_whose_rollout_feeds_each_prediction_back_in(
     first = F.layer_norm(first, (first.size(-1),))
     torch.testing.assert_close(predicted[1, 2, 0], first[0, 0], atol=1e-5, rtol=0)
 
-    moved = torch.cat([states[1:], toy_env.step(states[1:], first_action)], dim=1)
+    moved = torch.cat([states[1:], toy_world.step(states[1:], first_action)], dim=1)
     second = model.predictor(torch.cat([latents[1:], first], dim=1), actions[1, 2][None], moved)[:, -1]
     second = F.layer_norm(second, (second.size(-1),))
     torch.testing.assert_close(predicted[1, 2, 1], second[0], atol=1e-5, rtol=0)
@@ -102,7 +102,7 @@ def test_vjepa2_ac_encodes_single_frames_whatever_the_encoders_tubelet(
     config = tiny_config("vjepa2_ac", tmp_path)
     config["model"]["tubelet_size"] = tubelet_size
     model = train_ac.build(config, CPU)[0]
-    frames = toy_env.render(torch.full((2, 3, 2), 0.5), toy_env.random_background(torch.Generator().manual_seed(0)))
+    frames = toy_world.render(torch.full((2, 3, 2), 0.5), toy_world.random_background(torch.Generator().manual_seed(0)))
 
     latents = model.encode(frames)
 
