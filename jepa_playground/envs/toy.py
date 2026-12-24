@@ -25,7 +25,7 @@ class ToyEnv(gymnasium.Env):
     def reset(
         self, *, seed: int | None = None, options: dict[str, Any] | None = None
     ) -> tuple[np.ndarray, dict[str, Any]]:
-        """Draws a background, then a start and a goal, all from seed."""
+        """Draws a background, then a start and a goal, all from seed. The start is never at the goal."""
 
         super().reset(seed=seed)
         generator = torch.Generator()
@@ -36,6 +36,8 @@ class ToyEnv(gymnasium.Env):
         self.background = toy_env.random_background(generator)
         positions = toy_env.MARGIN + torch.rand(2, 2, generator=generator) * (1 - 2 * toy_env.MARGIN)
         self.state, self.goal_state = positions.unbind(0)
+        while self._at_goal():
+            self.state = toy_env.MARGIN + torch.rand(2, generator=generator) * (1 - 2 * toy_env.MARGIN)
         return self.state.numpy(), self._info()
 
     def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:

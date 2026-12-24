@@ -74,6 +74,14 @@ def test_the_registry_and_step_agree_on_how_near_the_goal_is_near_enough(
     assert judged(name, state, state + np.array(offset, dtype=np.float32)) == (success, success)
 
 
+def test_no_toy_episode_starts_at_its_goal() -> None:
+    env: Any = envs.make("toy", 1, seed=0).envs[0].unwrapped
+    # without drawing again, about 5 in 100 starts are at the goal.
+    for seed in range(300):
+        env.reset(seed=seed)
+        assert not envs.find("toy").at_goal(env)
+
+
 @pytest.mark.parametrize(
     ("name", "package", "extra"),
     [("pusht", "pymunk", "envs"), ("reacher", "mujoco", "mujoco"), ("cube", "ogbench", "mujoco")],
