@@ -297,8 +297,14 @@ def test_a_forked_loader_worker_is_told_how_to_read_lance(tmp_path: pathlib.Path
         next(iter(loader))
 
 
+def test_a_dataset_that_is_not_there_is_named_in_one_line(tmp_path: pathlib.Path) -> None:
+    with pytest.raises(FileNotFoundError, match=f"^there is no episode dataset at {tmp_path / 'moved.lance'}$"):
+        episodes.load_episodes(tmp_path / "moved.lance", num_steps=2)
+
+
 def test_lance_without_the_data_extra_names_it(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = write_lance(tmp_path / "episodes.lance")
     monkeypatch.setitem(sys.modules, "lance", None)
 
     with pytest.raises(ImportError, match=r"jepa-playground\[data\]"):
-        episodes.load_episodes(tmp_path / "episodes.lance", num_steps=2)
+        episodes.load_episodes(path, num_steps=2)

@@ -384,10 +384,13 @@ def load_episodes(
         The windows of the dataset.
 
     Raises:
+        FileNotFoundError: if there is nothing at path.
         ValueError: if path does not end in .lance. For an HDF5 file it names the command that converts it.
     """
 
     check_format(path)
+    if not pathlib.Path(path).exists():
+        raise FileNotFoundError(f"there is no episode dataset at {path}")
     return LanceEpisodes(path, num_steps, frameskip, keys)
 
 
