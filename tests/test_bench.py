@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 import torch
 
-from jepa_playground import bench, run, runtime
+from jepa_playground import bench, run, runtime, training
 from jepa_playground.data import images, video
 from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, VARIANTS, as_overrides, run_cli, shipped_config
 from tests.test_train_smoke import (
@@ -35,6 +35,11 @@ METRICS = {
     "model_samples_per_second",
     "parameters_trainable",
     "parameters_total",
+    "loop_step_ms_median",
+    "log_step_extra_ms_median",
+    "log_step_extra_ms_p10",
+    "log_step_extra_ms_p90",
+    "log_step_share",
     "data_samples_per_second",
 }
 # (variant, phase) for every builder; V-JEPA 2 once per phase.
@@ -173,7 +178,8 @@ def test_bench_result_reports_every_metric_and_round_trips_through_json(
     assert set(result["metrics"]) == METRICS  # no memory metric on CPU
     for name, value in result["metrics"].items():
         assert isinstance(value, int | float) and not isinstance(value, bool), name
-        assert math.isfinite(value) and value > 0, name
+        # a log step's extra time is a difference of two timings, so noise can take it below 0.
+        assert math.isfinite(value) and (value > 0 or name.startswith("log_step")), name
     # LeJEPA and LeWM alone have no frozen copy of their encoder.
     frozen = result["metrics"]["parameters_total"] - result["metrics"]["parameters_trainable"]
     assert (frozen == 0) == (variant in ("lejepa", "lewm")) and frozen >= 0
@@ -193,6 +199,32 @@ def test_bench_result_reports_every_metric_and_round_trips_through_json(
     run.write_result(result, out)
     assert out.read_text().endswith("}\n")
     assert json.loads(out.read_text()) == result
+
+
+@pytest.mark.parametrize(("variant", "phase"), RUNS)
+def test_the_cost_of_a_log_step_is_what_the_methods_own_loop_spends_on_logging(
+    variant: str, phase: str | None, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, clock: list[float]
+) -> None:
+    """On the fake clock every optimiser step takes 100 ms, and writing a metrics record takes 250 ms."""
+
+    def taking(seconds: float, function: Any) -> Any:
+        def slow(*args: Any, **kwargs: Any) -> Any:
+            clock[0] += seconds
+            return function(*args, **kwargs)
+
+        return slow
+
+    monkeypatch.setattr(training, "optimize", taking(0.1, training.optimize))
+    monkeypatch.setattr(run, "log", taking(0.25, run.log))
+    config = tiny_config(variant, tmp_path / "no-data")
+    config["logging"]["log_every"] = 5
+
+    metrics = bench.run_bench(config, phase, warmup=1, steps=3, data_batches=0)["metrics"]
+
+    assert metrics["model_step_ms_median"] == pytest.approx(100)
+    assert metrics["loop_step_ms_median"] == pytest.approx(100)
+    assert metrics["log_step_extra_ms_median"] == pytest.approx(250)
+    assert metrics["log_step_share"] == pytest.approx(250 / (5 * 100 + 250))
 
 
 @pytest.mark.parametrize(
@@ -312,9 +344,14 @@ CANNED: dict[str, Any] = {
         "peak_memory_mb": 512.0,
         "parameters_trainable": 3_000_000,
         "parameters_total": 5_000_000,
+        "loop_step_ms_median": 21.0,
+        "log_step_extra_ms_median": 7.0,
+        "log_step_extra_ms_p10": -1.0,
+        "log_step_extra_ms_p90": 9.0,
+        "log_step_share": 0.0066,
         "data_samples_per_second": 100.0,
     },
-    "config": {},
+    "config": {"logging": {"log_every": 50}},
     "data": {"batch_size": 4, "num_workers": 2, "fake_data": False, "batches_timed": 20},
     "meta": {
         "variant": "ijepa",
@@ -396,6 +433,11 @@ def test_cli_takes_flags_and_overrides_in_any_order_and_writes_the_result(
     assert json.loads(out.read_text()) == CANNED
     printed = capsys.readouterr().out
     assert re.search(r"^model step  20\.0 ms median \(p10 19\.0, p90 25\.0\), 200 samples/s$", printed, re.MULTILINE)
+    assert re.search(
+        r"^log step    \+7\.0 ms median \(p10 -1\.0, p90 \+9\.0\) .* 0\.66% of training at log_every 50$",
+        printed,
+        re.MULTILINE,
+    )
     assert re.search(r"^bottleneck  data$", printed, re.MULTILINE)
 
 
