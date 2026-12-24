@@ -57,7 +57,7 @@ def test_a_frame_shows_the_arm_but_not_the_target_or_the_speed(env: Any) -> None
 
 
 def test_another_thread_draws_the_same_frame(env: Any) -> None:
-    # a writer that asks for episodes from a thread of its own has them drawn there.
+    # each thread has a canvas of its own, so a user's thread draws what the main one does.
     frames = [env.render()]
     thread = threading.Thread(target=lambda: frames.append(env.render()), daemon=True)
     thread.start()

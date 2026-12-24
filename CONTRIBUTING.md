@@ -12,10 +12,13 @@ uvx pre-commit install
 CI runs these on every pull request:
 
 ```
+uv lock --check
 uvx pre-commit run --all-files
 uv run mypy
-uv run pytest -q
+uv run pytest -q --cov
 ```
+
+Coverage must stay at 85% or above. CI also builds the wheel and runs the command and the smoke tests against it.
 
 Add a line under `## [Unreleased]` in `CHANGELOG.md` for any change a user would notice.
 
