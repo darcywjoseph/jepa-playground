@@ -14,8 +14,9 @@ import torch
 from torch.utils.data import DataLoader, Dataset, default_collate
 
 from jepa_playground import components, regularizers, runtime, training, variants
-from jepa_playground.data import Labelled, images
+from jepa_playground.data import images
 from jepa_playground.eval import diagnostics, online, visualize
+from jepa_playground.variants.ijepa.train import check, load_split
 from jepa_playground.variants.lejepa.model import LeJEPA
 
 logger = logging.getLogger(__name__)
@@ -41,19 +42,6 @@ def flatten_views(samples: list[tuple[torch.Tensor, int]]) -> tuple[torch.Tensor
 
     views, labels = default_collate(samples)
     return views.flatten(0, 1), labels.repeat_interleave(views.size(1))
-
-
-def load_split(config: dict[str, Any], split: str, phase: str | None = None) -> Labelled:
-    """Returns split of data.dataset without augmentation, for evaluation; phase is unused."""
-
-    data_config = config["data"]
-    return images.load_images(
-        data_config["dataset"],
-        data_config["data_dir"],
-        split,
-        config["model"]["image_size"],
-        fake=data_config["fake_data"],
-    )
 
 
 def build_model(config: dict[str, Any]) -> LeJEPA:
@@ -197,13 +185,6 @@ def train(config: dict[str, Any]) -> LeJEPA:
                 visualize.log_spectrum(path, step, head_output["tokens"])
 
     return model
-
-
-def check(config: dict[str, Any]) -> None:
-    """Raises ValueError, in one line, unless data.dataset and data.augmentations are known."""
-
-    images.check_dataset(config["data"]["dataset"])
-    images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"])
 
 
 variants.register("lejepa", variants.Method(build, training_step, load_split, check=check, train=train))
