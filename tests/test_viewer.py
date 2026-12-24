@@ -159,11 +159,11 @@ def test_the_latest_media_of_each_kind_is_listed_streamed_and_served_and_nothing
     run = viewer.root / "first"
     (run / "media" / "masks").mkdir(parents=True)
     (run / "media" / "masks" / "00000001.png").write_bytes(b"0123456789")
-    record = {"step": 1, "kind": "masks", "path": "media/masks/00000001.png", "caption": "targets", "meta": {}}
+    record = {"step": 1, "kind": "masks", "path": "media/masks/00000001.png", "meta": {}}
     (run / "media.jsonl").write_text(
         json.dumps({**record, "step": 0}) + "\n" + json.dumps(record) + "\n" + '{"step": 2, "ki'
     )
-    shown = {key: record[key] for key in ("kind", "step", "path", "caption")}
+    shown = {key: record[key] for key in ("kind", "step", "path")}
 
     assert get(viewer, "/api/runs/first")["media"] == [shown]
     assert ("media", [shown]) in [
@@ -212,7 +212,7 @@ def test_runs_that_differ_only_in_settings_that_cannot_change_a_result_share_a_g
 def test_the_last_planning_evaluation_is_served_apart_from_the_other_media(viewer: server.Viewer) -> None:
     def line(kind: str, step: int, meta: dict[str, Any]) -> str:
         path = f"media/{kind}/{step:08d}.png"
-        return json.dumps({"step": step, "kind": kind, "path": path, "caption": "", "meta": meta}) + "\n"
+        return json.dumps({"step": step, "kind": kind, "path": path, "meta": meta}) + "\n"
 
     old = line("plan_goal", 0, {"episodes": 1}) + line("plan", 0, {"success": [True], "distance": [0.5]})
     new = line("plan_goal", 0, {"episodes": 2}) + line("plan", 0, {"success": [False, True], "distance": [1, 2]})

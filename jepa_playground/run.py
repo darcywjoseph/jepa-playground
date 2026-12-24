@@ -282,35 +282,14 @@ def _pixels(media: torch.Tensor) -> torch.Tensor:
     return media.expand(*media.shape[:-3], 3, -1, -1)
 
 
-def media_file(path: pathlib.Path, kind: str, step: int, suffix: str = "png") -> pathlib.Path:
-    """Returns where the run directory path keeps its media of kind at step."""
+def media_file(path: pathlib.Path, kind: str, step: int) -> pathlib.Path:
+    """Returns where the run directory path keeps its image of kind at step."""
 
-    return path / "media" / kind / f"{step:08d}.{suffix}"
-
-
-def _log_media(path: pathlib.Path, kind: str, step: int, suffix: str, caption: str, meta: dict[str, Any] | None) -> Any:
-    """Returns the file to write, `media/<kind>/<step>.<suffix>`, and a function that adds it to `media.jsonl`."""
-
-    file = media_file(path, kind, step, suffix)
-    file.parent.mkdir(parents=True, exist_ok=True)
-    record = {"step": step, "kind": kind, "path": file.relative_to(path).as_posix(), "caption": caption}
-
-    def index() -> None:
-        index_file = path / "media.jsonl"
-        line = json.dumps({**record, "meta": meta or {}}) + "\n"
-        same_file = json.dumps({"path": record["path"]})[1:-1]
-        lines = index_file.read_text().splitlines(keepends=True) if index_file.exists() else []
-        if any(same_file in old for old in lines):
-            write_text(index_file, "".join(old for old in lines if same_file not in old) + line)
-            return
-        with open(index_file, "a") as file:
-            file.write(line)
-
-    return file, index
+    return path / "media" / kind / f"{step:08d}.png"
 
 
 def log_image(
-    path: pathlib.Path, kind: str, step: int, image: torch.Tensor, caption: str = "", meta: dict[str, Any] | None = None
+    path: pathlib.Path, kind: str, step: int, image: torch.Tensor, meta: dict[str, Any] | None = None
 ) -> None:
     """Writes image as `media/<kind>/<step>.png` in the run directory path and adds a line to `media.jsonl`.
 
@@ -321,9 +300,20 @@ def log_image(
         meta: anything JSON can hold that a reader of the image needs.
     """
 
-    file, index = _log_media(path, kind, step, "png", caption, meta)
+    file = media_file(path, kind, step)
+    file.parent.mkdir(parents=True, exist_ok=True)
     write_png(_pixels(image), str(file))
-    index()
+
+    index = path / "media.jsonl"
+    relative = file.relative_to(path).as_posix()
+    line = json.dumps({"step": step, "kind": kind, "path": relative, "meta": meta or {}}) + "\n"
+    same_file = json.dumps({"path": relative})[1:-1]
+    lines = index.read_text().splitlines(keepends=True) if index.exists() else []
+    if any(same_file in old for old in lines):
+        write_text(index, "".join(old for old in lines if same_file not in old) + line)
+        return
+    with open(index, "a") as records:
+        records.write(line)
 
 
 def write_text(path: pathlib.Path, text: str) -> None:

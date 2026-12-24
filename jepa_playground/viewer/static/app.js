@@ -385,7 +385,7 @@ function renderRun(el, r) {
     const key = JSON.stringify(list); if (key === shown) return; shown = key;
     const src = m => fileUrl(r.name, m.path);
     $('#media', el).hidden = !list.length;
-    $('#media .media', el).innerHTML = list.map(m => `<figure><figcaption><span class="caps">${esc(m.kind.replaceAll('_', ' '))}</span><span class="num">${int(m.step)}</span></figcaption><img src="${src(m)}" alt="${esc(m.caption || m.kind)}"></figure>`).join('');
+    $('#media .media', el).innerHTML = list.map(m => `<figure><figcaption><span class="caps">${esc(m.kind.replaceAll('_', ' '))}</span><span class="num">${int(m.step)}</span></figcaption><img src="${src(m)}" alt="${esc(m.kind)}"></figure>`).join('');
   };
   media(r.media);
 

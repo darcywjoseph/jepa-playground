@@ -83,7 +83,7 @@ def latest_media(path: pathlib.Path) -> list[dict[str, Any]]:
     """Returns the last media record of each kind in the run directory path, in order of kind."""
 
     latest = {record["kind"]: record for record in media_records(path) if record["kind"] not in ROLLOUT_KINDS}
-    return [{key: latest[kind].get(key, "") for key in ("kind", "step", "path", "caption")} for kind in sorted(latest)]
+    return [{key: latest[kind].get(key, "") for key in ("kind", "step", "path")} for kind in sorted(latest)]
 
 
 def rollouts(path: pathlib.Path) -> dict[str, Any] | None:
