@@ -8,7 +8,7 @@ from torch.nn import functional as F
 
 from jepa_playground.envs import toy_world
 from jepa_playground.variants.vjepa2 import train_ac
-from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
+from jepa_playground.variants.vjepa2.model_ac import ACPredictor
 from jepa_playground.world_model import WorldModel
 from tests.test_bench import tiny_config
 

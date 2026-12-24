@@ -23,7 +23,7 @@ from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa2 import train_ac
-from jepa_playground.variants.vjepa2.ac_predictor import ACPredictor
+from jepa_playground.variants.vjepa2.model_ac import ACPredictor
 from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, VARIANTS, Crash, as_overrides, read_jsonl, shipped_config
 
 STEPS = 5
