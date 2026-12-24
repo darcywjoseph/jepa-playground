@@ -64,6 +64,26 @@ def test_a_method_in_its_own_folder_trains_resumes_and_is_benchmarked_probed_and
     assert "wrote" in capsys.readouterr().out
 
 
+def test_weights_that_are_not_finite_at_the_end_of_an_epoch_stop_training_and_keep_the_last_checkpoint(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    step_of = toy.training_step
+
+    def training_step(model: torch.nn.Module, batch: Any, step: int) -> dict[str, torch.Tensor]:
+        terms = step_of(model, batch, step)
+        if step == 15:  # the last step of the second epoch: its loss is finite and its gradient is not.
+            terms["loss"].register_hook(lambda gradient: gradient * float("inf"))
+        return terms
+
+    monkeypatch.setattr(toy, "training_step", training_step)
+
+    with pytest.raises(training.NonFiniteLoss, match="the weights are not finite after epoch 1"):
+        toy.train(load_config(CONFIG, [f"run.dir={tmp_path}"]))
+
+    saved = torch.load(next(tmp_path.glob("*/ckpt.pt")))
+    assert saved["step"] == 8 and all(value.isfinite().all() for value in saved["model"].values())
+
+
 @pytest.mark.parametrize("weight_decay", [0.0, 0.5])
 def test_the_method_decays_its_weights_by_the_configured_weight_decay(
     weight_decay: float, tmp_path: pathlib.Path
