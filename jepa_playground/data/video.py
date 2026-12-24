@@ -2,6 +2,7 @@
 
 import csv
 import functools
+import hashlib
 import logging
 import multiprocessing
 import os
@@ -23,7 +24,7 @@ from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD, SPLITS, Labelled
 
 logger = logging.getLogger(__name__)
 
-CACHE_VERSION = "all"  # change it when the cache's contents change, so an old cache is rebuilt, not read
+CACHE_VERSION = "names"  # change it when the cache's contents change, so an old cache is rebuilt, not read
 
 
 def decode_video(path: str, frameskip: int, size: int) -> torch.Tensor | None:
@@ -133,7 +134,9 @@ def build_kinetics_cache(data_dir: str, frameskip: int, size: int) -> pathlib.Pa
         decoded = pool.map(_decode_job, [(str(p), frameskip, size) for p in paths], chunksize=8)
 
     kept = [
-        (frames, classes.index(labels[p.stem])) for p, frames in zip(paths, decoded, strict=True) if frames is not None
+        (frames, classes.index(labels[p.stem]), p.stem)
+        for p, frames in zip(paths, decoded, strict=True)
+        if frames is not None
     ]
 
     logger.info(f"kept {len(kept)} of {len(paths)} videos")
@@ -145,8 +148,9 @@ def build_kinetics_cache(data_dir: str, frameskip: int, size: int) -> pathlib.Pa
     try:
         torch.save(
             {
-                "frames": [frames for frames, _ in kept],
-                "labels": torch.tensor([label for _, label in kept]),
+                "frames": [frames for frames, _, _ in kept],
+                "labels": torch.tensor([label for _, label, _ in kept]),
+                "names": [name for _, _, name in kept],
                 "classes": classes,
             },
             partial,
@@ -158,23 +162,21 @@ def build_kinetics_cache(data_dir: str, frameskip: int, size: int) -> pathlib.Pa
     return cache
 
 
-def held_out(labels: torch.Tensor, test_fraction: float | None) -> torch.Tensor:
-    """Returns a bool mask [N] that holds out test_fraction (floor or ceiling) of each class, fixed by labels alone.
+def split_videos(names: Sequence[str], labels: torch.Tensor, test_fraction: float | None) -> dict[str, torch.Tensor]:
+    """Returns for each of SPLITS a bool mask [N] of its videos, each video placed by its name alone.
 
-    Returns:
-        True for a held-out video. A class never holds out its last video, so every test class is also trained on.
+    About test_fraction of the videos are kept from training. A video stays on its side when videos are added, so a
+    run trained before a part was downloaded is still tested on videos it never saw. A video kept from training
+    whose class has no video to train on is in neither split, so every test class is also trained on.
     """
 
-    # shuffle with a fixed seed, sort by class, then hold out every (1 / test_fraction)-th video of that order.
-    order = torch.randperm(len(labels), generator=torch.Generator().manual_seed(0))
-    order = order[labels[order].argsort(stable=True)]
-    position = torch.arange(len(labels) + 1, dtype=torch.float64) * (test_fraction or 0)
-    test = torch.zeros(len(labels), dtype=torch.bool)
-    test[order] = position[1:].floor() > position[:-1].floor()
-    first = torch.zeros(len(labels), dtype=torch.bool)
-    first[order] = labels[order].diff(prepend=torch.tensor([-1])) != 0
-    trained = torch.bincount(labels[~test], minlength=len(torch.bincount(labels)))
-    return test & ~(first & (trained[labels] == 0))
+    # a number in [0, 1) from the name, the same in every process.
+    draws = torch.tensor(
+        [int.from_bytes(hashlib.sha256(name.encode()).digest()[:8], "big") / 2**64 for name in names],
+        dtype=torch.float64,
+    )
+    train = draws >= (test_fraction or 0)
+    return {"train": train, "test": ~train & torch.isin(labels, labels[train])}
 
 
 @functools.lru_cache(maxsize=2)
@@ -203,13 +205,11 @@ class VideoClips(Dataset):
         random_start: bool = False,
     ) -> None:
 
-        # a dict is a cache already in memory: its "frames", "labels" and "classes".
+        # a dict is a cache already in memory: its "frames", "labels", "names" and "classes".
         data = cache if isinstance(cache, dict) else _read_cache(cache)
-        test = held_out(data["labels"], test_fraction).tolist()
-        # skip videos too short for one clip, and those of the other split
-        keep = [
-            i for i, frames in enumerate(data["frames"]) if len(frames) >= num_frames and test[i] == (split == "test")
-        ]
+        chosen = split_videos(data["names"], data["labels"], test_fraction)[split].tolist()
+        # skip videos too short for one clip, and those outside the split
+        keep = [i for i, frames in enumerate(data["frames"]) if len(frames) >= num_frames and chosen[i]]
         self.frames: list[torch.Tensor] = [data["frames"][i] for i in keep]
         self.labels: torch.Tensor = data["labels"][keep]
         self.classes: list[str] = data["classes"]
@@ -267,7 +267,8 @@ class FakeVideoClips(VideoClips):
         ]
         labels = torch.randint(0, num_classes, (num_videos,), generator=generator)
         classes = [f"fake_{i}" for i in range(num_classes)]
-        data = {"frames": frames, "labels": labels, "classes": classes}
+        names = [f"fake_{i}" for i in range(num_videos)]
+        data = {"frames": frames, "labels": labels, "names": names, "classes": classes}
         super().__init__(data, num_frames, split, test_fraction, augmentations, random_start)
 
 
@@ -298,7 +299,7 @@ def load_videos(
 
     Args:
         name: a key of VIDEO_DATASETS, e.g. "kinetics400".
-        split: "test" is test_fraction of each class's videos, the same in every run; "train" is the rest.
+        split: "test" is about test_fraction of the videos, each chosen by its name; "train" is the rest.
         num_frames: frames per clip; shorter videos are skipped.
         test_fraction: 0 or None holds nothing out, so there is no test split.
         augmentations: random transforms applied alike to every frame of a clip.

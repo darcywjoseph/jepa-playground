@@ -1,6 +1,5 @@
 """The held-out video split, evaluation clips, and features and probes of V-JEPA and V-JEPA 2 runs on fake data."""
 
-import math
 import pathlib
 import shutil
 import sys
@@ -23,6 +22,7 @@ from tests.test_train_smoke import TINY_VIDEO_MODEL, VJEPA2_CONFIG, VJEPA_CONFIG
 CPU = torch.device("cpu")
 # classes of 1 to 12 videos, interleaved so no class sits in one block.
 LABELS = torch.arange(12).repeat_interleave(torch.arange(1, 13))[torch.randperm(78, generator=torch.Generator())]
+NAMES = [f"video_{index}" for index in range(78)]
 
 
 def fake_split(split: str, test_fraction: float | None = 0.1, random_start: bool = False) -> video.VideoClips:
@@ -32,32 +32,39 @@ def fake_split(split: str, test_fraction: float | None = 0.1, random_start: bool
     return cast(video.VideoClips, labelled.dataset)
 
 
-def test_each_class_holds_out_its_share_rounded_down_or_up_and_never_its_only_video() -> None:
-    test = video.held_out(LABELS, 0.25)
+def test_about_the_share_asked_for_is_held_out_and_nothing_at_a_share_of_zero() -> None:
+    names = [f"video_{index}" for index in range(2000)]
+    labels = torch.arange(2000) % 10
+    splits = video.split_videos(names, labels, 0.25)
 
-    for label in range(12):
-        size, held = int((LABELS == label).sum()), int(test[LABELS == label].sum())
-        assert held in {math.floor(0.25 * size), math.ceil(0.25 * size)} if size > 1 else held == 0
-    # a quarter of 78 videos, less the one video of the one-video class if its turn came up.
-    assert int(test.sum()) in {18, 19}
-    assert not video.held_out(LABELS, 0).any() and not video.held_out(LABELS, None).any()
+    assert 0.2 < float(splits["test"].float().mean()) < 0.3
+    assert torch.equal(splits["train"], ~splits["test"])
+    for nothing in (0, None):
+        assert video.split_videos(names, labels, nothing)["train"].all()
 
 
 @pytest.mark.parametrize("test_fraction", [0.6, 0.9])
-def test_every_class_keeps_a_video_to_train_on_however_large_the_share_held_out(test_fraction: float) -> None:
-    pairs = torch.arange(4).repeat_interleave(2)
-    for labels in (pairs, LABELS):
-        test = video.held_out(labels, test_fraction)
-        assert all((~test[labels == label]).any() for label in labels.unique())
-    assert int(video.held_out(pairs, test_fraction).sum()) == 4
+def test_a_class_with_no_video_to_train_on_is_not_tested_on(test_fraction: float) -> None:
+    splits = video.split_videos(NAMES, LABELS, test_fraction)
+
+    assert splits["test"].any() and not (splits["train"] & splits["test"]).any()
+    assert set(LABELS[splits["test"]].tolist()) <= set(LABELS[splits["train"]].tolist())
+    # the one-video class and others are left out of both splits.
+    assert not (splits["train"] | splits["test"]).all()
 
 
-def test_the_held_out_videos_depend_on_the_labels_alone() -> None:
+def test_no_video_changes_from_training_to_test_when_videos_are_added_in_any_order_under_any_seed() -> None:
+    names = [f"video_{index}" for index in range(400)]
+    labels = torch.arange(400) % 150
+    kept = torch.randperm(400, generator=torch.Generator().manual_seed(0))[:100].tolist()
     torch.manual_seed(0)
-    first = video.held_out(LABELS, 0.25)
+    few = video.split_videos([names[index] for index in kept], labels[kept], 0.25)
     torch.manual_seed(1)  # as another run.seed would
+    every = video.split_videos(names, labels, 0.25)
 
-    assert torch.equal(video.held_out(LABELS, 0.25), first)
+    assert few["test"].any() and not (few["train"] | few["test"]).all()
+    for split in ("train", "test"):
+        assert every[split][kept][few[split]].all()
 
 
 def test_the_train_and_test_splits_part_the_videos_the_same_way_under_any_seed() -> None:
@@ -69,7 +76,7 @@ def test_the_train_and_test_splits_part_the_videos_the_same_way_under_any_seed()
         splits.append([fake_split(split).frames for split in ("train", "test")])
 
     (train, test), (train_again, test_again) = splits
-    assert (len(train), len(test)) == (18, 2)
+    assert (len(train), len(test)) == (17, 3)
     assert all(torch.equal(a, b) for a, b in zip(train + test, train_again + test_again, strict=True))
     found = [next(i for i, video_frames in enumerate(every) if torch.equal(video_frames, f)) for f in train + test]
     assert sorted(found) == list(range(20))
@@ -157,8 +164,8 @@ def test_features_of_a_video_run_are_its_target_encoders_on_the_last_phases_clip
     train, train_labels = features.run_features(video_run_dir, "train", CPU)
     test, _ = features.run_features(video_run_dir, "test", CPU)
 
-    assert train.shape == (18, TINY_VIDEO_MODEL["embedding_dimension"]) and test.shape[0] == 2
-    assert train_labels.shape == (18,)
+    assert train.shape == (17, TINY_VIDEO_MODEL["embedding_dimension"]) and test.shape[0] == 3
+    assert train_labels.shape == (17,)
     # V-JEPA trains on 4-frame clips; V-JEPA 2 cools down on 8-frame clips, as ckpt.pt was saved.
     assert set(frames_seen) == {4 if video_run_dir.name.startswith("vjepa_") else 8}
 

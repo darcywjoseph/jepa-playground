@@ -16,7 +16,7 @@ run:
 data:
   dataset: kinetics400
   data_dir: data/kinetics400
-  test_fraction: 0.1 # of each class's videos, held out of training to test on; 0 = train on all
+  test_fraction: 0.1 # about this share of the videos is held out of training to test on; 0 = train on all
   batch_size: 32
   frameskip: 4
   augmentations: # applied in this order to each training clip; keys of AUGMENTATIONS in jepa_playground.data.images

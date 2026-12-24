@@ -58,7 +58,7 @@ def with_fake_data(config: dict[str, Any]) -> dict[str, Any]:
 def fixed_batch(loader: DataLoader) -> tuple[Any, int]:
     """Returns one batch made in this process from the loader's dataset and collator, and its size.
 
-    Samples wrap around when the dataset is smaller than a batch. Fake Kinetics trains on 18 clips and the shipped
+    Samples wrap around when the dataset is smaller than a batch. Fake Kinetics trains on 17 clips and the shipped
     batch is 32, so the loader itself, which drops a partial last batch, would yield nothing.
 
     Args:

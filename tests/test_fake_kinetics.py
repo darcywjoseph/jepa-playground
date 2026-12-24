@@ -48,13 +48,14 @@ def test_fake_clips_are_served_exactly_as_the_real_loader_serves_the_same_videos
     every = video.FakeVideoClips(num_frames, size, "train", test_fraction=None)  # holds nothing out
     fake = load(tmp_path / "missing", split, num_frames, frameskip, size, augmentations(), fake=True)
     # The real loader reads a cache named after size and stride, so it never decodes anything here.
+    names = [f"fake_{index}" for index in range(len(every))]  # the names of the fake videos, so the split is theirs.
     torch.save(
-        {"frames": every.frames, "labels": every.labels, "classes": every.classes},
-        tmp_path / f"cache_{size}px_stride{frameskip}_all.pt",
+        {"frames": every.frames, "labels": every.labels, "names": names, "classes": every.classes},
+        tmp_path / f"cache_{size}px_stride{frameskip}_{video.CACHE_VERSION}.pt",
     )
     real = load(tmp_path, split, num_frames, frameskip, size, augmentations())
 
-    assert len(fake) == len(real) == {"train": 18, "test": 2}[split]
+    assert len(fake) == len(real) == {"train": 17, "test": 3}[split]
     for (fake_clip, fake_label), (real_clip, real_label) in zip(
         items_under_seed(fake, 0), items_under_seed(real, 0), strict=True
     ):
@@ -108,7 +109,9 @@ def test_the_splits_of_one_cache_share_its_videos_and_read_the_file_once(
 ) -> None:
     frames = [torch.zeros(6, 16, 16, 3, dtype=torch.uint8) for _ in range(20)]
     labels = torch.arange(20) % 4
-    torch.save({"frames": frames, "labels": labels, "classes": list("abcd")}, tmp_path / "cache_16px_stride4_all.pt")
+    names = [f"video_{index}" for index in range(20)]
+    cache = {"frames": frames, "labels": labels, "names": names, "classes": list("abcd")}
+    torch.save(cache, tmp_path / f"cache_16px_stride4_{video.CACHE_VERSION}.pt")
     reads = []
     read = torch.load
 
