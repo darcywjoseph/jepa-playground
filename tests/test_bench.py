@@ -431,6 +431,16 @@ def test_runtime_on_cpu_measures_no_memory_and_names_the_chip() -> None:
     assert runtime.device_name(CPU).strip()
 
 
+def test_a_linux_cpu_is_named_by_its_model_and_not_its_architecture(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "cpuinfo").write_text("processor\t: 0\nmodel name\t: AMD EPYC 7B13\nprocessor\t: 1\n")
+    monkeypatch.setattr(runtime.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(runtime.pathlib, "Path", lambda path: tmp_path / "cpuinfo")
+
+    assert runtime.device_name(CPU) == "AMD EPYC 7B13"
+
+
 mps = pytest.mark.skipif(not torch.backends.mps.is_available(), reason="needs an Apple-silicon GPU (MPS)")
 
 

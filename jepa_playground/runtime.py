@@ -223,4 +223,11 @@ def device_name(device: torch.device) -> str:
         if brand:
             return brand
 
+    try:
+        for line in pathlib.Path("/proc/cpuinfo").read_text().splitlines():
+            if line.startswith("model name"):
+                return line.partition(":")[2].strip()
+    except OSError:
+        pass  # not Linux
+
     return platform.processor() or platform.machine() or "unknown"
