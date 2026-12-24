@@ -48,7 +48,7 @@ class ToyEnv(gymnasium.Env):
         return bool((self.state - self.goal_state).norm() < SUCCESS_RADIUS)
 
     def _info(self) -> dict[str, Any]:
-        return {"state": self.state.numpy(), "proprio": self.state.numpy()}
+        return {"state": self.state.numpy(), "proprio": self.proprio()}
 
     def render(self) -> np.ndarray:
         """Returns the frame, uint8 [SIZE, SIZE, 3]."""
@@ -59,6 +59,11 @@ class ToyEnv(gymnasium.Env):
         """Returns the frame with the disc at the goal, uint8 [SIZE, SIZE, 3]."""
 
         return self._draw(self.goal_state)
+
+    def proprio(self) -> np.ndarray:
+        """Returns the disc's position, float32 [2]."""
+
+        return self.state.numpy()
 
     def _draw(self, position: torch.Tensor) -> np.ndarray:
         return (toy_world.draw(position, self.background) * 255).round().byte().permute(1, 2, 0).numpy()
