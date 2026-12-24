@@ -8,9 +8,10 @@ Usage:
 import argparse
 import contextlib
 import datetime
+import json
 import pathlib
 import time
-from collections.abc import Callable, Generator, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from typing import Any, Literal, NamedTuple
 
 import numpy as np
@@ -18,7 +19,7 @@ import torch
 from torch import Tensor
 
 from jepa_playground import envs, policies
-from jepa_playground.data.episodes import IMAGE_ENCODERS, LanceColumn, append_episodes, open_lance
+from jepa_playground.data.episodes import IMAGE_ENCODERS, LanceColumn, append_episodes, note_of, open_lance
 from jepa_playground.policies.common import Policy
 
 # a stopped collection loses at most this many episodes.
@@ -44,6 +45,7 @@ def collect(
     num_envs: int = 16,
     max_steps: int | None = None,
     image_format: Literal["png", "jpeg"] = "png",
+    policy_settings: Mapping[str, Any] | None = None,
 ) -> Generator[Progress, None, None]:
     """Plays the episodes that out does not hold yet and adds them, EPISODES_PER_COMMIT at a time.
 
@@ -55,7 +57,8 @@ def collect(
     A row holds what was seen before a step and the action then taken: "pixels", "action", the environment's state
     column, "proprio" if the environment reports it, and "seed", which resets the environment to the same layout. The
     last row of an episode holds what its last action led to, the goal if it was reached, and NaN for the action.
-    Episodes collected before that row existed lack it and are left as they are, so do not continue such a dataset.
+    A dataset is continued only with the settings it was begun with, which it keeps. One collected before it kept
+    them, or before that last row existed, is not continued.
 
     Args:
         out: The Lance dataset, created if missing.
@@ -66,13 +69,14 @@ def collect(
         num_envs: Episodes played side by side and held in memory at once.
         max_steps: Ends an episode that has not reached its goal. The environment's own limit when omitted.
         image_format: How images are encoded. "png" keeps every pixel as it is, "jpeg" is smaller.
+        policy_settings: What made the policy, such as its name and noise, to keep with the other settings.
 
     Yields:
         The progress, once before the first commit and after each one.
 
     Raises:
         ValueError: if an argument is out of range, or out holds more episodes than asked for, episodes of other seeds
-            or other columns.
+            or other columns, or episodes collected with other settings.
     """
 
     env = envs.find(env_name)
@@ -86,7 +90,9 @@ def collect(
         if value < least:
             raise ValueError(f"{name} must be at least {least}, not {value}")
 
-    done = _count_collected(out, seed)
+    settings = {"env": env_name, "max_steps": max_steps, "image_format": image_format, **(policy_settings or {})}
+    note = json.dumps(settings, sort_keys=True)
+    done = _count_collected(out, seed, note)
     if done > episodes:
         raise ValueError(f"{out} already holds {done} episodes, more than the {episodes} asked for")
     successes = 0
@@ -102,7 +108,7 @@ def collect(
     yield Progress(done, episodes, successes)
     while done < episodes:
         stop = min(done + EPISODES_PER_COMMIT, episodes)
-        append_episodes(out, played(done, stop), image_format)
+        append_episodes(out, played(done, stop), image_format, note)
         done = stop
         yield Progress(done, episodes, successes)
 
@@ -162,14 +168,25 @@ def _state(column: str, observation: Any, info: dict[str, Any]) -> dict[str, np.
     }
 
 
-def _count_collected(out: pathlib.Path, seed: int) -> int:
-    """Returns how many episodes out holds, or raises ValueError if they are not the ones that start at seed."""
+def _count_collected(out: pathlib.Path, seed: int, note: str) -> int:
+    """Returns how many episodes out holds.
+
+    Raises:
+        ValueError: if they are not the ones that start at seed, or were not collected with the settings in note.
+    """
 
     dataset = open_lance(out)
     if dataset is None:
         return 0
     if missing := {"episode_idx", "seed"} - set(dataset.schema.names):
         raise ValueError(f"{out} was not made by this command: it has no column {sorted(missing)}")
+    if (found := note_of(dataset)) is None:
+        raise ValueError(f"{out} was collected by an older version and cannot be continued: give another out")
+    if found != note:
+        held, given = json.loads(found), json.loads(note)
+        differing = (key for key in sorted({*held, *given}) if held.get(key) != given.get(key))
+        differs = "; ".join(f"{key}={held.get(key)}, not {given.get(key)}" for key in differing)
+        raise ValueError(f"{out} was collected with {differs}: give the same settings or another out")
     count = int(LanceColumn(dataset, "episode_idx")[:].max()) + 1
     seeds = LanceColumn(dataset, "seed")[:].unique_consecutive()
     if not torch.equal(seeds, torch.arange(seed, seed + count)):
@@ -258,7 +275,10 @@ def main() -> None:
         env_name, policy_name, noise = settings.pop("env"), settings.pop("policy"), settings.pop("noise")
         envs.find(env_name)
         policy = policies.make(policy_name, env_name, noise, policy_settings)
-        progress = collect(env_name=env_name, policy=policy, **settings)
+        # the device changes no data but a planner's rounding, so a collection may continue on another.
+        kept = sorted(setting for setting in policy_settings if not setting.startswith("device="))
+        made = {"policy": policy_name, "noise": noise, "policy_settings": kept}
+        progress = collect(env_name=env_name, policy=policy, policy_settings=made, **settings)
         held = next(progress).done
         if held == episodes:
             print(f"{out} already holds all {episodes} episodes")
