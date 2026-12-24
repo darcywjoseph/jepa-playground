@@ -27,8 +27,13 @@ should move no number:
 uv run python tests/identity.py
 ```
 
-It trains each method for a few steps on the CPU with the code of `origin/main` and with yours, and fails if a logged
-metric or a final weight differs. Fetch first, as it compares with the `origin/main` you have.
+It trains each method for a few steps on the CPU with the code of `origin/main` and with yours, once as shipped and
+again with other regularisers, targets and masks. It fails if a logged metric or a final weight differs, or if only one
+side logs a metric. Name a metric you add or remove on purpose with `--ignore`. Weights are matched by name, or by value
+alone if any was renamed, and each line says which.
+
+It also fails if a value in a shipped config differs. A config file or key that only one side has is listed instead.
+Fetch first, as it compares with the `origin/main` you have.
 
 Add a line under `## [Unreleased]` in `CHANGELOG.md` for any change a user would notice.
 
