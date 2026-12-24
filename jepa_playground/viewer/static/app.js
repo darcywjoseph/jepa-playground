@@ -229,7 +229,7 @@ function renderDiff(host, rows) {
 const shown = r => RESULTS[r.kind] ?? (r.kind.startsWith('plan-') ? [`${RESULTS.plan[0]} [${esc(r.kind.slice(5))} planner]`, ...RESULTS.plan.slice(1)] : null);
 
 function renderResults(host, all) {
-  const rows = all.filter(r => shown(r)?.[1] === r.metric).sort((a, b) => a.kind.localeCompare(b.kind) || b.mean - a.mean), W = 180;
+  const rows = all.filter(r => shown(r)?.[1] === r.metric && r.mean !== null).sort((a, b) => a.kind.localeCompare(b.kind) || b.mean - a.mean), W = 180;
   if (!rows.length) { host.innerHTML = '<p class="muted">No result files yet</p>'; return; }
   host.innerHTML = `<table><thead><tr><th>Run</th><th>Metric</th><th class="n">Seeds</th><th class="n">Mean</th><th class="n">95% interval</th><th></th></tr></thead><tbody>${rows.map(r => {
     const [name, , f] = shown(r), ci = r.half_width ?? 0, same = rows.filter(o => o.kind === r.kind), lo = Math.min(...same.map(o => o.mean - (o.half_width ?? 0))), hi = Math.max(...same.map(o => o.mean + (o.half_width ?? 0)));
