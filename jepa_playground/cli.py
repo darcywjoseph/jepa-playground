@@ -6,11 +6,11 @@ import importlib.metadata
 import os
 import sys
 
-from jepa_playground.config import config_files
+from jepa_playground.config import config_files, sweep_files
 
 # each command's line of help and the module whose main() runs it.
 COMMANDS = {
-    "config": ("list the shipped configs, or print one", ""),
+    "config": ("list the shipped configs and sweep grids, or print one", ""),
     "collect": ("play episodes of an environment into a Lance dataset", "jepa_playground.collect"),
     "convert": ("turn an HDF5 episode file into a Lance dataset", "jepa_playground.data.convert"),
     "train": ("train the method the config's variant key names", "jepa_playground.training"),
@@ -24,10 +24,10 @@ COMMANDS = {
 
 
 def config_main(prog: str, args: list[str]) -> None:
-    """Prints the names of the shipped configs, or the YAML of the one named."""
+    """Prints the names of the shipped configs and sweep grids, or the YAML of the one named."""
 
-    configs = config_files()
-    parser = argparse.ArgumentParser(prog=prog, description="Lists the shipped configs, or prints the one named.")
+    configs = {**config_files(), **sweep_files()}
+    parser = argparse.ArgumentParser(prog=prog, description="Lists the shipped configs and sweep grids, or prints one.")
     parser.add_argument("name", nargs="?", help="a config name from the list, e.g. ijepa/cifar10_IJEPA")
     parsed = parser.parse_args(args)
     if parsed.name is None:

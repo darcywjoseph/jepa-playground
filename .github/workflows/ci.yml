@@ -74,6 +74,7 @@ jobs:
                 ("jepa_playground", "py.typed"),
                 ("jepa_playground.viewer", "static/index.html"),
                 ("jepa_playground.variants.ijepa", "configs/cifar10_IJEPA.yaml"),
+                ("jepa_playground.variants.ijepa", "sweeps/cifar10_lr_regularizer.yaml"),
             ]:
                 assert files(package).joinpath(data).is_file(), f"the wheel has no {package}/{data}"
       - name: Run the command and the smoke tests against the installed wheel
