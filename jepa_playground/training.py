@@ -260,7 +260,7 @@ def steps(
 
 
 def finished(config: dict[str, Any]) -> bool:
-    """Returns whether the config's run has saved the checkpoint of its last step, after which `steps` has none left."""
+    """Returns whether the config's run has saved the checkpoint of its last step."""
 
     file = run.run_dir(config) / "ckpt.pt"
     if not file.is_file():

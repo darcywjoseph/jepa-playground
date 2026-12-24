@@ -15,37 +15,58 @@ import signal
 import subprocess
 import sys
 import tempfile
+import textwrap
 from collections.abc import Iterable
 from typing import Any
 
 import yaml
 
 from jepa_playground import components, run, training, variants
-from jepa_playground.config import Loader, apply_override, compared, config_file, load_config
+from jepa_playground.config import Loader, apply_override, compared, config_file, load_config, sweep_files
 
 GRID_KEYS = ("config", "settings", "seeds")
 SET_BY_SWEEP = ("run.name", "run.seed", "run.resume")
 
-GRID_HELP = """\
-the grid file:
-  config: ijepa/cifar10_IJEPA     # a YAML config file, or the name of a shipped config
-  settings:                       # optional; a list of values for each config key
-    model.depth: [4, 6]
-    optimization.lr: [1e-3, 3e-4]
-    optimization.epochs: [100]    # one value is the same in every run and left out of the names
-  seeds: [0, 1, 2]
+EXAMPLE = "ijepa/sweeps/cifar10_lr_regularizer"
+COPY_EXAMPLE = f"jepa-playground config {EXAMPLE} > grid.yaml"
 
-The first run of this grid is ijepa_cifar10_depth=4_lr=0.001_s0: the config's run.name, the settings that vary and the
-seed. Run the command again to go on after an interruption: it skips the finished runs and resumes a half-trained one.
+GRID_HELP = """\
+{example} is an example grid to run as it is or copy and edit:
+
+  {copy}
+
+{grid}
+config is a YAML config file or the name of a shipped config. settings, which may be left out, gives a list of values
+for each config key. A run is named after the config's run.name, the settings that vary and the seed, such as
+ijepa_cifar10_regularizer=none_lr=0.001_s0.
+
+Run the command again to go on after an interruption: it skips the finished runs and resumes a half-trained one.
 A run that fails does not stop the ones after it, and the command then exits with status 1.
 """
+
+
+def grid_file(path: str) -> pathlib.Path:
+    """Returns the file at path, or the shipped grid path names when there is no such file.
+
+    Raises:
+        FileNotFoundError: if there is neither.
+    """
+
+    if pathlib.Path(path).is_file():
+        return pathlib.Path(path)
+    shipped = sweep_files().get(path)
+    if shipped is None:
+        raise FileNotFoundError(
+            f"{path} is neither a file nor the name of a shipped grid. Copy the example to start one: `{COPY_EXAMPLE}`."
+        )
+    return shipped
 
 
 def read_grid(path: pathlib.Path) -> tuple[str, dict[str, list[Any]], list[Any]]:
     """Returns the (config, settings, seeds) of a grid file.
 
     Raises:
-        ValueError: if the file is not of the form GRID_HELP shows, or a list in it is empty.
+        ValueError: if the file does not hold a grid, or a list in it is empty.
     """
 
     try:
@@ -108,7 +129,7 @@ def _labels(base: dict[str, Any], key: str, values: list[Any], shown: str) -> li
         setting = compared(key, _setting(config, key))
         text = json.dumps(setting, ensure_ascii=False).strip('[]"')
         label = re.sub(r"[^\w.+-]+", "-", text)
-        # on macOS two names that differ only in case are one directory.
+        # macOS ignores case in file names, so these two would share a run directory.
         if label.casefold() in map(str.casefold, labels):
             raise ValueError(f"{shown} has two values that would give the same run name, {label}: {values}.")
         labels.append(label)
@@ -126,8 +147,8 @@ def _short(key: str, keys: list[str]) -> str:
 def expand(config: str, settings: dict[str, list[Any]], seeds: list[Any]) -> dict[str, list[str]]:
     """Returns {run name: the overrides that train it} for each combination of the settings and seeds.
 
-    Every combination comes once with the first seed before any comes with the second. A name does not depend on the
-    order of the keys or on which other values are listed, so a longer list keeps the runs already trained.
+    A name does not depend on the order of the keys or on the other values listed, so a grid can grow and keep the runs
+    already trained.
 
     Raises:
         FileNotFoundError: if there is no such config.
@@ -158,12 +179,12 @@ def _run_config(base: str, overrides: list[str], keys: Iterable[str], elsewhere:
     """Returns the config that training base with overrides uses, as `training.read_config` does.
 
     Args:
-        keys: the settings of the grid, which the run must train with as the overrides give them.
-        elsewhere: whether another machine trains the run, and checks its own device, data and run directory.
+        keys: the settings of the grid.
+        elsewhere: whether another machine trains the run, so its device, data and run directory go unchecked.
 
     Raises:
-        OSError, ValueError, RuntimeError: as `training.read_config`; also ValueError if the config's method replaces
-            the value of one of the keys, as one that takes it from a checkpoint does.
+        OSError, ValueError, RuntimeError: as `training.read_config`; also ValueError if the method replaces the
+            value of one of the keys, as one that takes it from a checkpoint does.
     """
 
     asked = load_config(base, overrides)
@@ -185,9 +206,9 @@ def _run_config(base: str, overrides: list[str], keys: Iterable[str], elsewhere:
 
 
 def _train(command: list[str]) -> int:
-    """Returns the exit status of command. A Ctrl-C kills it, without a traceback of its own."""
+    """Returns the exit status of command, which a Ctrl-C kills."""
 
-    handler = signal.signal(signal.SIGINT, signal.SIG_IGN)  # the process inherits this
+    handler = signal.signal(signal.SIGINT, signal.SIG_IGN)  # inherited, so the child prints no traceback
     try:
         process = subprocess.Popen(command)
     finally:
@@ -203,12 +224,13 @@ def _train(command: list[str]) -> int:
 def main() -> None:
     """Trains the runs of a grid file that have not finished, or prints the command that trains each run."""
 
+    example = textwrap.indent(sweep_files()[EXAMPLE].read_text(), "  ")
     parser = argparse.ArgumentParser(
         description="Trains every combination of a grid of settings and seeds, one run after another.",
-        epilog=GRID_HELP,
+        epilog=GRID_HELP.format(example=EXAMPLE, copy=COPY_EXAMPLE, grid=example),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("grid", type=pathlib.Path, help="a YAML grid file, as below")
+    parser.add_argument("grid", help=f"a YAML grid file, or the name of a shipped one, e.g. {EXAMPLE}")
     parser.add_argument(
         "--print",
         action="store_true",
@@ -219,9 +241,9 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory(prefix="jepa-playground-sweep-") as directory:
         try:
-            config, settings, seeds = read_grid(args.grid)
-            load_config(config)  # so that an error names the file, not the copy
-            # every run reads this copy, so an edit of the file while the sweep runs does not reach the later ones.
+            config, settings, seeds = read_grid(grid_file(args.grid))
+            load_config(config)  # first, so an error names the file and not the copy below
+            # a copy, so editing the config during the sweep does not change the later runs.
             base = shutil.copy(config_file(config), directory)
             runs = expand(base, settings, seeds)
             configs = {name: _run_config(base, overrides, settings, args.print) for name, overrides in runs.items()}
@@ -241,8 +263,8 @@ def main() -> None:
                 finished += 1
                 continue
             print(title, flush=True)
-            # a process of its own, so that a run out of memory or killed does not take the sweep with it. -P keeps a
-            # checkout in the working directory from being imported in place of the installed package.
+            # a new process, so a run that is killed or out of memory does not end the sweep. -P stops a checkout in the
+            # working directory from shadowing the installed package.
             command = [sys.executable, "-P", "-m", "jepa_playground.cli", "train", base, *overrides]
             try:
                 status = _train(command)

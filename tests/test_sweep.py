@@ -34,7 +34,7 @@ def sweep(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> Sweep:
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "argv", ["jepa-playground"])
-    monkeypatch.setenv("PYTHONPATH", str(ROOT))  # the toy method is in tests, which the training processes import
+    monkeypatch.setenv("PYTHONPATH", str(ROOT))  # the training processes import tests.toy_method
 
     def command(grid: Any, *flags: str) -> None:
         pathlib.Path("grid.yaml").write_text(grid if isinstance(grid, str) else yaml.safe_dump(grid, sort_keys=False))
@@ -48,8 +48,6 @@ def run_names() -> list[str]:
 
 
 def printed_names(output: str) -> list[str]:
-    """Returns the run.name of each train command in output."""
-
     return re.findall(r" run\.name=(\S+) ", output)
 
 
@@ -94,7 +92,7 @@ def test_a_printed_command_trains_the_run_of_the_sweep_and_the_sweep_goes_on_fro
     log = run.log
 
     def crashing_log(path: pathlib.Path, record: dict[str, Any]) -> None:
-        if record["step"] == 12:  # in the second of two epochs of 8 steps
+        if record["step"] == 12:  # halfway through the second epoch
             raise Crash
         log(path, record)
 

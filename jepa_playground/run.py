@@ -35,7 +35,7 @@ def run_dir(config: dict[str, Any]) -> pathlib.Path:
 
 
 def check_seed(seed: int) -> None:
-    """Raises ValueError, in one line, for a run.seed that NumPy, whose seeds are 32-bit, does not take."""
+    """Raises ValueError unless seed fits in the 32 bits NumPy allows."""
 
     if not 0 <= seed < 2**32:
         raise ValueError(f"run.seed is {seed}. Set it from 0 to {2**32 - 1}.")
