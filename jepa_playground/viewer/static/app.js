@@ -225,11 +225,14 @@ function renderDiff(host, rows) {
     : `<table><thead><tr><th>Key</th>${groups.map(it => `<th>${esc(label(it))}</th>`).join('')}</tr></thead><tbody>${keys.map(k => `<tr><td class="mono">${esc(k)}</td>${flat.map(f => `<td class="mono">${esc(f.get(k) ?? 'not set')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 }
 
+// a result's [label, metric, format]: for a planner other than the default, those of planning with the planner named.
+const shown = r => RESULTS[r.kind] ?? (r.kind.startsWith('plan-') ? [`${RESULTS.plan[0]} [${esc(r.kind.slice(5))} planner]`, ...RESULTS.plan.slice(1)] : null);
+
 function renderResults(host, all) {
-  const rows = all.filter(r => RESULTS[r.kind]?.[1] === r.metric).sort((a, b) => a.kind.localeCompare(b.kind) || b.mean - a.mean), W = 180;
+  const rows = all.filter(r => shown(r)?.[1] === r.metric).sort((a, b) => a.kind.localeCompare(b.kind) || b.mean - a.mean), W = 180;
   if (!rows.length) { host.innerHTML = '<p class="muted">No result files yet</p>'; return; }
   host.innerHTML = `<table><thead><tr><th>Run</th><th>Metric</th><th class="n">Seeds</th><th class="n">Mean</th><th class="n">95% interval</th><th></th></tr></thead><tbody>${rows.map(r => {
-    const [name, , f] = RESULTS[r.kind], ci = r.half_width ?? 0, same = rows.filter(o => o.kind === r.kind), lo = Math.min(...same.map(o => o.mean - (o.half_width ?? 0))), hi = Math.max(...same.map(o => o.mean + (o.half_width ?? 0)));
+    const [name, , f] = shown(r), ci = r.half_width ?? 0, same = rows.filter(o => o.kind === r.kind), lo = Math.min(...same.map(o => o.mean - (o.half_width ?? 0))), hi = Math.max(...same.map(o => o.mean + (o.half_width ?? 0)));
     const pad = (hi - lo || Math.abs(hi) || 1) * .1, px = v => 6 + (v - lo + pad) / (hi - lo + 2 * pad) * (W - 12), range = r.n > 1 ? `${f(r.mean - ci)} to ${f(r.mean + ci)}` : 'one seed';
     return `<tr><td>${esc(r.name)}</td><td>${name}</td><td class="n">${r.n}</td><td class="n">${f(r.mean)}</td><td class="n">${range}</td>
       <td><svg width="${W}" height="14" role="img" aria-label="${f(r.mean)}, ${r.n > 1 ? '95% interval ' + range : 'one seed'}"><line class="ci-axis" x1="6" x2="${W - 6}" y1="7" y2="7"/><line class="ci" x1="${px(r.mean - ci)}" x2="${px(r.mean + ci)}" y1="7" y2="7"/><circle class="ci-dot" cx="${px(r.mean)}" cy="7" r="4"/></svg></td></tr>`;
