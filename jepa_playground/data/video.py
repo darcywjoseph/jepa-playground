@@ -243,8 +243,8 @@ class FakeVideoClips(VideoClips):
     """VideoClips over random videos held in memory, for tests. Reads no files.
 
     Each video is uint8 [num_frames + 4, size, size, 3], the layout of a decoded cache video, so clips
-    are cut, augmented and normalised exactly as in VideoClips. The videos are the same for the same seed.
-    The split is held out from num_videos videos as from a cache.
+    are cut, augmented and normalised exactly as in VideoClips. The 20 videos are always the same.
+    The split is held out from them as from a cache.
     """
 
     def __init__(
@@ -255,19 +255,16 @@ class FakeVideoClips(VideoClips):
         test_fraction: float | None,
         augmentations: Sequence[nn.Module] = (),
         random_start: bool = False,
-        num_videos: int = 20,
-        num_classes: int = 4,
-        seed: int = 0,
     ) -> None:
 
-        generator = torch.Generator().manual_seed(seed)
+        generator = torch.Generator().manual_seed(0)
         frames = [
             torch.randint(0, 256, (num_frames + 4, size, size, 3), dtype=torch.uint8, generator=generator)
-            for _ in range(num_videos)
+            for _ in range(20)
         ]
-        labels = torch.randint(0, num_classes, (num_videos,), generator=generator)
-        classes = [f"fake_{i}" for i in range(num_classes)]
-        names = [f"fake_{i}" for i in range(num_videos)]
+        labels = torch.randint(0, 4, (20,), generator=generator)
+        classes = [f"fake_{i}" for i in range(4)]
+        names = [f"fake_{i}" for i in range(20)]
         data = {"frames": frames, "labels": labels, "names": names, "classes": classes}
         super().__init__(data, num_frames, split, test_fraction, augmentations, random_start)
 
