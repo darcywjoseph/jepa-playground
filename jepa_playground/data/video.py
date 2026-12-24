@@ -98,13 +98,13 @@ def build_kinetics_cache(data_dir: str, frameskip: int, size: int) -> pathlib.Pa
         if extracted.exists():
             continue
         logger.info(f"extracting {part.name}")
-        for stale in root.glob("cache_*.pt"):  # every size and frameskip lacks this part's videos.
-            stale.unlink()
         # a folder of this run's own, so two runs started together do not extract into the same one.
         partial = pathlib.Path(tempfile.mkdtemp(dir=root, prefix="videos.partial."))
         try:
             with tarfile.open(part) as tar:
                 tar.extractall(partial, filter="data")
+            for stale in root.glob("cache_*.pt"):  # every size and frameskip lacks this part's videos.
+                stale.unlink(missing_ok=True)  # another run may have deleted it first.
             video_dir.mkdir(exist_ok=True)
             if not extracted.exists():
                 partial.rename(extracted)
