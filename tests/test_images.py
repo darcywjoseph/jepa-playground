@@ -309,6 +309,10 @@ def test_lejepa_trains_and_evaluates_on_a_folder_of_images_with_the_imagenette_c
     eval_cli.main()
     assert (run.run_dir(config) / "result-knn.json").is_file()
     assert tsne.stat().st_mtime_ns == drawn_at  # slow to draw, so the checkpoint's image is kept
+    index = run.run_dir(config) / "media.jsonl"
+    index.write_text("".join(line for line in index.read_text().splitlines(keepends=True) if "tsne" not in line))
+    eval_cli.main()
+    assert "media/tsne/" in index.read_text()  # an image without its index line is drawn again
     assert not [record for record in caplog.records if record.levelno == logging.WARNING]
     run.media_file(run.run_dir(config), "neighbours", 3).unlink()
     eval_cli.main()

@@ -240,7 +240,9 @@ def main() -> None:
 
     def drawn(kind: str) -> bool:
         file = run.media_file(args.run_dir, kind, step)
-        return file.is_file() and file.stat().st_mtime_ns >= (args.run_dir / "ckpt.pt").stat().st_mtime_ns
+        # a resumed training drops the index lines of the images drawn after its checkpoint.
+        indexed = file.relative_to(args.run_dir).as_posix() in (args.run_dir / "media.jsonl").read_text()
+        return file.is_file() and indexed and file.stat().st_mtime_ns >= (args.run_dir / "ckpt.pt").stat().st_mtime_ns
 
     # t-SNE is slow and the neighbours image reads the data, so each is skipped when the checkpoint's is drawn.
     if not drawn("tsne"):
