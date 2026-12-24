@@ -41,6 +41,12 @@ def test_success_is_both_joints_near_the_angles_of_the_goal(
     assert env.step(np.zeros(2, dtype=np.float32))[2] is success
 
 
+def test_the_goal_is_never_more_than_half_a_turn_of_the_shoulder_from_the_start(env: Any) -> None:
+    for seed in range(200):
+        env.reset(seed=seed)
+        assert abs(env.goal_state[0] - env.data.qpos[0]) <= np.pi
+
+
 def test_a_frame_shows_the_arm_but_not_the_target_or_the_speed(env: Any) -> None:
     def frame(*state: float) -> np.ndarray:
         env._set_state(state)

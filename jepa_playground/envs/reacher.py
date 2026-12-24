@@ -63,6 +63,8 @@ class ReacherEnv(gymnasium.Env):
 
         super().reset(seed=seed)
         start, goal = self.np_random.uniform(-POSE_LIMITS, POSE_LIMITS, (2, 2))
+        # the same pose by the shorter way round: the shoulder has no stop, and a pose a turn away is no success.
+        goal[0] = start[0] + (goal[0] - start[0] + np.pi) % (2 * np.pi) - np.pi
         angle, distance = self.np_random.uniform(0, 2 * np.pi), self.np_random.uniform(*TARGET_DISTANCES)
         self._place(start, np.zeros(2))
         self.target = distance * np.array([np.sin(angle), np.cos(angle)])
