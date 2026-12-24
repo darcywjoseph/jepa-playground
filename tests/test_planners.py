@@ -113,6 +113,11 @@ def test_a_sampling_planner_refuses_a_topk_above_its_samples(name: str) -> None:
         PLANNERS[name](quadratic, 3, LOW, HIGH, generator=seeded(), num_envs=3, samples=16)
 
 
+def test_mppi_refuses_a_temperature_of_zero() -> None:
+    with pytest.raises(ValueError, match="temperature is 0"):
+        PLANNERS["mppi"](quadratic, 3, LOW, HIGH, generator=seeded(), num_envs=3, temperature=0)
+
+
 def test_icem_refuses_to_keep_as_many_plans_as_it_samples() -> None:
     with pytest.raises(ValueError, match="keep is 8, but samples is 8"):
         icem.plan(quadratic, 3, LOW, HIGH, generator=seeded(), num_envs=3, samples=8, topk=8, keep=8)
