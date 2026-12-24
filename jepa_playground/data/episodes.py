@@ -259,7 +259,7 @@ def append_episodes(
 
     def taken() -> Iterator[Any]:
         while (item := handed.get()) is not None:
-            if isinstance(item, Exception):
+            if isinstance(item, BaseException):
                 raise item
             yield item
 
@@ -275,13 +275,13 @@ def append_episodes(
         reader = arrow.RecordBatchReader.from_batches(schema, taken())
         mode = "create" if dataset is None else "append"
         writing = pool.submit(lance.write_dataset, reader, str(path), mode=mode)
-        error: Exception | None = None
+        error: BaseException | None = None
         try:
             for batch in batches(pool):
                 hand(batch)
                 if writing.done():
                     break
-        except Exception as raised:
+        except BaseException as raised:
             error = raised
         hand(error)
         try:
