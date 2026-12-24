@@ -1,4 +1,4 @@
-"""The Scene environment: its steps and frames against published ones, its locks, state, success and expert."""
+"""The Scene environment: its steps and frames against published ones, its locks, state and success."""
 
 from typing import Any
 
