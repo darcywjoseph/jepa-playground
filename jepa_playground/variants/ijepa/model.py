@@ -1,7 +1,6 @@
 """I-JEPA (Image-JEPA): context encoder, target encoder + predictor."""
 
 import torch
-from torch.nn import functional as F
 
 from jepa_playground.encoder import gather_tokens
 from jepa_playground.jepa import JEPA
@@ -26,7 +25,7 @@ class IJEPA(JEPA):
             step: the optimiser step, passed to the regulariser.
 
         Returns:
-            {"loss": scalar to backpropagate}: the prediction loss between predictions and layer-normed targets. The
+            {"loss": scalar to backpropagate}: the prediction loss between predictions and normalised targets. The
             shipped config's smooth L1 follows the official code. The paper (equation 1) states a squared L2 distance,
             which is mse. With a regulariser, "loss" also holds its weighted penalty, and "prediction_loss" and
             "regularizer_loss" (unweighted) hold the two parts.
@@ -35,8 +34,7 @@ class IJEPA(JEPA):
         with torch.set_grad_enabled(self.target.gradient and torch.is_grad_enabled()):
             # target embeddings – target encoder is given the whole image
             target_embeddings = self.evaluation_encoder(images)  # [B, N, D]
-            # each patch's embeddings is rescaled to mean 0, spread 1 (no learned scale nor shift)
-            target_embeddings = F.layer_norm(target_embeddings, (target_embeddings.size(-1),))
+            target_embeddings = self.target_normalization(target_embeddings)
 
         # context encoder sees only the visible patches
         context_embeddings = self.context_encoder(images, keep_idx=context_idx)  # [B, no.patches, D]

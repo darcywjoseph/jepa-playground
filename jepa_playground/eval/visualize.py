@@ -287,6 +287,7 @@ def log_masked(
     context_idx: torch.Tensor,
     target_idxs: list[torch.Tensor],
     tokens: torch.Tensor,
+    target: torch.Tensor,
     prediction: torch.Tensor,
     frames: int = 1,
     prefix: str = "",
@@ -300,7 +301,8 @@ def log_masked(
         context_idx: the batch's visible token indices, [B, K].
         target_idxs: the batch's token indices to predict, one [B, M] per target block.
         tokens: the target encoder's tokens of the batch, [B, N, D], a clip's in order of time.
-        prediction: the predictor's output for the batch, every target block stacked, [blocks * B, M, D].
+        target: what the loss compares the prediction with at every token of the batch, [B, N, P].
+        prediction: the predictor's output for the batch, every target block stacked, [blocks * B, M, P].
         frames: time steps in an input's tokens; 1 for an image.
         prefix: goes before each kind, e.g. "pretrain/" where steps restart in each phase.
         patch_features: False leaves that image to the caller, who draws it on other inputs.
@@ -309,7 +311,7 @@ def log_masked(
     shown, num_tokens = len(pictures) // frames, tokens.size(1)
     pictures, tokens, context_idx = pictures.cpu(), tokens.detach().float().cpu(), context_idx[:shown].cpu()
     target_idxs = [idx[:shown].cpu() for idx in target_idxs]
-    wanted = F.layer_norm(tokens[:shown], (tokens.size(-1),))
+    wanted = target[:shown].detach().float().cpu()
     error = torch.full((shown, num_tokens), torch.nan)
     for made, idx in zip(prediction.detach().float().cpu().chunk(len(target_idxs)), target_idxs, strict=True):
         error.scatter_(1, idx, (made[:shown] - gather_tokens(wanted, idx)).square().mean(dim=-1))
@@ -319,8 +321,8 @@ def log_masked(
 
     nrow = frames if frames > 1 else SHOWN // 2
     context = by_picture(patch_mask(context_idx, num_tokens))
-    target = by_picture(patch_mask(torch.cat(target_idxs, dim=1), num_tokens))
-    run.log_image(path, prefix + "masks", step, mask_overlay(pictures, context, target, nrow))
+    predicted = by_picture(patch_mask(torch.cat(target_idxs, dim=1), num_tokens))
+    run.log_image(path, prefix + "masks", step, mask_overlay(pictures, context, predicted, nrow))
     run.log_image(path, prefix + "prediction_error", step, error_overlay(pictures, by_picture(error), nrow))
     if patch_features:
         log_patch_features(path, step, pictures, by_picture(tokens[:shown]), prefix + "patch_features")

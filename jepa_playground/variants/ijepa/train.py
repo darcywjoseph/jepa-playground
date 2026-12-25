@@ -36,7 +36,18 @@ def build_model(config: dict[str, Any]) -> IJEPA:
     prediction_loss = components.lookup(components.PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction")
     target = components.lookup(targets.TARGETS, loss_config["target"], "loss.target")
     regularizer = components.lookup(components.REGULARIZERS, loss_config["regularizer"], "loss.regularizer")
-    return IJEPA(encoder, predictor, prediction_loss, target, regularizer, loss_config["regularizer_weight"])
+    target_normalization = components.lookup(
+        targets.TARGET_NORMALIZATIONS, loss_config["target_normalization"], "loss.target_normalization"
+    )
+    return IJEPA(
+        encoder,
+        predictor,
+        prediction_loss,
+        target,
+        regularizer,
+        loss_config["regularizer_weight"],
+        target_normalization,
+    )
 
 
 def build(
@@ -127,10 +138,14 @@ def train(config: dict[str, Any]) -> IJEPA:
         held_out = visualize.held_out(images.load_split(config, "test").dataset).to(device)
         held_out_pictures = images.unnormalize(held_out, dataset)
 
-    def log_media(step: int, batch: Sequence[Any], tokens: torch.Tensor, prediction: torch.Tensor) -> None:
+    def log_media(
+        step: int, batch: Sequence[Any], tokens: torch.Tensor, target: torch.Tensor, prediction: torch.Tensor
+    ) -> None:
         image_batch, _, context_idx, target_idxs = batch
         pictures = images.unnormalize(image_batch[: visualize.SHOWN], dataset)
-        visualize.log_masked(path, step, pictures, context_idx, target_idxs, tokens, prediction, patch_features=False)
+        visualize.log_masked(
+            path, step, pictures, context_idx, target_idxs, tokens, target, prediction, patch_features=False
+        )
         visualize.log_held_out_features(path, step, model.evaluation_encoder, held_out, held_out_pictures)
 
     training.train_masked(

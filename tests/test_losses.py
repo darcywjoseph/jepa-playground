@@ -1,6 +1,7 @@
 """Tests for the I-JEPA and V-JEPA losses, gradient flow and target-encoder updates."""
 
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 import torch
@@ -48,6 +49,7 @@ def tiny_ijepa(
     patch_size: int = 4,
     prediction_loss: Loss = losses.smooth_l1,
     target: targets.Target = targets.EMA,
+    **parts: Any,
 ) -> IJEPA:
     torch.manual_seed(0)
     vit = VisionTransformer(
@@ -60,7 +62,7 @@ def tiny_ijepa(
         depth=1,
         num_heads=1,
     )
-    return IJEPA(vit, predictor, prediction_loss, target)
+    return IJEPA(vit, predictor, prediction_loss, target, **parts)
 
 
 def tiny_vjepa(
@@ -104,6 +106,18 @@ def test_ijepa_loss_is_smooth_l1_averaged_over_every_element() -> None:
 
     loss = model(torch.randn(2, 3, 8, 8), context_idx, target_idxs)["loss"]
     assert loss.item() == pytest.approx(0.78125, rel=1e-4)
+
+
+def test_ijepa_loss_without_target_normalization_compares_with_the_encoders_own_numbers() -> None:
+    # The target is 3 * PATTERN, so the offsets o of the test above give differences o - 2 and o + 2, two of each.
+    # Smooth L1 averages them to 1.5, 1.5, 1.5625 and 1.75 for tokens 0..3, whose mean is 1.578125.
+    model = tiny_ijepa(target_normalization=targets.TARGET_NORMALIZATIONS["none"])
+    model.add_module("target_encoder", ConstantEncoder(num_tokens=4))
+    model.add_module("predictor", OffsetPredictor(torch.tensor([0.5, 1.0, 1.5, 2.0])))
+    target_idxs = [torch.tensor([[0, 1], [2, 3]]), torch.tensor([[1, 3], [0, 2]])]
+
+    loss = model(torch.randn(2, 3, 8, 8), torch.tensor([[2], [1]]), target_idxs)["loss"]
+    assert loss.item() == pytest.approx(1.578125)
 
 
 def test_ijepa_loss_is_zero_when_the_prediction_is_the_normalised_target() -> None:

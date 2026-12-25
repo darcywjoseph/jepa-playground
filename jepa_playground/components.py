@@ -25,6 +25,7 @@ REGISTRIES: dict[str, Mapping[str, Any]] = {
     "model.predictor": PREDICTORS,
     "loss.prediction": PREDICTION_LOSSES,
     "loss.target": targets.TARGETS,
+    "loss.target_normalization": targets.TARGET_NORMALIZATIONS,
     "loss.regularizer": REGULARIZERS,
 }
 USED_ONLY_BY: dict[str, tuple[str, tuple[str, ...]]] = {

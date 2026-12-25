@@ -612,7 +612,7 @@ def train_masked(
     training_step: Callable[[Any, Any, int], dict[str, torch.Tensor]],
     load_split: Callable[[dict[str, Any], str, str | None], Labelled],
     schedule: Callable[[int], tuple[float, float | None, float]],
-    log_media: Callable[[int, Sequence[Any], torch.Tensor, torch.Tensor], None],
+    log_media: Callable[[int, Sequence[Any], torch.Tensor, torch.Tensor, torch.Tensor], None],
     phase: str | None = None,
     probe: online.OnlineProbe | None = None,
 ) -> online.OnlineProbe | None:
@@ -622,11 +622,13 @@ def train_masked(
     encoder, trains the online probe and logs. An epoch ends with the kNN check and a checkpoint.
 
     Args:
-        model: has `encode`, `evaluation_encoder`, `predictor` and `update_target_encoder(momentum)`.
+        model: has `encode`, `evaluation_encoder`, `predictor`, `target_normalization` and
+            `update_target_encoder(momentum)`.
         loader: yields batches that start with (inputs, labels).
         schedule: schedule(step) sets the optimiser's learning rate and weight decay and returns
             (learning rate, weight decay to log or None, target encoder momentum).
-        log_media: log_media(step, batch, target tokens [B, N, D], the predictor's last output) logs a step's images.
+        log_media: log_media(step, batch, the target encoder's tokens [B, N, D], the targets as the loss compares
+            them [B, N, D], the predictor's last output) logs a step's images.
         probe: an online probe to keep training; None starts one if eval.online_probe is on.
 
     Returns:
@@ -674,6 +676,6 @@ def train_masked(
                 log_collapse(path, epoch, step, collapse, phase)
 
             if media_every and step % media_every == 0:
-                log_media(step, batch, tokens, predicted["last"])
+                log_media(step, batch, tokens, model.target_normalization(tokens.float()), predicted["last"])
 
     return probe
