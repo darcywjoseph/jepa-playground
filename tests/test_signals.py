@@ -22,7 +22,7 @@ from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train_ac
 from jepa_playground.variants.vjepa2.model_ac import VJEPA2AC
-from jepa_playground.views import Mask
+from jepa_playground.views import Batch, Mask
 from tests.conftest import assert_each_action_matters
 from tests.test_bench import RUNS, tiny_config
 from tests.test_losses import tiny_ijepa
@@ -377,7 +377,7 @@ def test_the_mean_target_loss_of_the_action_conditioned_vjepa2_worked_out_by_han
     # frame 1 differs between the two episodes and frame 2 does not.
     frames = torch.tensor([[first, up, up], [first, down, up]]).view(2, 3, 1, 1, 2)
 
-    train_ac.training_step(model, (frames, torch.zeros(2, 3, 2), torch.zeros(2, 2, 2)), 0)
+    train_ac.training_step(model, Batch(frames, None, [], torch.zeros(2, 2, 4)), 0)
     signals = diagnostics.target_metrics(model.comparison)
 
     # frame 1's mean is (0, 0), which layer norm leaves at 0 and misses by 1. Frame 2 is met. The teacher-forced term
@@ -586,11 +586,11 @@ def test_the_predictions_the_diagnostics_measure_are_the_ones_the_loss_is_taken_
             made = model.representations(inputs[:, :history], batch.conditioning)["prediction_"]
             loss, wanted = (made - tokens[:, 1:]).square().mean(), terms["prediction_loss"]
         elif variant == "vjepa2_ac":
-            _, states, actions = batch
+            actions, states = batch.conditioning.split(2, dim=-1)
             assert_each_action_matters(
-                lambda taken: model.representations(tokens[:, :-1], taken, states[:, :-1])["prediction_"], actions
+                lambda taken: model.representations(tokens[:, :-1], taken, states)["prediction_"], actions
             )
-            made = model.representations(tokens[:, :-1], actions, states[:, :-1])["prediction_"]
+            made = model.representations(tokens[:, :-1], actions, states)["prediction_"]
             loss, wanted = (made - tokens[:, 1:]).abs().mean(), terms["teacher_loss"]
         else:
             target_idxs = [idx for mask in batch.masks for idx in mask.target_idxs]

@@ -78,10 +78,10 @@ JOBS = {
         model.norm_eps=1e-3 model.action_dimension=14
         optimization.epochs=12""",
     "vjepa2_ac": f"""vjepa2/toy_VJEPA2_AC {COMMON} {SCHEDULE} encoder_checkpoint=null
-        data.num_episodes=25 data.num_frames=9 data.batch_size=8 data.held_out_episodes=13 data.held_out_frames=12
+        data.num_episodes=25 data.batch_size=8 data.held_out_episodes=13 data.held_out_frames=12
         model.patch_size=16 model.tubelet_size=6 model.embedding_dimension=24 model.depth=2 model.num_heads=4
         model.predictor_dimension=60 model.predictor_num_heads=10 model.predictor_depth=5
-        loss.auto_steps=3 optimization.epochs=11 optimization.decay_fraction=0.41""",
+        optimization.epochs=11 optimization.decay_fraction=0.41""",
 }
 
 WORKERS = "data.num_workers=2"
@@ -151,7 +151,11 @@ RUNS = {
             loss.target=stopgrad loss.prediction=smooth_l1 loss.target_normalization=layer_norm""",
         "no_projector": f"{VICREG} {CLIP} {CAUSAL_ADALN} model.projector=none model.pool=mean loss.prediction=l1",
     },
-    "vjepa2_ac": {"shipped": "", "smooth_l1": "loss.prediction=smooth_l1"},
+    "vjepa2_ac": {
+        "shipped": "",
+        "smooth_l1": "loss.prediction=smooth_l1",
+        "mse": f"loss.prediction=mse loss.rollout_steps=3 views.num_frames=14 {WORKERS}",
+    },
 }
 
 # Globs under --data that a run needs. The first one's match replaces {data} in its arguments.
@@ -174,6 +178,7 @@ NEEDED = {
     "lewm tworoom": {"model.image_size", "model.action_dimension"},
     "vjepa2_ac shipped": {"model.image_size"},
     "vjepa2_ac smooth_l1": {"model.image_size"},
+    "vjepa2_ac mse": {"model.image_size"},
 }
 
 PREDICTORS = ("transformer", "transformer_rope", "causal_adaln", "block_causal")
@@ -196,13 +201,13 @@ USED_WITH = {
 # keeps its name but takes its value in another form, such as a list, is done the same way. A new key goes under
 # branch, with the value that trains as the base does, until the base has it too, and then in JOBS or RUNS.
 ONLY: dict[str, dict[str, str]] = {
-    "base": {},
-    "branch": {},
+    "base": {"vjepa2_ac": "data.num_frames=9 loss.auto_steps=3"},
+    "branch": {"vjepa2_ac": "views.num_frames=9 loss.rollout_steps=3"},
 }
 
 # Runs of settings their branch added. One is skipped while the base lacks a setting it overrides, where any other run
 # fails. Once the base has them its name must go, or the script fails. ONLY does not apply to them.
-NEW: set[str] = set()
+NEW: set[str] = {"vjepa2_ac mse"}
 
 # Augmentations and phases run in the order the config lists them.
 ORDERED = {"data.augmentations", "phases"}

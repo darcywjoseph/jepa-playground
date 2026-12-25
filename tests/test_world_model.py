@@ -5,6 +5,7 @@ import pathlib
 import pytest
 import torch
 
+from jepa_playground.data import normalised, to_pixels
 from jepa_playground.envs import toy_world
 from jepa_playground.predictor import BlockCausalPredictor
 from jepa_playground.variants.vjepa2 import train_ac
@@ -35,7 +36,7 @@ def test_vjepa2_ac_trains_on_episodes_of_its_seed_and_never_on_the_held_out_ones
 
     def starts(seed: int) -> set[tuple[float, ...]]:
         dataset = train_ac.build({**config, "run": {**config["run"], "seed": seed}}, CPU)[2].dataset
-        return {tuple(dataset[index][1][0].tolist()) for index in range(6)}  # type: ignore[arg-type]
+        return {tuple(dataset[index]["state"][0].tolist()) for index in range(6)}  # type: ignore[arg-type]
 
     held_out = train_ac.held_out_episodes(config, 4)
     held_out_starts = {tuple(held_out[index]["state"][0].tolist()) for index in range(len(held_out))}
@@ -43,6 +44,39 @@ def test_vjepa2_ac_trains_on_episodes_of_its_seed_and_never_on_the_held_out_ones
 
     assert all(not seed_starts & held_out_starts for seed_starts in by_seed)
     assert not by_seed[0] & by_seed[1] and not by_seed[1] & by_seed[2] and not by_seed[0] & by_seed[2]
+
+
+def test_each_row_of_a_vjepa2_ac_batch_is_the_action_and_state_that_lead_to_the_next_frame(
+    tmp_path: pathlib.Path,
+) -> None:
+    config = tiny_config("vjepa2_ac", tmp_path)
+
+    batch = next(iter(train_ac.build(config, CPU)[2]))
+    actions, states = train_ac.actions_and_states(batch)
+
+    assert batch.inputs.shape == (2, 4, 3, toy_world.SIZE, toy_world.SIZE)
+    assert actions.shape == states.shape == (2, 3, 2)
+    assert torch.equal(toy_world.step(states, actions)[:, :-1], states[:, 1:])
+    # the disc is the only thing this red, and its pixels average to where it is.
+    red = to_pixels(batch.inputs)[:, :, 0] > 0.8
+    pixel = (torch.arange(toy_world.SIZE) + 0.5) / toy_world.SIZE
+    count = red.sum(dim=(-2, -1))
+    drawn = torch.stack([(red.sum(dim=-2) * pixel).sum(-1) / count, (red.sum(dim=-1) * pixel).sum(-1) / count], dim=-1)
+    torch.testing.assert_close(drawn[:, :-1], states, atol=0.01, rtol=0)
+    torch.testing.assert_close(drawn[:, 1:], toy_world.step(states, actions), atol=0.01, rtol=0)
+
+
+def test_vjepa2_ac_normalises_windows_of_whole_numbers(tmp_path: pathlib.Path) -> None:
+    model, _, loader = train_ac.build(tiny_config("vjepa2_ac", tmp_path), CPU)
+    batch = next(iter(loader))
+    whole = (to_pixels(batch.inputs) * 255).round().byte()
+
+    losses = [
+        train_ac.training_step(model, batch._replace(inputs=frames), 0)["loss"].item()
+        for frames in (whole, normalised(whole))
+    ]
+
+    assert losses[0] == losses[1]
 
 
 def test_vjepa2_ac_is_a_world_model_whose_rollout_feeds_each_prediction_back_in(tmp_path: pathlib.Path) -> None:

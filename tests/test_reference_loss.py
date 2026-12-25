@@ -16,7 +16,7 @@ from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from jepa_playground.variants.vjepa2 import train_ac
-from jepa_playground.views import Mask
+from jepa_playground.views import Batch, Mask
 from tests.conftest import IJEPA_CONFIG, assert_each_action_matters, randomise, shipped_config
 from tests.test_train_smoke import AC_CONFIG, LEJEPA_CONFIG, LEWM_CONFIG, VJEPA2_CONFIG, VJEPA_CONFIG
 
@@ -458,13 +458,13 @@ def test_the_loss_of_lewm_and_its_gradients_are_those_of_the_reference(setting: 
         torch.testing.assert_close(param.grad, wanted[name], rtol=1e-3, atol=1e-5)
 
 
-AC_SIZES = """encoder_checkpoint=null data.num_frames=5 model.image_size=8 model.patch_size=4
+AC_SIZES = """encoder_checkpoint=null views.num_frames=5 model.image_size=8 model.patch_size=4
     model.embedding_dimension=24 model.depth=1 model.num_heads=2 model.predictor_dimension=36 model.predictor_depth=2
     model.predictor_num_heads=3""".split()
 AC_SETTINGS = {
     "shipped": [],
-    "one-step": ["loss.auto_steps=1", "loss.prediction=mse"],
-    "every-step": ["loss.auto_steps=4", "loss.prediction=smooth_l1", "model.tubelet_size=1"],
+    "one-step": ["loss.rollout_steps=1", "loss.prediction=mse"],
+    "every-step": ["loss.rollout_steps=4", "loss.prediction=smooth_l1", "model.tubelet_size=1"],
 }
 
 
@@ -500,7 +500,7 @@ def ac_reference_terms(
         true = [embed(frame) for frame in frames.unbind(dim=1)]
     teacher = torch.stack([error(guess(true[:frame]), frame) for frame in range(1, last + 1)]).mean()
     imagined = true[:1]
-    for _ in range(config["loss"]["auto_steps"]):
+    for _ in range(config["loss"]["rollout_steps"]):
         imagined.append(guess(imagined))
     rollout = torch.stack([error(guessed, frame) for frame, guessed in enumerate(imagined) if frame]).mean()
     return {"loss": teacher + rollout, "teacher_loss": teacher, "rollout_loss": rollout}
@@ -525,7 +525,8 @@ def test_the_loss_of_the_action_conditioned_vjepa2_and_its_gradients_are_those_o
     assert_each_action_matters(lambda taken: predict(tokens, taken, states[:, :-1])["prediction_"], actions)
     assert_each_action_matters(lambda held: predict(tokens, actions, held)["prediction_"], states[:, :-1])
 
-    terms = train_ac.training_step(model, (frames, states, actions), STEP)
+    batch = Batch(frames, None, [], torch.cat([actions, states[:, :-1]], dim=-1))
+    terms = train_ac.training_step(model, batch, STEP)
     expected = ac_reference_terms(encoder, predictor, config, frames, actions, states)
 
     assert terms.keys() == expected.keys()

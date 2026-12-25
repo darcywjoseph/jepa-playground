@@ -406,11 +406,15 @@ def check_augmented(config: dict[str, Any]) -> None:
     try_batch(maker, (3, model["image_size"], model["image_size"]), config["data"]["batch_size"])
 
 
-def check_windows(config: dict[str, Any], conditioning: Mapping[str, int]) -> None:
+def check_windows(
+    config: dict[str, Any], conditioning: Mapping[str, int], windows: Callable[[int], Dataset] | None = None
+) -> None:
     """Raises ValueError for views or a predictor that a method predicting the next frame of a window cannot use.
 
     Args:
         conditioning: as `build_views` takes it.
+        windows: windows(T) returns the training windows of T frames to try the views on, for a method that can read
+            them at once. None tries them on noise.
     """
 
     model, name = config["model"], config["views"]["type"]
@@ -428,7 +432,8 @@ def check_windows(config: dict[str, Any], conditioning: Mapping[str, int]) -> No
             "predict from and the one after it."
         )
     input_shape = (maker.num_frames, 3, model["image_size"], model["image_size"])
-    try_batch(maker, input_shape, config["data"]["batch_size"], conditioning)
+    dataset = None if windows is None else windows(maker.num_frames)
+    try_batch(maker, input_shape, config["data"]["batch_size"], conditioning, dataset)
 
 
 def try_batch(
@@ -436,12 +441,14 @@ def try_batch(
     input_shape: tuple[int, ...],
     batch_size: int,
     conditioning: Mapping[str, int] | None = None,
+    dataset: Dataset | None = None,
 ) -> None:
-    """Makes one batch of noise and leaves torch's generator as it was. Warns of targets the context shows.
+    """Makes one batch and leaves torch's generator as it was. Warns of targets the context shows.
 
     Args:
         input_shape: that of one input the model takes.
-        conditioning: as `build_views` takes it. The noise is then windows of an episode, not (input, label) pairs.
+        conditioning: as `build_views` takes it. The batch is then of windows, not of (input, label) pairs.
+        dataset: what to make the batch of. None makes it of noise.
 
     Raises:
         ValueError: if a model cannot train on the batch, or the package refuses to make it.
@@ -450,19 +457,23 @@ def try_batch(
 
     chosen = f"views.type is {maker.name!r}"
     with torch.random.fork_rng(devices=[]):
-        noise: list[Any]
-        if conditioning is None:
+        source: Any
+        if dataset is not None:
+            source = dataset
+        elif conditioning is None:
             image = torch.randn(*input_shape)
             # two labels, so that views of different images next to each other do not pass for those of one.
-            noise = [(image, index % 2) for index in range(batch_size)]
+            source = [(image, index % 2) for index in range(batch_size)]
         else:
             columns = {name: torch.randn(input_shape[0], width) for name, width in conditioning.items()}
             pixels = torch.randint(0, 256, input_shape, dtype=torch.uint8).movedim(-3, -1)
-            noise = [{"pixels": pixels, **columns}] * batch_size
+            source = [{"pixels": pixels, **columns}] * batch_size
         try:
-            data: Any = maker.wrap(cast(Dataset, noise))
+            data: Any = maker.wrap(source)
             samples = [data[index % len(data)] for index in range(batch_size)]
         except Exception as error:  # its wrap may need what only the real dataset has.
+            if dataset is not None:
+                raise
             logger.warning(
                 f"{chosen}, whose wrap does not take a plain list of samples, so no batch was tried before the run: "
                 f"{error}"

@@ -293,7 +293,8 @@ MEDIA_RUNS: dict[str, tuple[Any, str, dict[str, Any], list[str]]] = {
         AC_CONFIG,
         {
             "encoder_checkpoint": None,
-            "data": {"num_episodes": 6, "num_frames": 6, "batch_size": 2},
+            "data": {"num_episodes": 6, "batch_size": 2},
+            "views": {"num_frames": 6},
             "model": TINY_VIDEO_MODEL,
         },
         ["prediction_error"],
@@ -746,6 +747,7 @@ def test_vjepa2_trains_both_phases_and_the_cooldown_starts_from_the_pretrained_w
 class ACRun(NamedTuple):
     overrides: list[str]
     config: dict[str, Any]
+    encoder: nn.Module
     predictor: nn.Module
     encoder_at_load: State
     predictor_at_birth: State
@@ -757,7 +759,8 @@ def ac_overrides(tmp_path: pathlib.Path, encoder_checkpoint: str | None) -> list
         {
             "encoder_checkpoint": encoder_checkpoint,
             "runtime": {"device": "cpu"},
-            "data": {"num_episodes": AC_EPISODES, "num_frames": 4, "batch_size": AC_BATCH},
+            "data": {"num_episodes": AC_EPISODES, "batch_size": AC_BATCH},
+            "views": {"num_frames": 4},
             "model": TINY_VIDEO_MODEL,
             "optimization": {"epochs": AC_EPOCHS},
             "run": {"dir": str(tmp_path / "runs")},
@@ -772,7 +775,8 @@ def train_ac_recorded(overrides: list[str]) -> ACRun:
         encoders = record_builds(monkeypatch, train_ac, "load_frozen_encoder")
         predictors = record_builds(monkeypatch, components, "build_predictor")
         predictor = train_ac.train(config)
-    return ACRun(overrides, config, predictor, encoders[0][1], predictors[0][1], output.getvalue())
+    [(encoder, encoder_at_load)] = encoders
+    return ACRun(overrides, config, encoder, predictor, encoder_at_load, predictors[0][1], output.getvalue())
 
 
 def assert_ac_run_trained_only_the_predictor(ac: ACRun) -> None:
@@ -801,6 +805,8 @@ def assert_ac_run_trained_only_the_predictor(ac: ACRun) -> None:
     for name, _ in ac.predictor.named_parameters():
         assert not torch.equal(checkpoint["predictor"][name], ac.predictor_at_birth[name]), f"{name} did not train"
     assert same_state(checkpoint["encoder"], ac.encoder_at_load), "the frozen encoder changed during training"
+    assert not any(module.training for module in ac.encoder.modules())
+    assert all(param.grad is None and not param.requires_grad for param in ac.encoder.parameters())
 
     pattern = r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) teacher_loss (\S+) rollout_loss (\S+)$"
     assert len(logged_steps(ac.output, pattern)) == AC_EPOCHS * AC_EPISODES // AC_BATCH
@@ -865,16 +871,16 @@ def test_vjepa2_ac_stops_at_max_steps(tmp_path: pathlib.Path) -> None:
     assert [record["step"] for record in run_records(ac.config)[0]] == [0, 1]
 
 
-@pytest.mark.parametrize("auto_steps", [0, 4])
-def test_vjepa2_ac_refuses_a_rollout_the_clips_cannot_hold_before_starting_a_run(
-    auto_steps: int, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("rollout_steps", [0, 4])
+def test_vjepa2_ac_refuses_a_rollout_the_windows_cannot_hold_before_starting_a_run(
+    rollout_steps: int, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    overrides = [*ac_overrides(tmp_path, None), f"loss.auto_steps={auto_steps}"]
+    overrides = [*ac_overrides(tmp_path, None), f"loss.rollout_steps={rollout_steps}"]
     with pytest.raises(SystemExit) as exit_info:
         run_main(monkeypatch, training.main, AC_CONFIG, overrides)
 
     assert exit_info.value.code == 2
-    assert f"loss.auto_steps is {auto_steps}" in capsys.readouterr().err
+    assert f"loss.rollout_steps is {rollout_steps}, but a window of 4 frames" in capsys.readouterr().err
     assert not (tmp_path / "runs").exists()
 
 
@@ -1065,7 +1071,23 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
             "which needs model.predictor_head_dimension, model.predictor_mlp_dimension, model.predictor_dropout, "
             "model.predictor_output_hidden, not in this method's config.",
         ),
-        (AC_CONFIG, ["model.predictor=none", "encoder_checkpoint=null"], "'none', but the predictor is all that"),
+        *(
+            (AC_CONFIG, ["encoder_checkpoint=null", override], message)
+            for override, message in (
+                ("model.predictor=none", "'none', but the predictor is all that V-JEPA 2-AC trains."),
+                ("model.predictor=transformer", "'transformer', which requires positions, but this method has condit"),
+                ("model.predictor_dropout=0.1", "Unknown config key model.predictor_dropout."),
+                ("views.type=augmented", "'augmented', which does not take views.num_frames."),
+                ("views.num_frames=1", "'windows', whose num_frames is 1, but a window needs at least 2"),
+                ("views.num_frames=2", "loss.rollout_steps is 2, but a window of 2 frames has 1 to predict; use 1 to"),
+                ("model.image_size=32", "made inputs of shape [8, 3, 64, 64], but the model takes [8, 3, 32, 32]."),
+                ("data.num_frames=8", "Unknown config key data.num_frames."),
+                ("loss.auto_steps=2", "Unknown config key loss.auto_steps."),
+                ("loss.target=stopgrad", "Unknown config key loss.target."),
+                ("loss.regularizer=sigreg", "Unknown config key loss.regularizer."),
+                ("model.projector=mlp", "Unknown config key model.projector."),
+            )
+        ),
         (LEWM_CONFIG, ["model.predictor=gru"], "is 'gru'; use one of: none, transformer, transformer_rope, causal_"),
         *(
             (LEWM_CONFIG, ["model.predictor=none", override], f"{key} is not used when model.predictor is 'none'.")

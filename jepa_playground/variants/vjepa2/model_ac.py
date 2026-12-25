@@ -48,12 +48,12 @@ def predict_frames(
     return targets.layer_norm(predictor(tokens, None, torch.cat([actions, states], dim=-1)))
 
 
-def check_auto_steps(auto_steps: int, num_frames: int) -> None:
-    """Raises ValueError unless a clip of num_frames frames holds a rollout of auto_steps predictions."""
+def check_rollout_steps(rollout_steps: int, num_frames: int) -> None:
+    """Raises ValueError unless a window of num_frames frames holds a rollout of rollout_steps predictions."""
 
-    if not 1 <= auto_steps <= num_frames - 1:
+    if not 1 <= rollout_steps <= num_frames - 1:
         raise ValueError(
-            f"loss.auto_steps is {auto_steps}, but a clip of {num_frames} frames has {num_frames - 1} frames to "
+            f"loss.rollout_steps is {rollout_steps}, but a window of {num_frames} frames has {num_frames - 1} to "
             f"predict; use 1 to {num_frames - 1}."
         )
 
@@ -63,7 +63,7 @@ def ac_loss(
     z: torch.Tensor,
     actions: torch.Tensor,
     states: torch.Tensor,
-    auto_steps: int,
+    rollout_steps: int,
     prediction_loss: Callable[[torch.Tensor, torch.Tensor], torch.Tensor] = losses.l1,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Teacher-forcing and rollout losses.
@@ -72,8 +72,8 @@ def ac_loss(
         predictor: as `predict_frames` takes it.
         z: true frame embeddings [B, T, N, D].
         actions: [B, T - 1, A]; action t moves frame t to t + 1.
-        states: [B, T, A].
-        auto_steps: rollout length.
+        states: the state at each frame but the last, [B, T - 1, S]; any after it are not read.
+        rollout_steps: how many predictions the rollout makes, each fed back in for the next.
         prediction_loss: scalar loss between predicted and true embeddings; see jepa_playground.losses.
 
     Returns:
@@ -83,7 +83,7 @@ def ac_loss(
     def predict(frames: torch.Tensor, steps: int) -> torch.Tensor:
         return predict_frames(predictor, frames, actions[:, :steps], states[:, :steps])
 
-    check_auto_steps(auto_steps, z.size(1))
+    check_rollout_steps(rollout_steps, z.size(1))
 
     # teacher forcing: true frames 0..T-2 in, guesses for frames 1..T-1 out, all in one pass.
     steps = z.size(1) - 1
@@ -92,10 +92,10 @@ def ac_loss(
 
     # rollout: start from the true frame 0 and the teacher-forced guess for frame 1, then feed guesses back.
     rolled = torch.cat([z[:, :1], teacher[:, :1]], dim=1)  # [B, 2, N, D]
-    for n in range(1, auto_steps):
+    for n in range(1, rollout_steps):
         next_frame = predict(rolled, n + 1)[:, -1:]  # guess for frame n + 1
         rolled = torch.cat([rolled, next_frame], dim=1)
-    rollout_loss = prediction_loss(rolled[:, 1:], z[:, 1 : auto_steps + 1])
+    rollout_loss = prediction_loss(rolled[:, 1:], z[:, 1 : rollout_steps + 1])
 
     return teacher_loss, rollout_loss
 
@@ -111,14 +111,14 @@ class VJEPA2AC(nn.Module):
         vit: encoder.VisionTransformer,
         predictor: nn.Module,
         state_step: Callable[[torch.Tensor, torch.Tensor], torch.Tensor],
-        auto_steps: int,
+        rollout_steps: int,
         prediction_loss: Callable[[torch.Tensor, torch.Tensor], torch.Tensor] = losses.l1,
     ) -> None:
         super().__init__()
         self.encoder = vit
         self.predictor = predictor
         self.state_step = state_step  # (states [..., A], actions [..., A]) -> the states the actions lead to
-        self.auto_steps = auto_steps  # rollout length of the loss
+        self.rollout_steps = rollout_steps  # how many predictions the rollout of the loss makes
         self.prediction_loss = prediction_loss
 
     def encode(self, frames: torch.Tensor) -> torch.Tensor:
@@ -129,15 +129,15 @@ class VJEPA2AC(nn.Module):
     def latent_losses(
         self, tokens: torch.Tensor, actions: torch.Tensor, states: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """The teacher-forcing and rollout losses of clips whose frames are encoded already.
+        """The teacher-forcing and rollout losses of windows whose frames are encoded already.
 
         Args:
             tokens: [B, T, N, D], what `encode` gives.
-            actions: the action taken at each step but the last, [B, T - 1, A].
-            states: [B, T, S].
+            actions: the action taken at each frame but the last, [B, T - 1, A].
+            states: the state at each frame but the last, [B, T - 1, S]; any after it are not read.
         """
 
-        return ac_loss(self.predictor, tokens, actions, states, self.auto_steps, self.prediction_loss)
+        return ac_loss(self.predictor, tokens, actions, states, self.rollout_steps, self.prediction_loss)
 
     def latent_loss(self, tokens: torch.Tensor, actions: torch.Tensor, states: torch.Tensor) -> torch.Tensor:
         """The training loss, the sum of `latent_losses`."""

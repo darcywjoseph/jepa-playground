@@ -9,30 +9,32 @@ as per official implementation, the encoder is frozen and the predictor is train
 import functools
 import logging
 import pathlib
-from collections.abc import Sequence, Sized
+from collections.abc import Sized
 from typing import Any, cast
 
 import torch
 from torchvision.utils import make_grid
 
-from jepa_playground import components, encoder, losses, run, runtime, targets, training, variants, world_model
-from jepa_playground.data import to_pixels
+from jepa_playground import components, encoder, losses, run, runtime, targets, training, variants, views, world_model
+from jepa_playground.data import normalised, to_pixels
 from jepa_playground.data.episodes import Episodes
 from jepa_playground.envs import toy_world
 from jepa_playground.eval import diagnostics, visualize, world
 from jepa_playground.variants.vjepa2.model_ac import (
     VJEPA2AC,
     ac_loss,
-    check_auto_steps,
-    encode_frames,
+    check_rollout_steps,
     frame_tokens,
     predict_frames,
 )
+from jepa_playground.views import Batch
 
 logger = logging.getLogger(__name__)
 
 HELD_OUT_SEED = 1
 ACTION_WINDOWS = 12  # held-out windows the action signals are measured on; 64 would cost over two training steps
+# the columns of a window the predictor is given and their widths. In the toy world each is an x and a y.
+CONDITIONING = {"action": 2, "state": 2}
 ENCODER_KEYS = ("encoder", "image_size", "patch_size", "tubelet_size", "embedding_dimension", "depth", "num_heads")
 
 
@@ -49,10 +51,37 @@ def load_frozen_encoder(checkpoint: str | None, model_config: dict[str, Any]) ->
     return vit.requires_grad_(False).eval()
 
 
+def build_views(config: dict[str, Any]) -> views.CheckedViews:
+    """Returns the view maker views.type names, for windows of toy episodes."""
+
+    model_config = config["model"]
+    grid_size = model_config["image_size"] // model_config["patch_size"]
+    return components.build_views(config["views"], grid_size, conditioning=CONDITIONING)
+
+
+def training_episodes(config: dict[str, Any], num_frames: int) -> toy_world.Trajectories:
+    """Returns the episodes the run draws, each a window of num_frames frames."""
+
+    seed = config["run"]["seed"]
+    return toy_world.Trajectories(config["data"]["num_episodes"], num_frames, seed + (seed >= HELD_OUT_SEED))
+
+
+def build_model(config: dict[str, Any]) -> VJEPA2AC:
+    """Builds the frozen encoder and the predictor as one model, from the parts the config names."""
+
+    model_config, loss_config = config["model"], config["loss"]
+    vit = load_frozen_encoder(config["encoder_checkpoint"], model_config)
+    predictor = components.build_predictor(
+        model_config, vit, action_dimension=CONDITIONING["action"], state_dimension=CONDITIONING["state"]
+    )
+    prediction_loss = components.lookup(components.PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction")
+    return VJEPA2AC(vit, predictor, toy_world.step, loss_config["rollout_steps"], prediction_loss)
+
+
 def build(
     config: dict[str, Any], device: torch.device, phase: str | None = None
 ) -> tuple[VJEPA2AC, torch.optim.Optimizer, torch.utils.data.DataLoader]:
-    """Builds the frozen encoder and predictor as one model, the predictor's optimiser and the toy-episode loader.
+    """Builds the model, the predictor's optimiser and the loader of toy windows.
 
     Args:
         config: config dict loaded from a yaml file.
@@ -61,35 +90,22 @@ def build(
 
     Returns:
         (model, optimizer, loader). The optimiser's param groups have no learning rate or weight
-        decay set yet; the training loop sets both every step. The loader yields
-        (frames [B, T, 3, H, W], states [B, T, 2], actions [B, T - 1, 2]).
+        decay set yet; the training loop sets both every step. The loader yields a `views.Batch` of windows
+        [B, T, 3, H, W], whose conditioning is the action and then the state of each frame but the last, [B, T - 1, 4].
     """
 
-    data_config, model_config = config["data"], config["model"]
-
-    vit = load_frozen_encoder(config["encoder_checkpoint"], model_config).to(device)
-    # an action and a state of the toy world are each an x and a y.
-    predictor = components.build_predictor(model_config, vit, action_dimension=2, state_dimension=2).to(device)
-
-    seed = config["run"]["seed"]
-    dataset = toy_world.Trajectories(
-        data_config["num_episodes"], data_config["num_frames"], seed + (seed >= HELD_OUT_SEED)
-    )
-    loader = training.train_loader(dataset, data_config)
-
-    optimizer = training.build_optimizer(device, predictor)
-
-    loss_config = config["loss"]
-    prediction_loss = components.lookup(components.PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction")
-    model = VJEPA2AC(vit, predictor, toy_world.step, loss_config["auto_steps"], prediction_loss)
-    return model, optimizer, loader
+    model = build_model(config).to(device)
+    view_maker = build_views(config)
+    windows = view_maker.wrap(training_episodes(config, view_maker.num_frames))
+    loader = training.train_loader(windows, config["data"], view_maker)
+    return model, training.build_optimizer(device, model.predictor), loader
 
 
 def load_world_model(config: dict[str, Any], checkpoint: dict[str, Any], device: torch.device) -> VJEPA2AC:
     """Returns the frozen model a checkpoint of this variant holds, ready to plan with."""
 
     # the checkpoint carries the encoder, so the V-JEPA 2 run it came from is not read again.
-    model = build({**config, "encoder_checkpoint": None}, device)[0]
+    model = build_model({**config, "encoder_checkpoint": None}).to(device)
     model.encoder.load_state_dict(checkpoint["encoder"])
     model.predictor.load_state_dict(checkpoint["predictor"])
     return model.requires_grad_(False).eval()
@@ -133,19 +149,26 @@ def held_out_frames(
     return steps["pixels"], steps["action"].nan_to_num(0.0), steps["state"]
 
 
-def training_step(model: VJEPA2AC, batch: Sequence[Any], step: int) -> dict[str, torch.Tensor]:
+def actions_and_states(batch: Batch) -> tuple[torch.Tensor, torch.Tensor]:
+    """Returns the action taken at each frame of the windows but the last and the state there, both [B, T - 1, 2]."""
+
+    assert batch.conditioning is not None
+    actions, states = batch.conditioning.split(list(CONDITIONING.values()), dim=-1)
+    return actions, states
+
+
+def training_step(model: VJEPA2AC, batch: Batch, step: int) -> dict[str, torch.Tensor]:
     """Returns the loss to backpropagate and its two terms for one batch already on the model's device.
 
     Args:
-        batch: (frames [B, T, 3, H, W], states [B, T, 2], actions [B, T - 1, 2]).
         step: the optimiser step; unused.
 
     Returns:
         {"loss": teacher_loss + rollout_loss, "teacher_loss", "rollout_loss"}.
     """
 
-    frames, states, actions = batch
-    tokens = frame_tokens(model.encoder, frames)
+    actions, states = actions_and_states(batch)
+    tokens = frame_tokens(model.encoder, normalised(batch.inputs))
     z = targets.layer_norm(tokens)
     teacher_loss, rollout_loss = model.latent_losses(z, actions, states)
 
@@ -155,7 +178,7 @@ def training_step(model: VJEPA2AC, batch: Sequence[Any], step: int) -> dict[str,
         def predictor(seen: torch.Tensor, *_: torch.Tensor) -> torch.Tensor:
             return prediction[:, : seen.size(1)]
 
-        teacher, rollout = ac_loss(predictor, target, actions, states, model.auto_steps, model.prediction_loss)
+        teacher, rollout = ac_loss(predictor, target, actions, states, model.rollout_steps, model.prediction_loss)
         return teacher + rollout
 
     model.comparison = losses.Comparison(tokens[:, 1:].float(), target[:, 1:], prediction_loss)
@@ -163,21 +186,17 @@ def training_step(model: VJEPA2AC, batch: Sequence[Any], step: int) -> dict[str,
 
 
 @torch.no_grad()
-def log_media(
-    path: pathlib.Path, step: int, model: VJEPA2AC, frames: torch.Tensor, states: torch.Tensor, actions: torch.Tensor
-) -> None:
+def log_media(path: pathlib.Path, step: int, model: VJEPA2AC, batch: Batch) -> None:
     """Logs for the viewer how far each patch of the next frame was from its teacher-forced prediction.
 
-    The first two episodes of the batch are run again. Their frames after the first are drawn one episode per row,
+    The first two windows of the batch are run again. Their frames after the first are drawn one window per row,
     and under them the same frames coloured by error, since every patch is predicted and the colour hides the frame.
-
-    Args:
-        frames, states, actions: a batch as `training_step` takes it.
     """
 
     shown = 2
-    z = encode_frames(model.encoder, frames[:shown])
-    prediction = predict_frames(model.predictor, z[:, :-1], actions[:shown], states[:shown, :-1])
+    frames, (actions, states) = batch.inputs, actions_and_states(batch)
+    z = model.encode(frames[:shown])
+    prediction = predict_frames(model.predictor, z[:, :-1], actions[:shown], states[:shown])
     error = (prediction - z[:, 1:]).abs().mean(dim=-1).flatten(0, 1).float().cpu()
     pictures = to_pixels(frames[:shown, 1:].flatten(0, 1)).cpu()
     steps = frames.size(1) - 1
@@ -194,7 +213,7 @@ def train(config: dict[str, Any]) -> torch.nn.Module:
     device, settings, path = training.start(config)
     model, optimizer, loader = build(config, device)
     vit, predictor = model.encoder, model.predictor
-    dataset = cast(toy_world.Trajectories, loader.dataset)
+    dataset = training_episodes(config, build_views(config).num_frames)
     full = logs_config["diagnostics"] == "full"
     if logs_config["diagnostics_every"]:
         held_out = held_out_frames(config, dataset, 2 * config["model"]["embedding_dimension"])
@@ -244,7 +263,7 @@ def train(config: dict[str, Any]) -> torch.nn.Module:
             training.log_diagnostics(path, epoch, step, {**metrics, **signals}, pooled=pooled)
         if logs_config["media_every"] and step % logs_config["media_every"] == 0:
             with runtime.autocast(device, settings):
-                log_media(path, step, model, *batch)
+                log_media(path, step, model, batch)
 
     return predictor
 
@@ -272,12 +291,12 @@ def resolve(config: dict[str, Any]) -> None:
 
 
 def check(config: dict[str, Any]) -> None:
-    """Raises ValueError, in one line, for a predictor, a rollout length or shares of the run that cannot work."""
+    """Raises ValueError, in one line, for views, a predictor, a rollout or shares of the run that cannot work."""
 
-    components.check_predictor(config["model"], "conditioning")
+    components.check_windows(config, CONDITIONING, functools.partial(training_episodes, config))
     if config["model"]["predictor"] == "none":
         raise ValueError("model.predictor is 'none', but the predictor is all that V-JEPA 2-AC trains.")
-    check_auto_steps(config["loss"]["auto_steps"], config["data"]["num_frames"])
+    check_rollout_steps(config["loss"]["rollout_steps"], build_views(config).num_frames)
     warmup, decay = (config["optimization"][key] for key in ("warmup_fraction", "decay_fraction"))
     if min(warmup, decay) < 0 or warmup + decay > 1:
         raise ValueError(

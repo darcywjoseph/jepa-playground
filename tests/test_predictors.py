@@ -71,7 +71,7 @@ def test_vjepa2_ac_gives_its_predictor_the_action_then_the_state_of_each_frame()
     actions = torch.tensor([[[1.0, 2.0], [3.0, 4.0]]])
     states = torch.tensor([[[10.0, 20.0], [30.0, 40.0], [50.0, 60.0]]])
 
-    train_ac.ac_loss(recorder, torch.randn(1, 3, 4, 6), actions, states, auto_steps=2)
+    train_ac.ac_loss(recorder, torch.randn(1, 3, 4, 6), actions, states, rollout_steps=2)
 
     both = [[[1.0, 2.0, 10.0, 20.0], [3.0, 4.0, 30.0, 40.0]]]
     assert recorder.seen == [both, both]  # the teacher-forced pass, then the second step of the rollout
@@ -102,7 +102,7 @@ def test_vjepa2_ac_layer_norms_each_prediction_before_it_is_scored_or_fed_back()
     up, down = [-1.0, 1.0], [1.0, -1.0]  # layer norm keeps both, and takes 5 * up + 7 = (2, 12) back to up
     zeros = torch.zeros(1, 3, 2)
     teacher, rolled = train_ac.ac_loss(
-        predictor, torch.tensor([up, down, down]).view(1, 3, 1, 2), zeros[:, :2], zeros, auto_steps=2
+        predictor, torch.tensor([up, down, down]).view(1, 3, 1, 2), zeros[:, :2], zeros, rollout_steps=2
     )
     # teacher forcing predicts up then down and misses frame 1 by 2. The rollout predicts up twice and misses both.
     assert (teacher.item(), rolled.item()) == pytest.approx((1.0, 2.0), abs=1e-4)

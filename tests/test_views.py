@@ -20,6 +20,7 @@ from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.lejepa import train as lejepa_train
 from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.vjepa import train as vjepa_train
+from jepa_playground.variants.vjepa2 import train_ac
 from jepa_playground.views import (
     AugmentedViews,
     Batch,
@@ -32,6 +33,7 @@ from jepa_playground.views import (
 from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, VARIANTS, as_overrides
 from tests.test_components import tiny_overrides
 from tests.test_train_smoke import (
+    AC_CONFIG,
     LEJEPA_CONFIG,
     LEWM_CONFIG,
     TINY_LEJEPA_MODEL,
@@ -576,6 +578,57 @@ def test_windows_in_a_file_of_ones_own_train_lewm_and_are_evaluated_and_benchmar
     assert status == 0, output
 
 
+NOISY = '''
+import os
+import pathlib
+
+import torch
+from torch.utils.data import Dataset
+
+from jepa_playground.views import Batch
+
+
+class Noisy:
+    """Windows of frames, with noise added to the states."""
+
+    provides = "conditioning"
+    num_masks = 0
+
+    def __init__(self, num_frames: int, noise: float, conditioning_columns: tuple) -> None:
+        self.num_frames, self.noise, self.columns = num_frames, noise, conditioning_columns
+
+    def wrap(self, dataset: Dataset) -> Dataset:
+        return dataset
+
+    def __call__(self, samples: list) -> Batch:
+        frames = torch.stack([window["pixels"] for window in samples]).movedim(-1, 2)
+        action, state = (torch.stack([window[name] for window in samples])[:, :-1] for name in self.columns)
+        with pathlib.Path("drawn.txt").open("a") as file:
+            file.write(f"{os.getpid()} {self.noise} {self.columns} {list(frames.shape)}\\n")
+        return Batch(frames, None, [], torch.cat([action, state + self.noise * torch.randn_like(state)], dim=-1))
+'''
+
+
+def test_windows_in_a_file_of_ones_own_train_the_action_conditioned_vjepa2_from_the_command_line(
+    tmp_path: pathlib.Path,
+) -> None:
+    (tmp_path / "noisy.py").write_text(NOISY)
+    config_with_views(tmp_path / "mine.yaml", AC_CONFIG, {"type": "noisy.Noisy", "num_frames": 4, "noise": 0.1})
+    data = {"num_episodes": 12, "batch_size": 4, "num_workers": 2}
+    tiny = as_overrides({"encoder_checkpoint": None, "model": TINY_VIDEO_MODEL, "data": data})
+
+    overrides = [*tiny, "runtime.device=cpu", "optimization.max_steps=2", "views.noise=0.3", "views.num_frames=3"]
+
+    status, output = command(tmp_path, "train", "mine.yaml", *overrides, "run.dir=runs", "run.name=noisy")
+
+    assert status == 0, output
+    assert torch.load(tmp_path / "runs/noisy/ckpt.pt")["step"] == 2
+    drawn = [line.split(" ", 1) for line in (tmp_path / "drawn.txt").read_text().splitlines()]
+    # the command itself tries one batch, and each worker draws its own.
+    assert len({process for process, _ in drawn}) == 3
+    assert {rest for _, rest in drawn} == {"0.3 ('action', 'state') [4, 3, 3, 64, 64]"}
+
+
 def test_a_config_with_a_mask_of_ones_own_is_still_checked_against_the_shipped_one(tmp_path: pathlib.Path) -> None:
     path = config_with_views(tmp_path / "mine.yaml", IJEPA_CONFIG, {"type": RANDOM_PATCHES, "visible_share": 0.5})
     text = pathlib.Path(path).read_text()
@@ -642,6 +695,15 @@ def test_a_config_with_a_mask_of_ones_own_is_still_checked_against_the_shipped_o
         (LEWM_CONFIG, {"type": "multiblock"}, [], "gives positions, but this method trains on windows of frames with"),
         (LEWM_CONFIG, {"type": "augmented"}, [], "gives whole views of an image, but this method trains on windows"),
         (LEWM_CONFIG, {"type": "windows"}, [], "Missing config key views.num_frames."),
+        *(
+            (AC_CONFIG, views, ["encoder_checkpoint=null"], message)
+            for views, message in (
+                ({"type": "multiblock"}, "gives positions, but this method trains on windows of frames with"),
+                ({"type": "windows"}, "Missing config key views.num_frames."),
+                ({"type": f"{__name__}.SaysNoLength"}, "SaysNoLength', a class without num_frames, which it"),
+                ({"type": f"{__name__}.OnlyActions", "num_frames": 4}, "conditioning has shape [32, 3, 2], but must"),
+            )
+        ),
         (
             LEWM_CONFIG,
             {"type": "windows", "num_frames": 4, "conditioning_columns": ["state"]},
@@ -933,6 +995,13 @@ def test_windows_may_be_normalised_already(tmp_path: pathlib.Path, monkeypatch: 
     assert batch.inputs.dtype == torch.float32 and lewm_train.training_step(model, batch, 0)["loss"].isfinite()
 
 
+class OnlyActions(WindowViews):
+    def __call__(self, samples: list) -> Batch:
+        batch = super().__call__(samples)
+        assert batch.conditioning is not None
+        return batch._replace(conditioning=batch.conditioning[..., :2])
+
+
 class BatchesItself(Fixed):
     def __call__(self, samples: list) -> Batch:
         inputs, labels = default_collate(samples)
@@ -991,6 +1060,11 @@ class NeedsLabels(Fixed):
         return Subset(dataset, dataset.labels)
 
 
+class WindowsNeedLabels(WindowViews):
+    def wrap(self, dataset: Any) -> Dataset:
+        return Subset(dataset, dataset.labels)
+
+
 def test_a_wrap_that_needs_the_real_dataset_is_not_refused(
     tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -1000,6 +1074,14 @@ def test_a_wrap_that_needs_the_real_dataset_is_not_refused(
 
     [message] = caplog.messages
     assert "so no batch was tried before the run: " in message and "no attribute 'labels'" in message
+
+
+def test_the_check_wraps_the_real_windows_of_the_action_conditioned_vjepa2(tmp_path: pathlib.Path) -> None:
+    views = {"type": f"{__name__}.WindowsNeedLabels", "num_frames": 4}
+    config = load_config(config_with_views(tmp_path / "mine.yaml", AC_CONFIG, views), ["encoder_checkpoint=null"])
+
+    with pytest.raises(OutsideError, match="'Trajectories' object has no attribute 'labels'"):
+        train_ac.check(config)
 
 
 BUGS = {
@@ -1122,6 +1204,7 @@ def test_a_target_may_share_tokens_with_the_context_and_the_check_says_how_many(
         (vjepa_train, "vjepa/kinetics400_VJEPA"),
         (lejepa_train, "lejepa/cifar10_LeJEPA"),
         (lewm_train, "lewm/pusht_LeWM"),
+        (train_ac, "vjepa2/toy_VJEPA2_AC"),
     ],
 )
 def test_the_check_of_the_views_leaves_the_random_numbers_as_they_were(train: Any, shipped: str) -> None:

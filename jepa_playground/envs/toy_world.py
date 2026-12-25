@@ -52,7 +52,7 @@ def step(states: torch.Tensor, actions: torch.Tensor) -> torch.Tensor:
 
 
 class Trajectories(Dataset):
-    """Random-action episodes. Item i is always the same episode (seeded by i)."""
+    """Random-action episodes, each of them one window. Item i is always the same episode (seeded by i)."""
 
     def __init__(self, num_episodes: int, num_frames: int, seed: int = 0) -> None:
         self.num_episodes = num_episodes
@@ -68,7 +68,10 @@ class Trajectories(Dataset):
         return self.seed * 1_000_003 + index
 
     def sample(self, index: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Returns the background [3, SIZE, SIZE], states [T, 2] and actions [T - 1, 2] of episode index."""
+        """Returns the background [3, SIZE, SIZE], states [T, 2] and actions [T, 2] of episode index.
+
+        Action t moves frame t to t + 1. The last is NaN, as it has no frame to lead to.
+        """
 
         generator = torch.Generator().manual_seed(self.episode_seed(index))
         background = random_background(generator)
@@ -77,13 +80,13 @@ class Trajectories(Dataset):
         states = [MARGIN + torch.rand(2, generator=generator) * (1 - 2 * MARGIN)]
         for action in actions:
             states.append(step(states[-1], action))
-        return background, torch.stack(states), actions
+        return background, torch.stack(states), torch.cat([actions, torch.full((1, 2), torch.nan)])
 
-    def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Returns frames [T, 3, SIZE, SIZE], states [T, 2] and actions [T - 1, 2] (action t moves frame t -> t+1)."""
+    def __getitem__(self, index: int) -> dict[str, torch.Tensor]:
+        """Returns "pixels" (normalised already, float32 [T, SIZE, SIZE, 3]), "action" and "state" (both [T, 2])."""
 
         background, states, actions = self.sample(index)
-        return render(states, background), states, actions
+        return {"pixels": render(states, background).movedim(-3, -1), "action": actions, "state": states}
 
 
 def episodes(num_episodes: int, num_frames: int, seed: int) -> list[dict[str, torch.Tensor]]:
@@ -100,7 +103,7 @@ def episodes(num_episodes: int, num_frames: int, seed: int) -> list[dict[str, to
         result.append(
             {
                 "pixels": (draw(states, background) * 255).round().byte().permute(0, 2, 3, 1),
-                "action": torch.cat([actions, torch.full((1, 2), torch.nan)]),
+                "action": actions,
                 "state": states,
                 "proprio": states,
                 "seed": torch.full((num_frames,), trajectories.episode_seed(index)),
