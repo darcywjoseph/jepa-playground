@@ -9,7 +9,14 @@ from typing import Any
 import yaml
 
 # settings that cannot change a result, so the seeds of one experiment may differ in them.
-SAME_RESULT = {"run.resume", "run.dir", "data.data_dir", "logging.log_every", "logging.diagnostics_every"}
+SAME_RESULT = {
+    "run.resume",
+    "run.dir",
+    "data.data_dir",
+    "logging.log_every",
+    "logging.diagnostics_every",
+    "logging.snapshot_every",
+}
 # what a resume may change. The ones outside SAME_RESULT let a run continue on another machine.
 RESUME_MAY_CHANGE = SAME_RESULT | {
     "runtime.device",
@@ -23,6 +30,7 @@ NULL_TYPES: dict[str, type] = {
     "max_steps": int,
     "diagnostics_every": int,
     "media_every": int,
+    "snapshot_every": int,
     "knn_every": int,
     "grad_clip": float,
     "pretrain_checkpoint": str,
