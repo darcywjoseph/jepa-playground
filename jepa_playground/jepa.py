@@ -86,23 +86,23 @@ class JEPA(nn.Module):
 
         return self.evaluation_encoder(inputs)
 
-    def representations(
-        self, inputs: torch.Tensor, context_idx: torch.Tensor, target_idx: torch.Tensor
-    ) -> dict[str, torch.Tensor]:
+    def representations(self, inputs: torch.Tensor, *masks: torch.Tensor) -> dict[str, torch.Tensor]:
         """Returns the tokens `diagnostics.collapse_metrics` measures.
 
         Args:
             inputs: unmasked inputs, as `encode` takes them.
-            context_idx: [B, K] tokens the predictor is given the embeddings of.
-            target_idx: [B, M] tokens it predicts. Give every input the same ones, or their positions alone make the
-                predictions differ.
+            masks: for each mask type, the [B, K] tokens the predictor is given the embeddings of and then the [B, M]
+                it predicts. Give every input the same ones, or their positions alone make the predictions differ.
         """
 
         made = {"": self.encode(inputs)}
         if self.target.copies:
             made["context_encoder_"] = self.context_encoder(inputs)
-        context = self.projector(self.context_encoder(inputs, keep_idx=context_idx))
-        return {**made, "prediction_": self.predictor(context, context_idx, target_idx)}
+        predictions = []
+        for mask_index, (context_idx, target_idx) in enumerate(zip(masks[::2], masks[1::2], strict=True)):
+            context = self.projector(self.context_encoder(inputs, keep_idx=context_idx))
+            predictions.append(self.predictor(context, context_idx, target_idx, mask_index))
+        return {**made, "prediction_": torch.cat(predictions, dim=1)}
 
     def trained_parts(self) -> dict[str, nn.Module]:
         """Returns the modules that gradients train, by the name their gradient norm is logged under."""

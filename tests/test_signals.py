@@ -1,6 +1,7 @@
 """The training signals: each against values worked out by hand, and against a separate computation on tiny models."""
 
 import copy
+import json
 import pathlib
 from collections.abc import Callable
 from typing import Any
@@ -9,12 +10,13 @@ import pytest
 import torch
 from torch import nn
 
-from jepa_playground import losses, runtime, targets, training, variants
+from jepa_playground import losses, run, runtime, targets, training, variants
 from jepa_playground.encoder import gather_tokens
 from jepa_playground.envs import toy_world
 from jepa_playground.eval import diagnostics
 from jepa_playground.variants.lejepa.model import LeJEPA
 from jepa_playground.variants.lewm import train as lewm_train
+from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2.model_ac import VJEPA2AC
 from jepa_playground.variants.vjepa2.train_ac import training_step as ac_step
 from tests.test_bench import RUNS, tiny_config
@@ -280,22 +282,50 @@ def test_a_method_with_one_encoder_measures_it_once(target: targets.Target) -> N
     assert made.keys() == {"", "prediction_"}
 
 
-@pytest.mark.parametrize(("variant", "phase"), [run for run in RUNS if run[0] in ("ijepa", "vjepa")])
-def test_every_held_out_input_gets_the_same_mask_and_drawing_it_leaves_the_random_stream_alone(
-    variant: str, phase: str | None, tmp_path: pathlib.Path
+@pytest.mark.parametrize(("variant", "mask_types"), [("ijepa", 1), ("vjepa", 2)])
+def test_every_held_out_input_gets_the_same_masks_and_drawing_them_leaves_the_random_stream_alone(
+    variant: str, mask_types: int, tmp_path: pathlib.Path
 ) -> None:
     config = tiny_config(variant, tmp_path / "no-data")
-    loader = variants.method(config).build(config, CPU, phase)[2]
+    loader = variants.method(config).build(config, CPU, None)[2]
     inputs = torch.stack([loader.dataset[index][0] for index in range(3)])
     before = torch.get_rng_state()
 
-    context_idx, target_idx = training.held_out_mask(loader, inputs)
+    masks = training.held_out_masks(loader, inputs)
 
     assert torch.equal(torch.get_rng_state(), before)
-    assert len(context_idx) == len(target_idx) == 3
-    assert len(context_idx.unique(dim=0)) == len(target_idx.unique(dim=0)) == 1
-    assert not set(context_idx[0].tolist()) & set(target_idx[0].tolist())
-    assert all(map(torch.equal, training.held_out_mask(loader, inputs), (context_idx, target_idx)))
+    assert len(masks) == 2 * mask_types
+    assert all(len(idx) == 3 and len(idx.unique(dim=0)) == 1 for idx in masks)
+    for context_idx, target_idx in zip(masks[::2], masks[1::2], strict=True):
+        assert not set(context_idx[0].tolist()) & set(target_idx[0].tolist())
+    assert all(map(torch.equal, training.held_out_masks(loader, inputs), masks))
+
+
+def test_a_vjepa_run_logs_the_collapse_of_its_predictions_for_all_mask_types_together(tmp_path: pathlib.Path) -> None:
+    config = tiny_config("vjepa", tmp_path / "no-data")
+    config["optimization"].update(max_steps=2, start_lr=1e-2, lr=1e-2)
+    model = vjepa_train.train(config)
+    loader = vjepa_train.build(config, CPU)[2]
+    videos = training.held_out_inputs(config, vjepa_train.load_split, 384)
+
+    small, small_target, large, large_target = training.held_out_masks(loader, videos)
+    with torch.no_grad(), diagnostics.eval_mode(model):
+        made = [
+            model.predictor(model.context_encoder(videos, keep_idx=context_idx), context_idx, target_idx, mask_index)
+            for mask_index, (context_idx, target_idx) in enumerate([(small, small_target), (large, large_target)])
+        ]
+    pooled = torch.cat(made, dim=1).mean(dim=1)
+
+    logged = records(config)[-1]
+    assert logged["prediction_feature_std"] == pytest.approx(pooled.std(dim=0).mean().item(), rel=1e-4)
+    assert logged["prediction_rankme"] == pytest.approx(diagnostics.effective_rank(pooled), rel=1e-4)
+
+
+def records(config: dict[str, Any]) -> list[dict[str, Any]]:
+    """Returns what a run's diagnostics logged, one record for each reading."""
+
+    lines = (run.run_dir(config) / "metrics.jsonl").read_text().splitlines()
+    return [record for record in map(json.loads, lines) if "rankme" in record]
 
 
 def test_lewm_measures_its_predictions_with_the_actions_taken_at_the_held_out_frames(tmp_path: pathlib.Path) -> None:

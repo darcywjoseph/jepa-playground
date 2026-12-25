@@ -614,18 +614,19 @@ def held_out_inputs(
     return visualize.held_out(dataset, collapse_count(len(cast(Sized, dataset)), count))
 
 
-def held_out_mask(loader: DataLoader, inputs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    """Returns one (context_idx, target_idx) of the loader's collator, the first, repeated for each of inputs.
+def held_out_masks(loader: DataLoader, inputs: torch.Tensor) -> list[torch.Tensor]:
+    """Returns the context_idx and target_idx of one mask of each type of the loader's collator, one after the other.
 
-    Every input gets the same mask, so their predictions differ only by what the predictor reads in the context.
+    Each is repeated for every one of inputs, so their predictions differ only by what the predictor reads in the
+    context. I-JEPA has one mask type, whose target blocks are all drawn alike, and gives its first block.
     """
 
     with torch.random.fork_rng(devices=[]):
         torch.default_generator.manual_seed(0)
-        *_, context_idx, target_idxs = loader.collate_fn([(inputs[0], 0)])
-    if isinstance(context_idx, list):  # one per mask in V-JEPA
-        context_idx = context_idx[0]
-    return context_idx.expand(len(inputs), -1), target_idxs[0].expand(len(inputs), -1)
+        *_, context_idxs, target_idxs = loader.collate_fn([(inputs[0], 0)])
+    if isinstance(context_idxs, torch.Tensor):  # I-JEPA's one context
+        context_idxs, target_idxs = [context_idxs], target_idxs[:1]
+    return [idx.expand(len(inputs), -1) for mask in zip(context_idxs, target_idxs, strict=True) for idx in mask]
 
 
 def train_masked(
@@ -667,7 +668,7 @@ def train_masked(
     total = total_steps(config, loader, phase)
     if logs_config["diagnostics_every"]:
         inputs = held_out_inputs(config, load_split, 2 * config["model"]["embedding_dimension"], phase)
-        held_out = (inputs, *held_out_mask(loader, inputs))
+        held_out = (inputs, *held_out_masks(loader, inputs))
     with contextlib.ExitStack() as hooks:
         target_output, watching = online.watch_target_tokens(model.evaluation_encoder)
         hooks.enter_context(watching)
