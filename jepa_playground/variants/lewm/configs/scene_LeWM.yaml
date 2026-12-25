@@ -41,7 +41,7 @@ model:
 loss:
   regularizer: sigreg # sigreg | vicreg | none (a penalty on each time step's latents against collapse)
   regularizer_weight: 0.09 # lambda: loss = prediction loss + lambda * penalty. official code: 0.09; paper: 0.1
-  sigreg_projections: 1024 # random directions SIGReg tests along
+  sigreg_num_slices: 1024 # random directions SIGReg tests along
 
 optimization:
   epochs: 10 # paper: 10; the official config says 100

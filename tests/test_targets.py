@@ -11,7 +11,7 @@ from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, read_js
 from tests.test_losses import OffsetPredictor, tiny_ijepa, tiny_vjepa
 from tests.test_train_smoke import run_main
 
-SHARED = [targets.STOPGRAD, targets.NONE]
+SHARED = [targets.STOPGRAD, targets.BACKPROP]
 BATCH = (torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])
 
 
@@ -29,8 +29,8 @@ def test_no_gradient_passes_through_the_target_branch_of_ema_and_stopgrad(target
     assert not target_branch_only(target).requires_grad
 
 
-def test_a_gradient_reaches_the_encoder_through_the_target_branch_of_none() -> None:
-    model = tiny_ijepa(target=targets.NONE)
+def test_a_gradient_reaches_the_encoder_through_the_target_branch_of_backprop() -> None:
+    model = tiny_ijepa(target=targets.BACKPROP)
     model.add_module("predictor", OffsetPredictor(torch.tensor([0.5, 1.0, 1.5, 2.0])))
 
     model(torch.randn(2, 3, 8, 8), *BATCH)["loss"].backward()
@@ -115,7 +115,7 @@ def test_every_target_trains_from_overrides_and_starts_from_the_same_loss(
 
     # an EMA copy starts equal to the encoder, so the first step differs in nothing but the gradient.
     first = {name: records[0]["loss"] for name, records in logged.items()}
-    assert first["ema"] == first["stopgrad"] == first["none"]
+    assert first["ema"] == first["stopgrad"] == first["backprop"]
     second = {records[1]["loss"] for records in logged.values()}
     assert len(second) == 3
     assert all("knn_acc" in records[-1] for records in logged.values())

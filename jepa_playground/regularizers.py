@@ -7,23 +7,23 @@ from torch.nn import functional as F
 VICREG_VARIANCE_WEIGHT, VICREG_COVARIANCE_WEIGHT = 25.0, 1.0
 
 
-def sigreg(embeddings: torch.Tensor, step: int, projections: int = 256) -> torch.Tensor:
+def sigreg(embeddings: torch.Tensor, step: int, num_slices: int = 256) -> torch.Tensor:
     """SIGReg (LeJEPA): how far the embeddings are from a standard normal along random directions.
 
-    Projects onto random unit directions and averages the Epps-Pulley statistic of each projection:
+    Projects onto random unit directions and averages the Epps-Pulley statistic of each slice:
     N times the integral of |empirical characteristic function - exp(-t^2 / 2)|^2 * exp(-t^2 / 2), by the trapezoid
     rule at 17 points on [0, 3], doubled for the negative half.
 
     Args:
         step: seeds the directions, so they change every step and a rerun draws the same ones.
-        projections: how many directions; LeJEPA uses 256 and LeWM 1024.
+        num_slices: how many directions; LeJEPA uses 256 and LeWM 1024.
     """
 
     with torch.autocast(embeddings.device.type, enabled=False):
         x = embeddings.float()
         # drawn on the CPU so every device gets the same directions.
         generator = torch.Generator().manual_seed(step)
-        directions = torch.randn(x.size(1), projections, generator=generator).to(x.device)
+        directions = torch.randn(x.size(1), num_slices, generator=generator).to(x.device)
         directions = directions / directions.norm(dim=0)
 
         t = torch.linspace(0, 3, 17, device=x.device)
@@ -32,8 +32,8 @@ def sigreg(embeddings: torch.Tensor, step: int, projections: int = 256) -> torch
         weights = torch.full_like(t, 2) * dt * normal
         weights[[0, -1]] /= 2
 
-        x_t = (x @ directions).unsqueeze(-1) * t  # [N, P, 17]
-        error = (x_t.cos().mean(dim=0) - normal).square() + x_t.sin().mean(dim=0).square()  # [P, 17]
+        x_t = (x @ directions).unsqueeze(-1) * t  # [N, S, 17]
+        error = (x_t.cos().mean(dim=0) - normal).square() + x_t.sin().mean(dim=0).square()  # [S, 17]
         return ((error @ weights) * x.size(0)).mean()
 
 

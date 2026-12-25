@@ -20,15 +20,23 @@ class JEPA(nn.Module):
         target: targets.Target = targets.EMA,
         regularizer: Callable[[torch.Tensor, int], torch.Tensor] | None = None,
         regularizer_weight: float = 0.0,
+        target_normalization: Callable[[torch.Tensor], torch.Tensor] = targets.layer_norm,
+        regularize_target: bool = False,
+        projector: nn.Module | None = None,
     ) -> None:
         """
         Args:
             encoder: the context encoder.
-            predictor: predicts target tokens from context tokens.
+            predictor: predicts target tokens from context tokens, both as wide as the projector gives them.
             prediction_loss: scalar loss between predictions and targets; see jepa_playground.losses.
             target: how targets are made; see jepa_playground.targets. The default is the paper's EMA copy.
-            regularizer: scalar penalty on the context embeddings; see jepa_playground.regularizers.
+            regularizer: scalar penalty on the embeddings; see jepa_playground.regularizers.
             regularizer_weight: what the penalty is multiplied by before it is added to the loss.
+            target_normalization: applied to the targets [B, N, P] before the loss. Only I-JEPA reads it.
+            regularize_target: penalise the target embeddings [B, N, P] of the whole input too, before they are
+                normalised, and average the two penalties. Only I-JEPA reads it.
+            projector: maps the encoder's tokens [..., D] to the [..., P] that the predictor, the loss and the
+                regulariser see; None leaves them as they are.
 
         Raises:
             ValueError: if the encoder has a class token.
@@ -46,12 +54,15 @@ class JEPA(nn.Module):
         self.target = target
         self.regularizer = regularizer
         self.regularizer_weight = regularizer_weight
+        self.target_normalization = target_normalization
+        self.regularize_target = regularize_target
         self.context_encoder = encoder
+        self.projector = nn.Identity() if projector is None else projector
 
         if target.copies:
-            # target encoder starts as an exact copy of the context encoder.
-            self.target_encoder = copy.deepcopy(self.context_encoder)
-            self.target_encoder.requires_grad_(False)
+            # target encoder and projector start as exact copies of the trained ones.
+            self.target_encoder = copy.deepcopy(self.context_encoder).requires_grad_(False)
+            self.target_projector = copy.deepcopy(self.projector).requires_grad_(False)
 
         self.predictor = predictor
 
@@ -61,13 +72,20 @@ class JEPA(nn.Module):
 
         return self.target_encoder if self.target.copies else self.context_encoder
 
+    @property
+    def evaluation_projector(self) -> nn.Module:
+        """The projector the targets go through: the EMA copy if there is one, else the projector."""
+
+        return self.target_projector if self.target.copies else self.projector
+
     def encode(self, inputs: torch.Tensor) -> torch.Tensor:
-        """Returns the evaluation encoder's tokens [B, N, D] of unmasked inputs, the features evaluation uses."""
+        """Returns the evaluation encoder's tokens [B, N, D] of unmasked inputs, before the projector."""
 
         return self.evaluation_encoder(inputs)
 
     def update_target_encoder(self, momentum: float) -> None:
-        """Moves the target encoder via EMA to the context encoder; does nothing without an EMA copy."""
+        """Moves the target encoder and projector via EMA to the trained ones; does nothing without an EMA copy."""
 
         if self.target.copies:
-            ema.ema_update(self.target_encoder, self.context_encoder, momentum)
+            copies = nn.ModuleList([self.target_encoder, self.target_projector])
+            ema.ema_update(copies, nn.ModuleList([self.context_encoder, self.projector]), momentum)

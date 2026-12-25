@@ -125,6 +125,7 @@ def log_media(
     step: int,
     batch: Sequence[Any],
     tokens: torch.Tensor,
+    target: torch.Tensor,
     prediction: torch.Tensor,
     prefix: str = "",
 ) -> None:
@@ -133,6 +134,7 @@ def log_media(
     Args:
         batch: (videos [B, 3, T, H, W], labels, context_idxs, target_idxs); the last mask type is the one drawn.
         tokens: the target encoder's tokens of the batch, [B, N, D].
+        target: the same tokens as the loss compares them, normalised, [B, N, D].
         prediction: the predictor's output for the last mask type, [B, M, D].
         prefix: goes before each kind of image; V-JEPA 2 gives its phase, whose steps start again.
     """
@@ -141,7 +143,7 @@ def log_media(
     frames = videos[:2, :, ::tubelet_size].transpose(1, 2)
     pictures = to_pixels(frames.flatten(0, 1))
     visualize.log_masked(
-        path, step, pictures, context_idxs[-1], [target_idxs[-1]], tokens, prediction, frames.size(1), prefix
+        path, step, pictures, context_idxs[-1], [target_idxs[-1]], tokens, target, prediction, frames.size(1), prefix
     )
 
 

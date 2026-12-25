@@ -32,7 +32,7 @@ from jepa_playground.config import config_files, load_config
 print(json.dumps({name: load_config(name) for name in config_files()}))
 """
 
-COMMON = "runtime.device=cpu logging.log_every=7 logging.diagnostics_every=37"
+COMMON = "runtime.device=cpu logging.log_every=7 logging.diagnostics_every=37 logging.snapshot_every=17"
 FAKE_DATA = "data.fake_data=true data.num_workers=0"
 PROBES = "eval.online_probe=true eval.probe_lr=0.02"
 RATES = "optimization.start_lr=3e-4 optimization.lr=3e-3 optimization.final_lr=2e-5 optimization.weight_decay=0.06"
@@ -88,43 +88,46 @@ WORKERS = "data.num_workers=2"
 EMA = "optimization.ema=[0.9,0.97]"
 SIGREG = "loss.regularizer=sigreg loss.regularizer_weight=0.13"
 VICREG = "loss.regularizer=vicreg loss.regularizer_weight=0.13"
-PROJECTIONS = "loss.sigreg_projections=70"
+PROJECTOR = "model.projector=mlp model.projector_hidden=[44,28] model.projector_dimension=20"
 CLIP = "optimization.grad_clip=0.16"
 REAL_IMAGES = "data.fake_data=false data.data_dir={data}/.. optimization.max_steps=15"
 # Episodes train at the size they were stored at, so the patches are huge to keep this cheap.
 REAL_EPISODES = f"""data.fake_data=false data.path={{data}} model.image_size=224 model.patch_size=56
-    model.action_dimension=2 optimization.max_steps=15 {SIGREG} {PROJECTIONS} {CLIP}"""
+    model.action_dimension=2 optimization.max_steps=15 {SIGREG} {CLIP}"""
 
 # At most one run per method uses workers, because macOS takes five seconds to stop each one.
 RUNS = {
     "ijepa": {
         "shipped": f"{EMA} {WORKERS}",
         "sigreg": f"{SIGREG} loss.target=stopgrad loss.prediction=mse data.dataset=cifar100",
-        "vicreg": f"{VICREG} loss.target=none data.dataset=imagenette",
+        "vicreg": f"{VICREG} data.dataset=imagenette",
         # Small enough that the context often has to be redrawn.
         "masks": f"{EMA} mask.min_keep=20 mask.context_scale=[0.42,0.62]",
+        "projector": f"{EMA} {PROJECTOR} loss.target_normalization=none",
+        "both_views": f"""{SIGREG} loss.sigreg_num_slices=70 loss.regularizer_input=context_and_target
+            loss.target=backprop {PROJECTOR} model.projector_activation=relu""",
         "cifar10": f"{EMA} {REAL_IMAGES} model.image_size=45 eval.knn_every=1",
         "cifar100": f"{EMA} {REAL_IMAGES} model.image_size=45 data.dataset=cifar100",
     },
     "vjepa": {
         "shipped": EMA,
-        "sigreg": f"{SIGREG} loss.target=none loss.prediction=mse",
+        "sigreg": f"{SIGREG} loss.prediction=mse",
         "vicreg": f"{VICREG} loss.target=stopgrad",
         "kinetics": f"{EMA} data.fake_data=false data.data_dir={{data}} data.frameskip=6 optimization.max_steps=16",
     },
     "vjepa2": {
         "shipped": "optimization.ema=0.9",
         "sigreg": f"{SIGREG} loss.target=stopgrad phases.pretrain.max_steps=16",
-        "vicreg": f"{VICREG} loss.target=none phases.cooldown.max_steps=16",
+        "vicreg": f"{VICREG} phases.cooldown.max_steps=16",
     },
     "lejepa": {
-        "shipped": f"{SIGREG} {PROJECTIONS} {WORKERS}",
-        "vicreg": f"{VICREG} model.class_token=false model.learned_positions=false",
-        "none": "loss.regularizer=none optimization.max_steps=25",
-        "imagenette": f"{SIGREG} {PROJECTIONS} {REAL_IMAGES} data.dataset=imagenette",
+        "shipped": f"{SIGREG} {WORKERS}",
+        "vicreg": f"{VICREG} model.class_token=false",
+        "none": "loss.regularizer=none model.learned_positions=false optimization.max_steps=25",
+        "imagenette": f"{SIGREG} {REAL_IMAGES} data.dataset=imagenette",
     },
     "lewm": {
-        "shipped": f"{SIGREG} {PROJECTIONS} {CLIP} {WORKERS}",
+        "shipped": f"{SIGREG} {CLIP} {WORKERS}",
         "vicreg": f"{VICREG} {CLIP} model.history_size=1",
         "none": "loss.regularizer=none optimization.grad_clip=null",
         "pusht": f"{REAL_EPISODES} model.history_size=4",
@@ -145,8 +148,10 @@ DATA = {
 KINETICS_VIDEOS = 24
 
 # Exempt from `ambiguous`. The data fixes image_size and action_dimension, TwoRoom ships with a history of 1, and the
-# CIFAR-10 run is too short for a second epoch, so kNN has to run on the first.
+# CIFAR-10 run is too short for a second epoch, so kNN has to run on the first. main cannot set I-JEPA's number of
+# slices, so until it can the branch has to use the 256 it does.
 NEEDED = {
+    "ijepa sigreg": {"loss.sigreg_num_slices"},
     "ijepa cifar10": {"eval.knn_every"},
     "lewm vicreg": {"model.history_size"},
     "lewm pusht": {"model.image_size", "model.action_dimension"},
@@ -157,15 +162,31 @@ NEEDED = {
 
 # `train` refuses to change these unless the other key has one of the values listed.
 USED_WITH = {
+    "model.projector_hidden": ("model.projector", ("mlp",)),
+    "model.projector_dimension": ("model.projector", ("mlp",)),
     "optimization.ema": ("loss.target", ("ema",)),
+    "loss.regularizer_input": ("loss.regularizer", ("sigreg", "vicreg")),
     "loss.regularizer_weight": ("loss.regularizer", ("sigreg", "vicreg")),
-    "loss.sigreg_projections": ("loss.regularizer", ("sigreg",)),
+    "loss.sigreg_num_slices": ("loss.regularizer", ("sigreg",)),
 }
+
+BACKPROP = ("ijepa vicreg", "vjepa sigreg", "vjepa2 vicreg")
+SLICES = ("lejepa shipped", "lejepa imagenette", "lewm shipped", "lewm pusht", "lewm tworoom")
 
 # Overrides for one side, keyed by method or by run ("ijepa sigreg"). If you rename a config key, move its override here
 # from JOBS or RUNS, old name under base and new name under branch. Move the new name back after the merge. A new key
 # goes under branch until the base has it too, and then in COMMON.
-ONLY: dict[str, dict[str, str]] = {"base": {}, "branch": dict.fromkeys(JOBS, "logging.snapshot_every=17")}
+ONLY: dict[str, dict[str, str]] = {
+    "base": {**dict.fromkeys(BACKPROP, "loss.target=none"), **dict.fromkeys(SLICES, "loss.sigreg_projections=70")},
+    "branch": {
+        **dict.fromkeys(BACKPROP, "loss.target=backprop"),
+        **dict.fromkeys(SLICES, "loss.sigreg_num_slices=70"),
+    },
+}
+
+# Runs of settings their branch added. One is skipped while the base lacks a setting it overrides, where any other run
+# fails. Once the base has them it is compared like the rest, and its name can go.
+NEW = {"ijepa projector", "ijepa both_views"}
 
 # Augmentations and phases run in the order the config lists them.
 ORDERED = {"data.augmentations", "phases"}
@@ -182,6 +203,13 @@ def arguments(method: str, name: str, side: str, data: object = None) -> list[st
         argument.replace("{data}", str(data))
         for argument in " ".join([JOBS[method], RUNS[method][name], seed, *only]).split()
     ]
+
+
+def lacking(config: dict[str, Any], overrides: Iterable[str]) -> list[str]:
+    """Returns the keys that overrides set and config does not have."""
+
+    has = dict(settings(config))
+    return [key for key in (override.partition("=")[0] for override in overrides) if key not in has]
 
 
 def git(*args: str) -> str:
@@ -248,7 +276,7 @@ def ambiguous(config: dict[str, Any], shipped: Iterable[dict[str, Any]], needed:
         if value == same
     ]
     chosen = dict(settings(config))
-    unused = {key for key, (chooser, choices) in USED_WITH.items() if chosen.get(chooser) not in choices}
+    unused = {key for key, (chooser, choices) in USED_WITH.items() if chosen.get(chooser, choices[0]) not in choices}
     # A shipped value may also be a default in the code, and 0 or 1 often does nothing.
     ships = {pair for other in shipped for pair in numbers(other).items()}
     return lines + [
@@ -410,6 +438,7 @@ def main() -> None:
     folder = args.data.resolve()
     failed: list[str] = []
     skipped: list[str] = []
+    untrained: list[str] = []
     with tempfile.TemporaryDirectory(prefix="identity-") as directory:
         temporary = pathlib.Path(directory).resolve()
         trees = {"base": temporary / "tree", "branch": ROOT}
@@ -443,6 +472,12 @@ def main() -> None:
             runs = {}
             for method, name in cases(args.methods):
                 run = f"{method} {name}"
+                shipped, *overrides = arguments(method, name, "base")
+                new = lacking(configs["base"][shipped], overrides) if run in NEW else []
+                if new:
+                    untrained.append(run)
+                    print(f"{run:<20} SKIPPED, the base has no {', '.join(new)}", flush=True)
+                    continue
                 found = {pattern: min(folder.glob(pattern), default=None) for pattern in DATA.get(run, ())}
                 missing = [pattern for pattern, match in found.items() if match is None]
                 if missing:
@@ -463,7 +498,7 @@ def main() -> None:
 
             for method, name in cases(args.methods):
                 run = f"{method} {name}"
-                if run in skipped:
+                if run in (*skipped, *untrained):
                     continue
                 results = {side: runs[run, side].result() for side in trees}
                 errors = {side: result.stderr for side, result in results.items() if result.returncode}
@@ -487,6 +522,8 @@ def main() -> None:
     print(f"FAILED: {', '.join(failed)}." if failed else f"All {len(runs) // 2} runs are the same.")
     if skipped:
         print(f"SKIPPED {len(skipped)} runs, so nothing checked the code that reads their data: {', '.join(skipped)}.")
+    if untrained:
+        print(f"SKIPPED {len(untrained)} runs the base cannot train, so nothing checked them: {', '.join(untrained)}.")
     if alone:
         print("NOT COMPARED, as one side lacks them. Check that its code does what the value on the other side says:")
         print(*(f"    {name}" for name in alone), sep="\n")

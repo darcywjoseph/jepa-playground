@@ -26,6 +26,19 @@ def test_a_prediction_loss_averages_its_error_over_every_element(name: str, expe
     assert components.PREDICTION_LOSSES[name](PREDICTION, TARGET).item() == pytest.approx(expected)
 
 
+def test_combine_averages_the_losses_and_the_penalties_and_weights_only_the_penalties() -> None:
+    one, two, three, six = torch.tensor([1.0, 2.0, 3.0, 6.0])
+
+    terms = losses.combine([one, three], [two, six], 0.25)
+
+    assert {name: term.item() for name, term in terms.items()} == {
+        "loss": 3.0,
+        "prediction_loss": 2.0,
+        "regularizer_loss": 4.0,
+    }
+    assert losses.combine([one, three], [], 0.25) == {"loss": torch.tensor(2.0)}
+
+
 def test_lookup_returns_the_part_and_refuses_an_unknown_name_with_the_key_and_the_known_names() -> None:
     assert components.lookup(components.PREDICTION_LOSSES, "mse", "loss.prediction") is losses.mse
 
@@ -34,7 +47,17 @@ def test_lookup_returns_the_part_and_refuses_an_unknown_name_with_the_key_and_th
 
 
 @pytest.mark.parametrize(
-    "key", ["model.encoder", "model.predictor", "loss.prediction", "loss.target", "loss.regularizer"]
+    "key",
+    [
+        "model.encoder",
+        "model.projector",
+        "model.predictor",
+        "loss.prediction",
+        "loss.target",
+        "loss.target_normalization",
+        "loss.regularizer",
+        "loss.regularizer_input",
+    ],
 )
 def test_ijepa_is_not_built_from_a_part_that_is_not_registered(key: str) -> None:
     config = shipped_config(IJEPA_CONFIG, [f"{key}=mystery"])
@@ -115,6 +138,19 @@ def test_build_predictor_builds_the_named_predictor_at_the_size_the_config_gives
     assert predictor.mask_token.shape == (1, 1, 64) and predictor.mask_token.any()
 
 
+def test_build_projector_and_predictor_take_the_projected_width_only_from_a_projector() -> None:
+    sizes = {"projector_hidden": [40], "projector_activation": "gelu", "projector_dimension": 56}
+    vit = components.build_encoder(MODEL)
+    context, context_idx, target_idx = torch.zeros(2, 10, 48), torch.zeros(2, 10).long(), torch.zeros(2, 3).long()
+    for name, width in (("mlp", 56), ("none", 48)):
+        model_config = {**MODEL, **sizes, "projector": name}
+
+        projected = components.build_projector(model_config)(context)
+        prediction = components.build_predictor(model_config, vit)(projected, context_idx, target_idx)
+
+        assert projected.shape == (2, 10, width) and prediction.shape == (2, 3, width)
+
+
 def test_build_predictor_covers_a_clip_and_takes_what_the_method_decides() -> None:
     vit = components.build_encoder(MODEL, num_frames=12, tubelet_size=3)
     predictor = components.build_predictor(MODEL, vit, num_mask_tokens=4, zero_init_mask_tokens=True)
@@ -175,7 +211,11 @@ def test_the_train_cli_refuses_an_unknown_part_before_starting_a_run(
             ["loss.regularizer_weight=0.1"],
             "loss.regularizer_weight is only used when loss.regularizer is sigreg or vicreg",
         ),
-        (["loss.regularizer=vicreg", "loss.sigreg_projections=64"], "loss.sigreg_projections is only used when"),
+        (
+            ["loss.regularizer_input=context_and_target"],
+            "loss.regularizer_input is only used when loss.regularizer is sigreg or vicreg",
+        ),
+        (["loss.regularizer=vicreg", "loss.sigreg_num_slices=64"], "loss.sigreg_num_slices is only used when"),
     ],
 )
 def test_check_refuses_an_override_that_only_a_part_not_chosen_uses(overrides: list[str], error: str) -> None:

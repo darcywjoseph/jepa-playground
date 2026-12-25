@@ -107,8 +107,8 @@ def test_a_batch_holds_the_views_of_an_image_next_to_each_other_with_its_label_r
 
 
 def test_sigreg_tests_along_as_many_directions_as_the_config_says() -> None:
-    config = shipped_config("lejepa/configs/cifar10_LeJEPA.yaml", ["loss.sigreg_projections=7"])
+    config = shipped_config("lejepa/configs/cifar10_LeJEPA.yaml", ["loss.sigreg_num_slices=7"])
 
     regularizer = lejepa_train.build_model(config).regularizer
 
-    assert isinstance(regularizer, functools.partial) and regularizer.keywords == {"projections": 7}
+    assert isinstance(regularizer, functools.partial) and regularizer.keywords == {"num_slices": 7}

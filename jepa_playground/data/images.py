@@ -208,6 +208,13 @@ def load_images(
     return Labelled(dataset, source.num_classes or len(dataset.classes))  # type: ignore[attr-defined]
 
 
+def check(config: dict[str, Any]) -> None:
+    """Raises ValueError, in one line, unless data.dataset and data.augmentations are known."""
+
+    check_dataset(config["data"]["dataset"])
+    build_augmentations(config["data"]["augmentations"], config["model"]["image_size"])
+
+
 def load_split(config: dict[str, Any], split: str, phase: str | None = None) -> Labelled:
     """Returns split of data.dataset without augmentation, for evaluation; phase is unused."""
 

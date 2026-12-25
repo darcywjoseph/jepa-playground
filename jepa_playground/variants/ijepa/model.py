@@ -1,8 +1,8 @@
 """I-JEPA (Image-JEPA): context encoder, target encoder + predictor."""
 
 import torch
-from torch.nn import functional as F
 
+from jepa_playground import losses
 from jepa_playground.encoder import gather_tokens
 from jepa_playground.jepa import JEPA
 
@@ -26,7 +26,7 @@ class IJEPA(JEPA):
             step: the optimiser step, passed to the regulariser.
 
         Returns:
-            {"loss": scalar to backpropagate}: the prediction loss between predictions and layer-normed targets. The
+            {"loss": scalar to backpropagate}: the prediction loss between predictions and normalised targets. The
             shipped config's smooth L1 follows the official code. The paper (equation 1) states a squared L2 distance,
             which is mse. With a regulariser, "loss" also holds its weighted penalty, and "prediction_loss" and
             "regularizer_loss" (unweighted) hold the two parts.
@@ -34,12 +34,11 @@ class IJEPA(JEPA):
 
         with torch.set_grad_enabled(self.target.gradient and torch.is_grad_enabled()):
             # target embeddings – target encoder is given the whole image
-            target_embeddings = self.evaluation_encoder(images)  # [B, N, D]
-            # each patch's embeddings is rescaled to mean 0, spread 1 (no learned scale nor shift)
-            target_embeddings = F.layer_norm(target_embeddings, (target_embeddings.size(-1),))
+            target_embeddings = self.evaluation_projector(self.evaluation_encoder(images))  # [B, N, P]
+            normalized_target = self.target_normalization(target_embeddings)
 
         # context encoder sees only the visible patches
-        context_embeddings = self.context_encoder(images, keep_idx=context_idx)  # [B, no.patches, D]
+        context_embeddings = self.projector(self.context_encoder(images, keep_idx=context_idx))  # [B, K, P]
 
         # predictor predicts every target block in a single predictor call. (stacked them along B dim)
         # parallelised version of applying predictor every time
@@ -48,16 +47,11 @@ class IJEPA(JEPA):
         prediction = self.predictor(
             context_embeddings.repeat(num_blocks, 1, 1), context_idx.repeat(num_blocks, 1), all_target_idx
         )
-        target = torch.cat([gather_tokens(target_embeddings, idx) for idx in target_idxs], dim=0)
+        target = torch.cat([gather_tokens(normalized_target, idx) for idx in target_idxs], dim=0)
 
-        prediction_loss = self.prediction_loss(prediction, target)
-        if self.regularizer is None:
-            return {"loss": prediction_loss}
-
-        # one mean-pooled embedding per image, so the penalty is about spread across the batch.
-        regularizer_loss = self.regularizer(context_embeddings.mean(dim=1), step)
-        return {
-            "loss": prediction_loss + self.regularizer_weight * regularizer_loss,
-            "prediction_loss": prediction_loss,
-            "regularizer_loss": regularizer_loss,
-        }
+        penalties = []
+        if self.regularizer is not None:
+            penalized = [context_embeddings, target_embeddings] if self.regularize_target else [context_embeddings]
+            # one mean-pooled embedding per image, so the penalty is about spread across the batch.
+            penalties = [self.regularizer(embeddings.mean(dim=1), step) for embeddings in penalized]
+        return losses.combine([self.prediction_loss(prediction, target)], penalties, self.regularizer_weight)

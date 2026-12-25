@@ -1,5 +1,6 @@
 """The comparisons behind tests/identity.py: which differences between two trees it reports."""
 
+import itertools
 import json
 import pathlib
 from typing import Any
@@ -8,7 +9,20 @@ import pytest
 import torch
 
 from jepa_playground.config import config_files, load_config
-from tests.identity import DATA, NEEDED, RUNS, ambiguous, arguments, cases, compare_configs, compare_runs
+from tests.identity import (
+    DATA,
+    JOBS,
+    NEEDED,
+    NEW,
+    RUNS,
+    ambiguous,
+    arguments,
+    cases,
+    compare_configs,
+    compare_runs,
+    lacking,
+    settings,
+)
 
 LINES = [{"step": 0, "loss": 0.5}, {"step": 1, "loss": 0.25}, {"step": 1, "knn_acc": 0.75}]
 WEIGHTS = {"encoder.weight": torch.arange(6.0).view(2, 3), "encoder.count": torch.tensor(3)}
@@ -140,6 +154,19 @@ def test_no_run_could_train_the_same_from_the_wrong_setting(run: str) -> None:
     assert ambiguous(config, [load_config(name) for name in config_files()], NEEDED.get(run, ())) == []
 
 
+@pytest.mark.parametrize("method", JOBS)
+def test_no_two_switches_agree_in_every_run_of_a_method(method: str) -> None:
+    # `ambiguous` cannot ask this of one run: of any three switches two are equal.
+    runs = []
+    for name in RUNS[method]:
+        path, *overrides = arguments(method, name, "branch", "data")
+        runs.append({key: value for key, value in settings(load_config(path, overrides)) if type(value) is bool})
+    values = {key: [run[key] for run in runs] for key in runs[0]}
+    varied = {key: seen for key, seen in values.items() if len(set(seen)) > 1}
+
+    assert [pair for pair in itertools.combinations(varied, 2) if varied[pair[0]] == varied[pair[1]]] == []
+
+
 RUN: dict[str, dict[str, Any]] = {
     "model": {"depth": 2, "predictor_depth": 5, "drop_path": 0.3},
     "loss": {"target": "ema"},
@@ -171,10 +198,20 @@ def test_a_number_that_two_settings_share_or_that_ships_is_ambiguous(
 
 
 def test_a_setting_the_run_does_not_use_may_ship() -> None:
-    config = {**RUN, "loss": {"target": "none"}, "optimization": SHIPS["optimization"]}
+    config = {**RUN, "loss": {"target": "stopgrad"}, "optimization": SHIPS["optimization"]}
 
     assert ambiguous(config, [SHIPS]) == []
 
 
+def test_a_setting_of_a_part_the_method_cannot_choose_is_always_used() -> None:
+    config = {"model": {"projector_hidden": 36}}
+
+    assert ambiguous(config, [config]) == ["model.projector_hidden is 36, which is 0, 1 or a value that ships"]
+
+
+def test_lacking_names_the_overridden_settings_a_config_does_not_have() -> None:
+    assert lacking(RUN, ["model.depth=3", "model.projector=mlp", "loss.target=ema"]) == ["model.projector"]
+
+
 def test_every_run_named_beside_the_runs_exists() -> None:
-    assert {*DATA, *NEEDED} <= {f"{method} {name}" for method, names in RUNS.items() for name in names}
+    assert {*DATA, *NEEDED, *NEW} <= {f"{method} {name}" for method, names in RUNS.items() for name in names}

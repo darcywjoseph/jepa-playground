@@ -2,6 +2,7 @@
 
 import json
 import pathlib
+from typing import Any
 
 import pytest
 import torch
@@ -9,7 +10,12 @@ from torch import nn
 from torch.utils.data import TensorDataset
 from torchvision.io import read_image
 
+from jepa_playground import components
+from jepa_playground.encoder import gather_tokens
 from jepa_playground.eval import visualize
+from jepa_playground.variants.ijepa import train as ijepa_train
+from tests.conftest import IJEPA_CONFIG, shipped_config
+from tests.test_components import tiny_overrides
 
 WHITE = torch.ones(1, 3, 4, 4)
 
@@ -150,6 +156,56 @@ def test_log_neighbours_logs_nothing_for_inputs_that_are_not_pictures(tmp_path: 
     visualize.log_neighbours(tmp_path, 0, split, split, data, data)
 
     assert not (tmp_path / "media.jsonl").exists()
+
+
+def test_the_prediction_error_is_the_distance_to_the_target_it_is_given(tmp_path: pathlib.Path) -> None:
+    target = torch.arange(24.0).view(2, 4, 3)
+    prediction = target[:, [1, 3]] + torch.tensor([0.0, 2.0])[None, :, None]
+
+    visualize.log_masked(
+        tmp_path,
+        0,
+        WHITE,
+        torch.zeros(2, 1).long(),
+        [torch.tensor([[1, 3]] * 2)],
+        torch.randn(2, 4, 5),
+        target,
+        prediction,
+    )
+
+    image = read_image(str(tmp_path / "media" / "prediction_error" / "00000000.png")) / 255
+    right, wrong = image[:, 0, 3].tolist(), image[:, 3, 3].tolist()
+    assert wrong == pytest.approx(visualize.ERROR, abs=0.01)
+    assert right == pytest.approx([0.2 * value for value in visualize.ERROR], abs=0.01)
+
+
+@pytest.mark.parametrize("target", ["ema", "stopgrad", "backprop"])
+@pytest.mark.parametrize("projector", ["none", "mlp"])
+@pytest.mark.parametrize("normalization", ["layer_norm", "none"])
+def test_the_prediction_error_is_drawn_against_the_target_the_loss_used(
+    normalization: str, projector: str, target: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    compared: list[torch.Tensor] = []
+    drawn: list[tuple[Any, ...]] = []
+
+    def prediction_loss(prediction: torch.Tensor, wanted: torch.Tensor) -> torch.Tensor:
+        compared.append(wanted.detach().clone())
+        return nn.functional.mse_loss(prediction, wanted)
+
+    monkeypatch.setitem(components.PREDICTION_LOSSES, "mse", prediction_loss)
+    monkeypatch.setattr(visualize, "log_masked", lambda *args, **kwargs: drawn.append(args))
+    chosen = [
+        "logging.media_every=1",
+        f"loss.target={target}",
+        f"loss.target_normalization={normalization}",
+        f"model.projector={projector}",
+        "model.projector_dimension=20",
+    ]
+    ijepa_train.train(shipped_config(IJEPA_CONFIG, [*tiny_overrides(tmp_path, "mse"), *chosen]))
+
+    assert len(drawn) == len(compared) == 2
+    for (*_, target_idxs, _, wanted, _), used in zip(drawn, compared, strict=True):
+        torch.testing.assert_close(torch.cat([gather_tokens(wanted, idx) for idx in target_idxs]), used)
 
 
 class Patches(nn.Module):
