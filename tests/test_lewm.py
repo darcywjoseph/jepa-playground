@@ -122,7 +122,7 @@ def lewm_run_dir(lewm_run: pathlib.Path, tmp_path: pathlib.Path) -> pathlib.Path
 
 
 def test_training_logs_finite_losses_and_saves_a_checkpoint(lewm_run: pathlib.Path) -> None:
-    records, collapse = run_records({"run": {"dir": str(lewm_run.parent), "name": lewm_run.name}})
+    records, collapse = run_records({"variant": "lewm", "run": {"dir": str(lewm_run.parent), "name": lewm_run.name}})
     assert len(records) > 2 and collapse
     assert all(torch.isfinite(torch.tensor(record["loss"])) for record in records)
     assert {"prediction_loss", "regularizer_loss"} <= set(records[0])
@@ -144,7 +144,7 @@ def test_lewm_trains_on_a_lance_dataset_read_by_loader_workers(tmp_path: pathlib
     run_dir = train_tiny_run(
         tmp_path, "data.fake_data=false", f"data.path={path}", "data.num_workers=1", "optimization.max_steps=2"
     )
-    records, _ = run_records({"run": {"dir": str(run_dir.parent), "name": run_dir.name}})
+    records, _ = run_records({"variant": "lewm", "run": {"dir": str(run_dir.parent), "name": run_dir.name}})
     losses = [record["loss"] for record in records]
     assert len(losses) == 2 and all(math.isfinite(loss) for loss in losses)
 
@@ -152,7 +152,7 @@ def test_lewm_trains_on_a_lance_dataset_read_by_loader_workers(tmp_path: pathlib
 def test_the_shipped_schedule_moves_the_learning_rate_every_step_as_the_official_code_does(
     lewm_run: pathlib.Path,
 ) -> None:
-    records, _ = run_records({"run": {"dir": str(lewm_run.parent), "name": lewm_run.name}})
+    records, _ = run_records({"variant": "lewm", "run": {"dir": str(lewm_run.parent), "name": lewm_run.name}})
     last_epoch = [record["lr"] for record in records if record["epoch"] == 1]
 
     assert len(last_epoch) > 1 and len(set(last_epoch)) == len(last_epoch)

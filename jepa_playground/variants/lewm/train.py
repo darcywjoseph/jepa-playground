@@ -159,17 +159,19 @@ def training_step(model: LeWM, batch: Sequence[Any], step: int) -> dict[str, tor
     return terms
 
 
-def held_out_frames(config: dict[str, Any], count: int) -> torch.Tensor:
-    """Returns count frames [count, 1, 3, H, W] of held-out episodes; of training ones, with a warning, if none are.
+def held_out_frames(config: dict[str, Any], count: int) -> tuple[torch.Tensor, torch.Tensor]:
+    """Returns count frames [count, 1, 3, H, W] of held-out episodes and the action [count, 1, A] taken at each.
 
-    Episodes with fewer give each of their frames once, with a warning.
+    They are of training episodes, with a warning, if none are held out. Episodes with fewer give each of their frames
+    once, with a warning.
     """
 
-    training_frames, frames = split(config, all_episodes(config, 1, 1, ["pixels"]))
+    training_frames, frames = split(config, all_episodes(config, 1, config["data"]["frameskip"], ["pixels", "action"]))
     if not len(frames):
         logger.warning("data.test_fraction is 0, so collapse is measured on training frames.")
         frames = training_frames
-    return visualize.held_out_frames(frames, training.collapse_count(len(frames), count))
+    steps = visualize.held_out_steps(frames, training.collapse_count(len(frames), count))
+    return steps["pixels"], steps["action"]
 
 
 def train(config: dict[str, Any]) -> LeWM:
@@ -216,8 +218,8 @@ def train(config: dict[str, Any]) -> LeWM:
 
             # after the images, because this forward pass overwrites what they are drawn from.
             if training.diagnostics_due(logs_config, step, total_steps):
-                collapse = diagnostics.collapse_metrics(model, held_out, config["data"]["batch_size"], device)
-                training.log_collapse(path, epoch, step, collapse)
+                metrics = diagnostics.collapse_metrics(model, held_out, config["data"]["batch_size"], device)
+                training.log_diagnostics(path, epoch, step, metrics)
 
     return model
 

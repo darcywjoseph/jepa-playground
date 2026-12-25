@@ -90,3 +90,8 @@ class LeJEPA(nn.Module):
         pooled = tokens[:, 0] if has_class_token else tokens.mean(dim=1)
         embedding: torch.Tensor = self.head(pooled).unsqueeze(1)
         return embedding
+
+    def representations(self, images: torch.Tensor) -> dict[str, torch.Tensor]:
+        """Returns the tokens `diagnostics.collapse_metrics` measures: only `encode`'s, as there is no predictor."""
+
+        return {"": self.encode(images)}

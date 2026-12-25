@@ -188,6 +188,17 @@ class LeWM(nn.Module):
         predicted: torch.Tensor = self.pred_proj(self.predictor(latents, actions).flatten(0, 1))
         return predicted.unflatten(0, latents.shape[:2])
 
+    def representations(self, frames: torch.Tensor, actions: torch.Tensor) -> dict[str, torch.Tensor]:
+        """Returns the tokens `diagnostics.collapse_metrics` measures.
+
+        Args:
+            frames: [B, T, 3, H, W] with T at most history_size.
+            actions: [B, T, A] in environment units.
+        """
+
+        latents = self.encode(frames)
+        return {"": latents, "prediction_": self.predict(latents, self.embed_actions(actions))}
+
     def forward(self, frames: torch.Tensor, actions: torch.Tensor, step: int = 0) -> dict[str, torch.Tensor]:
         """Computes the loss for a batch of windows.
 

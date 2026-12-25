@@ -55,19 +55,18 @@ def test_effective_rank_of_features_that_are_not_finite_is_nan() -> None:
 
 
 class Encodes(nn.Module):
-    """A model whose tokens are its inputs, through layer."""
+    """A model whose only representation is its inputs, through layer."""
 
     def __init__(self, layer: nn.Module | None = None) -> None:
         super().__init__()
         self.layer = layer or nn.Identity()
 
-    def encode(self, inputs: torch.Tensor) -> torch.Tensor:
-        tokens: torch.Tensor = self.layer(inputs)
-        return tokens
+    def representations(self, inputs: torch.Tensor) -> dict[str, torch.Tensor]:
+        return {"": self.layer(inputs)}
 
 
 def measure(model: Encodes, inputs: torch.Tensor, batch_size: int = 1000) -> dict[str, float]:
-    return collapse_metrics(model, inputs, batch_size, torch.device("cpu"))
+    return collapse_metrics(model, [inputs], batch_size, torch.device("cpu"))
 
 
 def basis(size: int) -> torch.Tensor:

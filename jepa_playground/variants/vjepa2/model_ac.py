@@ -12,7 +12,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from jepa_playground import encoder, losses
+from jepa_playground import encoder, losses, targets
 from jepa_playground.data import normalised
 
 
@@ -175,6 +175,20 @@ class VJEPA2AC(nn.Module):
         """frames [B, T, 3, H, W], uint8 or already normalised -> the frozen encoder's tokens [B, T, N, D]."""
 
         return encode_frames(self.encoder, normalised(frames))
+
+    def representations(
+        self, frames: torch.Tensor, actions: torch.Tensor, states: torch.Tensor
+    ) -> dict[str, torch.Tensor]:
+        """Returns the tokens `diagnostics.collapse_metrics` measures, the predictions normalised as the loss sees them.
+
+        Args:
+            frames: [B, T, 3, H, W].
+            actions: [B, T, A].
+            states: [B, T, A].
+        """
+
+        tokens = self.encode(frames)
+        return {"": tokens, "prediction_": targets.layer_norm(self.predictor(tokens, actions, states))}
 
     def rollout(self, latents: torch.Tensor, actions: torch.Tensor, state: torch.Tensor | None = None) -> torch.Tensor:
         """Imagines the frames that follow each action sequence, feeding every prediction back in.

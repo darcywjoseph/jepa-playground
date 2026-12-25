@@ -9,7 +9,7 @@ import pathlib
 import re
 import subprocess
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any, NamedTuple
 
 import pytest
@@ -68,8 +68,26 @@ LEJEPA_IMAGENETTE_CONFIG = "lejepa/configs/imagenette_LeJEPA.yaml"
 VJEPA_CONFIG = "vjepa/configs/kinetics400_VJEPA.yaml"
 VJEPA2_CONFIG = "vjepa2/configs/kinetics400_VJEPA2.yaml"
 RUN_FILES = {"config.yaml", "meta.json", "metrics.jsonl", "ckpt.pt"}
-COLLAPSE_KEYS = {"feature_std", "feature_std_min", "rankme", "token_rankme"}
-COLLAPSE = r"epoch \d+ step (\d+) feature_std (\S+) feature_std_min (\S+) rankme (\S+) token_rankme (\S+)$"
+STATISTICS = ("feature_std", "feature_std_min", "rankme", "token_rankme")
+COLLAPSE = r"epoch \d+ step (\d+) " + " ".join(rf"{name} (\S+)" for name in STATISTICS) + r"(?: \w+ [-+.\de]+)*$"
+MASKED_SIGNALS = {
+    *(prefix + name for prefix in ("", "context_encoder_", "prediction_") for name in STATISTICS),
+}
+# what each method logs as shipped. The masked ones have a projector only if the config names one.
+SIGNALS = {
+    "ijepa": MASKED_SIGNALS,
+    "vjepa": MASKED_SIGNALS,
+    "vjepa2": MASKED_SIGNALS,
+    "lejepa": {
+        *STATISTICS,
+    },
+    "lewm": {
+        *(prefix + name for prefix in ("", "prediction_") for name in STATISTICS),
+    },
+    "vjepa2_ac": {
+        *(prefix + name for prefix in ("", "prediction_") for name in STATISTICS),
+    },
+}
 
 
 def clone_state(module: nn.Module) -> State:
@@ -139,7 +157,8 @@ def run_records(
     for record in logs:
         assert "loss" in record
     for record in collapse:
-        assert record.keys() - {"phase", "step", "epoch"} == COLLAPSE_KEYS
+        assert record.keys() - {"phase", "step", "epoch"} == SIGNALS[config["variant"]]
+        assert all(isinstance(value, int | float) for key, value in record.items() if key != "phase")
     return logs, collapse
 
 
@@ -382,8 +401,8 @@ def record_collapse_inputs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[torch.
     measured: list[tuple[torch.Tensor, int]] = []
     collapse_metrics = diagnostics.collapse_metrics
 
-    def recording(model: Any, inputs: torch.Tensor, *args: Any) -> dict[str, float]:
-        measured.append((inputs, model.encode(inputs[:2]).size(-1)))
+    def recording(model: Any, inputs: Sequence[torch.Tensor], *args: Any) -> dict[str, float]:
+        measured.append((inputs[0], model.encode(inputs[0][:2]).size(-1)))
         return collapse_metrics(model, inputs, *args)
 
     monkeypatch.setattr(diagnostics, "collapse_metrics", recording)

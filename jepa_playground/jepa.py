@@ -83,6 +83,24 @@ class JEPA(nn.Module):
 
         return self.evaluation_encoder(inputs)
 
+    def representations(
+        self, inputs: torch.Tensor, context_idx: torch.Tensor, target_idx: torch.Tensor
+    ) -> dict[str, torch.Tensor]:
+        """Returns the tokens `diagnostics.collapse_metrics` measures.
+
+        Args:
+            inputs: unmasked inputs, as `encode` takes them.
+            context_idx: [B, K] tokens the predictor is given the embeddings of.
+            target_idx: [B, M] tokens it predicts. Give every input the same ones, or their positions alone make the
+                predictions differ.
+        """
+
+        made = {"": self.encode(inputs)}
+        if self.target.copies:
+            made["context_encoder_"] = self.context_encoder(inputs)
+        context = self.projector(self.context_encoder(inputs, keep_idx=context_idx))
+        return {**made, "prediction_": self.predictor(context, context_idx, target_idx)}
+
     def update_target_encoder(self, momentum: float) -> None:
         """Moves the target encoder and projector via EMA to the trained ones; does nothing without an EMA copy."""
 

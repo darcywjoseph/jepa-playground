@@ -100,10 +100,13 @@ def held_out_episodes(config: dict[str, Any], num_steps: int, frameskip: int = 1
     return Episodes.from_episodes(episodes, num_steps, frameskip)
 
 
-def held_out_frames(config: dict[str, Any], dataset: toy_world.Trajectories, count: int) -> torch.Tensor:
-    """Returns count frames [count, 1, 3, H, W] of held-out episodes; of training ones, with a warning, if none are.
+def held_out_frames(
+    config: dict[str, Any], dataset: toy_world.Trajectories, count: int
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Returns count frames [count, 1, 3, H, W] of held-out episodes, the action taken at each and its state.
 
-    Episodes with fewer give each of their frames once, with a warning.
+    They are of training episodes, with a warning, if none are held out. Episodes with fewer give each of their frames
+    once, with a warning. The last frame of an episode has no action and gets that of standing still.
 
     Args:
         dataset: the training episodes.
@@ -115,7 +118,8 @@ def held_out_frames(config: dict[str, Any], dataset: toy_world.Trajectories, cou
         logger.warning("data.held_out_episodes is 0, so collapse is measured on training frames.")
         episodes = toy_world.episodes(min(len(dataset), count), dataset.num_frames, dataset.seed)
         frames = Episodes.from_episodes(episodes, 1)
-    return visualize.held_out_frames(frames, training.collapse_count(len(frames), count))
+    steps = visualize.held_out_steps(frames, training.collapse_count(len(frames), count))
+    return steps["pixels"], steps["action"].nan_to_num(0.0), steps["state"]
 
 
 def training_step(model: VJEPA2AC, batch: Sequence[Any], step: int) -> dict[str, torch.Tensor]:
@@ -180,7 +184,6 @@ def train(config: dict[str, Any]) -> ACPredictor:
 
     runtime.compile_modules(settings, vit, predictor)
     parts: dict[str, training.Stateful] = {"predictor": predictor, "encoder": vit, "optimizer": optimizer}
-    collapse: dict[str, float] = {}
     for epoch, step, batch in training.steps(config, path, loader, parts, device):
         learning_rate = training.warmup_hold_decay_schedule(
             step,
@@ -198,9 +201,8 @@ def train(config: dict[str, Any]) -> ACPredictor:
         if step % logs_config["log_every"] == 0:
             training.log_step(path, epoch, step, loss, learning_rate, terms)
         if training.diagnostics_due(logs_config, step, total_steps):
-            # the encoder is frozen, so one measurement holds for the whole run.
-            collapse = collapse or diagnostics.collapse_metrics(model, held_out, data_config["batch_size"], device)
-            training.log_collapse(path, epoch, step, collapse)
+            metrics = diagnostics.collapse_metrics(model, held_out, data_config["batch_size"], device)
+            training.log_diagnostics(path, epoch, step, metrics)
         if logs_config["media_every"] and step % logs_config["media_every"] == 0:
             with runtime.autocast(device, settings):
                 log_media(path, step, model, *batch)

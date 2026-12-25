@@ -1,8 +1,8 @@
-"""Signs of collapse in [N, D] features, their principal components, and eval mode for a model."""
+"""What a run logs to show how training goes wrong, principal components, and eval mode for a model."""
 
 import contextlib
 import math
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from typing import Any
 
 import torch
@@ -53,17 +53,23 @@ def effective_rank(features: torch.Tensor) -> float:
 
 
 @torch.no_grad()
-def collapse_metrics(model: Any, inputs: torch.Tensor, batch_size: int, device: torch.device) -> dict[str, float]:
-    """Measures collapse of the features evaluation uses: model's `encode` in eval mode, mean-pooled over tokens.
+def collapse_metrics(
+    model: Any, inputs: Sequence[torch.Tensor], batch_size: int, device: torch.device
+) -> dict[str, float]:
+    """Measures collapse of each representation the model makes of inputs, in eval mode and mean-pooled over tokens.
 
     Args:
-        model: its `encode` gives tokens [B, N, D], or [B, T, D] or [B, T, N, D] for a world model.
-        inputs: what `encode` takes, on any device. Use the same ones at every step, so that only the model moves
-            the numbers, and at least 2 * D of them: rankme cannot exceed their number and reads low near it.
+        model: its `representations(*inputs)` gives, by the prefix of their metrics, tokens [B, N, D], or [B, T, D] or
+            [B, T, N, D] for a world model: "" for what evaluation uses, "context_encoder_" for the encoder being
+            trained if that is another one, and "prediction_" for what a predictor outputs.
+        inputs: what `representations` takes, each [B, ...] on any device. Use the same ones at every step, so that
+            only the model moves the numbers, and at least 2 * D of them: rankme cannot exceed their number and reads
+            low near it.
         batch_size: how many inputs to encode at once.
         device: where the model lives.
 
     Returns:
+        For each representation, under its prefix:
         "feature_std": standard deviation over the batch, averaged over the D dimensions. VICReg's
             variance term holds this standard deviation up.
         "feature_std_min": the smallest of those D standard deviations.
@@ -72,16 +78,25 @@ def collapse_metrics(model: Any, inputs: torch.Tensor, batch_size: int, device: 
     """
 
     with eval_mode(model):
-        encoded = [model.encode(batch.to(device)).float().cpu() for batch in inputs.split(batch_size)]
-    tokens = torch.cat(encoded).flatten(1, -2)  # [B, N, D]
-    features = tokens.mean(dim=1)
-    std, std_min = feature_std(features)
-    return {
-        "feature_std": std,
-        "feature_std_min": std_min,
-        "rankme": effective_rank(features),
-        "token_rankme": effective_rank(tokens.flatten(0, 1)),
-    }
+        made = [
+            {
+                name: tokens.float().cpu()
+                for name, tokens in model.representations(*(x.to(device) for x in batch)).items()
+            }
+            for batch in zip(*(x.split(batch_size) for x in inputs), strict=True)
+        ]
+    metrics: dict[str, float] = {}
+    for prefix in made[0]:
+        tokens = torch.cat([batch[prefix] for batch in made]).flatten(1, -2)  # [B, N, D]
+        features = tokens.mean(dim=1)
+        std, std_min = feature_std(features)
+        metrics |= {
+            f"{prefix}feature_std": std,
+            f"{prefix}feature_std_min": std_min,
+            f"{prefix}rankme": effective_rank(features),
+            f"{prefix}token_rankme": effective_rank(tokens.flatten(0, 1)),
+        }
+    return metrics
 
 
 def principal_components(features: torch.Tensor, count: int) -> tuple[torch.Tensor, torch.Tensor]:
