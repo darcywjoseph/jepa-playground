@@ -332,7 +332,7 @@ class Pool:
     needs_class_token: bool
 
     def __call__(self, tokens: torch.Tensor) -> torch.Tensor:
-        """Returns the tokens [B, N, D] as one an input, [B, 1, D]."""
+        """Returns one token for each input, [B, 1, D], from its tokens [B, N, D]."""
 
         return self.reduce(tokens)
 
