@@ -522,9 +522,11 @@ def try_batch(
 
 
 def check_num_frames(key: str, num_frames: int, tubelet_size: int) -> None:
-    """Raises ValueError unless tubelets fill a clip of the num_frames that config key gives, or it is one image."""
+    """Raises ValueError unless the num_frames that config key gives make a clip that tubelets fill."""
 
-    if num_frames > 1 and num_frames % tubelet_size:
+    if num_frames < 2:
+        raise ValueError(f"{key} is {num_frames}, but a clip needs at least 2 frames.")
+    if num_frames % tubelet_size:
         raise ValueError(f"{key} is {num_frames}, not a multiple of model.tubelet_size, {tubelet_size}.")
 
 
