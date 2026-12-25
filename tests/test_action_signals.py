@@ -10,6 +10,7 @@ import torch
 from torch import nn
 
 from jepa_playground import losses, run, variants
+from jepa_playground.data import normalised
 from jepa_playground.data.episodes import Episodes
 from jepa_playground.envs import toy_world
 from jepa_playground.eval import __main__ as eval_cli
@@ -18,7 +19,8 @@ from jepa_playground.predictor import NoPredictor
 from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.lewm.model import LeWM
 from jepa_playground.variants.vjepa2.model_ac import VJEPA2AC
-from tests.conftest import as_overrides, shipped_config
+from jepa_playground.world_model import channels_first
+from tests.conftest import as_overrides, randomise, shipped_config
 from tests.test_bench import tiny_config
 from tests.test_signals import build, records
 from tests.test_train_smoke import AC_CONFIG, ACTION_SIGNALS, LEWM_CONFIG, same_state
@@ -190,6 +192,69 @@ def test_a_predictor_that_reads_no_actions_has_no_action_signals_and_the_run_say
 
     assert len(records(config)) == 3 and not any(ACTION_SIGNALS & reading.keys() for reading in records(config))
     assert len([message for message in caplog.messages if "the action signals are not logged" in message]) == 1
+
+
+def training_loss(variant: str, model: Any, data: dict[str, torch.Tensor], actions: str, steps: int) -> float:
+    """The prediction loss the method's training step gives the first steps of windows with one of their actions."""
+
+    frames, taken = normalised(channels_first(data["pixels"][:, :steps])), data[actions][:, :steps]
+    batch = (frames, taken) if variant == "lewm" else (frames, data["proprio"][:, :steps], taken[:, :-1])
+    module: Any = sys.modules[variants.METHODS[variant].build.__module__]
+    terms = module.training_step(model.eval(), batch, 0)
+    return float(terms["prediction_loss" if variant == "lewm" else "loss"])
+
+
+def loss_config(variant: str, tmp_path: pathlib.Path) -> dict[str, Any]:
+    """A tiny config whose loss is none of the defaults of the code."""
+
+    config = tiny_config(variant, tmp_path / "no-data")
+    if variant == "vjepa2_ac":
+        config["data"]["num_frames"] = 6
+        config["loss"].update(prediction="mse", auto_steps=2)
+    return config
+
+
+@pytest.mark.parametrize("variant", ["lewm", "vjepa2_ac"])
+@torch.no_grad()
+def test_the_action_losses_are_exactly_the_loss_of_a_training_step_on_the_same_windows(
+    variant: str, tmp_path: pathlib.Path
+) -> None:
+    config = loss_config(variant, tmp_path)
+    module: Any = sys.modules[variants.METHODS[variant].build.__module__]
+    model = module.build(config, CPU)[0]
+    randomise(model.predictor)
+    if variant == "lewm":
+        # far from 0 and 1, so that actions left in environment units would show.
+        model.action_mean.fill_(0.7)
+        model.action_std.fill_(3.0)
+    steps = 4 if variant == "lewm" else 6
+    frameskip = config["data"].get("frameskip", 1)
+    windows = world.logged_windows(lambda _: module.held_out_episodes(config, steps, frameskip), steps, 16)
+    assert windows is not None
+
+    metrics = world.action_metrics(model, windows, steps, CPU)
+
+    assert metrics["true_action_loss"] == training_loss(variant, model, windows, "action", steps)
+    assert metrics["shuffled_action_loss"] == training_loss(variant, model, windows, "other_action", steps)
+    assert metrics["shuffled_action_loss"] != metrics["true_action_loss"]
+
+
+@pytest.mark.parametrize("variant", ["lewm", "vjepa2_ac"])
+def test_a_run_logs_the_loss_of_windows_as_long_as_those_it_trains_on(variant: str, tmp_path: pathlib.Path) -> None:
+    config = loss_config(variant, tmp_path)
+    config["optimization"].update(max_steps=3, start_lr=1e-2, lr=1e-2)
+    method = variants.METHODS[variant]
+    method.train(config)  # type: ignore[misc]
+
+    module: Any = sys.modules[method.build.__module__]
+    model = module.load_world_model(config, torch.load(run.run_dir(config) / "ckpt.pt"), CPU)
+    frameskip = config["data"].get("frameskip", 1)
+    windows = world.logged_windows(lambda _: module.held_out_episodes(config, 6, frameskip), 6, module.ACTION_WINDOWS)
+    assert windows is not None
+    logged = records(config)[-1]
+    steps = 4 if variant == "lewm" else 6
+    for name, actions in (("true_action_loss", "action"), ("shuffled_action_loss", "other_action")):
+        assert logged[name] == pytest.approx(training_loss(variant, model, windows, actions, steps), rel=1e-5)
 
 
 @pytest.mark.parametrize(
