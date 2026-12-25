@@ -159,7 +159,7 @@ def result_settings(config: dict[str, Any], task: list[str]) -> dict[str, dict[s
     """
 
     if task[0] not in WORLD_TASKS:
-        features._check_source(config, "test")
+        features.check_source(config, "test")
         return probe_settings(probe_names(task), task[1:])
     settings, planner_settings = world_settings(task[0], task[1:])
     kind = fit_to_run(config, task[0], settings)
