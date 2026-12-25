@@ -45,8 +45,8 @@ TINY_LEJEPA_MODEL = {
     "embedding_dimension": 16,
     "depth": 1,
     "num_heads": 2,
-    "head_dimension": 24,
-    "projector_hidden": 32,
+    "linear_head_dimension": 24,
+    "projector_hidden": [32, 32],
 }
 AC_EPISODES, AC_BATCH, AC_EPOCHS = 6, 2, 2
 AC_CONFIG = "vjepa2/configs/toy_VJEPA2_AC.yaml"
@@ -300,7 +300,7 @@ MEDIA_RUNS: dict[str, tuple[Any, str, dict[str, Any], list[str]]] = {
     "lejepa": (
         lejepa_train,
         LEJEPA_CONFIG,
-        {"data": {**FAKE_DATA, "num_views": 2}, "model": {**TINY_LEJEPA_MODEL, "depth": 2, "drop_path": 0.5}},
+        {"data": FAKE_DATA, "views": {"num_views": 2}, "model": {**TINY_LEJEPA_MODEL, "depth": 2, "drop_path": 0.5}},
         ["patch_features", "spectrum"],
     ),
 }
@@ -447,7 +447,7 @@ def test_collapse_is_measured_on_at_least_twice_as_many_inputs_as_the_features_a
     [
         ("vjepa", "data.test_fraction=0.1", 3, 384),
         ("vjepa2", "data.test_fraction=0.1", 3, 384),
-        ("lejepa", "model.head_dimension=300", 512, 600),
+        ("lejepa", "model.linear_head_dimension=300", 512, 600),
         ("lewm", "data.test_fraction=0 model.embedding_dimension=128", 240, 256),
         ("vjepa2_ac", "data.held_out_episodes=1", 32, 48),
     ],
@@ -1015,9 +1015,9 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
             (
                 config,
                 ["views.type=tube"],
-                "views.type is 'tube', which is not known. Set it to one of: multiblock, multiblock_3d, or",
+                "views.type is 'tube', which is not known. Set it to one of: multiblock, multiblock_3d, augmented, or",
             )
-            for config in (IJEPA_CONFIG, VJEPA_CONFIG, VJEPA2_CONFIG)
+            for config in (IJEPA_CONFIG, VJEPA_CONFIG, VJEPA2_CONFIG, LEJEPA_CONFIG)
         ),
         (
             IJEPA_CONFIG,
@@ -1074,6 +1074,40 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
                     "model.predictor_dropout=0.2",
                     "model.predictor_output_hidden=32",
                 )
+            )
+        ),
+        (LEJEPA_CONFIG, ["loss.target=ema"], "'ema', but this method keeps no EMA copy of its encoder. Use stopgrad"),
+        (LEJEPA_CONFIG, ["model.pool=max"], "model.pool is 'max'; use one of: class_token, mean."),
+        (LEJEPA_CONFIG, ["views.num_views=0"], "views.num_views is 0, but an image needs at least one view."),
+        (LEJEPA_CONFIG, ["loss.regularizer_input=context"], "Unknown config key loss.regularizer_input."),
+        (LEJEPA_CONFIG, ["model.predictor_depth=2"], "Unknown config key model.predictor_depth."),
+        (LEJEPA_CONFIG, ["model.projector_hidden=64"], "model.projector_hidden is [2048, 2048] (list) in the config"),
+        (LEJEPA_CONFIG, ["loss.regularizer=vicreg", "loss.sigreg_num_slices=8"], "loss.sigreg_num_slices is only used"),
+        (LEJEPA_CONFIG, ["loss.regularizer=none", "loss.regularizer_weight=0.1"], "loss.regularizer_weight is only"),
+        *(
+            (LEJEPA_CONFIG, ["model.projector=none", f"{key}={value}"], f"{key} is only used when model.projector is")
+            for key, value in (
+                ("model.projector_hidden", "[64]"),
+                ("model.projector_activation", "gelu"),
+                ("model.projector_dimension", "64"),
+            )
+        ),
+        (
+            LEJEPA_CONFIG,
+            ["model.projector_hidden=[]", "model.projector_activation=gelu"],
+            "model.projector_activation is only used between layers, and model.projector_hidden is []",
+        ),
+        *(
+            (LEJEPA_CONFIG, [f"{key}=mystery"], f"{key} is 'mystery'; use one of: ")
+            for key in ("model.projector", "loss.prediction", "loss.target", "loss.target_normalization")
+        ),
+        *(
+            (LEJEPA_CONFIG, [f"model.predictor={name}"], f"'{name}', which requires {what}, but this method has none.")
+            for name, what in (
+                ("transformer", "positions"),
+                ("transformer_rope", "positions"),
+                ("causal_adaln", "conditioning"),
+                ("block_causal", "conditioning"),
             )
         ),
         ("ijepa/configs/missing.yaml", [], "is neither a file nor the name of a shipped config"),

@@ -119,9 +119,7 @@ def test_the_mean_target_of_a_masked_method_is_scored_only_where_the_loss_looks(
 
 
 def test_lejepa_compares_the_mean_of_an_images_views_with_the_mean_over_images() -> None:
-    model = LeJEPA(nn.Identity(), 1, num_views=2, head_dimension=1, projector_dimension=1, regularizer=None)
-    model.add_module("head", nn.Identity())
-    model.add_module("projector", nn.Identity())
+    model = LeJEPA(nn.Identity(), nn.Identity(), nn.Identity(), num_views=2, regularizer=None)
 
     terms = model(torch.tensor([0.0, 2.0, 4.0, 6.0]).view(4, 1, 1))  # two views each of two images
 
