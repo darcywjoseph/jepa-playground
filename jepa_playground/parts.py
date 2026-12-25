@@ -49,6 +49,10 @@ def _configs() -> dict[str, dict[str, Any]]:
     for config in configs.values():
         if "fake_data" in config["data"]:
             config["data"]["fake_data"] = True
+        # the checks try a batch, and a small one is refused for the same reasons.
+        for section in (config["data"], *config.get("phases", {}).values()):
+            if "batch_size" in section:
+                section["batch_size"] = 2
     return configs
 
 
