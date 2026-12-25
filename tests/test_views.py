@@ -4,6 +4,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import types
 from typing import Any
 
 import pytest
@@ -15,7 +16,7 @@ from jepa_playground import components, training
 from jepa_playground.config import load_config
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
-from jepa_playground.views import Mask, MaskedViews, MultiBlock3DViews, MultiBlockViews
+from jepa_playground.views import Batch, Mask, MaskedViews, MultiBlock3DViews, MultiBlockViews
 from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, VARIANTS, as_overrides
 from tests.test_components import tiny_overrides
 from tests.test_train_smoke import TINY_VIDEO_MODEL, VJEPA_CONFIG, run_main
@@ -139,6 +140,40 @@ def test_multiblock_square_target_is_a_contiguous_four_by_four_square() -> None:
                 top, left = int(rows.min()), int(cols.min())
                 cells = set(zip(rows.tolist(), cols.tolist(), strict=True))
                 assert cells == {(r, c) for r in range(top, top + 4) for c in range(left, left + 4)}
+
+
+@pytest.mark.parametrize(
+    "views",
+    [
+        MultiBlockViews(GRID, num_target_blocks=1, target_scale=(0.125, 0.125), target_aspect_ratio=(2.0, 2.0)),
+        MultiBlock3DViews(GRID, 1, num_target_blocks=(1,), spatial_scales=(0.125,), target_aspect_ratio=(2.0, 2.0)),
+    ],
+)
+def test_an_aspect_ratio_of_two_gives_target_blocks_twice_as_high_as_wide(views: MaskedViews) -> None:
+    torch.manual_seed(0)
+    [(_, [target])] = views(image_batch()).masks
+
+    # 0.125 of an 8x8 grid is 8 patches: 4 high and 2 wide.
+    for row in target:
+        assert (len((row // GRID).unique()), len((row % GRID).unique()), len(row)) == (4, 2, 8)
+
+
+def test_multiblock_context_covers_the_share_of_the_image_that_context_scale_gives() -> None:
+    views = MultiBlockViews(GRID, num_target_blocks=1, target_scale=(1 / 64, 1 / 64), context_scale=(0.25, 0.25))
+    torch.manual_seed(0)
+    [(context, _)] = views(image_batch()).masks
+
+    # 0.25 of an 8x8 grid is a 4x4 block, less the one patch of the target if that is inside it.
+    assert context.size(1) in (15, 16)
+    for row in context:
+        assert row.max() // GRID - row.min() // GRID == 3
+
+
+@pytest.mark.parametrize("name", ["multiblock", "multiblock_3d"])
+def test_each_input_of_a_batch_has_blocks_at_positions_of_its_own(name: str) -> None:
+    for context, target in context_target_pairs(name, seed=0)[0]:
+        assert len(context.unique(dim=0)) > 1
+        assert len(target.unique(dim=0)) > 1
 
 
 def test_multiblock_3d_returns_one_mask_per_number_of_blocks_and_batched_videos() -> None:
@@ -491,6 +526,24 @@ def test_ijepa_takes_the_3d_blocks_with_a_mask_token_for_each_mask(tmp_path: pat
     model = ijepa_train.train(load_config(path, tiny_overrides(tmp_path, "smooth_l1")))
 
     assert model.get_parameter("predictor.mask_token").size(0) == 3
+
+
+def test_mask_tokens_start_at_std_0_02_in_ijepa_and_at_zero_in_vjepa() -> None:
+    ijepa = ijepa_train.build_model(load_config("ijepa/cifar10_IJEPA", ["model.predictor_dimension=3072"]))
+    vjepa = vjepa_train.build_model(load_config("vjepa/kinetics400_VJEPA"))
+
+    assert ijepa.get_parameter("predictor.mask_token").std().item() == pytest.approx(0.02, rel=0.1)
+    assert not vjepa.get_parameter("predictor.mask_token").any()
+
+
+def test_the_diagnostics_predict_the_first_target_of_every_mask_for_every_input() -> None:
+    first, second = Mask(CONTEXT[:1], [TARGET[:1], TARGET[:1] + 8]), Mask(TARGET[:1], [CONTEXT[:1], TARGET[:1] + 16])
+    batch = Batch(torch.zeros(1), None, [first, second])
+    loader: Any = types.SimpleNamespace(collate_fn=lambda samples: batch)
+
+    masks = training.held_out_masks(loader, torch.zeros(BATCH, 3, 4, 4))
+
+    assert [idx.tolist() for idx in masks] == [idx.tolist() for idx in (CONTEXT, TARGET, TARGET, CONTEXT)]
 
 
 @pytest.mark.parametrize(("shipped", "train"), [(IJEPA_CONFIG, ijepa_train), (VJEPA_CONFIG, vjepa_train)])
