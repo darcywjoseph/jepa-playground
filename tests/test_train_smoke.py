@@ -947,6 +947,12 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
             "model.predictor_num_heads is 5, which does not divide model.predictor_dimension, 192.",
         ),
         (IJEPA_CONFIG, ["model.image_size=33"], "model.image_size is 33, not a multiple of model.patch_size, 4."),
+        (VJEPA_CONFIG, ["model.num_frames=1"], "model.num_frames is 1, but a clip needs at least 2 frames."),
+        (
+            VJEPA2_CONFIG,
+            ["phases.pretrain.num_frames=1", "model.tubelet_size=1"],
+            "phases.pretrain.num_frames is 1, but a clip needs at least 2 frames.",
+        ),
         (VJEPA_CONFIG, ["model.num_frames=15"], "model.num_frames is 15, not a multiple of model.tubelet_size, 2."),
         (
             VJEPA2_CONFIG,

@@ -24,7 +24,7 @@ def plan(
     std: float | Tensor | None = None,
     temperature: float = 0.5,
 ) -> Tensor:
-    """Plans by MPPI.
+    """Plans by MPPI, averaging the best sampled plans by how low their cost is.
 
     Args:
         cost_fn: maps candidate plans [B, S, H, A] to their costs [B, S].

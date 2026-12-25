@@ -20,10 +20,10 @@ Part = TypeVar("Part")
 
 ENCODERS: dict[str, Callable[..., encoder.VisionTransformer]] = {
     "vit": encoder.VisionTransformer,
-    "vit_rope": functools.partial(encoder.VisionTransformer, use_rope=True),
+    "vit_rope": encoder.rope_vision_transformer,
 }
 POOLS = {"class_token": encoder.CLASS_TOKEN, "mean": encoder.MEAN}
-PROJECTORS: dict[str, Callable[..., nn.Module]] = {"none": nn.Identity, "mlp": projector.MLPProjector}
+PROJECTORS: dict[str, Callable[..., nn.Module]] = {"none": projector.NoProjector, "mlp": projector.MLPProjector}
 ACTIVATIONS: dict[str, type[nn.Module]] = {"relu": nn.ReLU, "gelu": nn.GELU}
 PREDICTORS: dict[str, type[predictor.Predictor]] = {
     "none": predictor.NoPredictor,
@@ -47,11 +47,11 @@ PREDICTOR_SIZES = {
 VIEW_SIZES = {"grid_size", "num_time_steps", "conditioning_columns"}
 PREDICTION_LOSSES = {"smooth_l1": losses.smooth_l1, "l1": losses.l1, "mse": losses.mse}
 REGULARIZERS = {"none": None, "sigreg": regularizers.sigreg, "vicreg": regularizers.vicreg}
-# whether the regulariser also sees the target's embeddings.
-REGULARIZER_INPUTS = {"context": False, "context_and_target": True}
+REGULARIZER_INPUTS = {"context": regularizers.CONTEXT, "context_and_target": regularizers.CONTEXT_AND_TARGET}
 
 # map config key to the registry its value is looked up in.
 REGISTRIES: dict[str, Mapping[str, Any]] = {
+    "views.type": views.VIEWS,
     "model.encoder": ENCODERS,
     "model.pool": POOLS,
     "model.projector": PROJECTORS,
@@ -63,6 +63,8 @@ REGISTRIES: dict[str, Mapping[str, Any]] = {
     "loss.regularizer": REGULARIZERS,
     "loss.regularizer_input": REGULARIZER_INPUTS,
 }
+# the keys of REGISTRIES that also take a class from outside the package, as module.Class.
+TAKES_OUTSIDE = {"views.type"}
 USED_ONLY_BY: dict[str, tuple[str, tuple[str, ...]]] = {
     "model.projector_hidden": ("model.projector", ("mlp",)),
     "model.projector_activation": ("model.projector", ("mlp",)),
@@ -72,6 +74,20 @@ USED_ONLY_BY: dict[str, tuple[str, tuple[str, ...]]] = {
     "loss.regularizer_weight": ("loss.regularizer", ("sigreg", "vicreg")),
     "loss.sigreg_num_slices": ("loss.regularizer", ("sigreg",)),
 }
+
+
+class NeedsSetting(ValueError):
+    """The refusal of a setting that works once another one changes.
+
+    Attributes:
+        key: the config key of the other setting.
+        choices: the values of it that will do.
+    """
+
+    def __init__(self, message: str, key: str, choices: Sequence[Any]) -> None:
+        super().__init__(message)
+        self.key = key
+        self.choices = choices
 
 
 def lookup(registry: Mapping[str, Part], name: str, key: str) -> Part:
@@ -267,18 +283,20 @@ def build_loss(loss_config: dict[str, Any]) -> dict[str, Any]:
     if "regularizer_input" in loss_config:
         parts["regularize_target"] = lookup(
             REGULARIZER_INPUTS, loss_config["regularizer_input"], "loss.regularizer_input"
-        )
+        ).includes_target
     return parts
 
 
 def check_regularizer_input(loss_config: dict[str, Any]) -> None:
-    """Raises ValueError for a regulariser on targets that get no gradient."""
+    """Raises NeedsSetting for a regulariser on targets that get no gradient."""
 
     sees_target = loss_config["regularizer"] != "none" and loss_config["regularizer_input"] == "context_and_target"
     if sees_target and loss_config["target"] != "backprop":
-        raise ValueError(
+        raise NeedsSetting(
             "loss.regularizer_input is 'context_and_target', which needs loss.target=backprop: with "
-            f"{loss_config['target']!r} no gradient reaches the target's embeddings."
+            f"{loss_config['target']!r} no gradient reaches the target's embeddings.",
+            "loss.target",
+            ["backprop"],
         )
 
 
@@ -504,9 +522,11 @@ def try_batch(
 
 
 def check_num_frames(key: str, num_frames: int, tubelet_size: int) -> None:
-    """Raises ValueError unless tubelets fill a clip of the num_frames that config key gives, or it is one image."""
+    """Raises ValueError unless the num_frames that config key gives make a clip that tubelets fill."""
 
-    if num_frames > 1 and num_frames % tubelet_size:
+    if num_frames < 2:
+        raise ValueError(f"{key} is {num_frames}, but a clip needs at least 2 frames.")
+    if num_frames % tubelet_size:
         raise ValueError(f"{key} is {num_frames}, not a multiple of model.tubelet_size, {tubelet_size}.")
 
 
@@ -523,7 +543,7 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
 
     for key, registry in REGISTRIES.items():
         section, name = key.split(".")
-        if name in config.get(section, {}):
+        if name in config.get(section, {}) and key not in TAKES_OUTSIDE:
             lookup(registry, config[section][name], key)
     if "views" in config:
         check_views(config["views"])
@@ -551,6 +571,8 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
         section, name = chooser.split(".")
         chosen = config.get(section, {}).get(name)
         if chosen is not None and chosen not in choices:
-            raise ValueError(f"{key} is only used when {chooser} is {' or '.join(choices)}, and it is {chosen!r}.")
+            raise NeedsSetting(
+                f"{key} is only used when {chooser} is {' or '.join(choices)}, and it is {chosen!r}.", chooser, choices
+            )
         if key == "model.projector_activation" and not model["projector_hidden"]:
             raise ValueError(f"{key} is only used between layers, and model.projector_hidden is [], which leaves one.")

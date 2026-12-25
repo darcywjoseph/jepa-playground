@@ -7,8 +7,12 @@ from torch import nn
 from torchvision.ops import MLP
 
 
+class NoProjector(nn.Identity):
+    """Gives the embeddings back as they are."""
+
+
 class MLPProjector(nn.Module):
-    """Linear layers with batch norm and an activation between them, applied to each token on its own."""
+    """Linear layers with batch norm and an activation between them, applied to each token."""
 
     def __init__(
         self, embedding_dimension: int, hidden: Sequence[int], activation: type[nn.Module], dimension: int
