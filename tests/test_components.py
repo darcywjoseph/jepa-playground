@@ -29,6 +29,28 @@ def test_a_prediction_loss_averages_its_error_over_every_element(name: str, expe
     assert components.PREDICTION_LOSSES[name](PREDICTION, TARGET).item() == pytest.approx(expected)
 
 
+DEVICES = [
+    "cpu",
+    pytest.param("mps", marks=pytest.mark.skipif(not torch.backends.mps.is_available(), reason="needs MPS")),
+]
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("name", components.PREDICTION_LOSSES)
+def test_a_prediction_loss_of_slices_along_time_and_its_gradient_are_those_of_copies(name: str, device: str) -> None:
+    torch.manual_seed(0)
+    loss = components.PREDICTION_LOSSES[name]
+    prediction = torch.randn(2, 4, 3, 5, device=device, requires_grad=True)
+    target = torch.randn(2, 4, 3, 5, device=device)
+
+    sliced = loss(prediction[:, 1:], target[:, :-1])
+    copied = loss(prediction[:, 1:].clone(), target[:, :-1].clone())
+
+    assert torch.equal(sliced, copied)
+    gradients = (torch.autograd.grad(value, prediction)[0] for value in (sliced, copied))
+    assert torch.equal(*gradients)
+
+
 def test_combine_averages_the_losses_and_the_penalties_and_weights_only_the_penalties() -> None:
     one, two, three, six = torch.tensor([1.0, 2.0, 3.0, 6.0])
 

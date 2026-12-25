@@ -30,7 +30,8 @@ class Comparison(NamedTuple):
 def smooth_l1(prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
     """Smooth L1: quadratic in the difference below 1 and linear above it."""
 
-    return F.smooth_l1_loss(prediction, target)
+    # On MPS, torch before 2.16 raises for tensors that are not contiguous, such as slices along time.
+    return F.smooth_l1_loss(prediction.contiguous(), target.contiguous())
 
 
 def l1(prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
