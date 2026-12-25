@@ -31,8 +31,8 @@ T_95 = (
     *(2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042),
 )
 METRIC_COLUMNS = ("kind", "metric", "n", "mean", "std", "±95%")
-# what a result's data says of the checkpoint it was measured on, and the columns that show it.
-CHECKPOINT_KEYS = {"snapshot", "checkpoint_epoch", "checkpoint_step", "checkpoint_phase"}
+# what a result says of the checkpoint, or of the phase, it was measured on, and the columns that show it.
+CHECKPOINT_KEYS = {"snapshot", "checkpoint_epoch", "checkpoint_step", "checkpoint_phase", "phase"}
 STEP_COLUMNS = ("phase", "step")
 # the machine and the logging of a run. If they differ, the lines under the table say so.
 WITHOUT_COLUMN = LOG_INTERVALS | {
@@ -116,7 +116,7 @@ def _group(results: list[dict[str, Any]], without: Collection[str] = ()) -> list
     """Groups the results that are seeds of one experiment, in the order they come.
 
     Args:
-        without: the names in a result's data that do not tell two groups apart.
+        without: the names in a result's conditions that do not tell two groups apart.
     """
 
     groups: dict[str, list[dict[str, Any]]] = {}
@@ -177,8 +177,9 @@ def _checkpoint(result: dict[str, Any]) -> tuple[str | None, int | None, bool]:
     """Returns the phase and step of the checkpoint a result was measured on, and whether it is a finished run's."""
 
     data, phases = result["data"], list(result["config"].get("phases") or [None])
-    # the result of a finished run does not name its phase, which is the last.
-    return data.get("checkpoint_phase", phases[-1]), data.get("checkpoint_step"), not data.get("snapshot")
+    # a benchmark has the phase it timed in its meta. The result of a finished run names none, and is of the last.
+    phase = data.get("checkpoint_phase") or result.get("meta", {}).get("phase") or phases[-1]
+    return phase, data.get("checkpoint_step"), not data.get("snapshot")
 
 
 def by_step(group: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -348,7 +349,7 @@ def _notes(alike: list[list[list[dict[str, Any]]]], columns: list[str], without:
 
     Args:
         alike: the groups, listed together where they share a kind and the value of every column.
-        without: the names in a result's data that the groups were made without.
+        without: the names in a result's conditions that the groups were made without.
     """
 
     groups = [same[0] for same in alike]  # the others of same are told apart below

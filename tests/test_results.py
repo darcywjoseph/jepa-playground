@@ -541,6 +541,24 @@ def test_the_result_of_the_finished_run_has_a_row_of_its_own_after_its_last_snap
         assert ("step" not in row, row["n"], float(row["mean"])) == (True, "1", 0.25)
 
 
+def test_a_benchmark_beside_snapshots_shows_the_phase_it_timed(
+    snapshots: Snapshots, rows: Rows, tmp_path: pathlib.Path
+) -> None:
+    path = snapshots([8], config=PHASES, phase="cooldown")
+    speeds = {"cooldown": 0.25, "pretrain": 0.75}
+    for phase, speed in speeds.items():
+        timed = trained(PHASES, accuracy=speed) | {"kind": "bench"}
+        timed["meta"] = {"device": "cpu", "device_name": "cpu", "phase": phase}
+        run.write_result(timed, tmp_path / "bench" / f"result-{phase}.json")
+
+    found = [row for row in rows(path, tmp_path / "bench") if row["kind"] == "bench"]
+
+    assert [(row["phase"], row["step"], float(row["mean"])) for row in found] == [
+        ("pretrain", "-", 0.75),
+        ("cooldown", "-", 0.25),
+    ]
+
+
 def test_experiments_and_evaluations_that_differ_keep_a_curve_each(
     snapshots: Snapshots, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
