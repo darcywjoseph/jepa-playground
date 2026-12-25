@@ -372,7 +372,7 @@ def without_variant(config: dict[str, Any]) -> dict[str, Any]:
             IJEPA_CONFIG,
             lambda config: {**config, "variant": "mystery"},
             None,
-            "not known. Set it to one of: ijepa, ",
+            "not known. Set it to one of: ijepa, lejepa, lewm, vjepa, vjepa2, vjepa2_ac.",
         ),
         (VJEPA2_CONFIG, lambda config: config, None, "--phase with one of: pretrain, cooldown"),
         (IJEPA_CONFIG, lambda config: config, "pretrain", "no phases"),
@@ -380,7 +380,11 @@ def without_variant(config: dict[str, Any]) -> dict[str, Any]:
     ],
     ids=["missing-variant", "unknown-variant", "phase-missing", "phase-unwanted", "unknown-phase"],
 )
-def test_run_bench_refuses_a_wrong_variant_or_phase(path: str, edit: Any, phase: str | None, match: str) -> None:
+def test_run_bench_refuses_a_wrong_variant_or_phase(
+    path: str, edit: Any, phase: str | None, match: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in [name for name in variants.METHODS if "." in name]:
+        monkeypatch.delitem(variants.METHODS, name)  # one that another test's own method registered
     with pytest.raises(ValueError, match=match):
         bench.run_bench(edit(shipped_config(path, [])), phase)
 
