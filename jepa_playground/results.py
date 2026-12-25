@@ -49,7 +49,7 @@ def load_results(paths: list[pathlib.Path]) -> list[dict[str, Any]]:
     """Returns the results in paths: a result file, a run directory, or a directory of run directories.
 
     Raises:
-        ValueError: if a file is not in the result schema.
+        ValueError: if a file is not in the result schema or has a metric that is not a number.
     """
 
     files = []
@@ -64,6 +64,9 @@ def load_results(paths: list[pathlib.Path]) -> list[dict[str, Any]]:
         result = json.loads(file.read_text())
         if not isinstance(result, dict) or result.get("schema") != run.SCHEMA:
             raise ValueError(f"{file} is not a {run.SCHEMA} result file.")
+        wrong = [name for name, value in result["metrics"].items() if not isinstance(value, int | float)]
+        if wrong:
+            raise ValueError(f"{file} has a metric that is not a number: {', '.join(wrong)}.")
         results.append(result)
     return results
 
@@ -215,17 +218,20 @@ def curves(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
     Returns:
         One dict per kind of result, evaluation settings, metric and phase: {"kind", "data", "metric", "phase",
-        "steps", "values"}. "data" holds the settings, and a value that is not finite is left out.
+        "steps", "values"}. "data" holds the settings, and a metric that is not a finite number is left out.
     """
 
+    def drawn(metrics: dict[str, Any]) -> dict[str, float]:
+        return {name: x for name, x in metrics.items() if isinstance(x, int | float) and math.isfinite(x)}
+
+    results = [{**result, "metrics": drawn(result["metrics"])} for result in results]
     found = []
     for group in _group(results, CHECKPOINT_KEYS):
         data = {key: value for key, value in sorted(_conditions(group[0]).items()) if key not in CHECKPOINT_KEYS}
-        for (metric, phase), points in itertools.groupby(by_step(group), lambda row: (row["metric"], row["phase"])):
-            kept = [(row["step"], row["mean"]) for row in points if math.isfinite(row["mean"])]
-            steps, values = [step for step, _ in kept], [value for _, value in kept]
+        for (metric, phase), rows in itertools.groupby(by_step(group), lambda row: (row["metric"], row["phase"])):
+            points = list(rows)
             curve = {"kind": group[0]["kind"], "data": data, "metric": metric, "phase": phase}
-            found.append({**curve, "steps": steps, "values": values})
+            found.append({**curve, "steps": [row["step"] for row in points], "values": [row["mean"] for row in points]})
     return found
 
 

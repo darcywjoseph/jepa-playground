@@ -153,7 +153,20 @@ def test_cli_reads_the_runs_inside_a_directory_that_holds_no_result_of_its_own(
     assert capsys.readouterr().out.splitlines()[1].split()[:4] == ["ijepa", "knn", "accuracy", "3"]
 
 
-@pytest.mark.parametrize("content, message", [(None, "no result-*.json files found."), ("{}", "result file.")])
+@pytest.mark.parametrize(
+    "content, message",
+    [
+        (None, "no result-*.json files found."),
+        ("{}", "result file."),
+        *(
+            (
+                json.dumps(result(0, 0.5) | {"metrics": {"accuracy": 0.5, "lr": broken}}),
+                "result-knn.json has a metric that is not a number: lr.",
+            )
+            for broken in (None, "0.1")
+        ),
+    ],
+)
 def test_cli_exits_with_one_line_without_usable_results(
     content: str | None,
     message: str,

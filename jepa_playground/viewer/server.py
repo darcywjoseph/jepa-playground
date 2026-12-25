@@ -248,9 +248,10 @@ class Viewer(ThreadingHTTPServer):
     def snapshots(self, name: str) -> list[dict[str, Any]]:
         """Returns the metrics of a run's snapshots against step, as `jepa_playground.results.curves` does."""
 
-        from jepa_playground import results
+        from jepa_playground import results, run
 
-        return results.curves(_load_results(sorted((self.root / name).glob("snapshots/*/result-*.json"))))
+        found = [_read(file, json.loads) for file in sorted((self.root / name).glob("snapshots/*/result-*.json"))]
+        return results.curves([one for one in found if isinstance(one, dict) and one.get("schema") == run.SCHEMA])
 
     def results(self) -> list[dict[str, Any]]:
         """Returns the rows `jepa_playground.results` prints for every run, each with the "model" kind it belongs to."""
@@ -259,8 +260,12 @@ class Viewer(ThreadingHTTPServer):
 
         loaded = []
         for file in sorted(file for name in self.names() for file in (self.root / name).glob("result-*.json")):
+            try:
+                found = results.load_results([file])
+            except (OSError, ValueError):
+                continue
             meta = _read(file.parent / "meta.json", json.loads) or {}
-            loaded += [(run_kind(meta, result["config"]), result) for result in _load_results([file])]
+            loaded += [(run_kind(meta, result["config"]), result) for result in found]
         rows = []
         for model in ("image", "world"):
             mine = [result for kind, result in loaded if kind == model]
@@ -273,20 +278,6 @@ def run_kind(meta: dict[str, Any], config: dict[str, Any]) -> str:
 
     older = "world" if config.get("variant") in OLDER_WORLD_VARIANTS else "image"
     return str(meta.get("kind") or older)
-
-
-def _load_results(files: list[pathlib.Path]) -> list[dict[str, Any]]:
-    """Returns the results in files without those that are missing, half written or in another schema."""
-
-    from jepa_playground import results
-
-    loaded = []
-    for file in files:
-        try:
-            loaded += results.load_results([file])
-        except (OSError, ValueError):
-            continue
-    return loaded
 
 
 def _read(file: pathlib.Path, load: Any) -> Any:

@@ -252,6 +252,27 @@ def test_the_results_of_snapshots_are_served_against_their_steps_and_apart_from_
     assert [(row["n"], row["mean"]) for row in get(viewer, "/api/results")] == [(1, 0.25)]
 
 
+def test_a_metric_that_cannot_be_drawn_is_left_out_of_the_curves_and_the_rest_is_served(viewer: server.Viewer) -> None:
+    path, broken = viewer.root / "first", (None, "0.5", float("nan"), float("inf"))
+    for step, lr in enumerate([0.1, *broken]):
+        (path / "snapshots" / str(step)).mkdir(parents=True)
+        result = {"schema": "jepa.result/v1", "kind": "linear", "metrics": {"accuracy": step / 8, "lr": lr}}
+        result |= {"config": {"variant": "lejepa"}, "data": {"checkpoint_step": step, "snapshot": True}}
+        (path / "snapshots" / str(step) / "result-linear.json").write_text(json.dumps(result))
+        (path / f"result-linear{step}.json").write_text(json.dumps(result | {"data": {"step": step}}))
+
+    curves = get(viewer, "/api/runs/first")["snapshots"]
+
+    assert {curve["metric"]: (curve["steps"], curve["values"]) for curve in curves} == {
+        "accuracy": ([0, 1, 2, 3, 4], [0, 0.125, 0.25, 0.375, 0.5]),
+        "lr": ([0], [0.1]),
+    }
+    assert get(viewer, "/api/snapshots") == {"first": curves}
+    # of the finished runs, a file with a metric that is no number at all is skipped.
+    accuracies = [row["mean"] for row in get(viewer, "/api/results") if row["metric"] == "accuracy"]
+    assert accuracies == [0, 0.375, 0.5]
+
+
 def test_the_last_planning_evaluation_is_served_apart_from_the_other_media(viewer: server.Viewer) -> None:
     def line(kind: str, step: int, meta: dict[str, Any]) -> str:
         path = f"media/{kind}/{step:08d}.png"
