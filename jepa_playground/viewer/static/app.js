@@ -263,8 +263,7 @@ async function loadSnapshots(host, rows, color) {
 function renderSnapshots(host, rows, color) {
   const charts = new Map();
   for (const it of rows) for (const c of it.curves) {
-    const known = shown(c), key = JSON.stringify([c.kind, c.metric, c.phase]);
-    if (known && known[1] !== c.metric) continue;
+    const known = shown(c)?.[1] === c.metric ? shown(c) : null, key = JSON.stringify([c.kind, c.metric, c.phase]);
     if (!charts.has(key)) charts.set(key, { title: (known?.[0] ?? words(`${c.kind} ${c.metric}`)) + (c.phase ? `, ${c.phase}` : ''), f: known?.[2] ?? fmt, lines: [] });
     charts.get(key).lines.push({ it, c });
   }
