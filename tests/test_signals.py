@@ -184,10 +184,17 @@ TERMS = {
 }
 
 
-@pytest.mark.parametrize(("variant", "phase"), RUNS)
+@pytest.mark.parametrize(
+    ("variant", "phase", "compiled"),
+    [*((*case, False) for case in RUNS), ("ijepa", None, True), ("lejepa", None, True), ("vjepa2_ac", None, True)],
+)
 def test_full_diagnostics_split_the_gradient_by_term_and_by_block_and_leave_the_step_as_it_is(
-    variant: str, phase: str | None, tmp_path: pathlib.Path
+    variant: str, phase: str | None, compiled: bool, tmp_path: pathlib.Path
 ) -> None:
+    settings = runtime.setup(CPU, {"device": "cpu", "amp": "none", "compile": compiled})
+    if compiled and not settings.compile:
+        pytest.skip("torch.compile does not work here")
+
     def built() -> tuple[Any, Any, Any]:
         config = tiny_config(variant, tmp_path / "no-data")
         if variant != "vjepa2_ac":
@@ -215,9 +222,10 @@ def test_full_diagnostics_split_the_gradient_by_term_and_by_block_and_leave_the_
     after, found = [], []
     for full in (False, True):
         model, optimizer, batch = built()
+        runtime.compile_modules(settings, *model.children())
         signals: dict[str, float] = {}
         torch.manual_seed(1)
-        training.optimize(model, optimizer, step, batch, 0, CPU, SETTINGS, None, signals, full)
+        training.optimize(model, optimizer, step, batch, 0, CPU, settings, None, signals, full)
         after.append({**model.state_dict(), "rng": torch.get_rng_state()})
         found.append(signals)
 

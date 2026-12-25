@@ -25,6 +25,20 @@ def eval_mode(model: nn.Module) -> Iterator[None]:
             module.training = mode
 
 
+@contextlib.contextmanager
+def state_kept(model: nn.Module, device: torch.device) -> Iterator[None]:
+    """Puts back, at the end, the random state and the model's buffers, such as the statistics of batch norms."""
+
+    buffers = [(buffer, buffer.clone()) for buffer in model.buffers()]
+    accelerators = [] if device.type == "cpu" else [device]
+    with torch.random.fork_rng(accelerators, device_type=device.type):
+        try:
+            yield
+        finally:
+            for buffer, value in buffers:
+                buffer.copy_(value)
+
+
 def feature_std(features: torch.Tensor) -> tuple[float, float]:
     """Returns the (mean, minimum) over dimensions of each dimension's standard deviation across the N rows."""
 

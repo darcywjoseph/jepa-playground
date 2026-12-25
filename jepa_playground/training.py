@@ -481,7 +481,8 @@ def optimize(
         grad_clip: the largest norm of all of model's gradients together; None leaves them as they are.
         signals: filled with `diagnostics.gradient_norms`, taken before the clipping, and `diagnostics.target_metrics`
             of this step. The model then needs `trained_parts` and `comparison`. None measures neither.
-        full: also fill signals with the gradient norms of each block and of each term of the loss.
+        full: also fill signals with the gradient norms of each block and of each term of the loss. For a compiled
+            model those of the terms come from an uncompiled forward pass of their own, which may draw other dropout.
 
     Returns:
         (the loss, the other terms training_step returned).
@@ -489,6 +490,16 @@ def optimize(
     Raises:
         NonFiniteLoss: if the loss is NaN or infinite. The optimiser does not step on it.
     """
+
+    if signals is not None and full and settings.compile:
+        # a compiled module allows one backward pass. This comes first, so that the step's own forward pass is the last
+        # one seen by the hooks and by model.comparison.
+        with diagnostics.state_kept(model, device), torch.compiler.set_stance("force_eager"):
+            with runtime.autocast(device, settings):
+                terms = training_step(model, batch, step)
+            loss = terms.pop("loss")
+            signals.update(diagnostics.loss_term_gradient_norms(loss, terms, model.trained_parts()))
+        del loss, terms  # and with them the graph, before the step makes its own
 
     with runtime.autocast(device, settings):
         terms = training_step(model, batch, step)
@@ -498,7 +509,7 @@ def optimize(
         hint = " On MPS this follows the GPU running out of memory: lower data.batch_size." * (device.type == "mps")
         raise NonFiniteLoss(f"the loss is {loss.item()} at step {step}, so training stopped.{hint}")
     optimizer.zero_grad()
-    if signals is not None and full:
+    if signals is not None and full and not settings.compile:
         signals.update(diagnostics.loss_term_gradient_norms(loss, terms, model.trained_parts()))
     loss.backward()
     if signals is not None:
