@@ -216,8 +216,9 @@ def run_analysis(
     settings: dict[str, Any],
     device: torch.device,
     trained: tuple[dict[str, Any], dict[str, Any]],
+    name: str = "ckpt.pt",
 ) -> dict[str, Any]:
-    """Runs `analyse`, `probe_by_horizon` and `surprise` on a run's cached latents and writes FILE to run_dir.
+    """Runs `analyse`, `probe_by_horizon` and `surprise` on a run's cached latents and writes FILE beside them.
 
     Args:
         settings: overrides SETTINGS. env picks the state column and names; episodes, test_fraction and seed go
@@ -226,6 +227,7 @@ def run_analysis(
             of them is left out with a warning. windows and seed also go to `surprise`, on the test episodes.
         device: for encoding, if the latents are not cached, and for the world model.
         trained: the run's config and checkpoint, from `run.load_trained`.
+        name: the checkpoint in run_dir that trained holds.
 
     Returns:
         What FILE holds: "env", "settings" as resolved, and the output of `analyse`, whose metrics gain
@@ -240,7 +242,7 @@ def run_analysis(
     settings = {**SETTINGS, **settings}
     env = envs.ENVS[settings["env"]]
     config, checkpoint = trained
-    columns = latents.run_latents(run_dir, {key: settings[key] for key in latents.SETTINGS}, device, trained)
+    columns = latents.run_latents(run_dir, {key: settings[key] for key in latents.SETTINGS}, device, trained, name)
     if env.state_column not in columns:
         raise ValueError(f"the run's data has no {env.state_column} column, which {settings['env']} needs.")
     horizons = settings["horizons"]
@@ -294,5 +296,5 @@ def run_analysis(
         if not math.isnan(auc):
             document["metrics"]["surprise_auc"] = auc
     written = {"env": settings["env"], "settings": settings, **document}
-    run.write_text(run_dir / FILE, json.dumps(written))
+    run.write_text(run.evaluation_dir(run_dir, name) / FILE, json.dumps(written))
     return written

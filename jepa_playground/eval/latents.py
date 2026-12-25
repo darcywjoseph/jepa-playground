@@ -66,10 +66,11 @@ def run_latents(
     settings: dict[str, Any] | None = None,
     device: torch.device | None = None,
     trained: tuple[dict[str, Any], dict[str, Any]] | None = None,
+    name: str = "ckpt.pt",
 ) -> dict[str, Tensor]:
-    """Returns the latents of a run's world model on episodes it never trained on, cached in the run directory.
+    """Returns the latents of a run's world model on episodes it never trained on, cached in `run.evaluation_dir`.
 
-    The cache is reused until `ckpt.pt` is written again or the settings change.
+    The cache is reused until the checkpoint is written again or the settings change.
 
     Args:
         settings: replaces entries of SETTINGS. episodes: how many held-out episodes to read, every frame of each.
@@ -77,23 +78,24 @@ def run_latents(
             seed: fixes both choices, so every run of one dataset reads the same frames.
         device: where the encoder runs; None picks as runtime.device=auto does.
         trained: the run's config and checkpoint, if `run.load_trained` has already read them.
+        name: the checkpoint in run_dir, as `run.load_trained` takes it.
 
     Returns:
         The columns of `extract_latents` and "test" ([F] bool, the frames of the episodes marked for testing).
 
     Raises:
-        FileNotFoundError: if run_dir has no config.yaml or no ckpt.pt.
+        FileNotFoundError: if run_dir has no config.yaml or no such checkpoint.
         ValueError: if the run's variant is not a world model, or test_fraction leaves a side without an episode.
     """
 
     settings = {**SETTINGS, **(settings or {})}
-    config, checkpoint = trained or run.load_trained(run_dir)
+    config, checkpoint = trained or run.load_trained(run_dir, name)
     method = variants.method(config)
     if method.load_world_model is None or method.held_out_episodes is None:
         raise ValueError(f"variant {config['variant']} is not a world model, so it has no latents of episodes.")
 
-    stamp = features.checkpoint_stamp(run_dir / "ckpt.pt", checkpoint)
-    cache = run_dir / CACHE
+    stamp = features.checkpoint_stamp(run_dir / name, checkpoint)
+    cache = run.evaluation_dir(run_dir, name) / CACHE
     if cache.is_file():
         cached = torch.load(cache)
         if cached["checkpoint"] == stamp and cached["settings"] == settings:
@@ -106,5 +108,6 @@ def run_latents(
     test_episodes = split_episodes(dataset, settings["test_fraction"], settings["seed"])[1].episodes
     columns = extract_latents(model, dataset, device)
     columns["test"] = torch.isin(columns["episode"], test_episodes)
+    cache.parent.mkdir(exist_ok=True)
     run.save(cache, {"columns": columns, "settings": settings, "checkpoint": stamp})
     return columns

@@ -57,14 +57,24 @@ def load_results(paths: list[pathlib.Path]) -> list[dict[str, Any]]:
 
 
 def _runs_without_results(paths: list[pathlib.Path]) -> list[pathlib.Path]:
-    """Returns the run directories in paths that hold no result file."""
+    """Returns the run directories in paths that hold no result file, of a snapshot or otherwise."""
 
     directories = [directory for path in paths if path.is_dir() for directory in (path, *sorted(path.iterdir()))]
     return [
         directory
         for directory in dict.fromkeys(directories)
-        if (directory / "config.yaml").is_file() and not any(directory.glob("result-*.json"))
+        if (directory / "config.yaml").is_file()
+        and not any(directory.glob("result-*.json"))
+        and not any(directory.glob("snapshots/*/result-*.json"))
     ]
+
+
+def _snapshot_note(paths: list[pathlib.Path]) -> str:
+    """Returns a line that says which run directories in paths have results of snapshots, or "" if none has."""
+
+    files = [file for path in paths for part in ("", "*/") for file in path.glob(f"{part}snapshots/*/result-*.json")]
+    folders = ", ".join(sorted({str(file.parents[1]) for file in files}))
+    return f"Results of snapshots are not in the table of a run. To see them, give: {folders}." if folders else ""
 
 
 def _settings(result: dict[str, Any]) -> dict[str, Any]:
@@ -289,9 +299,12 @@ def main() -> None:
         results = load_results(args.paths)
     except (OSError, ValueError) as error:
         parser.error(str(error))
+    note = _snapshot_note(args.paths)
     if not results:
-        parser.error("no result-*.json files found.")
+        parser.error(f"no result-*.json files found. {note}".rstrip())
     print(table(results))
+    if note:
+        print(f"\n{note}")
     missing = _runs_without_results(args.paths)
     if missing:
         print(f"\nNo results yet: {', '.join(map(str, missing))}.")
