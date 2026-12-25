@@ -20,6 +20,7 @@ from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train_ac
 from jepa_playground.variants.vjepa2.model_ac import VJEPA2AC
+from tests.conftest import assert_each_action_matters
 from tests.test_bench import RUNS, tiny_config
 from tests.test_losses import tiny_ijepa
 
@@ -404,10 +405,16 @@ def test_the_predictions_the_diagnostics_measure_are_the_ones_the_loss_is_taken_
 
         if variant == "lewm":
             history = model.history_size
+            assert_each_action_matters(
+                lambda taken: model.representations(inputs[:, :history], taken)["prediction_"], batch[1][:, :history]
+            )
             made = model.representations(inputs[:, :history], batch[1][:, :history])["prediction_"]
             loss, wanted = (made - tokens[:, 1:]).square().mean(), terms["prediction_loss"]
         elif variant == "vjepa2_ac":
             _, states, actions = batch
+            assert_each_action_matters(
+                lambda taken: model.representations(tokens[:, :-1], taken, states[:, :-1])["prediction_"], actions
+            )
             made = model.representations(tokens[:, :-1], actions, states[:, :-1])["prediction_"]
             loss, wanted = (made - tokens[:, 1:]).abs().mean(), terms["teacher_loss"]
         else:

@@ -10,6 +10,7 @@ from jepa_playground.predictor import BlockCausalPredictor
 from jepa_playground.variants.vjepa2 import train_ac
 from jepa_playground.variants.vjepa2.model_ac import predict_frames
 from jepa_playground.world_model import WorldModel
+from tests.conftest import assert_each_action_matters, randomise
 from tests.test_bench import tiny_config
 
 CPU = torch.device("cpu")
@@ -21,6 +22,7 @@ def build(tmp_path: pathlib.Path) -> tuple[train_ac.VJEPA2AC, torch.Tensor, torc
 
     torch.manual_seed(0)
     model = train_ac.build(tiny_config("vjepa2_ac", tmp_path), CPU)[0]
+    randomise(model.predictor)
     states = toy_world.MARGIN + torch.rand(ENVIRONMENTS, 1, 2) * (1 - 2 * toy_world.MARGIN)
     latents = model.encode(toy_world.render(states, toy_world.random_background(torch.Generator().manual_seed(0))))
     actions = (torch.rand(ENVIRONMENTS, SAMPLES, HORIZON, 2) * 2 - 1) * toy_world.MAX_STEP
@@ -47,6 +49,7 @@ def test_vjepa2_ac_is_a_world_model_whose_rollout_feeds_each_prediction_back_in(
     model, latents, states, actions = build(tmp_path)
     assert isinstance(model, WorldModel)
     assert latents.shape[:2] == (ENVIRONMENTS, 1) and latents.ndim == 4
+    assert_each_action_matters(lambda taken: model.rollout(latents, taken, states), actions)
 
     predicted = model.rollout(latents, actions, states)
     assert predicted.shape == (ENVIRONMENTS, SAMPLES, HORIZON, *latents.shape[2:])

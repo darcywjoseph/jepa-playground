@@ -16,7 +16,7 @@ from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.lewm.model import LeWM, from_official
 from jepa_playground.world_model import WorldModel
-from tests.conftest import shipped_config
+from tests.conftest import assert_each_action_matters, randomise, shipped_config
 from tests.test_bench import tiny_config
 from tests.test_resume import lewm_overrides
 from tests.test_train_smoke import LEWM_CONFIG, run_main, run_records
@@ -25,10 +25,11 @@ CPU = torch.device("cpu")
 
 
 def build(tmp_path: pathlib.Path) -> tuple[lewm_train.LeWM, torch.Tensor, torch.Tensor]:
-    """A tiny model in evaluation mode with one batch of training windows."""
+    """A tiny model in evaluation mode that reads its actions, with one batch of training windows."""
 
     torch.manual_seed(0)
     model, _, loader = lewm_train.build(tiny_config("lewm", tmp_path), CPU)
+    randomise(model.predictor)
     frames, actions = next(iter(loader))
     return model.eval(), frames, actions
 
@@ -46,9 +47,11 @@ def test_the_loss_refuses_windows_that_are_not_one_step_longer_than_the_history(
 
 def test_the_loss_is_the_error_of_each_next_latent_plus_the_weighted_penalty(tmp_path: pathlib.Path) -> None:
     model, frames, actions = build(tmp_path)
+    latents = model.encode(frames)
+    assert_each_action_matters(lambda taken: model.predict(latents[:, :3], taken), actions[:, :3])
+
     terms = model(frames, actions, step=3)
 
-    latents = model.encode(frames)
     predicted = model.predict(latents[:, :3], actions[:, :3])
     torch.testing.assert_close(terms["prediction_loss"], (predicted - latents[:, 1:]).square().mean())
     expected = terms["prediction_loss"] + model.regularizer_weight * terms["regularizer_loss"]
@@ -60,7 +63,6 @@ def test_the_data_statistics_are_stored_and_a_missing_action_counts_as_the_mean_
     model, frames, _ = build(tmp_path)
     assert model.action_std.shape == (10,) and not torch.equal(model.action_std, torch.ones(10))
 
-    torch.nn.init.normal_(model.predictor.get_parameter("transformer.layers.0.adaLN_modulation.1.weight"))
     latents, mean_action = model.encode(frames[:1, :1]), model.action_mean.expand(1, 1, -1)
     missing = model.predict(latents, torch.full((1, 1, 10), torch.nan))
     torch.testing.assert_close(missing, model.predict(latents, mean_action))
@@ -73,6 +75,7 @@ def test_lewm_is_a_world_model_whose_rollout_feeds_each_prediction_back_in(tmp_p
     assert isinstance(model, WorldModel)
     latents = model.encode(frames[:2, :1])
     actions = torch.randn(2, 3, 5, 10)
+    assert_each_action_matters(lambda taken: model.rollout(latents, taken), actions)
 
     predicted = model.rollout(latents, actions)
     assert predicted.shape == (2, 3, 5, 16)
@@ -243,6 +246,7 @@ def test_weights_under_the_published_names_load_into_the_model_and_predict_the_s
 
     torch.testing.assert_close(fresh.encode(frames), model.encode(frames), atol=1e-4, rtol=0)
     latents = model.encode(frames)[:, :3]
+    assert_each_action_matters(lambda taken: model.predict(latents, taken), actions[:, :3])
     torch.testing.assert_close(fresh.predict(latents, actions[:, :3]), model.predict(latents, actions[:, :3]))
 
 

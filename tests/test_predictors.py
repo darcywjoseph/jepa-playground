@@ -14,6 +14,7 @@ from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.lewm.model import LeWM
 from jepa_playground.variants.vjepa2 import train_ac
 from jepa_playground.variants.vjepa2.model_ac import VJEPA2AC
+from tests.conftest import randomise
 from tests.test_bench import tiny_config
 from tests.test_resume import lewm_overrides
 from tests.test_train_smoke import LEWM_CONFIG, run_main
@@ -134,9 +135,7 @@ def test_a_frame_sees_its_own_and_earlier_inputs_and_none_of_a_later_frame(name:
     predictor = components.build_predictor(
         model_config, vit, action_dimension=2, state_dimension=3, history_size=FRAMES
     ).eval()
-    with torch.no_grad():
-        for parameter in predictor.parameters():  # causal_adaln starts blind to its conditioning
-            parameter.add_(0.2 * torch.randn_like(parameter))
+    randomise(predictor)
     context, conditioning = torch.randn(2, FRAMES, *shape), torch.randn(2, FRAMES, 5)
 
     def moved(frame: int, column: int | None) -> list[bool]:
