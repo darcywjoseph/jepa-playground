@@ -43,7 +43,7 @@ from jepa_playground.variants.lewm.model import LeWM
 logger = logging.getLogger(__name__)
 
 FAKE_EPISODES, FAKE_LENGTH = 6, 40
-ACTION_WINDOWS = 64  # held-out windows the action signals are measured on
+ACTION_WINDOWS = 24  # held-out windows the action signals are measured on; 64 would cost TwoRoom over 2% of training
 
 
 def fake_episodes(config: dict[str, Any], count: int, seed: int) -> list[dict[str, torch.Tensor]]:
