@@ -9,7 +9,14 @@ from torch import nn
 
 from jepa_playground import components, training
 from jepa_playground.encoder import VisionTransformer
-from jepa_playground.predictor import BlockCausalPredictor, CausalAdaLNPredictor, NoPredictor, Positions
+from jepa_playground.predictor import (
+    BlockCausalPredictor,
+    CausalAdaLNPredictor,
+    CausalAttention,
+    ConditionalBlock,
+    NoPredictor,
+    Positions,
+)
 from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.lewm.model import LeWM
 from jepa_playground.variants.vjepa2 import train_ac
@@ -86,6 +93,81 @@ def test_block_causal_reads_the_first_columns_as_the_action_and_the_rest_as_the_
     predictor(torch.zeros(1, 2, 1, 12), conditioning=torch.arange(10.0).view(1, 2, 5))
 
     assert seen == {"action_encoder": [[[0, 1], [5, 6]]], "state_encoder": [[[2, 3, 4], [7, 8, 9]]]}
+
+
+def test_vjepa2_ac_layer_norms_each_prediction_before_it_is_scored_or_fed_back() -> None:
+    def predictor(context: torch.Tensor, positions: Positions | None, conditioning: torch.Tensor) -> torch.Tensor:
+        return 5 * context + 7
+
+    up, down = [-1.0, 1.0], [1.0, -1.0]  # layer norm keeps both, and takes 5 * up + 7 = (2, 12) back to up
+    zeros = torch.zeros(1, 3, 2)
+    teacher, rolled = train_ac.ac_loss(
+        predictor, torch.tensor([up, down, down]).view(1, 3, 1, 2), zeros[:, :2], zeros, auto_steps=2
+    )
+    # teacher forcing predicts up then down and misses frame 1 by 2. The rollout predicts up twice and misses both.
+    assert (teacher.item(), rolled.item()) == pytest.approx((1.0, 2.0), abs=1e-4)
+
+    model = VJEPA2AC(nn.Identity(), predictor, lambda states, actions: states, 2)  # type: ignore[arg-type]
+    imagined = model.rollout(torch.tensor(up).view(1, 1, 1, 2), torch.zeros(1, 1, 2, 2), zeros[:, :1])
+    torch.testing.assert_close(imagined.flatten(), torch.tensor([*up, *up]), atol=1e-4, rtol=0)
+
+
+def test_block_causal_predicts_each_frame_token_as_a_token_by_token_reference_does() -> None:
+    grid, steps = 2, 3
+    torch.manual_seed(0)
+    predictor = BlockCausalPredictor(grid, 12, 36, depth=2, num_heads=3, action_dimension=2, state_dimension=3)
+    randomise(predictor)
+    context, conditioning = torch.randn(2, steps, grid * grid, 12), torch.randn(2, steps, 5)
+
+    tokens, places = [], []  # a place is (frame, row, column); the action and the state sit at the frame's corner
+    for step in range(steps):
+        tokens += [
+            predictor.action_encoder(conditioning[:, step, :2]),
+            predictor.state_encoder(conditioning[:, step, 2:]),
+        ]
+        places += [(step, 0, 0), (step, 0, 0)]
+        for row in range(grid):
+            for column in range(grid):
+                tokens.append(predictor.input_projection(context[:, step, grid * row + column]))
+                places.append((step, row, column))
+    x = torch.stack(tokens, dim=1)
+    index = torch.tensor([[grid * grid * step + grid * row + column for step, row, column in places]] * 2)
+    sees = torch.tensor([[seen <= step for seen, *_ in places] for step, *_ in places])
+    for block in predictor.blocks:
+        x = block(x, index, sees)
+    outputs = predictor.output_projection(predictor.norm(x))
+    expected = [[outputs[:, 6 * step + 2 + patch] for patch in range(4)] for step in range(steps)]
+
+    predicted = predictor(context, conditioning=conditioning)
+    torch.testing.assert_close(predicted, torch.stack([torch.stack(frame, 1) for frame in expected], 1))
+
+
+def test_a_conditional_block_shifts_scales_and_gates_attention_then_the_mlp() -> None:
+    block = ConditionalBlock(2, num_heads=1, head_dimension=2, mlp_dimension=2, dropout=0.0)
+    block.attn = block.mlp = nn.Identity()  # type: ignore[assignment]
+    with torch.no_grad():  # shift, scale and gate of attention, then of the MLP, the same for both numbers
+        block.adaLN_modulation[1].bias.copy_(  # type: ignore[union-attr, operator]
+            torch.tensor([1.0, 2.0, 10.0, 4.0, 5.0, 100.0]).repeat_interleave(2)
+        )
+
+    out = block(torch.tensor([[[1.0, 3.0]]]), torch.zeros(1, 1, 2))
+
+    # both norms give (-1, 1). Attention adds 10 * (-1 * 3 + 1, 1 * 3 + 1), which makes (-19, 43), and the MLP adds
+    # 100 * (-1 * 6 + 4, 1 * 6 + 4).
+    torch.testing.assert_close(out, torch.tensor([[[-219.0, 1043.0]]]), atol=1e-2, rtol=0)
+
+
+def test_dropout_in_training_drops_whole_attention_weights_and_doubles_the_rest_at_a_half() -> None:
+    torch.manual_seed(0)
+    attention = CausalAttention(4, num_heads=8, head_dimension=3, dropout=0.5)
+    attention.to_out = nn.Identity()  # type: ignore[assignment]
+    x = torch.randn(16, 1, 4)  # one frame, so each head has one weight, 1
+
+    kept = attention.eval()(x)
+    ratio = (attention.train()(x) / kept).unflatten(-1, (8, 3))
+
+    torch.testing.assert_close(ratio, ratio[..., :1].round().expand_as(ratio))
+    assert set(ratio.round().flatten().tolist()) == {0.0, 2.0}
 
 
 def test_lewm_gives_its_predictor_the_normalised_actions_in_order() -> None:
