@@ -18,13 +18,12 @@ from torch import nn
 
 from jepa_playground import components, run, training, variants
 from jepa_playground.eval import diagnostics
+from jepa_playground.jepa import JEPA
 from jepa_playground.predictor import BlockCausalPredictor
 from jepa_playground.variants.ijepa import train as ijepa_train
-from jepa_playground.variants.ijepa.model import IJEPA
 from jepa_playground.variants.lejepa import train as lejepa_train
 from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.vjepa import train as vjepa_train
-from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from jepa_playground.variants.vjepa2 import train_ac
 from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, VARIANTS, Crash, as_overrides, read_jsonl, shipped_config
@@ -246,13 +245,13 @@ def test_ijepa_trains_max_steps_and_saves_a_checkpoint_that_loads(
             }
         ),
     )
-    built = record_builds(monkeypatch, ijepa_train, "IJEPA")
+    built = record_builds(monkeypatch, ijepa_train, "JEPA")
 
     caplog.set_level(logging.INFO)
 
     model = ijepa_train.train(config)
 
-    assert isinstance(model, IJEPA)
+    assert isinstance(model, JEPA)
     assert_finite(model)
     checkpoint = load_checkpoint(run.run_dir(config) / "ckpt.pt", {"model", "optimizer", "epoch", "step", "config"})
     assert checkpoint["epoch"] == 0
@@ -577,7 +576,7 @@ def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loa
 
     model = vjepa_train.train(config)
 
-    assert isinstance(model, VJEPA)
+    assert isinstance(model, JEPA)
     assert_finite(model)
     checkpoint = load_checkpoint(run.run_dir(config) / "ckpt.pt", {"model", "optimizer", "epoch", "step", "config"})
     assert checkpoint["epoch"] == 1
@@ -586,7 +585,7 @@ def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loa
     vjepa_train.build_model(config).load_state_dict(checkpoint["model"], strict=True)
     assert_trained_with_ema(model, start=built[0][1], end=checkpoint["model"])
     assert torch.equal(built[0][1]["predictor.mask_token"], torch.zeros_like(built[0][1]["predictor.mask_token"]))
-    assert len(checkpoint["model"]["predictor.mask_token"]) == len(config["mask"]["num_blocks"]) == 2
+    assert len(checkpoint["model"]["predictor.mask_token"]) == len(config["views"]["num_target_blocks"]) == 2
     output = "\n".join(caplog.messages)
     assert len(logged_steps(output, r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+)$")) == STEPS
     assert len(logged_steps(output, "^" + COLLAPSE)) == STEPS
@@ -601,7 +600,7 @@ def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loa
 
 class VJEPA2Run(NamedTuple):
     config: dict[str, Any]
-    models: list[tuple[VJEPA, State]]
+    models: list[tuple[JEPA, State]]
     output: str
 
 
@@ -640,7 +639,7 @@ def test_vjepa2_keeps_the_media_of_each_phase_apart_because_their_steps_start_ag
 
 def test_vjepa2_trains_both_phases_and_the_cooldown_starts_from_the_pretrained_weights(vjepa2_run: VJEPA2Run) -> None:
     config = vjepa2_run.config
-    assert [type(model) for model, _ in vjepa2_run.models] == [VJEPA, VJEPA]
+    assert [type(model) for model, _ in vjepa2_run.models] == [JEPA, JEPA]
 
     checkpoints = {}
     for phase, (model, _) in zip(PHASES, vjepa2_run.models, strict=True):
@@ -948,6 +947,28 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
                 ("loss.regularizer_input", "context"),
                 ("loss.sigreg_num_slices", "8"),
             )
+        ),
+        *(
+            (
+                config,
+                ["views.type=tube"],
+                "views.type is 'tube', which is not known. Set it to one of: multiblock, multiblock_3d, or",
+            )
+            for config in (IJEPA_CONFIG, VJEPA_CONFIG, VJEPA2_CONFIG)
+        ),
+        (
+            IJEPA_CONFIG,
+            ["views.type=multiblock_3d"],
+            "views.type is 'multiblock_3d', which does not take views.target_scale, views.context_scale. It takes: "
+            "num_target_blocks, spatial_scales, target_aspect_ratio, min_keep.",
+        ),
+        *(
+            (config, ["views.type=multiblock"], "'multiblock', which does not take views.spatial_scales.")
+            for config in (VJEPA_CONFIG, VJEPA2_CONFIG)
+        ),
+        *(
+            (config, ["views.num_target_blocks=[8,2,4]"], "views.spatial_scales is [0.15, 0.7], but each is a list")
+            for config in (VJEPA_CONFIG, VJEPA2_CONFIG)
         ),
         (IJEPA_CONFIG, ["loss.regularizer_input=target"], "is 'target'; use one of: context, context_and_target."),
         (IJEPA_CONFIG, ["loss.target_normalization=l2"], "loss.target_normalization is 'l2'; use one of: layer_norm"),

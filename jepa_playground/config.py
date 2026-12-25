@@ -1,9 +1,15 @@
 """Read a YAML config and apply `dotted.key=value` overrides from the command line."""
 
+import contextlib
 import functools
+import importlib
+import os
 import pathlib
 import re
-from collections.abc import Sequence
+import sysconfig
+import traceback
+import types
+from collections.abc import Iterator, Sequence
 from typing import Any
 
 import yaml
@@ -37,9 +43,18 @@ NULL_TYPES: dict[str, type] = {
     "encoder_checkpoint": str,
 }
 
+# sections whose order counts, and which may hold keys the shipped config does not have.
 OPEN_SECTIONS = {"data.augmentations"}
 
-ANY_LENGTH = {"num_blocks", "spatial_scales", "projector_hidden"}
+ANY_LENGTH = {"num_target_blocks", "spatial_scales", "projector_hidden"}
+
+
+# where the code that a user did not write is installed.
+LIBRARIES = tuple(sysconfig.get_path(name) + os.sep for name in ("stdlib", "purelib", "platlib"))
+
+
+class OutsideError(Exception):
+    """An error raised by code from outside the package. No command catches it, so its traceback is shown."""
 
 
 class Loader(yaml.SafeLoader):
@@ -106,7 +121,8 @@ def load_config(path: str, overrides: Sequence[str] = (), check_shipped: bool = 
 
     With check_shipped, a file whose `variant` is one the toolkit ships a config for is checked against
     that config the same way, as if each of its values were an override of it: a key the shipped config
-    does not have is refused, and so is a key it has that the file leaves out.
+    does not have is refused, and so is a key it has that the file leaves out. A views section of another
+    views.type is left to `components.check`, as its keys are those of another view maker.
 
     Args:
         path: Path to a .yaml file whose top level is a mapping, or the name of a shipped config as
@@ -177,6 +193,54 @@ def config_file(path: str) -> pathlib.Path:
     return shipped
 
 
+@contextlib.contextmanager
+def outside_code(key: str, name: str) -> Iterator[None]:
+    """Raises an error that came through a user's own code as an OutsideError, which names the last line of it.
+
+    Any other error is left as it is, such as one the package raises to refuse a setting.
+
+    Args:
+        key: the config key that names the code.
+        name: its value.
+    """
+
+    try:
+        yield
+    except Exception as error:
+        not_theirs = (str(pathlib.Path(__file__).parent) + os.sep, *LIBRARIES, "<frozen ")
+        theirs = [
+            frame for frame in traceback.extract_tb(error.__traceback__) if not frame.filename.startswith(not_theirs)
+        ]
+        if not theirs:
+            raise
+        line = f"{theirs[-1].filename}:{theirs[-1].lineno}"
+        raise OutsideError(f"{key} is {name!r}, whose code raised {type(error).__name__} at {line}: {error}") from error
+
+
+def import_outside(module: str, key: str, name: str, hint: str) -> types.ModuleType:
+    """Imports a module from outside the package, found from the directory the command runs in.
+
+    Args:
+        key: the config key whose value names the module.
+        name: that value.
+        hint: what the key can be set to, which ends the error.
+
+    Raises:
+        ValueError: if there is no such module.
+        OutsideError: if its code raises an error.
+    """
+
+    if module.startswith("."):
+        raise ValueError(f"{key} is {name!r}, which starts with a dot. {hint}")
+    try:
+        with outside_code(key, name):
+            return importlib.import_module(module)
+    except ModuleNotFoundError as error:
+        if error.name is None or not f"{module}.".startswith(f"{error.name}."):
+            raise
+        raise ValueError(f"{key} is {name!r}, and there is no module named {error.name!r}. {hint}") from None
+
+
 @functools.cache
 def shipped_configs() -> dict[str, tuple[str, dict[str, Any]]]:
     """Returns {variant: (path, config)} for the first config shipped for each variant, by path."""
@@ -200,6 +264,8 @@ def _fit(config: dict[str, Any], shipped: dict[str, Any], prefix: str = "") -> N
         if name not in shipped:
             where = f"under {prefix[:-1]}" if prefix else "at the top level"
             raise ValueError(f"Unknown config key {key}. Keys {where}: {', '.join(sorted(map(str, shipped)))}.")
+        if key == "views" and isinstance(value, dict) and value.get("type") not in (None, shipped[name]["type"]):
+            continue
         if isinstance(value, dict) and isinstance(shipped[name], dict):
             _fit(value, shipped[name], f"{key}.")
         else:
@@ -221,7 +287,10 @@ def apply_override(config: dict[str, Any], override: str) -> None:
     for depth, name in enumerate(names):
         if name not in section:
             where = f"under {'.'.join(names[:depth])}" if depth else "at the top level"
-            raise ValueError(f"Unknown config key {key}. Keys {where}: {', '.join(sorted(map(str, section)))}.")
+            message = f"Unknown config key {key}. Keys {where}: {', '.join(sorted(map(str, section)))}."
+            if names[0] == "views":
+                message += " To set one that views.type has a default for, add it to the config file."
+            raise ValueError(message)
         if depth == len(names) - 1:
             break
         if not isinstance(section[name], dict):

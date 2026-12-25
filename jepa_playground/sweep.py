@@ -22,7 +22,7 @@ from typing import Any, NamedTuple, NoReturn
 import torch
 import yaml
 
-from jepa_playground import components, envs, run, runtime, training, variants
+from jepa_playground import components, envs, run, runtime, training
 from jepa_playground.config import Loader, apply_override, compared, config_file, flatten, load_config, sweep_files
 from jepa_playground.eval import __main__ as eval_cli
 
@@ -242,7 +242,7 @@ def _run_config(base: str, overrides: list[str], keys: Iterable[str], elsewhere:
     asked = load_config(base, overrides)
     if elsewhere:
         config = copy.deepcopy(asked)
-        variants.method(config).resolve(config)
+        training.resolve(config)
         components.check(config, overrides)
         run.check_seed(config["run"]["seed"])
         training.check_logging(config)

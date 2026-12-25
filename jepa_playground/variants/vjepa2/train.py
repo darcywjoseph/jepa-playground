@@ -24,8 +24,8 @@ import torch
 from jepa_playground import components, runtime, training, variants
 from jepa_playground.data import Labelled
 from jepa_playground.eval import online
+from jepa_playground.jepa import JEPA, training_step
 from jepa_playground.variants.vjepa import train as vjepa_train
-from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa.train import log_media
 
 logger = logging.getLogger(__name__)
@@ -50,7 +50,7 @@ def load_split(config: dict[str, Any], split: str, phase: str | None) -> Labelle
 
 def build(
     config: dict[str, Any], device: torch.device, phase: str | None
-) -> tuple[VJEPA, torch.optim.Optimizer, torch.utils.data.DataLoader, int]:
+) -> tuple[JEPA, torch.optim.Optimizer, torch.utils.data.DataLoader, int]:
     """Builds a fresh model, its optimiser and the training loader for one phase, as V-JEPA's `build` does."""
 
     return vjepa_train.build(as_vjepa(config, phase), device)
@@ -63,7 +63,7 @@ def train_phase(
     path: pathlib.Path,
     settings: runtime.Settings,
     probe: online.OnlineProbe | None = None,
-) -> tuple[VJEPA, online.OnlineProbe | None]:
+) -> tuple[JEPA, online.OnlineProbe | None]:
     """Train V-JEPA 2 model for a given phase + save the checkpoint in the run directory.
 
     Args:
@@ -112,7 +112,7 @@ def train_phase(
         optimizer,
         loader,
         num_classes,
-        vjepa_train.training_step,
+        training_step,
         load_split,
         schedule,
         functools.partial(log_media, path, config["model"]["tubelet_size"], prefix=f"{phase}/"),
@@ -125,7 +125,6 @@ def train_phase(
 def check(config: dict[str, Any]) -> None:
     """Raises ValueError, in one line, unless V-JEPA's checks pass and the phases and pretrain_checkpoint can work."""
 
-    vjepa_train.check(config)
     checkpoint = config["pretrain_checkpoint"]
     if checkpoint is not None and not pathlib.Path(checkpoint).is_file():
         raise ValueError(
@@ -138,6 +137,7 @@ def check(config: dict[str, Any]) -> None:
         components.check_num_frames(
             f"phases.{phase}.num_frames", phase_config["num_frames"], config["model"]["tubelet_size"]
         )
+        vjepa_train.check(as_vjepa(config, phase))
     frames = {phase_config["num_frames"] for phase_config in config["phases"].values()}
     parts = (config["model"]["encoder"], config["model"]["predictor"])
     if len(frames) > 1 and parts != ("vit_rope", "transformer_rope"):
@@ -162,7 +162,7 @@ def train(config: dict[str, Any]) -> None:
     train_phase(config, "cooldown", init, path, settings, probe)
 
 
-variants.register("vjepa2", variants.Method(build, vjepa_train.training_step, load_split, check=check, train=train))
+variants.register("vjepa2", variants.Method(build, training_step, load_split, check=check, train=train))
 
 if __name__ == "__main__":
     training.main(__doc__)

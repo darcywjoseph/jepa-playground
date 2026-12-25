@@ -266,9 +266,9 @@ def test_a_list_item_of_another_type_is_an_error_naming_the_item(path: str) -> N
 def test_a_list_with_one_item_per_mask_takes_any_length_of_its_item_type() -> None:
     config_path = str(VARIANTS / "vjepa/configs/kinetics400_VJEPA.yaml")
 
-    assert load_config(config_path, ["mask.num_blocks=[8, 2, 4]"])["mask"]["num_blocks"] == [8, 2, 4]
-    with pytest.raises(ValueError, match=r"mask\.num_blocks\[2\] is 2 \(int\) in the config"):
-        load_config(config_path, ["mask.num_blocks=[8, 2, 0.5]"])
+    assert load_config(config_path, ["views.num_target_blocks=[8, 2, 4]"])["views"]["num_target_blocks"] == [8, 2, 4]
+    with pytest.raises(ValueError, match=r"views\.num_target_blocks\[2\] is 2 \(int\) in the config"):
+        load_config(config_path, ["views.num_target_blocks=[8, 2, 0.5]"])
 
 
 def test_a_scalar_for_a_list_key_is_an_error(path: str) -> None:

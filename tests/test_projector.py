@@ -13,6 +13,7 @@ from jepa_playground.projector import MLPProjector
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
+from jepa_playground.views import Mask
 from tests.conftest import IJEPA_CONFIG, read_jsonl, shipped_config
 from tests.test_components import tiny_overrides
 from tests.test_losses import tiny_ijepa
@@ -87,7 +88,7 @@ def test_the_ema_copy_of_the_projector_normalises_by_the_batch_as_the_trained_on
     model.add_module("predictor", nn.Module())
     model.predictor.forward = lambda context, positions: torch.zeros(2, 1, 1)  # type: ignore[method-assign]
 
-    terms = model(torch.zeros(2, 3, 8, 8), torch.tensor([[0], [1]]), [torch.tensor([[3], [3]])])
+    terms = model(torch.zeros(2, 3, 8, 8), [Mask(torch.tensor([[0], [1]]), [torch.tensor([[3], [3]])])])
 
     # the four numbers of token n sum to 4n, whose mean is 6 and variance 20, so token 3 gives (12 - 6) / sqrt(20).
     assert terms["loss"].item() == pytest.approx(6 / 20**0.5, abs=1e-4)
@@ -120,7 +121,7 @@ def test_ijepa_predicts_compares_and_penalises_projected_embeddings() -> None:
     model.add_module("predictor", nn.Module())
     model.predictor.forward = lambda context, positions: context + 1  # type: ignore[method-assign]
 
-    terms = model(torch.zeros(2, 3, 8, 8), torch.tensor([[3], [1]]), [torch.tensor([[0], [2]])])
+    terms = model(torch.zeros(2, 3, 8, 8), [Mask(torch.tensor([[3], [1]]), [torch.tensor([[0], [2]])])])
 
     # the visible tokens 3 and 1 project to 6 and 2, so the predictions are 7 and 3 for targets 0 and 4.
     assert terms["prediction_loss"].item() == 4.0

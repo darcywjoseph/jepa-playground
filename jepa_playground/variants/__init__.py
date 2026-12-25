@@ -9,6 +9,7 @@ from typing import Any
 
 import torch
 
+from jepa_playground.config import import_outside
 from jepa_playground.data import Labelled
 from jepa_playground.data.episodes import EpisodeDataset
 from jepa_playground.world_model import WorldModel
@@ -79,16 +80,11 @@ def method(config: dict[str, Any]) -> Method:
     variant = config.get("variant")
     known = ", ".join(sorted(METHODS))
     if isinstance(variant, str) and "." in variant and variant not in METHODS:
-        try:
-            importlib.import_module(variant)
-        except ModuleNotFoundError as error:
-            # a module missing inside the method's own code is a bug to show in full.
-            if error.name is None or not f"{variant}.".startswith(f"{error.name}."):
-                raise
-            raise ValueError(
-                f"variant is {variant!r}, and there is no module named {error.name!r}. Set it to one of: {known}, "
-                "or to the train module of a method of your own, as a dotted name from the directory you run in."
-            ) from None
+        hint = (
+            f"Set it to one of: {known}, or to the train module of a method of your own, as a dotted name from the "
+            "directory you run in."
+        )
+        import_outside(variant, "variant", variant, hint)
     if "variant" not in config:
         raise ValueError(f"The config has no variant key. Add a top-level `variant:` set to one of: {known}.")
     if variant not in METHODS:
