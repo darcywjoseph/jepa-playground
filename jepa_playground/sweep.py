@@ -136,7 +136,7 @@ def _labels(base: dict[str, Any], key: str, values: list[Any], shown: str) -> li
     return labels
 
 
-def _short(key: str, keys: list[str]) -> str:
+def short_key(key: str, keys: list[str]) -> str:
     """Returns the last part of key, with as many of the parts before it as set it apart from the other keys."""
 
     parts = key.split(".")
@@ -164,7 +164,7 @@ def expand(config: str, settings: dict[str, list[Any]], seeds: list[Any]) -> dic
     for seed, seed_label in zip(seeds, seed_labels, strict=True):
         for chosen in itertools.product(*(range(len(values)) for values in settings.values())):
             index = dict(zip(settings, chosen, strict=True))
-            shown = [f"{_short(key, varying)}={labels[key][index[key]]}" for key in varying]
+            shown = [f"{short_key(key, varying)}={labels[key][index[key]]}" for key in varying]
             name = "_".join([base["run"]["name"], *shown, f"s{seed_label}"])
             runs[name] = [
                 *(_override(key, values[index[key]]) for key, values in settings.items()),
