@@ -6,8 +6,9 @@ import re
 
 import pytest
 import torch
+from torch import nn
 
-from jepa_playground import components, losses, run, training
+from jepa_playground import components, encoder, losses, run, training
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train_ac
@@ -48,6 +49,78 @@ def test_vjepa_is_not_built_from_a_part_that_is_not_registered(key: str) -> None
 
     with pytest.raises(ValueError, match=f"^{re.escape(key)} is 'mystery'; use one of: "):
         vjepa_train.build_model(config)
+
+
+# no two values are equal and none is a default, so a builder that reads the wrong key builds the wrong size.
+MODEL = {
+    "encoder": "vit",
+    "predictor": "transformer",
+    "image_size": 35,
+    "patch_size": 5,
+    "embedding_dimension": 48,
+    "depth": 2,
+    "num_heads": 8,
+    "predictor_dimension": 64,
+    "predictor_depth": 3,
+}
+
+
+def blocks(part: nn.Module) -> list[encoder.Block]:
+    return [module for module in part.modules() if isinstance(module, encoder.Block)]
+
+
+def block_settings(part: nn.Module) -> list[tuple[int, int, int | None]]:
+    """Returns (width, heads, RoPE grid size) of each block."""
+
+    return [
+        (block.norm1.weight.numel(), block.attention.num_heads, block.attention.rope_grid_size)
+        for block in blocks(part)
+    ]
+
+
+@pytest.mark.parametrize(("name", "rope_grid_size"), [("vit", None), ("vit_rope", 7)])
+def test_build_encoder_builds_the_named_encoder_at_the_size_the_config_gives(
+    name: str, rope_grid_size: int | None
+) -> None:
+    vit = components.build_encoder({**MODEL, "encoder": name})
+
+    assert vit(torch.zeros(1, 3, 35, 35)).shape == (1, 49, 48)
+    assert vit.patch_embedding.projection.kernel_size == (5, 5)
+    assert block_settings(vit) == [(48, 8, rope_grid_size)] * 2
+
+
+def test_build_encoder_takes_what_the_method_decides() -> None:
+    torch.manual_seed(0)
+    scaled = components.build_encoder(MODEL)
+    torch.manual_seed(0)
+    plain = components.build_encoder(MODEL, rescale=False)
+    second_scaled, second_plain = (blocks(vit)[1].attention.project.weight for vit in (scaled, plain))
+    assert torch.allclose(second_scaled * 2, second_plain)  # the second block is divided by sqrt(2 * 2)
+
+    learned = components.build_encoder(MODEL, learned_positions=True, num_frames=12, tubelet_size=3)
+    assert "position_embedding" not in dict(plain.named_parameters())
+    assert dict(learned.named_parameters())["position_embedding"].shape == (1, 4 * 49, 48)
+
+
+@pytest.mark.parametrize(("name", "rope_grid_size"), [("transformer", None), ("transformer_rope", 7)])
+def test_build_predictor_builds_the_named_predictor_at_the_size_the_config_gives(
+    name: str, rope_grid_size: int | None
+) -> None:
+    model_config = {**MODEL, "predictor": name}
+    predictor = components.build_predictor(model_config, components.build_encoder(model_config))
+
+    context_idx, target_idx = torch.arange(10)[None], torch.arange(46, 49)[None]
+    assert predictor(torch.zeros(1, 10, 48), context_idx, target_idx).shape == (1, 3, 48)
+    assert block_settings(predictor) == [(64, 8, rope_grid_size)] * 3
+    assert predictor.mask_token.shape == (1, 1, 64) and predictor.mask_token.any()
+
+
+def test_build_predictor_covers_a_clip_and_takes_what_the_method_decides() -> None:
+    vit = components.build_encoder(MODEL, num_frames=12, tubelet_size=3)
+    predictor = components.build_predictor(MODEL, vit, num_mask_tokens=4, zero_init_mask_tokens=True)
+
+    assert predictor.position_embedding.shape == (1, 4 * 49, 64)
+    assert predictor.mask_token.shape == (4, 1, 64) and not predictor.mask_token.any()
 
 
 def tiny_overrides(tmp_path: pathlib.Path, loss: str) -> list[str]:

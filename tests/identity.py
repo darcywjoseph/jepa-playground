@@ -32,7 +32,7 @@ from jepa_playground.config import config_files, load_config
 print(json.dumps({name: load_config(name) for name in config_files()}))
 """
 
-COMMON = "runtime.device=cpu logging.log_every=7"
+COMMON = "runtime.device=cpu logging.log_every=7 logging.diagnostics_every=37"
 FAKE_DATA = "data.fake_data=true data.num_workers=0"
 PROBES = "eval.online_probe=true eval.probe_lr=0.02"
 RATES = "optimization.start_lr=3e-4 optimization.lr=3e-3 optimization.final_lr=2e-5 optimization.weight_decay=0.06"
@@ -165,7 +165,7 @@ USED_WITH = {
 # Overrides for one side, keyed by method or by run ("ijepa sigreg"). If you rename a config key, move its override here
 # from JOBS or RUNS, old name under base and new name under branch. Move the new name back after the merge. A new key
 # goes under branch until the base has it too, and then in COMMON.
-ONLY: dict[str, dict[str, str]] = {"base": {}, "branch": dict.fromkeys(JOBS, "logging.diagnostics_every=37")}
+ONLY: dict[str, dict[str, str]] = {"base": {}, "branch": {}}
 
 # Augmentations and phases run in the order the config lists them.
 ORDERED = {"data.augmentations", "phases"}
