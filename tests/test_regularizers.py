@@ -51,6 +51,15 @@ def test_sigreg_draws_the_same_directions_for_a_step_and_new_ones_for_the_next()
     assert regularizers.sigreg(x, 3) != regularizers.sigreg(x, 4)
 
 
+def test_sigreg_averages_the_number_of_directions_it_is_given() -> None:
+    x = samples("heavy tails")[:, :2]
+    directions = torch.randn(2, 3, generator=torch.Generator().manual_seed(5))
+    # numbers along one line have one direction to be tested along, so each score is of the direction alone.
+    alone = [regularizers.sigreg(x @ (d / d.norm())[:, None], 0, num_slices=1) for d in directions.T]
+
+    torch.testing.assert_close(regularizers.sigreg(x, 5, num_slices=3), torch.stack(alone).mean())
+
+
 def test_sigreg_does_not_draw_from_the_global_random_state() -> None:
     torch.manual_seed(0)
     expected = torch.rand(1)
@@ -139,13 +148,54 @@ def test_the_regulariser_sees_one_mean_per_image_of_the_context_and_if_asked_the
     assert seen == [((2, 4), 7)] * (2 if regularize_target else 1)
 
 
+class Scale(nn.Module):
+    """Projector stand-in: multiplies by its one weight."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.weight = nn.Parameter(torch.tensor(2.0))
+
+    def forward(self, embeddings: torch.Tensor) -> torch.Tensor:
+        return self.weight * embeddings
+
+
+@pytest.mark.parametrize(
+    ("regularize_target", "gradient"),
+    # each penalty is the weight of Scale times the mean above.
+    [(False, 2.0), (True, (2.0 + 1.5) / 2)],
+    ids=["context", "context_and_target"],
+)
+def test_the_gradient_of_the_penalty_comes_through_everything_the_regulariser_sees(
+    regularize_target: bool, gradient: float
+) -> None:
+    model = tiny_ijepa(
+        target=targets.BACKPROP,
+        regularizer=lambda embeddings, step: embeddings.mean(),
+        regularize_target=regularize_target,
+        projector=Scale(),
+    )
+    model.add_module("context_encoder", NumberedEncoder())
+    model.add_module("predictor", OffsetPredictor(torch.zeros(4)))
+
+    terms = model(torch.zeros(2, 3, 8, 8), torch.tensor([[3], [1]]), [torch.tensor([[0], [2]])])
+    terms["regularizer_loss"].backward()
+
+    [weight] = model.projector.parameters()
+    assert weight.grad is not None and weight.grad.item() == gradient
+
+
 @pytest.mark.parametrize(("name", "regularize_target"), [("context", False), ("context_and_target", True)])
-def test_ijepa_takes_what_its_regulariser_sees_and_sigregs_number_of_slices_from_the_config(
-    name: str, regularize_target: bool
+@pytest.mark.parametrize(
+    ("train", "config_path"),
+    [(ijepa_train, IJEPA_CONFIG), (vjepa_train, VJEPA_CONFIG)],
+    ids=["ijepa", "vjepa"],
+)
+def test_a_method_takes_what_its_regulariser_sees_and_sigregs_number_of_slices_from_the_config(
+    train: Any, config_path: str, name: str, regularize_target: bool
 ) -> None:
     chosen = ["loss.regularizer=sigreg", "loss.sigreg_num_slices=7", f"loss.regularizer_input={name}"]
 
-    model = ijepa_train.build_model(shipped_config(IJEPA_CONFIG, chosen))
+    model = train.build_model(shipped_config(config_path, chosen))
 
     assert model.regularize_target is regularize_target
     assert isinstance(model.regularizer, functools.partial) and model.regularizer.keywords == {"num_slices": 7}
