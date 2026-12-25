@@ -15,12 +15,19 @@ import torch
 from torch.nn import functional as F
 from torchvision.utils import make_grid
 
-from jepa_playground import components, encoder, run, runtime, training, variants
+from jepa_playground import components, encoder, losses, run, runtime, targets, training, variants
 from jepa_playground.data import to_pixels
 from jepa_playground.data.episodes import Episodes
 from jepa_playground.envs import toy_world
 from jepa_playground.eval import diagnostics, visualize
-from jepa_playground.variants.vjepa2.model_ac import VJEPA2AC, ACPredictor, ac_loss, check_auto_steps, encode_frames
+from jepa_playground.variants.vjepa2.model_ac import (
+    VJEPA2AC,
+    ACPredictor,
+    ac_loss,
+    check_auto_steps,
+    encode_frames,
+    frame_tokens,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -100,10 +107,13 @@ def held_out_episodes(config: dict[str, Any], num_steps: int, frameskip: int = 1
     return Episodes.from_episodes(episodes, num_steps, frameskip)
 
 
-def held_out_frames(config: dict[str, Any], dataset: toy_world.Trajectories, count: int) -> torch.Tensor:
-    """Returns count frames [count, 1, 3, H, W] of held-out episodes; of training ones, with a warning, if none are.
+def held_out_frames(
+    config: dict[str, Any], dataset: toy_world.Trajectories, count: int
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Returns count frames [count, 1, 3, H, W] of held-out episodes, the action taken at each and its state.
 
-    Episodes with fewer give each of their frames once, with a warning.
+    They are of training episodes, with a warning, if none are held out. Episodes with fewer give each of their frames
+    once, with a warning. The last frame of an episode has no action and gets that of standing still.
 
     Args:
         dataset: the training episodes.
@@ -115,7 +125,8 @@ def held_out_frames(config: dict[str, Any], dataset: toy_world.Trajectories, cou
         logger.warning("data.held_out_episodes is 0, so collapse is measured on training frames.")
         episodes = toy_world.episodes(min(len(dataset), count), dataset.num_frames, dataset.seed)
         frames = Episodes.from_episodes(episodes, 1)
-    return visualize.held_out_frames(frames, training.collapse_count(len(frames), count))
+    steps = visualize.held_out_steps(frames, training.collapse_count(len(frames), count))
+    return steps["pixels"], steps["action"].nan_to_num(0.0), steps["state"]
 
 
 def training_step(model: VJEPA2AC, batch: Sequence[Any], step: int) -> dict[str, torch.Tensor]:
@@ -130,8 +141,20 @@ def training_step(model: VJEPA2AC, batch: Sequence[Any], step: int) -> dict[str,
     """
 
     frames, states, actions = batch
-    z = encode_frames(model.encoder, frames)
+    tokens = frame_tokens(model.encoder, frames)
+    z = targets.layer_norm(tokens)
     teacher_loss, rollout_loss = ac_loss(model.predictor, z, actions, states, model.auto_steps, model.prediction_loss)
+
+    target = z.float()
+
+    def prediction_loss(prediction: torch.Tensor) -> torch.Tensor:
+        def predictor(seen: torch.Tensor, *_: torch.Tensor) -> torch.Tensor:
+            return prediction[:, : seen.size(1)]
+
+        teacher, rollout = ac_loss(predictor, target, actions, states, model.auto_steps, model.prediction_loss)
+        return teacher + rollout
+
+    model.comparison = losses.Comparison(tokens[:, 1:].float(), target[:, 1:], prediction_loss)
     return {"loss": teacher_loss + rollout_loss, "teacher_loss": teacher_loss, "rollout_loss": rollout_loss}
 
 
@@ -180,7 +203,7 @@ def train(config: dict[str, Any]) -> ACPredictor:
 
     runtime.compile_modules(settings, vit, predictor)
     parts: dict[str, training.Stateful] = {"predictor": predictor, "encoder": vit, "optimizer": optimizer}
-    collapse: dict[str, float] = {}
+    encoded: list[torch.Tensor] = []
     for epoch, step, batch in training.steps(config, path, loader, parts, device):
         learning_rate = training.warmup_hold_decay_schedule(
             step,
@@ -193,14 +216,18 @@ def train(config: dict[str, Any]) -> ACPredictor:
         )
         training.set_lr_and_weight_decay(optimizer, learning_rate, optimiser_config["weight_decay"])
 
-        loss, terms = training.optimize(model, optimizer, training_step, batch, step, device, settings)
+        signals: dict[str, float] | None = {} if training.diagnostics_due(logs_config, step, total_steps) else None
+        loss, terms = training.optimize(model, optimizer, training_step, batch, step, device, settings, signals=signals)
 
         if step % logs_config["log_every"] == 0:
             training.log_step(path, epoch, step, loss, learning_rate, terms)
-        if training.diagnostics_due(logs_config, step, total_steps):
-            # the encoder is frozen, so one measurement holds for the whole run.
-            collapse = collapse or diagnostics.collapse_metrics(model, held_out, data_config["batch_size"], device)
-            training.log_collapse(path, epoch, step, collapse)
+        if signals is not None:
+            if not encoded:  # inside the loop, which has loaded the encoder of a resumed run
+                frames, *taken = held_out
+                batches = frames.split(data_config["batch_size"])
+                encoded = [torch.cat([model.encode(batch.to(device)).cpu() for batch in batches]), *taken]
+            metrics = diagnostics.collapse_metrics(model, encoded, data_config["batch_size"], device)
+            training.log_diagnostics(path, epoch, step, {**metrics, **signals})
         if logs_config["media_every"] and step % logs_config["media_every"] == 0:
             with runtime.autocast(device, settings):
                 log_media(path, step, model, *batch)

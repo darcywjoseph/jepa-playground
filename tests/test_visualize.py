@@ -195,6 +195,7 @@ def test_the_prediction_error_is_drawn_against_the_target_the_loss_used(
     monkeypatch.setattr(visualize, "log_masked", lambda *args, **kwargs: drawn.append((args[4], args[6])))
     chosen = [
         "logging.media_every=1",
+        "logging.diagnostics_every=null",  # they call the prediction loss too
         f"loss.target={target}",
         f"loss.target_normalization={normalization}",
         f"model.projector={projector}",

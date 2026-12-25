@@ -36,6 +36,7 @@ class VJEPA(JEPA):
         with torch.set_grad_enabled(self.target.gradient and torch.is_grad_enabled()):
             target_embeddings = self.evaluation_projector(self.evaluation_encoder(videos))  # [B, N, P]
             normalized_target = self.target_normalization(target_embeddings)
+        self.keep_comparison(target_embeddings, normalized_target, target_idxs)
 
         prediction_losses, penalized = [], []
         # masks may be different sizes so each gets its own context + predictor pass.

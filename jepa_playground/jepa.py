@@ -1,16 +1,19 @@
 """The base of the masked-prediction JEPAs: a context encoder, a target encoder copied from it and a predictor."""
 
 import copy
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import torch
 from torch import nn
 
-from jepa_playground import ema, targets
+from jepa_playground import ema, losses, targets
+from jepa_playground.encoder import gather_tokens
 
 
 class JEPA(nn.Module):
     """A context encoder, an optional target encoder copied from it and a predictor; I-JEPA and V-JEPA add a forward."""
+
+    comparison: losses.Comparison
 
     def __init__(
         self,
@@ -82,6 +85,48 @@ class JEPA(nn.Module):
         """Returns the evaluation encoder's tokens [B, N, D] of unmasked inputs, before the projector."""
 
         return self.evaluation_encoder(inputs)
+
+    def representations(self, inputs: torch.Tensor, *masks: torch.Tensor) -> dict[str, torch.Tensor]:
+        """Returns the tokens `diagnostics.collapse_metrics` measures.
+
+        Args:
+            inputs: unmasked inputs, as `encode` takes them.
+            masks: for each mask type, the [B, K] tokens the predictor is given the embeddings of and then the [B, M]
+                it predicts. Give every input the same ones, or their positions alone make the predictions differ.
+        """
+
+        made = {"": self.encode(inputs)}
+        if self.target.copies:
+            made["context_encoder_"] = self.context_encoder(inputs)
+        predictions = []
+        for mask_index, (context_idx, target_idx) in enumerate(zip(masks[::2], masks[1::2], strict=True)):
+            context = self.projector(self.context_encoder(inputs, keep_idx=context_idx))
+            predictions.append(self.predictor(context, context_idx, target_idx, mask_index))
+        return {**made, "prediction_": torch.cat(predictions, dim=1)}
+
+    def trained_parts(self) -> dict[str, nn.Module]:
+        """Returns the modules that gradients train, by the name their gradient norm is logged under."""
+
+        return {"encoder": self.context_encoder, "projector": self.projector, "predictor": self.predictor}
+
+    def keep_comparison(
+        self, target_embeddings: torch.Tensor, normalized_target: torch.Tensor, target_idxs: Sequence[torch.Tensor]
+    ) -> None:
+        """Keeps a step's targets [B, N, P], of which the loss sees those at target_idxs, for the diagnostics."""
+
+        compared = normalized_target.detach().float()
+
+        def prediction_loss(prediction: torch.Tensor) -> torch.Tensor:
+            errors = [
+                self.prediction_loss(gather_tokens(prediction, idx), gather_tokens(compared, idx))
+                for idx in target_idxs
+            ]
+            return torch.stack(errors).mean()
+
+        normalizes = normalized_target is not target_embeddings
+        self.comparison = losses.Comparison(
+            target_embeddings.detach().float(), compared if normalizes else None, prediction_loss
+        )
 
     def update_target_encoder(self, momentum: float) -> None:
         """Moves the target encoder and projector via EMA to the trained ones; does nothing without an EMA copy."""

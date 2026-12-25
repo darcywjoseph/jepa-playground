@@ -6,7 +6,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from jepa_playground import regularizers
+from jepa_playground import losses, regularizers
 from jepa_playground.data import normalised
 
 
@@ -106,6 +106,7 @@ class LeWM(nn.Module):
 
     action_mean: torch.Tensor
     action_std: torch.Tensor
+    comparison: losses.Comparison
 
     def __init__(
         self,
@@ -188,6 +189,23 @@ class LeWM(nn.Module):
         predicted: torch.Tensor = self.pred_proj(self.predictor(latents, actions).flatten(0, 1))
         return predicted.unflatten(0, latents.shape[:2])
 
+    def representations(self, frames: torch.Tensor, actions: torch.Tensor) -> dict[str, torch.Tensor]:
+        """Returns the tokens `diagnostics.collapse_metrics` measures.
+
+        Args:
+            frames: [B, T, 3, H, W] with T at most history_size.
+            actions: [B, T, A] in environment units.
+        """
+
+        latents = self.encode(frames)
+        return {"": latents, "prediction_": self.predict(latents, self.embed_actions(actions))}
+
+    def trained_parts(self) -> dict[str, nn.Module]:
+        """Returns the modules that gradients train, by the name their gradient norm is logged under."""
+
+        predictor = nn.ModuleList([self.action_encoder, self.predictor, self.pred_proj])
+        return {"encoder": self.encoder, "projector": self.projector, "predictor": predictor}
+
     def forward(self, frames: torch.Tensor, actions: torch.Tensor, step: int = 0) -> dict[str, torch.Tensor]:
         """Computes the loss for a batch of windows.
 
@@ -210,6 +228,8 @@ class LeWM(nn.Module):
         latents = self.encode(frames)
         predicted = self.predict(latents[:, :history], self.embed_actions(actions[:, :history]))
         prediction_loss = (predicted - latents[:, 1:]).square().mean()
+        target = latents[:, 1:].detach().float()
+        self.comparison = losses.Comparison(target, None, lambda prediction: (prediction - target).square().mean())
         if self.regularizer is None:
             return {"loss": prediction_loss}
 

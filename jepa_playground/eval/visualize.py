@@ -212,11 +212,12 @@ def held_out(dataset: Dataset, count: int = SHOWN) -> torch.Tensor:
     return torch.stack([dataset[index][0] for index in spread(len(dataset), count).tolist()])  # type: ignore[arg-type]
 
 
-def held_out_frames(windows: EpisodeDataset, count: int) -> torch.Tensor:
-    """Returns the first frame of count windows spread evenly over a dataset, uint8 [count, 1, 3, H, W]."""
+def held_out_steps(windows: EpisodeDataset, count: int) -> dict[str, torch.Tensor]:
+    """Returns the first step of count windows spread evenly over a dataset, its "pixels" uint8 [count, 1, 3, H, W]."""
 
-    frames = [windows[index]["pixels"][:1] for index in spread(len(windows), count).tolist()]
-    return torch.stack(frames).movedim(-1, -3)
+    chosen = [windows[index] for index in spread(len(windows), count).tolist()]
+    steps = {key: torch.stack([window[key][:1] for window in chosen]) for key in chosen[0]}
+    return {**steps, "pixels": steps["pixels"].movedim(-1, -3)}
 
 
 @torch.no_grad()

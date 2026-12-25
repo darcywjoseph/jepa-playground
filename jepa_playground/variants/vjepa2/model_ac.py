@@ -12,7 +12,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from jepa_playground import encoder, losses
+from jepa_playground import encoder, losses, targets
 from jepa_playground.data import normalised
 
 
@@ -87,16 +87,21 @@ class ACPredictor(nn.Module):
 
 
 @torch.no_grad()
-def encode_frames(vit: encoder.VisionTransformer, frames: torch.Tensor) -> torch.Tensor:
-    """frames [B, T, 3, H, W] -> layer-normed embeddings [B, T, N, D], each frame encoded on its own."""
+def frame_tokens(vit: encoder.VisionTransformer, frames: torch.Tensor) -> torch.Tensor:
+    """frames [B, T, 3, H, W] -> the encoder's tokens [B, T, N, D], each frame encoded on its own."""
 
     batch, steps = frames.shape[:2]
     inputs = frames.flatten(0, 1)
     if len(vit.input_size) == 3:
         inputs = inputs.unsqueeze(2).repeat(1, 1, vit.input_size[0], 1, 1)
-    z = vit(inputs)
-    z = F.layer_norm(z, (z.size(-1),))
-    return z.view(batch, steps, *z.shape[1:])
+    tokens: torch.Tensor = vit(inputs)
+    return tokens.unflatten(0, (batch, steps))
+
+
+def encode_frames(vit: encoder.VisionTransformer, frames: torch.Tensor) -> torch.Tensor:
+    """frames [B, T, 3, H, W] -> layer-normed embeddings [B, T, N, D], each frame encoded on its own."""
+
+    return targets.layer_norm(frame_tokens(vit, frames))
 
 
 def check_auto_steps(auto_steps: int, num_frames: int) -> None:
@@ -110,7 +115,7 @@ def check_auto_steps(auto_steps: int, num_frames: int) -> None:
 
 
 def ac_loss(
-    predictor: ACPredictor,
+    predictor: Callable[[torch.Tensor, torch.Tensor, torch.Tensor], torch.Tensor],
     z: torch.Tensor,
     actions: torch.Tensor,
     states: torch.Tensor,
@@ -155,6 +160,7 @@ class VJEPA2AC(nn.Module):
     """V-JEPA 2-AC: a frozen V-JEPA 2 encoder and the action-conditioned predictor trained on its embeddings."""
 
     action_block = 1
+    comparison: losses.Comparison
 
     def __init__(
         self,
@@ -175,6 +181,24 @@ class VJEPA2AC(nn.Module):
         """frames [B, T, 3, H, W], uint8 or already normalised -> the frozen encoder's tokens [B, T, N, D]."""
 
         return encode_frames(self.encoder, normalised(frames))
+
+    def representations(
+        self, tokens: torch.Tensor, actions: torch.Tensor, states: torch.Tensor
+    ) -> dict[str, torch.Tensor]:
+        """Returns the tokens `diagnostics.collapse_metrics` measures, the predictions normalised as the loss sees them.
+
+        Args:
+            tokens: [B, T, N, D], what `encode` gives. The encoder is frozen, so a run encodes its frames only once.
+            actions: [B, T, A].
+            states: [B, T, A].
+        """
+
+        return {"": tokens, "prediction_": targets.layer_norm(self.predictor(tokens, actions, states))}
+
+    def trained_parts(self) -> dict[str, nn.Module]:
+        """Returns the modules that gradients train, by the name their gradient norm is logged under."""
+
+        return {"predictor": self.predictor}
 
     def rollout(self, latents: torch.Tensor, actions: torch.Tensor, state: torch.Tensor | None = None) -> torch.Tensor:
         """Imagines the frames that follow each action sequence, feeding every prediction back in.

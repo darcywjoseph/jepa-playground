@@ -224,8 +224,7 @@ def test_the_costs_of_logging_and_of_the_diagnostics_are_what_the_methods_own_lo
     config = tiny_config(variant, tmp_path / "no-data")
     monkeypatch.setattr(diagnostics, "collapse_metrics", taking(0.5, diagnostics.collapse_metrics))
     config["logging"].update(log_every=5, diagnostics_every=10)
-    # V-JEPA 2-AC measures its frozen encoder once, in the warmup, and then only writes the line again.
-    collapse = 250 if variant == "vjepa2_ac" else 750
+    collapse = 750
 
     metrics = bench.run_bench(config, phase, warmup=1, steps=3, data_batches=0)["metrics"]
 

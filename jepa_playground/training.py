@@ -461,7 +461,7 @@ def to_device(batch: Any, device: torch.device) -> Any:
 
 
 def optimize(
-    model: nn.Module,
+    model: Any,
     optimizer: torch.optim.Optimizer,
     training_step: Callable[[Any, Any, int], dict[str, torch.Tensor]],
     batch: Any,
@@ -469,11 +469,14 @@ def optimize(
     device: torch.device,
     settings: runtime.Settings,
     grad_clip: float | None = None,
+    signals: dict[str, float] | None = None,
 ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
     """Runs the method's training_step under the run's autocast and takes one optimiser step on its "loss".
 
     Args:
         grad_clip: the largest norm of all of model's gradients together; None leaves them as they are.
+        signals: filled with `diagnostics.gradient_norms`, taken before the clipping, and `diagnostics.target_metrics`
+            of this step. The model then needs `trained_parts` and `comparison`. None measures neither.
 
     Returns:
         (the loss, the other terms training_step returned).
@@ -491,6 +494,9 @@ def optimize(
         raise NonFiniteLoss(f"the loss is {loss.item()} at step {step}, so training stopped.{hint}")
     optimizer.zero_grad()
     loss.backward()
+    if signals is not None:
+        signals.update(diagnostics.gradient_norms(model.trained_parts()))
+        signals.update(diagnostics.target_metrics(model.comparison))
     if grad_clip is not None:
         nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
     optimizer.step()
@@ -529,21 +535,21 @@ def log_step(
 
 
 def diagnostics_due(logs_config: dict[str, Any], step: int, total_steps: int) -> bool:
-    """Returns whether to measure collapse at step: every diagnostics_every steps and at the last, never if null."""
+    """Returns whether to run the diagnostics at step: every diagnostics_every steps and at the last, never if null."""
 
     every = logs_config["diagnostics_every"]
     return every is not None and (step % every == 0 or step == total_steps - 1)
 
 
-def log_collapse(
-    path: pathlib.Path, epoch: int, step: int, collapse: dict[str, float], phase: str | None = None
+def log_diagnostics(
+    path: pathlib.Path, epoch: int, step: int, metrics: dict[str, float], phase: str | None = None
 ) -> None:
-    """Logs what `diagnostics.collapse_metrics` returns as a line and as a metrics record of its own."""
+    """Logs what the functions of `diagnostics` measured at a step as a line and as a metrics record of its own."""
 
     prefix = "" if phase is None else f"[{phase}] "
-    values = "".join(f" {name} {value:.4f}" for name, value in collapse.items())
+    values = "".join(f" {name} {value:.4g}" for name, value in metrics.items())
     logger.info(f"{prefix}epoch {epoch} step {step}{values}")
-    run.log(path, {**({} if phase is None else {"phase": phase}), "step": step, "epoch": epoch, **collapse})
+    run.log(path, {**({} if phase is None else {"phase": phase}), "step": step, "epoch": epoch, **metrics})
 
 
 def knn(
@@ -608,6 +614,21 @@ def held_out_inputs(
     return visualize.held_out(dataset, collapse_count(len(cast(Sized, dataset)), count))
 
 
+def held_out_masks(loader: DataLoader, inputs: torch.Tensor) -> list[torch.Tensor]:
+    """Returns the context_idx and target_idx of one mask of each type of the loader's collator, one after the other.
+
+    Each is repeated for every one of inputs, so their predictions differ only by what the predictor reads in the
+    context. I-JEPA has one mask type, whose target blocks are all drawn alike, and gives its first block.
+    """
+
+    with torch.random.fork_rng(devices=[]):
+        torch.default_generator.manual_seed(0)
+        *_, context_idxs, target_idxs = loader.collate_fn([(inputs[0], 0)])
+    if isinstance(context_idxs, torch.Tensor):  # I-JEPA's one context
+        context_idxs, target_idxs = [context_idxs], target_idxs[:1]
+    return [idx.expand(len(inputs), -1) for mask in zip(context_idxs, target_idxs, strict=True) for idx in mask]
+
+
 def train_masked(
     config: dict[str, Any],
     path: pathlib.Path,
@@ -630,8 +651,7 @@ def train_masked(
     encoder, trains the online probe and logs. An epoch ends with the kNN check and a checkpoint.
 
     Args:
-        model: has `encode`, `evaluation_encoder`, `evaluation_projector`, `predictor`, `target_normalization` and
-            `update_target_encoder(momentum)`.
+        model: a `jepa.JEPA`.
         loader: yields batches that start with (inputs, labels).
         schedule: schedule(step) sets the optimiser's learning rate and weight decay and returns
             (learning rate, weight decay to log or None, target encoder momentum).
@@ -647,7 +667,8 @@ def train_masked(
     batch_size = cast(int, loader.batch_size)
     total = total_steps(config, loader, phase)
     if logs_config["diagnostics_every"]:
-        held_out = held_out_inputs(config, load_split, 2 * config["model"]["embedding_dimension"], phase)
+        inputs = held_out_inputs(config, load_split, 2 * config["model"]["embedding_dimension"], phase)
+        held_out = (inputs, *held_out_masks(loader, inputs))
     with contextlib.ExitStack() as hooks:
         target_output, watching = online.watch_target_tokens(model.evaluation_encoder)
         hooks.enter_context(watching)
@@ -657,18 +678,10 @@ def train_masked(
             )
         media_every = logs_config["media_every"]
         predicted: dict[str, torch.Tensor] = {}
-        projected: dict[str, torch.Tensor] = {}
-
-        def keep_projected_target(module: Any, args: Any, output: torch.Tensor) -> None:
-            # without an EMA copy this projector also projects the masked context. Skip that call.
-            if args[0] is target_output["tokens"]:
-                projected.update(target=output)
-
         if media_every:
             hooks.enter_context(
                 model.predictor.register_forward_hook(lambda module, args, output: predicted.update(last=output))
             )
-            hooks.enter_context(model.evaluation_projector.register_forward_hook(keep_projected_target))
 
         parts: dict[str, Stateful] = {"model": model, "optimizer": optimizer}
         if probe is not None:
@@ -677,7 +690,8 @@ def train_masked(
         runtime.compile_modules(settings, *model.children())
         for epoch, step, batch in steps(config, path, loader, parts, device, phase, end_epoch):
             learning_rate, weight_decay, momentum = schedule(step)
-            loss, terms = optimize(model, optimizer, training_step, batch, step, device, settings)
+            signals: dict[str, float] | None = {} if diagnostics_due(logs_config, step, total) else None
+            loss, terms = optimize(model, optimizer, training_step, batch, step, device, settings, signals=signals)
             tokens = target_output["tokens"]
             model.update_target_encoder(momentum)
 
@@ -687,12 +701,16 @@ def train_masked(
             if step % logs_config["log_every"] == 0:
                 log_step(path, epoch, step, loss, learning_rate, terms, weight_decay, phase)
 
-            if diagnostics_due(logs_config, step, total):
-                collapse = diagnostics.collapse_metrics(model, held_out, batch_size, device)
-                log_collapse(path, epoch, step, collapse, phase)
-
             if media_every and step % media_every == 0:
-                target = model.target_normalization(projected["target"].float())
-                log_media(step, batch, tokens, target, predicted["last"])
+                log_media(step, batch, tokens, model.comparison.compared, predicted["last"])
+
+            # after the images, because its forward passes overwrite the prediction they are drawn from.
+            if signals is not None:
+                metrics = diagnostics.collapse_metrics(model, held_out, batch_size, device)
+                if model.target.copies:
+                    metrics["target_encoder_distance"] = diagnostics.relative_distance(
+                        model.context_encoder, model.target_encoder
+                    )
+                log_diagnostics(path, epoch, step, {**metrics, **signals}, phase)
 
     return probe

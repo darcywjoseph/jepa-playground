@@ -58,6 +58,23 @@ def test_the_logged_diagnostics_show_a_collapse_that_a_regularizer_prevents(tmp_
         assert healthy[name] > start[name]
 
 
+def test_the_encoder_being_trained_shows_a_collapse_before_its_ema_copy_does(tmp_path: pathlib.Path) -> None:
+    records = train(
+        tmp_path,
+        "ema",
+        "data.fake_data=true",
+        "optimization.lr=3e-3",
+        "optimization.max_steps=100",
+        "logging.diagnostics_every=99",
+    )
+
+    start, end = (record for record in records if "rankme" in record)
+    # over 20 seeds the trained encoder ends with rankme 1.08 to 1.19 and its copy with 1.91 to 2.12, as it started.
+    assert start["context_encoder_rankme"] == pytest.approx(start["rankme"], rel=0.01)
+    assert end["context_encoder_rankme"] < 1.4 < 1.7 < end["rankme"]
+    assert end["context_encoder_feature_std"] < 0.5 * end["feature_std"]
+
+
 class Blind(Predictor):
     """The shipped predictor without its context: all it knows is the position it predicts."""
 
@@ -91,13 +108,13 @@ def test_a_predictor_that_ignores_its_context_scores_the_same_as_the_mean_target
     step_of = ijepa_train.training_step
 
     def training_step(model: IJEPA, batch: Sequence[Any], step: int) -> dict[str, torch.Tensor]:
-        return {"mean_target_loss": mean_target_loss(model, batch), **step_of(model, batch, step)}
+        return {"by_hand": mean_target_loss(model, batch), **step_of(model, batch, step)}
 
     monkeypatch.setattr(ijepa_train, "training_step", training_step)
     monkeypatch.setitem(components.PREDICTORS, "blind", Blind)
 
     def last(predictor: str) -> dict[str, Any]:
-        return train(
+        logged, signals = train(
             tmp_path,
             predictor,
             "data.dataset=folder",
@@ -108,10 +125,15 @@ def test_a_predictor_that_ignores_its_context_scores_the_same_as_the_mean_target
             "optimization.lr=2e-2",
             "optimization.max_steps=201",
             "logging.log_every=200",
-            "logging.diagnostics_every=null",
-        )[-1]
+            "logging.diagnostics_every=200",
+        )[-2:]
+        assert signals["mean_target_loss"] == pytest.approx(logged["by_hand"], rel=1e-5)
+        return {**logged, **signals}
 
     blind, seeing = last("blind"), last("transformer")
 
     assert blind["loss"] == pytest.approx(blind["mean_target_loss"], rel=0.1)
     assert seeing["loss"] < 0.25 * seeing["mean_target_loss"]
+    # what the blind one outputs is the same for every image.
+    assert blind["prediction_rankme"] == pytest.approx(1, abs=1e-3)
+    assert blind["prediction_feature_std"] < 1e-5 < 0.1 < seeing["prediction_feature_std"]

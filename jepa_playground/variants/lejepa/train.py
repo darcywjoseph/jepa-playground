@@ -133,7 +133,8 @@ def train(config: dict[str, Any]) -> LeJEPA:
     model, optimizer, loader, num_classes = build(config, device)
     batch_size = config["data"]["batch_size"]
     if logs_config["diagnostics_every"]:
-        held_out_images = training.held_out_inputs(config, images.load_split, 2 * config["model"]["head_dimension"])
+        count = 2 * config["model"]["head_dimension"]
+        held_out_images = (training.held_out_inputs(config, images.load_split, count),)
 
     with contextlib.ExitStack() as hooks:
         # the probe reads the embeddings of the training forward pass instead of encoding again.
@@ -163,7 +164,10 @@ def train(config: dict[str, Any]) -> LeJEPA:
                 optimizer, optimiser_config, step, total_steps, warmup_steps
             )
 
-            loss, terms = training.optimize(model, optimizer, training_step, (views, labels), step, device, settings)
+            signals: dict[str, float] | None = {} if training.diagnostics_due(logs_config, step, total_steps) else None
+            loss, terms = training.optimize(
+                model, optimizer, training_step, (views, labels), step, device, settings, signals=signals
+            )
 
             if probe is not None:
                 terms["probe_loss"], terms["probe_acc"] = probe.step(head_output["tokens"], labels)
@@ -176,9 +180,9 @@ def train(config: dict[str, Any]) -> LeJEPA:
                 training.log_step(path, epoch, step, loss, learning_rate, terms, weight_decay)
 
             # after the images, because this forward pass overwrites head_output.
-            if training.diagnostics_due(logs_config, step, total_steps):
-                collapse = diagnostics.collapse_metrics(model, held_out_images, batch_size, device)
-                training.log_collapse(path, epoch, step, collapse)
+            if signals is not None:
+                metrics = diagnostics.collapse_metrics(model, held_out_images, batch_size, device)
+                training.log_diagnostics(path, epoch, step, {**metrics, **signals})
 
     return model
 

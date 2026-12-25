@@ -21,7 +21,10 @@ const KINDS = {
 const SHEET = [
   { k: 'loss', title: 'Loss', log: true }, { k: 'probe_acc', title: 'Online probe accuracy [training batch]', f: pct }, { k: 'knn_acc', title: 'kNN accuracy', f: pct },
   { k: 'feature_std', title: 'Feature std, mean' }, { k: 'feature_std_min', title: 'Feature std, min' }, { k: 'rankme', title: 'RankMe, pooled features' }, { k: 'token_rankme', title: 'RankMe, tokens' },
-  { k: 'prediction_loss', title: 'Prediction loss', log: true }, { k: 'regularizer_loss', title: 'Regulariser loss', log: true }, { k: 'probe_loss', title: 'Online probe loss', log: true },
+  ...[['context_encoder_', 'trained encoder'], ['prediction_', 'predictions']].flatMap(([p, of]) => [{ k: p + 'feature_std', title: `Feature std, mean, ${of}` }, { k: p + 'feature_std_min', title: `Feature std, min, ${of}` }, { k: p + 'rankme', title: `RankMe, pooled features, ${of}` }, { k: p + 'token_rankme', title: `RankMe, tokens, ${of}` }]),
+  { k: 'prediction_loss', title: 'Prediction loss', log: true }, { k: 'mean_target_loss', title: 'Loss of predicting the mean target', log: true }, { k: 'regularizer_loss', title: 'Regulariser loss', log: true }, { k: 'probe_loss', title: 'Online probe loss', log: true },
+  { k: 'target_norm', title: 'Target norm' }, { k: 'normalized_target_norm', title: 'Target norm, normalised' }, { k: 'target_encoder_distance', title: 'Target encoder distance, relative' },
+  ...['encoder', 'linear_head', 'projector', 'predictor'].map(p => ({ k: p + '_grad_norm', title: `Gradient norm, ${p.replace('_', ' ')}`, log: true })),
   { k: 'lr', title: 'Learning rate', f: v => v.toExponential(1) }, { k: 'wd', title: 'Weight decay' },
 ];
 // the planners other than the default that the run has a planning result for.
