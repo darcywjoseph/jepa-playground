@@ -65,7 +65,7 @@ def build(
         embedding_dimension=model_config["embedding_dimension"],
         predictor_dimension=model_config["predictor_dimension"],
         depth=model_config["predictor_depth"],
-        num_heads=model_config["num_heads"],
+        num_heads=model_config["predictor_num_heads"],
     ).to(device)
 
     seed = config["run"]["seed"]

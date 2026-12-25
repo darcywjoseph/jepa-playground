@@ -21,7 +21,7 @@ from typing import Any, cast
 
 import torch
 
-from jepa_playground import runtime, training, variants
+from jepa_playground import components, runtime, training, variants
 from jepa_playground.data import Labelled
 from jepa_playground.eval import online
 from jepa_playground.variants.vjepa import train as vjepa_train
@@ -131,6 +131,12 @@ def check(config: dict[str, Any]) -> None:
         raise ValueError(
             f"pretrain_checkpoint is {checkpoint!r}, which is not a file. Set it to a run's ckpt-pretrain.pt, "
             "or to null to run pretrain."
+        )
+    for phase, phase_config in config["phases"].items():
+        if phase == "pretrain" and checkpoint is not None:
+            continue
+        components.check_num_frames(
+            f"phases.{phase}.num_frames", phase_config["num_frames"], config["model"]["tubelet_size"]
         )
     frames = {phase_config["num_frames"] for phase_config in config["phases"].values()}
     parts = (config["model"]["encoder"], config["model"]["predictor"])

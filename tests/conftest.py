@@ -25,6 +25,7 @@ TINY_IMAGE_MODEL = {
     "num_heads": 2,
     "predictor_dimension": 16,
     "predictor_depth": 1,
+    "predictor_num_heads": 2,
 }
 
 

@@ -237,12 +237,22 @@ class Viewer(ThreadingHTTPServer):
         if keys is None:
             summary |= {"meta": meta, "offset": offset, "steps_per_second": None}
             summary["media"] = latest_media(path)
+            summary["snapshots"] = self.snapshots([name])
             # shortcut: no time is logged per record, so this is the average since the start, pauses included,
             # and a resumed run has none.
             if step and "resumes" not in meta and isinstance(meta.get("time"), str):
                 seconds = modified - datetime.fromisoformat(meta["time"]).timestamp()
                 summary["steps_per_second"] = step / seconds if seconds > 0 else None
         return summary
+
+    def snapshots(self, names: list[str]) -> list[dict[str, Any]]:
+        """Returns what `jepa_playground.results.curves` does of the snapshots of the runs in names, taken together."""
+
+        from jepa_playground import results, run
+
+        files = [file for name in names for file in sorted((self.root / name).glob("snapshots/*/result-*.json"))]
+        found = [_read(file, json.loads) for file in files]
+        return results.curves([one for one in found if isinstance(one, dict) and one.get("schema") == run.SCHEMA])
 
     def results(self) -> list[dict[str, Any]]:
         """Returns the rows `jepa_playground.results` prints for every run, each with the "model" kind it belongs to."""
@@ -280,6 +290,12 @@ def _read(file: pathlib.Path, load: Any) -> Any:
         return None
 
 
+def finite_json(value: Any) -> bytes:
+    """Returns value as JSON with null for NaN and Infinity, which a config or a result can hold and browsers refuse."""
+
+    return json.dumps(json.loads(json.dumps(value), parse_constant=lambda _: None)).encode()
+
+
 class Handler(BaseHTTPRequestHandler):
     server: Viewer
     protocol_version = "HTTP/1.1"
@@ -299,6 +315,9 @@ class Handler(BaseHTTPRequestHandler):
             )
         elif parts == ["api", "results"]:
             self.send_json(self.server.results())
+        elif parts == ["api", "snapshots"]:
+            asked = urllib.parse.parse_qs(url.query).get("run", [])
+            self.send_json(self.server.snapshots([name for name in self.server.names() if name in asked]))
         elif parts[:2] == ["api", "runs"] and len(parts) >= 3 and parts[2] in self.server.names():
             if len(parts) == 3:
                 self.send_json(self.server.summary(parts[2], keys=None, points=1000))
@@ -340,16 +359,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, file.read_bytes(), MEDIA_TYPES[file.suffix])
 
     def send_json(self, value: Any) -> None:
-        # a browser refuses NaN and Infinity, which a config or a result file can hold, so they go as null.
-        finite = json.loads(json.dumps(value), parse_constant=lambda _: None)
-        self.send(200, json.dumps(finite).encode(), "application/json")
+        self.send(200, finite_json(value), "application/json")
 
     def stream(self, name: str, offset: int) -> None:
         """Sends server-sent events until the reader leaves: the records after byte `offset`, then each new batch.
 
         Events: the default one carries a JSON list of records and has the next offset as its id; "status" carries
-        the run's status and "media" its latest media of each kind, both whenever they change; "reset" says the file
-        was replaced or cut, so the reader should start again.
+        the run's status, "media" its latest media of each kind and "snapshots" what `Viewer.snapshots` returns of it,
+        each whenever it changes; "reset" says the file was replaced or cut, so the reader should start again.
         """
 
         self.send_response(200)
@@ -360,6 +377,7 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
         file, status = self.server.root / name / "metrics.jsonl", None
         media: list[dict[str, Any]] = []
+        snapshots = b"[]"
         try:
             while not self.server.closing.is_set():
                 size = file.stat().st_size if file.exists() else 0
@@ -379,6 +397,10 @@ class Handler(BaseHTTPRequestHandler):
                 if shown != media:
                     media = shown
                     self.wfile.write(f"event: media\ndata: {json.dumps(shown)}\n\n".encode())
+                curves = finite_json(self.server.snapshots([name]))
+                if curves != snapshots:
+                    snapshots = curves
+                    self.wfile.write(b"event: snapshots\ndata: " + curves + b"\n\n")
                 self.wfile.write(b": waiting\n\n")  # a write is the only way to notice that the reader has left
                 self.wfile.flush()
                 self.server.closing.wait(self.server.poll)

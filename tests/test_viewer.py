@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from jepa_playground import results
 from jepa_playground.viewer import server
 
 
@@ -167,6 +168,28 @@ def test_the_stream_says_to_start_again_when_the_metrics_file_is_replaced(viewer
     assert get(viewer, "/api/runs/first")["series"]["loss"] == [[0], [9.0]]
 
 
+def test_the_result_of_a_new_snapshot_arrives_on_the_stream(viewer: server.Viewer) -> None:
+    def write(step: int, accuracy: float) -> None:
+        file = viewer.root / "first" / "snapshots" / str(step) / "result-knn.json"
+        file.parent.mkdir(parents=True)
+        result = {"schema": "jepa.result/v1", "kind": "knn", "metrics": {"accuracy": accuracy}, "config": {}}
+        # renamed into place, as eval writes it, since a half written file has no curve.
+        file.with_suffix(".partial").write_text(
+            json.dumps(result | {"data": {"checkpoint_step": step, "snapshot": True}})
+        )
+        file.with_suffix(".partial").rename(file)
+
+    stream = events(viewer, "/api/runs/first/stream")
+    assert next(stream)[0] == "status"
+    for step, steps, values in ((8, [8], [0.25]), (16, [8, 16], [0.25, 0.5])):
+        write(step, values[-1])
+
+        name, (curve,) = next(stream)
+
+        assert (name, curve["steps"], curve["values"]) == ("snapshots", steps, values)
+    assert get(viewer, "/api/runs/first")["snapshots"] == [curve]
+
+
 def test_the_latest_media_of_each_kind_is_listed_streamed_and_served_and_nothing_else_is(viewer: server.Viewer) -> None:
     run = viewer.root / "first"
     (run / "media" / "masks").mkdir(parents=True)
@@ -220,6 +243,90 @@ def test_runs_that_differ_only_in_settings_that_cannot_change_a_result_share_a_g
     groups = {run["name"]: run["group"] for run in get(viewer, "/api/runs")["runs"]}
 
     assert groups["here"] == groups["there"]
+
+
+def test_the_results_of_snapshots_are_served_against_their_steps_and_apart_from_the_finished_runs(
+    viewer: server.Viewer,
+) -> None:
+    config = {"variant": "vjepa2", "run": {"name": "first"}, "phases": {"pretrain": {}, "cooldown": {}}}
+    path = viewer.root / "first"
+    (path / "config.yaml").write_text(json.dumps(config))
+
+    def write(folder: str, accuracy: float, data: dict[str, Any]) -> None:
+        (path / folder).mkdir(parents=True, exist_ok=True)
+        result = {"schema": "jepa.result/v1", "kind": "knn", "metrics": {"accuracy": accuracy}, "config": config}
+        (path / folder / "result-knn.json").write_text(json.dumps(result | {"data": {"k": 20, **data}}))
+
+    for phase, steps in (("cooldown", (8, 100)), ("pretrain", (16, 100))):
+        for step in steps:
+            at = {"checkpoint_step": step, "checkpoint_phase": phase, "snapshot": True}
+            write(f"snapshots/{phase}-{step}", step + (phase == "cooldown") / 2, at)
+    write(".", 0.25, {"checkpoint_step": 100})
+    (path / "snapshots" / "cooldown-100" / "result-linear.json").write_text('{"schema": "jepa.result/v1", "kind": "lin')
+
+    curve = {"kind": "knn", "data": {"k": 20}, "metric": "accuracy", "std": [None, None], "n": [1, 1]}
+    curves = [
+        {**curve, "phase": "pretrain", "steps": [16, 100], "values": [16.0, 100.0]},
+        {**curve, "phase": "cooldown", "steps": [8, 100], "values": [8.5, 100.5]},
+    ]
+    assert get(viewer, "/api/snapshots?run=first") == curves
+    assert get(viewer, "/api/runs/first")["snapshots"] == curves
+    assert get(viewer, "/api/runs/first")["results"] == {"knn": {"accuracy": 0.25}}
+    assert [(row["n"], row["mean"]) for row in get(viewer, "/api/results")] == [(1, 0.25)]
+
+
+def test_the_seeds_compare_averages_are_averaged_at_each_step_as_the_results_command_does(
+    viewer: server.Viewer,
+) -> None:
+    # the second seed also has a step close to 1000, whose value is not one of step 1000.
+    seeds = ((4, {500: 0.1, 1000: 0.25}), (3, {500: 0.3, 990: 0.9, 1000: 0.5}), (4, {1000: 0.9}))
+    for seed, (epoch, accuracies) in enumerate(seeds):
+        config = {"variant": "lewm", "run": {"name": f"lewm_s{seed}", "seed": seed}}
+        (viewer.root / f"lewm_s{seed}").mkdir()
+        (viewer.root / f"lewm_s{seed}" / "config.yaml").write_text(json.dumps(config))
+        for step, accuracy in accuracies.items():
+            result = {"schema": "jepa.result/v1", "kind": "knn", "metrics": {"accuracy": accuracy}, "config": config}
+            result["data"] = {"checkpoint_step": step, "checkpoint_epoch": epoch, "snapshot": True}
+            file = viewer.root / f"lewm_s{seed}" / "snapshots" / str(step) / "result-knn.json"
+            file.parent.mkdir(parents=True)
+            file.write_text(json.dumps(result))
+
+    (curve,) = get(viewer, "/api/snapshots?run=lewm_s0&run=lewm_s1&run=lewm_s2")
+    (without_last,) = get(viewer, "/api/snapshots?run=lewm_s0&run=lewm_s1")
+
+    assert (curve["steps"], curve["n"]) == ([500, 990, 1000], [2, 1, 3])
+    assert curve["values"] == pytest.approx([0.2, 0.9, 0.55])
+    assert curve["std"] == [pytest.approx(0.02**0.5), None, pytest.approx(0.1075**0.5)]
+    assert (without_last["steps"], without_last["n"]) == ([500, 990, 1000], [2, 1, 2])
+    assert without_last["values"] == pytest.approx([0.2, 0.9, 0.375])
+    # step, n and mean of each row of the table.
+    table = results.table(results.load_results(sorted(viewer.root.glob("lewm_s*/snapshots"))))
+    assert [line.split()[3:6] for line in table.splitlines()[1:]] == [
+        [str(step), str(n), f"{mean:.4g}"]
+        for step, n, mean in zip(curve["steps"], curve["n"], curve["values"], strict=True)
+    ]
+    assert get(viewer, "/api/snapshots?run=../runs/lewm_s0&run=gone") == get(viewer, "/api/snapshots") == []
+
+
+def test_a_metric_that_cannot_be_drawn_is_left_out_of_the_curves_and_the_rest_is_served(viewer: server.Viewer) -> None:
+    path, broken = viewer.root / "first", (None, "0.5", float("nan"), float("inf"))
+    for step, lr in enumerate([0.1, *broken]):
+        (path / "snapshots" / str(step)).mkdir(parents=True)
+        result = {"schema": "jepa.result/v1", "kind": "linear", "metrics": {"accuracy": step / 8, "lr": lr}}
+        result |= {"config": {"variant": "lejepa"}, "data": {"checkpoint_step": step, "snapshot": True}}
+        (path / "snapshots" / str(step) / "result-linear.json").write_text(json.dumps(result))
+        (path / f"result-linear{step}.json").write_text(json.dumps(result | {"data": {"step": step}}))
+
+    curves = get(viewer, "/api/runs/first")["snapshots"]
+
+    assert {curve["metric"]: (curve["steps"], curve["values"]) for curve in curves} == {
+        "accuracy": ([0, 1, 2, 3, 4], [0, 0.125, 0.25, 0.375, 0.5]),
+        "lr": ([0], [0.1]),
+    }
+    assert get(viewer, "/api/snapshots?run=first") == curves
+    # of the finished runs, a file with a metric that is no number at all is skipped.
+    accuracies = [row["mean"] for row in get(viewer, "/api/results") if row["metric"] == "accuracy"]
+    assert accuracies == [0, 0.375, 0.5]
 
 
 def test_the_last_planning_evaluation_is_served_apart_from_the_other_media(viewer: server.Viewer) -> None:
