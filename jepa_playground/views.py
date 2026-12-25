@@ -50,7 +50,8 @@ class ViewMaker(Protocol):
     Attributes:
         provides: what a batch holds besides the inputs, "positions" for masks, "conditioning" or None.
         num_masks: masks per input, each of which gets its own mask token; 0 without masks.
-        num_views: views of each image, next to each other in a batch; 1 if it does not say.
+        num_views: views of each image, needed when provides is None. A batch must hold all the views of one image
+            before those of the next, which is checked only through its labels.
     """
 
     provides: str | None
