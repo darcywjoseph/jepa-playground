@@ -9,9 +9,14 @@ import pytest
 import torch
 from torch import nn
 
-from jepa_playground import runtime, targets, training, variants
+from jepa_playground import losses, runtime, targets, training, variants
+from jepa_playground.encoder import gather_tokens
+from jepa_playground.envs import toy_world
 from jepa_playground.eval import diagnostics
+from jepa_playground.variants.lejepa.model import LeJEPA
 from jepa_playground.variants.lewm import train as lewm_train
+from jepa_playground.variants.vjepa2.model_ac import VJEPA2AC
+from jepa_playground.variants.vjepa2.train_ac import training_step as ac_step
 from tests.test_bench import RUNS, tiny_config
 from tests.test_losses import tiny_ijepa
 
@@ -36,6 +41,46 @@ def test_a_parts_gradient_norm_is_over_all_its_weights_together_and_a_part_that_
     )
 
     assert norms == {"encoder_grad_norm": 7.0, "predictor_grad_norm": 0.0}  # 4 + 9 + 36 = 49
+
+
+def test_the_target_metrics_worked_out_by_hand() -> None:
+    target = torch.tensor([[[3.0, 4.0]], [[0.0, 0.0]]])  # norms 5 and 0
+
+    def mse(prediction: torch.Tensor, wanted: torch.Tensor) -> torch.Tensor:
+        return (prediction - wanted).square().mean()
+
+    plain = diagnostics.target_metrics(losses.Comparison(target, None, lambda guess: mse(guess, target)))
+    doubled = diagnostics.target_metrics(losses.Comparison(target, 2 * target, lambda guess: mse(guess, 2 * target)))
+
+    # the mean target is (1.5, 2), which misses every number by 1.5 or 2. Doubled targets are missed by 3 or 4.
+    assert plain == pytest.approx({"target_norm": 2.5, "mean_target_loss": 3.125})
+    assert doubled == pytest.approx({"target_norm": 2.5, "normalized_target_norm": 5.0, "mean_target_loss": 12.5})
+
+
+def test_the_mean_target_of_a_masked_method_is_scored_only_where_the_loss_looks() -> None:
+    model = tiny_ijepa(prediction_loss=losses.mse, target_normalization=targets.unchanged)
+    # token 0 is 0 and 2, so its mean misses by 1. Token 1 is 5 and 11 and misses by 3, token 2 by 100.
+    embeddings = torch.tensor([[[0.0], [5.0], [0.0]], [[2.0], [11.0], [200.0]]])
+
+    def loss_at(*target_idxs: list[list[int]]) -> float:
+        model.keep_comparison(embeddings, embeddings, [torch.tensor(idx) for idx in target_idxs])
+        return diagnostics.target_metrics(model.comparison)["mean_target_loss"]
+
+    assert loss_at([[0], [0]]) == 1
+    assert loss_at([[0], [1]]) == 5  # each input is asked for its own positions: 1 and 9
+    assert loss_at([[0], [0]], [[1], [1]]) == 5
+
+
+def test_lejepa_compares_the_mean_of_an_images_views_with_the_mean_over_images() -> None:
+    model = LeJEPA(nn.Identity(), 1, num_views=2, head_dimension=1, projector_dimension=1, regularizer=None)
+    model.add_module("head", nn.Identity())
+    model.add_module("projector", nn.Identity())
+
+    terms = model(torch.tensor([0.0, 2.0, 4.0, 6.0]).view(4, 1, 1))  # two views each of two images
+
+    # the images' means are 1 and 5. Each view misses its own by 1, and the mean of both, 3, misses them by 2.
+    assert terms["loss"].item() == 1
+    assert diagnostics.target_metrics(model.comparison) == {"target_norm": 3.0, "mean_target_loss": 4.0}
 
 
 def build(variant: str, phase: str | None, tmp_path: pathlib.Path) -> tuple[Any, Any, Any]:
@@ -83,6 +128,86 @@ def test_the_gradient_norms_are_those_of_the_loss_before_clipping_and_leave_the_
     (measured, measured_rng), (plain, plain_rng) = after
     assert torch.equal(measured_rng, plain_rng)
     assert measured.keys() == plain.keys() and all(torch.equal(measured[name], plain[name]) for name in plain)
+
+
+def answer_with(model: Any, variant: str, mean: torch.Tensor) -> None:
+    """Makes model's predictor give mean [1, ..., P], the prediction at every position, whatever it is asked with."""
+
+    def masked(context: torch.Tensor, context_idx: torch.Tensor, target_idx: Any, mask_index: int = 0) -> torch.Tensor:
+        return gather_tokens(mean.expand(len(context), -1, -1), target_idx)
+
+    def by_frame(frames: torch.Tensor, *_: torch.Tensor) -> torch.Tensor:
+        return mean[:, : frames.size(1)].repeat(len(frames), *[1] * (mean.dim() - 1))
+
+    if variant == "lewm":
+        model.predict = by_frame
+    else:
+        model.predictor.forward = by_frame if variant == "vjepa2_ac" else masked
+
+
+@pytest.mark.parametrize("prediction", ["mse", "l1", "smooth_l1"])
+@pytest.mark.parametrize(("variant", "phase"), [run for run in RUNS if run[0] != "lejepa"])
+def test_the_mean_target_loss_is_what_the_method_gives_a_predictor_that_answers_with_the_mean_target(
+    variant: str, phase: str | None, prediction: str, tmp_path: pathlib.Path
+) -> None:
+    model, _, batch = build(variant, phase, tmp_path)
+    if variant != "lewm":  # its squared error is fixed
+        model.prediction_loss = getattr(losses, prediction)
+    model.eval()  # so the target is the one `encode` gives here
+    inputs = batch[0]
+    with torch.no_grad():
+        tokens = model.encode(inputs)
+        if variant not in ("lewm", "vjepa2_ac"):
+            tokens = nn.functional.layer_norm(tokens, tokens.shape[-1:])
+    target = tokens[:, 1:] if variant in ("lewm", "vjepa2_ac") else tokens
+    step = variants.METHODS[variant].training_step
+
+    step(model, batch, 0)
+    signals = diagnostics.target_metrics(model.comparison)
+    answer_with(model, variant, target.mean(dim=0, keepdim=True))
+    terms = step(model, batch, 0)
+
+    assert signals["mean_target_loss"] == pytest.approx(terms.get("prediction_loss", terms["loss"]).item(), rel=1e-5)
+    norm = signals.get("normalized_target_norm", signals["target_norm"])
+    assert norm == pytest.approx(target.square().sum(-1).sqrt().mean().item(), rel=1e-5)
+
+
+@pytest.mark.parametrize(("variant", "phase"), RUNS)
+def test_mixed_precision_hands_the_diagnostics_float32_targets(
+    variant: str, phase: str | None, tmp_path: pathlib.Path
+) -> None:
+    model, _, batch = build(variant, phase, tmp_path)
+
+    with torch.autocast("cpu", torch.bfloat16):
+        variants.METHODS[variant].training_step(model, batch, 0)
+
+    # a loss of a float32 prediction and a bfloat16 target aborts the process on MPS.
+    assert model.comparison.target.dtype == model.comparison.compared.dtype == torch.float32
+
+
+def test_the_mean_target_loss_of_the_action_conditioned_vjepa2_worked_out_by_hand() -> None:
+    model = VJEPA2AC(Raw(), nn.Module(), toy_world.step, 1, losses.l1)  # type: ignore[arg-type]
+    model.predictor.forward = lambda frames, actions, states: frames  # type: ignore[method-assign]
+    up, down = [1.0, -1.0], [-1.0, 1.0]  # layer norm keeps both
+    # frame 1 differs between the two episodes and frame 2 does not.
+    frames = torch.tensor([[up, up, up], [up, down, up]]).view(2, 3, 1, 1, 2)
+
+    ac_step(model, (frames, torch.zeros(2, 3, 2), torch.zeros(2, 2, 2)), 0)
+    signals = diagnostics.target_metrics(model.comparison)
+
+    # frame 1's mean is (0, 0), which layer norm leaves at 0 and misses by 1. Frame 2 is met. The teacher-forced term
+    # averages both, 0.5, and the rollout of one step sees frame 1 alone, 1.
+    assert signals["mean_target_loss"] == pytest.approx(1.5, abs=1e-4)
+    assert signals["target_norm"] == pytest.approx(2**0.5)
+
+
+class Raw(nn.Module):
+    """An encoder whose one token is the frame's numbers."""
+
+    input_size = (1, 2)
+
+    def forward(self, frames: torch.Tensor) -> torch.Tensor:
+        return frames.flatten(1).unsqueeze(1)
 
 
 class Gives(nn.Module):

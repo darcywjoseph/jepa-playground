@@ -6,7 +6,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from jepa_playground import regularizers
+from jepa_playground import losses, regularizers
 from jepa_playground.data import normalised
 
 
@@ -106,6 +106,7 @@ class LeWM(nn.Module):
 
     action_mean: torch.Tensor
     action_std: torch.Tensor
+    comparison: losses.Comparison
 
     def __init__(
         self,
@@ -227,6 +228,8 @@ class LeWM(nn.Module):
         latents = self.encode(frames)
         predicted = self.predict(latents[:, :history], self.embed_actions(actions[:, :history]))
         prediction_loss = (predicted - latents[:, 1:]).square().mean()
+        target = latents[:, 1:].detach().float()
+        self.comparison = losses.Comparison(target, None, lambda prediction: (prediction - target).square().mean())
         if self.regularizer is None:
             return {"loss": prediction_loss}
 

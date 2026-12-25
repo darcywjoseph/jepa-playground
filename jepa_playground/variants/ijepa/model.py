@@ -36,6 +36,7 @@ class IJEPA(JEPA):
             # target embeddings – target encoder is given the whole image
             target_embeddings = self.evaluation_projector(self.evaluation_encoder(images))  # [B, N, P]
             normalized_target = self.target_normalization(target_embeddings)
+        self.keep_comparison(target_embeddings, normalized_target, target_idxs)
 
         # context encoder sees only the visible patches
         context_embeddings = self.projector(self.context_encoder(images, keep_idx=context_idx))  # [B, K, P]

@@ -15,12 +15,19 @@ import torch
 from torch.nn import functional as F
 from torchvision.utils import make_grid
 
-from jepa_playground import components, encoder, run, runtime, training, variants
+from jepa_playground import components, encoder, losses, run, runtime, targets, training, variants
 from jepa_playground.data import to_pixels
 from jepa_playground.data.episodes import Episodes
 from jepa_playground.envs import toy_world
 from jepa_playground.eval import diagnostics, visualize
-from jepa_playground.variants.vjepa2.model_ac import VJEPA2AC, ACPredictor, ac_loss, check_auto_steps, encode_frames
+from jepa_playground.variants.vjepa2.model_ac import (
+    VJEPA2AC,
+    ACPredictor,
+    ac_loss,
+    check_auto_steps,
+    encode_frames,
+    frame_tokens,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -134,8 +141,20 @@ def training_step(model: VJEPA2AC, batch: Sequence[Any], step: int) -> dict[str,
     """
 
     frames, states, actions = batch
-    z = encode_frames(model.encoder, frames)
+    tokens = frame_tokens(model.encoder, frames)
+    z = targets.layer_norm(tokens)
     teacher_loss, rollout_loss = ac_loss(model.predictor, z, actions, states, model.auto_steps, model.prediction_loss)
+
+    target = z.float()
+
+    def prediction_loss(prediction: torch.Tensor) -> torch.Tensor:
+        def predictor(seen: torch.Tensor, *_: torch.Tensor) -> torch.Tensor:
+            return prediction[:, : seen.size(1)]
+
+        teacher, rollout = ac_loss(predictor, target, actions, states, model.auto_steps, model.prediction_loss)
+        return teacher + rollout
+
+    model.comparison = losses.Comparison(tokens[:, 1:].float(), target[:, 1:], prediction_loss)
     return {"loss": teacher_loss + rollout_loss, "teacher_loss": teacher_loss, "rollout_loss": rollout_loss}
 
 

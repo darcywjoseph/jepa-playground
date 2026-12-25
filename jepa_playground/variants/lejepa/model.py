@@ -6,7 +6,7 @@ import torch
 from torch import nn
 from torchvision.ops import MLP
 
-from jepa_playground import regularizers
+from jepa_playground import losses, regularizers
 from jepa_playground.encoder import init_weights
 
 
@@ -16,6 +16,8 @@ class LeJEPA(nn.Module):
     It follows the official minimal recipe (MINIMAL.md): every view is the same size and each is pulled toward the mean
     of all of them. The paper's full recipe draws two large global views and six small local ones instead.
     """
+
+    comparison: losses.Comparison
 
     def __init__(
         self,
@@ -70,7 +72,10 @@ class LeJEPA(nn.Module):
         projections = self.projector(embeddings).unflatten(0, (-1, self.num_views))  # [B, V, P]
 
         # the mean over views keeps its gradient: it is the target and nothing is frozen.
-        prediction_loss = (projections.mean(dim=1, keepdim=True) - projections).square().mean()
+        target = projections.mean(dim=1, keepdim=True)  # [B, 1, P]
+        prediction_loss = (target - projections).square().mean()
+        compared = target.detach().float()
+        self.comparison = losses.Comparison(compared, None, lambda prediction: (compared - prediction).square().mean())
         if self.regularizer is None:
             return {"loss": prediction_loss}
 

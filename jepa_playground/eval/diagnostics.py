@@ -9,6 +9,8 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from jepa_playground import losses
+
 
 @contextlib.contextmanager
 def eval_mode(model: nn.Module) -> Iterator[None]:
@@ -109,6 +111,25 @@ def gradient_norms(parts: Mapping[str, nn.Module]) -> dict[str, float]:
             gradients = [parameter.grad for parameter in trained if parameter.grad is not None]
             norms[f"{name}_grad_norm"] = nn.utils.get_total_norm(gradients).item()
     return norms
+
+
+@torch.no_grad()
+def target_metrics(comparison: losses.Comparison) -> dict[str, float]:
+    """Measures the targets of a training step.
+
+    Returns:
+        "target_norm": the L2 norm of a target embedding before normalisation, averaged over all of them.
+        "normalized_target_norm": the same after it, missing for a method that does not normalise its targets.
+        "mean_target_loss": the prediction loss of answering, at every position, the batch's mean target there. A
+            predictor that ignores its input does no better.
+    """
+
+    metrics = {"target_norm": comparison.target.norm(dim=-1).mean().item()}
+    target = comparison.compared
+    if comparison.normalized_target is not None:
+        metrics["normalized_target_norm"] = target.norm(dim=-1).mean().item()
+    mean = target.mean(dim=0, keepdim=True).expand_as(target)
+    return {**metrics, "mean_target_loss": comparison.prediction_loss(mean).item()}
 
 
 def principal_components(features: torch.Tensor, count: int) -> tuple[torch.Tensor, torch.Tensor]:

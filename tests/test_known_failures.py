@@ -108,7 +108,7 @@ def test_a_predictor_that_ignores_its_context_scores_the_same_as_the_mean_target
     step_of = ijepa_train.training_step
 
     def training_step(model: IJEPA, batch: Sequence[Any], step: int) -> dict[str, torch.Tensor]:
-        return {"mean_target_loss": mean_target_loss(model, batch), **step_of(model, batch, step)}
+        return {"by_hand": mean_target_loss(model, batch), **step_of(model, batch, step)}
 
     monkeypatch.setattr(ijepa_train, "training_step", training_step)
     monkeypatch.setitem(components.PREDICTORS, "blind", Blind)
@@ -127,6 +127,7 @@ def test_a_predictor_that_ignores_its_context_scores_the_same_as_the_mean_target
             "logging.log_every=200",
             "logging.diagnostics_every=200",
         )[-2:]
+        assert signals["mean_target_loss"] == pytest.approx(logged["by_hand"], rel=1e-5)
         return {**logged, **signals}
 
     blind, seeing = last("blind"), last("transformer")

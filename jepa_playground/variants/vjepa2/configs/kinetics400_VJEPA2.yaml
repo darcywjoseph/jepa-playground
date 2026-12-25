@@ -81,7 +81,7 @@ phases:
 
 logging:
   log_every: 20
-  diagnostics_every: 500 # log feature_std and rankme of held-out clips every this many steps and at the last, null for never; takes as long as 9 steps
+  diagnostics_every: 500 # log collapse, gradient and target diagnostics every this many steps and at the last, null for never; takes as long as 9 steps
   media_every: null # log images of the masks, prediction error and features for the viewer every this many steps
   snapshot_every: null # save the weights under snapshots/ every this many epochs and at the last, null for never
 

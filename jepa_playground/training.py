@@ -475,8 +475,8 @@ def optimize(
 
     Args:
         grad_clip: the largest norm of all of model's gradients together; None leaves them as they are.
-        signals: filled with `diagnostics.gradient_norms` of the model's `trained_parts`, taken before the clipping.
-            None measures nothing.
+        signals: filled with `diagnostics.gradient_norms`, taken before the clipping, and `diagnostics.target_metrics`
+            of this step. The model then needs `trained_parts` and `comparison`. None measures neither.
 
     Returns:
         (the loss, the other terms training_step returned).
@@ -496,6 +496,7 @@ def optimize(
     loss.backward()
     if signals is not None:
         signals.update(diagnostics.gradient_norms(model.trained_parts()))
+        signals.update(diagnostics.target_metrics(model.comparison))
     if grad_clip is not None:
         nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
     optimizer.step()
@@ -676,18 +677,10 @@ def train_masked(
             )
         media_every = logs_config["media_every"]
         predicted: dict[str, torch.Tensor] = {}
-        projected: dict[str, torch.Tensor] = {}
-
-        def keep_projected_target(module: Any, args: Any, output: torch.Tensor) -> None:
-            # without an EMA copy this projector also projects the masked context. Skip that call.
-            if args[0] is target_output["tokens"]:
-                projected.update(target=output)
-
         if media_every:
             hooks.enter_context(
                 model.predictor.register_forward_hook(lambda module, args, output: predicted.update(last=output))
             )
-            hooks.enter_context(model.evaluation_projector.register_forward_hook(keep_projected_target))
 
         parts: dict[str, Stateful] = {"model": model, "optimizer": optimizer}
         if probe is not None:
@@ -708,8 +701,7 @@ def train_masked(
                 log_step(path, epoch, step, loss, learning_rate, terms, weight_decay, phase)
 
             if media_every and step % media_every == 0:
-                target = model.target_normalization(projected["target"].float())
-                log_media(step, batch, tokens, target, predicted["last"])
+                log_media(step, batch, tokens, model.comparison.compared, predicted["last"])
 
             # after the images, because its forward passes overwrite the prediction they are drawn from.
             if signals is not None:

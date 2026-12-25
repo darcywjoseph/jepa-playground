@@ -1,9 +1,30 @@
 """Prediction losses, each averaged over every element of (prediction, target), and their sum with a penalty."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import NamedTuple
 
 import torch
 from torch.nn import functional as F
+
+
+class Comparison(NamedTuple):
+    """What a training step's prediction loss compared, which a model keeps for the diagnostics.
+
+    Attributes:
+        target: the embeddings the targets are made of, [B, ..., P], detached and in float32.
+        normalized_target: what the loss compares a prediction with, of the same shape; None if that is target.
+        prediction_loss: maps predictions at every position, of the same shape, to the method's prediction loss.
+    """
+
+    target: torch.Tensor
+    normalized_target: torch.Tensor | None
+    prediction_loss: Callable[[torch.Tensor], torch.Tensor]
+
+    @property
+    def compared(self) -> torch.Tensor:
+        """What the loss compares a prediction with."""
+
+        return self.target if self.normalized_target is None else self.normalized_target
 
 
 def smooth_l1(prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
