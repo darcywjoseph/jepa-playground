@@ -202,11 +202,8 @@ def training_loss(variant: str, model: Any, data: dict[str, torch.Tensor], actio
     """The prediction loss the method's training step gives the first steps of windows with one of their actions."""
 
     frames, taken = normalised(channels_first(data["pixels"][:, :steps])), data[actions][:, :steps]
-    batch = (
-        Batch(frames, None, [], taken[:, :-1])
-        if variant == "lewm"
-        else (frames, data["proprio"][:, :steps], taken[:, :-1])
-    )
+    columns = [taken] if variant == "lewm" else [taken, data["proprio"][:, :steps]]
+    batch = Batch(frames, None, [], torch.cat(columns, dim=-1)[:, :-1])
     module: Any = sys.modules[variants.METHODS[variant].build.__module__]
     terms = module.training_step(model.eval(), batch, 0)
     return float(terms["prediction_loss" if variant == "lewm" else "loss"])
@@ -219,8 +216,8 @@ def loss_config(variant: str, tmp_path: pathlib.Path) -> dict[str, Any]:
     if variant == "lewm":
         config["loss"].update(prediction="smooth_l1", target="stopgrad", target_normalization="layer_norm")
     else:
-        config["data"]["num_frames"] = 6
-        config["loss"].update(prediction="mse", auto_steps=2)
+        config["views"]["num_frames"] = 6
+        config["loss"].update(prediction="mse", rollout_steps=2)
     return config
 
 
@@ -275,7 +272,7 @@ def test_the_logged_rollout_error_is_that_of_the_rollout_evaluation_on_the_same_
     variant: str, overrides: dict[str, int], horizon: int, tmp_path: pathlib.Path
 ) -> None:
     config = tiny_config(variant, tmp_path / "no-data")
-    config["data"].update(overrides)
+    config["views"].update(overrides)
     config["optimization"].update(max_steps=3, start_lr=1e-2, lr=1e-2)
     variants.METHODS[variant].train(config)  # type: ignore[misc]
 
@@ -295,7 +292,7 @@ def test_full_diagnostics_log_every_rollout_length_the_windows_hold_and_what_no_
 ) -> None:
     config = tiny_config(variant, tmp_path / "no-data")
     if variant == "vjepa2_ac":
-        config["data"]["num_frames"] = 8
+        config["views"]["num_frames"] = 8
     config["optimization"].update(max_steps=3, start_lr=1e-2, lr=1e-2)
     config["logging"]["diagnostics"] = "full"
     variants.METHODS[variant].train(config)  # type: ignore[misc]

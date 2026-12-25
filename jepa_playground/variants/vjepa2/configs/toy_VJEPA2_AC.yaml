@@ -17,10 +17,14 @@ run:
 
 data:
   num_episodes: 4000
-  num_frames: 8 # official: 8 frames at 4 fps
   batch_size: 32
+  num_workers: 0
   held_out_episodes: 200 # episodes training never draws, for jepa_playground.eval
   held_out_frames: 32 # their length; a planning goal is at most this many steps from a start
+
+views:
+  type: windows # a key of VIEWS in jepa_playground.views
+  num_frames: 8 # frames of a window; the predictor sees all but the last. official: 8 at 4 fps
 
 model: # the first seven are the encoder's, and are replaced by those of the run behind encoder_checkpoint
   encoder: vit_rope # a key of ENCODERS in jepa_playground.components
@@ -37,7 +41,7 @@ model: # the first seven are the encoder's, and are replaced by those of the run
 
 loss:
   prediction: l1 # l1 | smooth_l1 | mse
-  auto_steps: 2 # official: 2
+  rollout_steps: 2 # predictions the rollout makes, each fed back in for the next. official: 2
 
 optimization: # lr rises in a line, holds at its peak, then falls in a line, as in the official code
   epochs: 15

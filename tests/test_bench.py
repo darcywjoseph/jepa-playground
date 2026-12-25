@@ -79,7 +79,8 @@ TINY: dict[str, tuple[str, dict[str, Any]]] = {
         AC_CONFIG,
         {
             "encoder_checkpoint": None,
-            "data": {"num_episodes": 6, "num_frames": 4, "batch_size": 2},
+            "data": {"num_episodes": 6, "batch_size": 2},
+            "views": {"num_frames": 4},
             "model": TINY_VIDEO_MODEL,
         },
     ),
