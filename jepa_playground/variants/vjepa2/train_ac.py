@@ -203,6 +203,7 @@ def train(config: dict[str, Any]) -> ACPredictor:
 
     runtime.compile_modules(settings, vit, predictor)
     parts: dict[str, training.Stateful] = {"predictor": predictor, "encoder": vit, "optimizer": optimizer}
+    encoded: list[torch.Tensor] = []
     for epoch, step, batch in training.steps(config, path, loader, parts, device):
         learning_rate = training.warmup_hold_decay_schedule(
             step,
@@ -221,7 +222,11 @@ def train(config: dict[str, Any]) -> ACPredictor:
         if step % logs_config["log_every"] == 0:
             training.log_step(path, epoch, step, loss, learning_rate, terms)
         if signals is not None:
-            metrics = diagnostics.collapse_metrics(model, held_out, data_config["batch_size"], device)
+            if not encoded:  # inside the loop, which has loaded the encoder of a resumed run
+                frames, *taken = held_out
+                batches = frames.split(data_config["batch_size"])
+                encoded = [torch.cat([model.encode(batch.to(device)).cpu() for batch in batches]), *taken]
+            metrics = diagnostics.collapse_metrics(model, encoded, data_config["batch_size"], device)
             training.log_diagnostics(path, epoch, step, {**metrics, **signals})
         if logs_config["media_every"] and step % logs_config["media_every"] == 0:
             with runtime.autocast(device, settings):

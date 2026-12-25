@@ -183,17 +183,16 @@ class VJEPA2AC(nn.Module):
         return encode_frames(self.encoder, normalised(frames))
 
     def representations(
-        self, frames: torch.Tensor, actions: torch.Tensor, states: torch.Tensor
+        self, tokens: torch.Tensor, actions: torch.Tensor, states: torch.Tensor
     ) -> dict[str, torch.Tensor]:
         """Returns the tokens `diagnostics.collapse_metrics` measures, the predictions normalised as the loss sees them.
 
         Args:
-            frames: [B, T, 3, H, W].
+            tokens: [B, T, N, D], what `encode` gives. The encoder is frozen, so a run encodes its frames only once.
             actions: [B, T, A].
             states: [B, T, A].
         """
 
-        tokens = self.encode(frames)
         return {"": tokens, "prediction_": targets.layer_norm(self.predictor(tokens, actions, states))}
 
     def trained_parts(self) -> dict[str, nn.Module]:

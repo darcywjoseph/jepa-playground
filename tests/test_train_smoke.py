@@ -407,7 +407,7 @@ def record_collapse_inputs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[torch.
     collapse_metrics = diagnostics.collapse_metrics
 
     def recording(model: Any, inputs: Sequence[torch.Tensor], *args: Any) -> dict[str, float]:
-        measured.append((inputs[0], model.encode(inputs[0][:2]).size(-1)))
+        measured.append((inputs[0], model.representations(*(x[:2] for x in inputs))[""].size(-1)))
         return collapse_metrics(model, inputs, *args)
 
     monkeypatch.setattr(diagnostics, "collapse_metrics", recording)

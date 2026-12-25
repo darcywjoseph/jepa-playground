@@ -17,8 +17,8 @@ from jepa_playground.eval import diagnostics
 from jepa_playground.variants.lejepa.model import LeJEPA
 from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.vjepa import train as vjepa_train
+from jepa_playground.variants.vjepa2 import train_ac
 from jepa_playground.variants.vjepa2.model_ac import VJEPA2AC
-from jepa_playground.variants.vjepa2.train_ac import training_step as ac_step
 from tests.test_bench import RUNS, tiny_config
 from tests.test_losses import tiny_ijepa
 
@@ -199,7 +199,7 @@ def test_the_mean_target_loss_of_the_action_conditioned_vjepa2_worked_out_by_han
     # frame 1 differs between the two episodes and frame 2 does not.
     frames = torch.tensor([[up, up, up], [up, down, up]]).view(2, 3, 1, 1, 2)
 
-    ac_step(model, (frames, torch.zeros(2, 3, 2), torch.zeros(2, 2, 2)), 0)
+    train_ac.training_step(model, (frames, torch.zeros(2, 3, 2), torch.zeros(2, 2, 2)), 0)
     signals = diagnostics.target_metrics(model.comparison)
 
     # frame 1's mean is (0, 0), which layer norm leaves at 0 and misses by 1. Frame 2 is met. The teacher-forced term
@@ -344,3 +344,24 @@ def test_lewm_measures_its_predictions_with_the_actions_taken_at_the_held_out_fr
                 assert torch.equal(taken[later], rows[index + later]["action"][0])
             else:
                 assert taken[later].isnan().all()
+
+
+def test_vjepa2_ac_encodes_its_held_out_frames_once_in_a_run(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = tiny_config("vjepa2_ac", tmp_path / "no-data")
+    config["optimization"].update(max_steps=3)
+    config["logging"]["diagnostics_every"] = 1
+    encode, encoded = VJEPA2AC.encode, []
+
+    def counted(model: VJEPA2AC, frames: torch.Tensor) -> torch.Tensor:
+        encoded.append(len(frames))
+        return encode(model, frames)
+
+    monkeypatch.setattr(VJEPA2AC, "encode", counted)
+    train_ac.train(config)
+
+    readings = records(config)
+    assert len(readings) == 3 and sum(encoded) == 2 * config["model"]["embedding_dimension"]
+    assert len({reading["rankme"] for reading in readings}) == 1
+    assert len({reading["prediction_rankme"] for reading in readings}) == 3  # the predictor trains
