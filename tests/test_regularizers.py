@@ -12,12 +12,13 @@ from jepa_playground import regularizers, run, targets, training
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
+from jepa_playground.views import Mask
 from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, read_jsonl, shipped_config
 from tests.test_losses import OffsetPredictor, tiny_ijepa
 from tests.test_resume import vjepa2_probe_overrides, vjepa_probe_overrides
 from tests.test_train_smoke import VJEPA2_CONFIG, VJEPA_CONFIG, run_main
 
-BATCH = (torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])
+MASKS = [Mask(torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])]
 
 
 def samples(kind: str) -> torch.Tensor:
@@ -102,15 +103,15 @@ def test_a_regulariser_is_float32_under_bf16_and_its_gradient_reaches_the_embedd
 
 
 def test_ijepa_adds_the_weighted_penalty_to_the_prediction_loss_and_returns_both_parts() -> None:
-    plain = tiny_ijepa()(torch.ones(2, 3, 8, 8), *BATCH)
+    plain = tiny_ijepa()(torch.ones(2, 3, 8, 8), MASKS)
     model = tiny_ijepa()
     model.regularizer, model.regularizer_weight = regularizers.sigreg, 0.5
 
-    terms = model(torch.ones(2, 3, 8, 8), *BATCH, step=1)
+    terms = model(torch.ones(2, 3, 8, 8), MASKS, step=1)
 
     assert plain.keys() == {"loss"}
     assert torch.equal(terms["prediction_loss"], plain["loss"])
-    context = model.context_encoder(torch.ones(2, 3, 8, 8), keep_idx=BATCH[0]).mean(dim=1)
+    context = model.context_encoder(torch.ones(2, 3, 8, 8), keep_idx=MASKS[0].context_idx).mean(dim=1)
     assert torch.equal(terms["regularizer_loss"], regularizers.sigreg(context, 1))
     assert torch.equal(terms["loss"], terms["prediction_loss"] + 0.5 * terms["regularizer_loss"])
 
@@ -142,7 +143,7 @@ def test_the_regulariser_sees_one_mean_per_image_of_the_context_and_if_asked_the
     model.add_module("context_encoder", NumberedEncoder())
     model.add_module("predictor", OffsetPredictor(torch.zeros(4)))
 
-    terms = model(torch.zeros(2, 3, 8, 8), torch.tensor([[3], [1]]), [torch.tensor([[0], [2]])], step=7)
+    terms = model(torch.zeros(2, 3, 8, 8), [Mask(torch.tensor([[3], [1]]), [torch.tensor([[0], [2]])])], step=7)
 
     assert terms["regularizer_loss"].item() == penalty
     assert seen == [((2, 4), 7)] * (2 if regularize_target else 1)
@@ -177,7 +178,7 @@ def test_the_gradient_of_the_penalty_comes_through_everything_the_regulariser_se
     model.add_module("context_encoder", NumberedEncoder())
     model.add_module("predictor", OffsetPredictor(torch.zeros(4)))
 
-    terms = model(torch.zeros(2, 3, 8, 8), torch.tensor([[3], [1]]), [torch.tensor([[0], [2]])])
+    terms = model(torch.zeros(2, 3, 8, 8), [Mask(torch.tensor([[3], [1]]), [torch.tensor([[0], [2]])])])
     terms["regularizer_loss"].backward()
 
     [weight] = model.projector.parameters()

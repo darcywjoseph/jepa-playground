@@ -12,6 +12,7 @@ from jepa_playground.predictor import Positions, RopeTransformerPredictor, Trans
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
+from jepa_playground.views import Mask
 from tests.conftest import IJEPA_CONFIG, shipped_config
 from tests.test_train_smoke import VJEPA2_CONFIG, VJEPA_CONFIG
 
@@ -169,10 +170,8 @@ def test_the_loss_and_its_gradients_are_those_of_the_reference(name: str, settin
         target = trained
     masks = IMAGE_MASKS if name == "ijepa" else CLIP_MASKS
     x = torch.randn(4, 3, 8, 8) if name == "ijepa" else torch.randn(4, 3, 4, 8, 8)
-    context_idxs = [torch.tensor(visible) for visible, _ in masks]
-    blocks = [torch.tensor(block) for _, mask_blocks in masks for block in mask_blocks]
 
-    terms = model(x, context_idxs[0] if name == "ijepa" else context_idxs, blocks, STEP)
+    terms = model(x, [Mask(torch.tensor(visible), list(map(torch.tensor, blocks))) for visible, blocks in masks], STEP)
     expected = reference_terms(trained, target, config, x, masks)
 
     assert terms.keys() == expected.keys()

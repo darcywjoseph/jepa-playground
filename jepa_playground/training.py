@@ -13,7 +13,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader, Dataset, Sampler
 
-from jepa_playground import components, configure_logging, run, runtime, variants
+from jepa_playground import components, configure_logging, run, runtime, variants, views
 from jepa_playground.config import load_config
 from jepa_playground.data import SPLITS, Labelled
 from jepa_playground.eval import diagnostics, online, visualize
@@ -615,18 +615,16 @@ def held_out_inputs(
 
 
 def held_out_masks(loader: DataLoader, inputs: torch.Tensor) -> list[torch.Tensor]:
-    """Returns the context_idx and target_idx of one mask of each type of the loader's collator, one after the other.
+    """Returns the context_idx and the first of the target_idxs of each mask the loader draws, one after the other.
 
     Each is repeated for every one of inputs, so their predictions differ only by what the predictor reads in the
-    context. I-JEPA has one mask type, whose target blocks are all drawn alike, and gives its first block.
+    context.
     """
 
     with torch.random.fork_rng(devices=[]):
         torch.default_generator.manual_seed(0)
-        *_, context_idxs, target_idxs = loader.collate_fn([(inputs[0], 0)])
-    if isinstance(context_idxs, torch.Tensor):  # I-JEPA's one context
-        context_idxs, target_idxs = [context_idxs], target_idxs[:1]
-    return [idx.expand(len(inputs), -1) for mask in zip(context_idxs, target_idxs, strict=True) for idx in mask]
+        masks = loader.collate_fn([(inputs[0], 0)]).masks
+    return [idx.expand(len(inputs), -1) for mask in masks for idx in (mask.context_idx, mask.target_idxs[0])]
 
 
 def train_masked(
@@ -641,7 +639,7 @@ def train_masked(
     training_step: Callable[[Any, Any, int], dict[str, torch.Tensor]],
     load_split: Callable[[dict[str, Any], str, str | None], Labelled],
     schedule: Callable[[int], tuple[float, float | None, float]],
-    log_media: Callable[[int, Sequence[Any], torch.Tensor, torch.Tensor, torch.Tensor], None],
+    log_media: Callable[[int, views.Batch, torch.Tensor, torch.Tensor, torch.Tensor], None],
     phase: str | None = None,
     probe: online.OnlineProbe | None = None,
 ) -> online.OnlineProbe | None:
@@ -652,7 +650,7 @@ def train_masked(
 
     Args:
         model: a `jepa.JEPA`.
-        loader: yields batches that start with (inputs, labels).
+        loader: yields a `views.Batch`.
         schedule: schedule(step) sets the optimiser's learning rate and weight decay and returns
             (learning rate, weight decay to log or None, target encoder momentum).
         log_media: log_media(step, batch, the target encoder's tokens [B, N, D], the targets as the loss compares
@@ -696,7 +694,7 @@ def train_masked(
             model.update_target_encoder(momentum)
 
             if probe is not None:
-                terms["probe_loss"], terms["probe_acc"] = probe.step(tokens.mean(dim=1), batch[1])
+                terms["probe_loss"], terms["probe_acc"] = probe.step(tokens.mean(dim=1), batch.labels)
 
             if step % logs_config["log_every"] == 0:
                 log_step(path, epoch, step, loss, learning_rate, terms, weight_decay, phase)

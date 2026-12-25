@@ -7,12 +7,13 @@ import torch
 
 from jepa_playground import run, targets, training
 from jepa_playground.eval import online
+from jepa_playground.views import Mask
 from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, read_jsonl, shipped_config
 from tests.test_losses import OffsetPredictor, tiny_ijepa, tiny_vjepa
 from tests.test_train_smoke import run_main
 
 SHARED = [targets.STOPGRAD, targets.BACKPROP]
-BATCH = (torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])
+MASKS = [Mask(torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])]
 
 
 def target_branch_only(target: targets.Target) -> torch.Tensor:
@@ -20,7 +21,7 @@ def target_branch_only(target: targets.Target) -> torch.Tensor:
 
     model = tiny_ijepa(target=target)
     model.add_module("predictor", OffsetPredictor(torch.tensor([0.5, 1.0, 1.5, 2.0])))
-    loss: torch.Tensor = model(torch.randn(2, 3, 8, 8), *BATCH)["loss"]
+    loss: torch.Tensor = model(torch.randn(2, 3, 8, 8), MASKS)["loss"]
     return loss
 
 
@@ -33,7 +34,7 @@ def test_a_gradient_reaches_the_encoder_through_the_target_branch_of_backprop() 
     model = tiny_ijepa(target=targets.BACKPROP)
     model.add_module("predictor", OffsetPredictor(torch.tensor([0.5, 1.0, 1.5, 2.0])))
 
-    model(torch.randn(2, 3, 8, 8), *BATCH)["loss"].backward()
+    model(torch.randn(2, 3, 8, 8), MASKS)["loss"].backward()
 
     assert sum(param.grad.abs().sum() for param in model.context_encoder.parameters() if param.grad is not None) > 0
 
@@ -56,7 +57,7 @@ def test_the_watched_tokens_are_the_target_tokens_of_the_whole_image(target: tar
     images = torch.randn(2, 3, 8, 8)
     watched, _ = online.watch_target_tokens(model.evaluation_encoder)
 
-    model(images, *BATCH)
+    model(images, MASKS)
 
     assert torch.equal(watched["tokens"], model.encode(images))
 
@@ -64,11 +65,11 @@ def test_the_watched_tokens_are_the_target_tokens_of_the_whole_image(target: tar
 def test_the_watched_tokens_stay_as_they_were_once_the_watch_is_removed() -> None:
     model = tiny_ijepa()
     watched, watching = online.watch_target_tokens(model.evaluation_encoder)
-    model(torch.randn(2, 3, 8, 8), *BATCH)
+    model(torch.randn(2, 3, 8, 8), MASKS)
     kept = watched["tokens"]
 
     watching.remove()
-    model(torch.randn(2, 3, 8, 8), *BATCH)
+    model(torch.randn(2, 3, 8, 8), MASKS)
 
     assert watched["tokens"] is kept
 
@@ -82,7 +83,7 @@ def test_a_video_model_without_an_ema_copy_makes_targets_and_features_with_its_e
     videos = torch.randn(2, 3, 4, 8, 8)
     watched, _ = online.watch_target_tokens(model.evaluation_encoder)
 
-    loss = model(videos, [torch.tensor([[4, 7], [5, 6]])], [torch.tensor([[0, 1], [2, 3]])])["loss"]
+    loss = model(videos, [Mask(torch.tensor([[4, 7], [5, 6]]), [torch.tensor([[0, 1], [2, 3]])])])["loss"]
 
     assert not any(key.startswith("target_encoder.") for key in model.state_dict())
     assert torch.equal(watched["tokens"], model.context_encoder(videos))

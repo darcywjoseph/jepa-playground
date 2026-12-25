@@ -1,7 +1,6 @@
 """Tiny I-JEPA runs that fail in a known way, and what their logged metrics say about it."""
 
 import pathlib
-from collections.abc import Sequence
 from typing import Any
 
 import pytest
@@ -9,9 +8,10 @@ import torch
 from PIL import Image
 
 from jepa_playground import components, run
+from jepa_playground.jepa import JEPA
 from jepa_playground.predictor import Positions, TransformerPredictor
 from jepa_playground.variants.ijepa import train as ijepa_train
-from jepa_playground.variants.ijepa.model import IJEPA
+from jepa_playground.views import Batch
 from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, read_jsonl, shipped_config
 
 
@@ -84,15 +84,14 @@ class Blind(TransformerPredictor):
         return super().forward(torch.zeros_like(context), positions, conditioning)
 
 
-def mean_target_loss(model: IJEPA, batch: Sequence[Any]) -> torch.Tensor:
+def mean_target_loss(model: JEPA, batch: Batch) -> torch.Tensor:
     """Returns the squared error of predicting, at each position, the mean of the batch's targets there."""
 
-    images, _, _, target_idxs = batch
     with torch.no_grad():
-        tokens = model.encode(images)
+        tokens = model.encode(batch.inputs)
     targets = (tokens - tokens.mean(-1, keepdim=True)) / (tokens.var(-1, correction=0, keepdim=True) + 1e-5).sqrt()
     errors = (targets - targets.mean(dim=0)).square().mean(-1)  # [B, N]
-    return torch.cat([errors.gather(1, idx) for idx in target_idxs], dim=1).mean()
+    return torch.cat([errors.gather(1, idx) for idx in batch.masks[0].target_idxs], dim=1).mean()
 
 
 def test_a_predictor_that_ignores_its_context_scores_the_same_as_the_mean_target(
@@ -107,7 +106,7 @@ def test_a_predictor_that_ignores_its_context_scores_the_same_as_the_mean_target
 
     step_of = ijepa_train.training_step
 
-    def training_step(model: IJEPA, batch: Sequence[Any], step: int) -> dict[str, torch.Tensor]:
+    def training_step(model: JEPA, batch: Batch, step: int) -> dict[str, torch.Tensor]:
         return {"by_hand": mean_target_loss(model, batch), **step_of(model, batch, step)}
 
     monkeypatch.setattr(ijepa_train, "training_step", training_step)

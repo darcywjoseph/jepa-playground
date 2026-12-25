@@ -18,13 +18,12 @@ from torch import nn
 
 from jepa_playground import components, run, training, variants
 from jepa_playground.eval import diagnostics
+from jepa_playground.jepa import JEPA
 from jepa_playground.predictor import BlockCausalPredictor
 from jepa_playground.variants.ijepa import train as ijepa_train
-from jepa_playground.variants.ijepa.model import IJEPA
 from jepa_playground.variants.lejepa import train as lejepa_train
 from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.vjepa import train as vjepa_train
-from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from jepa_playground.variants.vjepa2 import train_ac
 from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, VARIANTS, Crash, as_overrides, read_jsonl, shipped_config
@@ -243,13 +242,13 @@ def test_ijepa_trains_max_steps_and_saves_a_checkpoint_that_loads(
             }
         ),
     )
-    built = record_builds(monkeypatch, ijepa_train, "IJEPA")
+    built = record_builds(monkeypatch, ijepa_train, "JEPA")
 
     caplog.set_level(logging.INFO)
 
     model = ijepa_train.train(config)
 
-    assert isinstance(model, IJEPA)
+    assert isinstance(model, JEPA)
     assert_finite(model)
     checkpoint = load_checkpoint(run.run_dir(config) / "ckpt.pt", {"model", "optimizer", "epoch", "step", "config"})
     assert checkpoint["epoch"] == 0
@@ -574,7 +573,7 @@ def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loa
 
     model = vjepa_train.train(config)
 
-    assert isinstance(model, VJEPA)
+    assert isinstance(model, JEPA)
     assert_finite(model)
     checkpoint = load_checkpoint(run.run_dir(config) / "ckpt.pt", {"model", "optimizer", "epoch", "step", "config"})
     assert checkpoint["epoch"] == 1
@@ -598,7 +597,7 @@ def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loa
 
 class VJEPA2Run(NamedTuple):
     config: dict[str, Any]
-    models: list[tuple[VJEPA, State]]
+    models: list[tuple[JEPA, State]]
     output: str
 
 
@@ -637,7 +636,7 @@ def test_vjepa2_keeps_the_media_of_each_phase_apart_because_their_steps_start_ag
 
 def test_vjepa2_trains_both_phases_and_the_cooldown_starts_from_the_pretrained_weights(vjepa2_run: VJEPA2Run) -> None:
     config = vjepa2_run.config
-    assert [type(model) for model, _ in vjepa2_run.models] == [VJEPA, VJEPA]
+    assert [type(model) for model, _ in vjepa2_run.models] == [JEPA, JEPA]
 
     checkpoints = {}
     for phase, (model, _) in zip(PHASES, vjepa2_run.models, strict=True):

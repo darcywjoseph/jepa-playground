@@ -16,7 +16,7 @@ class Positions(NamedTuple):
     Attributes:
         context_idx: patch indices of the context tokens, [B, K].
         target_idx: patch indices to predict, [B, M].
-        mask_index: which mask type the targets come from, so which mask token stands in for them.
+        mask_index: which of an input's masks the targets come from, so which mask token stands in for them.
     """
 
     context_idx: torch.Tensor
@@ -92,8 +92,7 @@ class TransformerPredictor(nn.Module):
             dimension: width of the blocks.
             num_time_steps: tubelets along time, which sizes the sin-cos position table. RoPE reads positions from
                 the token indices and ignores it.
-            num_mask_tokens: learned mask tokens, one per mask type; Positions.mask_index picks one. I-JEPA has one,
-                V-JEPA one per mask type.
+            num_mask_tokens: learned mask tokens, one per mask of an input; Positions.mask_index picks one.
             zero_init_mask_tokens: start the mask tokens at zero, as V-JEPA does, rather than at std 0.02 as I-JEPA.
         """
 
@@ -132,7 +131,7 @@ class TransformerPredictor(nn.Module):
         num_targets = target_idx.size(1)
 
         x = self.input_projection(context)
-        # as in the official code, mask types past the last token reuse tokens from the start.
+        # as in the official code, masks past the last token reuse tokens from the start.
         queries = self.mask_token[mask_index % len(self.mask_token)].expand(batch, num_targets, -1)
 
         if not self.use_rope:
