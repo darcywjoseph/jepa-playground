@@ -171,7 +171,7 @@ def test_a_number_that_two_settings_share_or_that_ships_is_ambiguous(
 
 
 def test_a_setting_the_run_does_not_use_may_ship() -> None:
-    config = {**RUN, "loss": {"target": "none"}, "optimization": SHIPS["optimization"]}
+    config = {**RUN, "loss": {"target": "stopgrad"}, "optimization": SHIPS["optimization"]}
 
     assert ambiguous(config, [SHIPS]) == []
 

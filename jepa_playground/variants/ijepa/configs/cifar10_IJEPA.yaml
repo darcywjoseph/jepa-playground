@@ -42,7 +42,7 @@ model:
 
 loss:
   prediction: smooth_l1 # smooth_l1 (official code) | mse (the paper) | l1
-  target: ema # ema | stopgrad (same encoder, no gradient) | none (same encoder, with gradient)
+  target: ema # ema | stopgrad (same encoder, no gradient) | backprop (same encoder, with gradient)
   regularizer: none # none | sigreg | vicreg (a penalty on the context embeddings against collapse)
   regularizer_weight: 0.05
 

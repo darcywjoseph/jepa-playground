@@ -18,5 +18,5 @@ class Target:
 
 EMA = Target(copies=True, gradient=False)
 STOPGRAD = Target(copies=False, gradient=False)
-NONE = Target(copies=False, gradient=True)
-TARGETS = {"ema": EMA, "stopgrad": STOPGRAD, "none": NONE}
+BACKPROP = Target(copies=False, gradient=True)
+TARGETS = {"ema": EMA, "stopgrad": STOPGRAD, "backprop": BACKPROP}

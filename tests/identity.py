@@ -100,7 +100,7 @@ RUNS = {
     "ijepa": {
         "shipped": f"{EMA} {WORKERS}",
         "sigreg": f"{SIGREG} loss.target=stopgrad loss.prediction=mse data.dataset=cifar100",
-        "vicreg": f"{VICREG} loss.target=none data.dataset=imagenette",
+        "vicreg": f"{VICREG} data.dataset=imagenette",
         # Small enough that the context often has to be redrawn.
         "masks": f"{EMA} mask.min_keep=20 mask.context_scale=[0.42,0.62]",
         "cifar10": f"{EMA} {REAL_IMAGES} model.image_size=45 eval.knn_every=1",
@@ -108,14 +108,14 @@ RUNS = {
     },
     "vjepa": {
         "shipped": EMA,
-        "sigreg": f"{SIGREG} loss.target=none loss.prediction=mse",
+        "sigreg": f"{SIGREG} loss.prediction=mse",
         "vicreg": f"{VICREG} loss.target=stopgrad",
         "kinetics": f"{EMA} data.fake_data=false data.data_dir={{data}} data.frameskip=6 optimization.max_steps=16",
     },
     "vjepa2": {
         "shipped": "optimization.ema=0.9",
         "sigreg": f"{SIGREG} loss.target=stopgrad phases.pretrain.max_steps=16",
-        "vicreg": f"{VICREG} loss.target=none phases.cooldown.max_steps=16",
+        "vicreg": f"{VICREG} phases.cooldown.max_steps=16",
     },
     "lejepa": {
         "shipped": f"{SIGREG} {PROJECTIONS} {WORKERS}",
@@ -165,7 +165,10 @@ USED_WITH = {
 # Overrides for one side, keyed by method or by run ("ijepa sigreg"). If you rename a config key, move its override here
 # from JOBS or RUNS, old name under base and new name under branch. Move the new name back after the merge. A new key
 # goes under branch until the base has it too, and then in COMMON.
-ONLY: dict[str, dict[str, str]] = {"base": {}, "branch": {}}
+ONLY: dict[str, dict[str, str]] = {
+    "base": dict.fromkeys(("ijepa vicreg", "vjepa sigreg", "vjepa2 vicreg"), "loss.target=none"),
+    "branch": dict.fromkeys(("ijepa vicreg", "vjepa sigreg", "vjepa2 vicreg"), "loss.target=backprop"),
+}
 
 # Augmentations and phases run in the order the config lists them.
 ORDERED = {"data.augmentations", "phases"}
