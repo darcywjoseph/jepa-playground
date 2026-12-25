@@ -141,10 +141,12 @@ def check(config: dict[str, Any]) -> None:
     frames = {phase_config["num_frames"] for phase_config in config["phases"].values()}
     parts = (config["model"]["encoder"], config["model"]["predictor"])
     if len(frames) > 1 and parts != ("vit_rope", "transformer_rope"):
-        raise ValueError(
+        raise components.NeedsSetting(
             f"model.encoder and model.predictor are {' and '.join(parts)}, but only the RoPE parts carry their "
             "weights from one clip length to another: a sin-cos position table is sized for one. Use vit_rope "
-            "and transformer_rope, or give both phases the same num_frames."
+            "and transformer_rope, or give both phases the same num_frames.",
+            "phases.cooldown.num_frames",
+            [config["phases"]["pretrain"]["num_frames"]],
         )
 
 

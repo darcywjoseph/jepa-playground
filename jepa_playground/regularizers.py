@@ -1,5 +1,7 @@
 """Regularisers that stop embeddings collapsing: each maps (embeddings [N, D], step) to a scalar, in float32."""
 
+import dataclasses
+
 import torch
 from torch.nn import functional as F
 
@@ -7,8 +9,25 @@ from torch.nn import functional as F
 VICREG_VARIANCE_WEIGHT, VICREG_COVARIANCE_WEIGHT = 25.0, 1.0
 
 
+@dataclasses.dataclass(frozen=True)
+class RegularizerInput:
+    """Which embeddings a regulariser penalises.
+
+    Attributes:
+        summary: what it does in one line, for the parts command.
+        includes_target: the target's embeddings are penalised too, not only the context's.
+    """
+
+    summary: str
+    includes_target: bool
+
+
+CONTEXT = RegularizerInput("Penalises the embeddings the predictor is given.", includes_target=False)
+CONTEXT_AND_TARGET = RegularizerInput("Penalises the target's embeddings too.", includes_target=True)
+
+
 def sigreg(embeddings: torch.Tensor, step: int, num_slices: int = 256) -> torch.Tensor:
-    """SIGReg (LeJEPA): how far the embeddings are from a standard normal along random directions.
+    """SIGReg: how far the embeddings are from a standard normal along random directions.
 
     Projects onto random unit directions and averages the Epps-Pulley statistic of each slice:
     N times the integral of |empirical characteristic function - exp(-t^2 / 2)|^2 * exp(-t^2 / 2), by the trapezoid
@@ -54,7 +73,7 @@ def covariance_term(embeddings: torch.Tensor) -> torch.Tensor:
 
 
 def vicreg(embeddings: torch.Tensor, step: int) -> torch.Tensor:
-    """VICReg's variance and covariance terms with the official weights of 25 and 1; step is unused."""
+    """VICReg's variance and covariance terms, with the official weights of 25 and 1."""
 
     if embeddings.size(0) < 2:
         raise ValueError(

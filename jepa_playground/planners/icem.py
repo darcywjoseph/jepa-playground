@@ -51,7 +51,7 @@ def plan(
     momentum: float = 0.1,
     keep: int = 5,
 ) -> Tensor:
-    """Plans by iCEM.
+    """Plans by iCEM: CEM with noise smooth in time and the best plans carried over.
 
     Args:
         cost_fn: maps candidate plans [B, S, H, A] to their costs [B, S].

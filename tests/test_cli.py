@@ -102,6 +102,10 @@ def test_help_lists_every_command_apart_from_its_description(capsys: pytest.Capt
         ),
         (["bench-env", "pong"], "jepa-playground bench-env: error: unknown environment 'pong'; choose from ['cube', "),
         (["config", "nope"], "jepa-playground config: error: no shipped config named 'nope'. Choose one of: ijepa/"),
+        (
+            ["parts", "nope"],
+            "jepa-playground parts: error: no config key named 'nope' picks a part. Choose one of: views.",
+        ),
         (["frob"], "jepa-playground: error: argument command: invalid choice: 'frob'"),
     ],
 )

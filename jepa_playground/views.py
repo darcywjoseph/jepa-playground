@@ -151,7 +151,7 @@ class MaskedViews:
 
 
 class MultiBlockViews(MaskedViews):
-    """I-JEPA's masks: a context block per image, less the target blocks, each of which is a target of its own."""
+    """I-JEPA's masks: a context block less the target blocks, each a target of its own."""
 
     def __init__(
         self,
@@ -227,7 +227,7 @@ class MultiBlockViews(MaskedViews):
 
 
 class MultiBlock3DViews(MaskedViews):
-    """V-JEPA's masks of a clip: blocks that run through every frame, merged into one target, and the rest as context.
+    """V-JEPA's masks: blocks through every frame as one target, the rest as context.
 
     Each number of blocks and its scale make a mask of their own: the shipped configs have many small blocks and a few
     large ones.
@@ -319,7 +319,7 @@ class RepeatedItems(Dataset):
 
 
 class AugmentedViews:
-    """LeJEPA's views: num_views copies of each image, each with its own draw of data.augmentations."""
+    """LeJEPA's views: num_views copies of each image, each augmented on its own."""
 
     provides: str | None = None
     num_masks = 0
@@ -347,7 +347,7 @@ class AugmentedViews:
 
 
 class WindowViews:
-    """Runs of consecutive frames of an episode with what is known and done at each, as the dataset has cut them."""
+    """Runs of consecutive frames of an episode, with the conditioning of each."""
 
     provides: str | None = "conditioning"
     num_masks = 0

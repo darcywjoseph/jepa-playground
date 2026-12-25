@@ -1,4 +1,4 @@
-"""The jepa-playground command: config, collect, convert, train, sweep, eval, bench, bench-env, results and view."""
+"""The jepa-playground command: config, parts, collect, convert, train, sweep, eval, bench, bench-env, results, view."""
 
 import argparse
 import importlib
@@ -11,6 +11,7 @@ from jepa_playground.config import config_files, sweep_files
 # each command's line of help and the module whose main() runs it.
 COMMANDS = {
     "config": ("list the shipped configs and sweep grids, or print one", ""),
+    "parts": ("list the parts a config can name, or those of one key", "jepa_playground.parts"),
     "collect": ("play episodes of an environment into a Lance dataset", "jepa_playground.collect"),
     "convert": ("turn an HDF5 episode file into a Lance dataset", "jepa_playground.data.convert"),
     "train": ("train the method the config's variant key names", "jepa_playground.training"),
