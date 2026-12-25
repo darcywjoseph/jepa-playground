@@ -1,7 +1,8 @@
-"""World-model evaluation: planning success in an environment, rollout error and a probe of the state."""
+"""World-model evaluation: planning success, rollout error, a probe of the state, and what a run logs as it trains."""
 
+import logging
 import pathlib
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import numpy as np
@@ -11,10 +12,20 @@ from torchvision.utils import make_grid
 
 from jepa_playground import envs, planning, run
 from jepa_playground.data.episodes import EpisodeDataset, split_episodes
-from jepa_playground.eval import dynamics
+from jepa_playground.eval import diagnostics, dynamics
 from jepa_playground.world_model import BATCH_SIZE, WorldModel, channels_first, encode
 
+logger = logging.getLogger(__name__)
+
 SHEET_COLUMNS = 10
+# logged while a run trains. The last is how far planning and the rollout evaluation look ahead by default.
+LOGGED_HORIZONS = (1, 3, 5)
+
+
+def _order(dataset: EpisodeDataset, seed: int) -> Tensor:
+    """Returns the windows of dataset in the random order they are drawn in, [N]."""
+
+    return torch.randperm(len(dataset), generator=torch.Generator().manual_seed(seed))
 
 
 def _windows(
@@ -27,9 +38,8 @@ def _windows(
 
     if not len(dataset):
         raise ValueError("the held-out episodes hold no window this long; hold more out or ask for shorter windows.")
-    order = torch.randperm(len(dataset), generator=torch.Generator().manual_seed(seed))[:count]
     windows = []
-    for index in order:
+    for index in _order(dataset, seed)[:count]:
         window = dataset[int(index)]
         if pixel_steps is not None:
             # indexing copies the kept steps, so the rest of the window's frames are freed before the next is read.
@@ -162,6 +172,18 @@ def _rollout(model: WorldModel, data: dict[str, Tensor], first: Tensor, device: 
     return torch.cat(predicted)
 
 
+def _rollout_mse(model: WorldModel, data: dict[str, Tensor], latents: Tensor, device: torch.device) -> Tensor:
+    """Returns the squared error of the prediction after each of the windows' H actions, [H].
+
+    Args:
+        data: windows of H + 1 steps, as `_rollout` takes them.
+        latents: the true latents of all their frames, [N, H + 1, ...].
+    """
+
+    error = _rollout(model, data, latents[:, :1], device) - latents[:, 1:]
+    return error.square().mean(dim=[0, *range(2, error.ndim)])
+
+
 @torch.no_grad()
 def rollout_error(
     model: WorldModel, dataset: EpisodeDataset, settings: dict[str, Any], device: torch.device
@@ -181,10 +203,89 @@ def rollout_error(
     latents = encode(model, data["pixels"], device)  # [N, H + 1, ...]
     true = latents[:, 1:]
     dimensions = [0, *range(2, true.ndim)]
-    error = (_rollout(model, data, latents[:, :1], device) - true).square().mean(dim=dimensions)  # [H]
+    error = _rollout_mse(model, data, latents, device)
     copy = (latents[:, :1] - true).square().mean(dim=dimensions)
     metrics = {f"mse_h{h + 1}": float(value) for h, value in enumerate(error)}
     return {**metrics, **{f"copy_mse_h{h + 1}": float(value) for h, value in enumerate(copy)}}
+
+
+def _other_actions(dataset: EpisodeDataset, count: int, seed: int) -> Tensor:
+    """Returns the actions of another episode for each window `_windows` draws: those of the next in the same order."""
+
+    order = _order(dataset, seed)
+    episodes = dataset.episode_ids[order]
+    others = [
+        order[(position + int((episodes.roll(-position) != episodes[position]).nonzero()[0])) % len(order)]
+        for position in range(min(count, len(order)))
+    ]
+    return torch.stack([dataset[int(index)]["action"] for index in others])
+
+
+def logged_windows(episodes: Callable[[int], EpisodeDataset], num_steps: int, count: int) -> dict[str, Tensor] | None:
+    """Returns the windows a run measures `action_metrics` on, or None, with a warning, if there are none.
+
+    "other_action" holds the actions of a window of another episode for each, since those of the same episode are often
+    alike. It is left out, with a warning, if all the windows are of one episode.
+
+    Args:
+        episodes: episodes(T) returns the windows of T steps to draw from, model.action_block rows apart.
+        num_steps: how many steps the method trains on. The windows have more if the last of LOGGED_HORIZONS needs
+            them and the episodes are long enough.
+        count: how many windows to use, or all of them if there are fewer.
+    """
+
+    wanted = max(num_steps, LOGGED_HORIZONS[-1] + 1)
+    for fewest_episodes in (2, 1):
+        for steps in range(wanted, num_steps - 1, -1):
+            dataset = episodes(steps)
+            if len(dataset.episode_ids.unique()) < fewest_episodes:
+                continue
+            if steps < wanted:
+                logger.warning(f"The episodes are short, so no rollout error is logged beyond {steps - 1} actions.")
+            data = _windows(dataset, count, seed=0)
+            if fewest_episodes == 2:
+                return {**data, "other_action": _other_actions(dataset, count, seed=0)}
+            logger.warning(
+                "The held-out windows are all of one episode, whose actions are too alike to tell whether the "
+                "predictor reads them, so shuffled_action_loss is not logged."
+            )
+            return data
+    logger.warning(f"No window of {num_steps} steps is held out, so the action signals are not logged.")
+    return None
+
+
+@torch.no_grad()
+def action_metrics(
+    model: Any, data: dict[str, Tensor], num_steps: int, device: torch.device, latents: Tensor | None = None
+) -> dict[str, float]:
+    """Measures in eval mode whether the model's predictions depend on the actions and how fast rollouts drift.
+
+    Args:
+        model: a world model whose `latent_loss(latents, actions, states)` is the prediction loss it trains with.
+        data: windows from `logged_windows`. Use the same ones at every step, so that only the model moves the numbers.
+        num_steps: how many steps the method trains on.
+        latents: those of the windows' frames, from an encoder that does not train; None encodes them.
+
+    Returns:
+        "true_action_loss": the prediction loss on the windows.
+        "shuffled_action_loss": the same with every window given its "other_action", and its own frames and states. A
+            predictor that ignores the actions scores the same on both. Missing if the windows have no such column.
+        "rollout_mse_h<h>": what `rollout_error` calls mse_h<h>, for each h of LOGGED_HORIZONS the windows hold.
+    """
+
+    with diagnostics.eval_mode(model):
+        if latents is None:
+            latents = encode(model, data["pixels"], device)
+        states = data["proprio"][:, :num_steps].to(device) if "proprio" in data else None
+        metrics = {
+            name: model.latent_loss(latents[:, :num_steps], data[key][:, : num_steps - 1].to(device), states).item()
+            for name, key in (("true_action_loss", "action"), ("shuffled_action_loss", "other_action"))
+            if key in data
+        }
+        steps = LOGGED_HORIZONS[-1] + 1
+        rolled = {key: column[:, :steps] for key, column in data.items()}
+        errors = _rollout_mse(model, rolled, latents[:, :steps], device).tolist()
+        return {**metrics, **{f"rollout_mse_h{h}": errors[h - 1] for h in LOGGED_HORIZONS if h <= len(errors)}}
 
 
 def state_probe(

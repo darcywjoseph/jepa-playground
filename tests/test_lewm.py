@@ -1,5 +1,6 @@
 """LeWM: what its loss and rollout compute, and a tiny run trained and evaluated through the commands."""
 
+import functools
 import math
 import pathlib
 import shutil
@@ -10,13 +11,15 @@ import torch
 from torch import nn
 
 from jepa_playground import results, training
-from jepa_playground.data.episodes import append_episodes
+from jepa_playground.config import load_config
+from jepa_playground.data.episodes import append_episodes, split_episodes
 from jepa_playground.encoder import VisionTransformer
 from jepa_playground.eval import __main__ as eval_cli
+from jepa_playground.eval import world
 from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.lewm.model import LeWM, from_official
 from jepa_playground.world_model import WorldModel
-from tests.conftest import assert_each_action_matters, randomise, shipped_config
+from tests.conftest import VARIANTS, assert_each_action_matters, randomise, shipped_config
 from tests.test_bench import tiny_config
 from tests.test_resume import lewm_overrides
 from tests.test_train_smoke import LEWM_CONFIG, run_main, run_records
@@ -126,8 +129,8 @@ def test_lewm_trains_on_a_lance_dataset_read_by_loader_workers(tmp_path: pathlib
     generator = torch.Generator().manual_seed(0)
     made = [
         {
-            "pixels": torch.randint(0, 256, (24, 28, 28, 3), dtype=torch.uint8, generator=generator),
-            "action": torch.randn(24, 2, generator=generator),
+            "pixels": torch.randint(0, 256, (30, 28, 28, 3), dtype=torch.uint8, generator=generator),
+            "action": torch.randn(30, 2, generator=generator),
         }
         for _ in range(4)
     ]
@@ -140,6 +143,28 @@ def test_lewm_trains_on_a_lance_dataset_read_by_loader_workers(tmp_path: pathlib
     records, _ = run_records({"variant": "lewm", "run": {"dir": str(run_dir.parent), "name": run_dir.name}})
     losses = [record["loss"] for record in records]
     assert len(losses) == 2 and all(math.isfinite(loss) for loss in losses)
+
+
+@pytest.mark.parametrize("path", sorted((VARIANTS / "lewm" / "configs").glob("*.yaml")), ids=lambda path: path.stem)
+def test_fake_data_gives_the_diagnostics_as_much_as_a_shipped_run_and_trains_on_the_same_windows(
+    path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    config = load_config(str(path), ["data.fake_data=true", "model.image_size=4"])
+    steps, frameskip = config["model"]["history_size"] + 1, config["data"]["frameskip"]
+
+    frames, _ = lewm_train.held_out_frames(config, 384)
+    windows = world.logged_windows(
+        functools.partial(lewm_train.diagnosed_episodes, config), steps, lewm_train.ACTION_WINDOWS
+    )
+
+    assert len(frames) == 384 and windows is not None and windows["pixels"].shape[:2] == (lewm_train.ACTION_WINDOWS, 6)
+    assert not caplog.messages
+    episodes = lewm_train.all_episodes(config, steps, frameskip, None)
+    training_windows, held_out = lewm_train.split(config, episodes)
+    alone, _ = split_episodes(episodes, config["data"]["test_fraction"], config["run"]["seed"])
+    assert training_windows.indices == alone.indices and len(training_windows.episodes) == 5
+    trained_on = episodes.columns["pixels"].flatten(1)
+    assert not (held_out[0]["pixels"].flatten(1)[:, None] == trained_on).all(dim=-1).any()
 
 
 def test_the_shipped_schedule_moves_the_learning_rate_every_step_as_the_official_code_does(

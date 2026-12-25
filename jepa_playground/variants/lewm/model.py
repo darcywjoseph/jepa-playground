@@ -77,6 +77,20 @@ class LeWM(nn.Module):
         predicted: torch.Tensor = self.predictor(latents, conditioning=conditioning)
         return predicted
 
+    def latent_loss(
+        self, latents: torch.Tensor, actions: torch.Tensor, states: torch.Tensor | None = None
+    ) -> torch.Tensor:
+        """The prediction loss of windows whose frames are encoded already.
+
+        Args:
+            latents: [B, T, D] with T at most history_size + 1.
+            actions: the action taken at each step but the last, in environment units, [B, T - 1, A].
+            states: unused; LeWM predicts from pixels alone.
+        """
+
+        predicted = self.predict(latents[:, :-1], actions)
+        return (predicted - latents[:, 1:]).square().mean()
+
     def representations(self, frames: torch.Tensor, actions: torch.Tensor) -> dict[str, torch.Tensor]:
         """Returns the tokens `diagnostics.collapse_metrics` measures.
 
@@ -113,8 +127,7 @@ class LeWM(nn.Module):
                 "the history and the step that follows it."
             )
         latents = self.encode(frames)
-        predicted = self.predict(latents[:, :history], actions[:, :history])
-        prediction_loss = (predicted - latents[:, 1:]).square().mean()
+        prediction_loss = self.latent_loss(latents, actions[:, :history])
         target = latents[:, 1:].detach().float()
         self.comparison = losses.Comparison(target, None, lambda prediction: (prediction - target).square().mean())
         if self.regularizer is None:

@@ -367,7 +367,7 @@ def test_vjepa2_ac_encodes_its_held_out_frames_once_in_a_run(
     train_ac.train(config)
 
     readings = records(config)
-    assert len(readings) == 3 and sum(encoded) == 2 * config["model"]["embedding_dimension"]
+    assert len(readings) == 3 and sum(encoded) == 2 * config["model"]["embedding_dimension"] + train_ac.ACTION_WINDOWS
     assert len({reading["rankme"] for reading in readings}) == 1
     assert len({reading["prediction_rankme"] for reading in readings}) == 3  # the predictor trains
 

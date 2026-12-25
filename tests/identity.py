@@ -94,8 +94,8 @@ BOTH_VIEWS = f"""{SIGREG} {SLICES} loss.regularizer_input=context_and_target los
     model.projector_activation=relu"""
 CLIP = "optimization.grad_clip=0.16"
 REAL_IMAGES = "data.fake_data=false data.data_dir={data}/.. optimization.max_steps=15"
-CAUSAL_ADALN = """model.predictor_depth=3 model.predictor_head_dimension=10 model.predictor_mlp_dimension=48
-    model.predictor_dropout=0.2"""
+CAUSAL_ADALN = """model.predictor_depth=3 model.predictor_num_heads=9 model.predictor_head_dimension=10
+    model.predictor_mlp_dimension=48 model.predictor_dropout=0.2 model.predictor_output_hidden=52"""
 # Episodes train at the size they were stored at, so the patches are huge to keep this cheap.
 REAL_EPISODES = f"""data.fake_data=false data.path={{data}} model.image_size=224 model.patch_size=56
     model.action_dimension=2 optimization.max_steps=15 {SIGREG} {SLICES} {CLIP}"""
@@ -186,13 +186,13 @@ USED_WITH = {
 # from JOBS or RUNS, old name under base and new name under branch. Move the new name back after the merge. A new key
 # goes under branch, with the value that trains as the base does, until the base has it too, and then in JOBS or RUNS.
 ONLY: dict[str, dict[str, str]] = {
-    "base": {"lewm": "model.predictor_heads=9"},
-    "branch": {"lewm": "model.predictor_num_heads=9 model.predictor_output_hidden=36"},
+    "base": {},
+    "branch": {},
 }
 
 # Runs of settings their branch added. One is skipped while the base lacks a setting it overrides, where any other run
 # fails. Once the base has them its name must go, or the script fails. ONLY does not apply to them.
-NEW: set[str] = {"lewm no_predictor"}
+NEW: set[str] = set()
 
 # Augmentations and phases run in the order the config lists them.
 ORDERED = {"data.augmentations", "phases"}
