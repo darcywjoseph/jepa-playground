@@ -1,4 +1,4 @@
-"""The loss and gradients of each setting of every method but V-JEPA 2-AC, beside the same computation written out."""
+"""The loss and gradients of each setting of every method, beside the same computation written out."""
 
 import math
 from collections.abc import Iterable
@@ -9,15 +9,16 @@ import torch
 from torch import nn
 
 from jepa_playground.encoder import VisionTransformer
-from jepa_playground.predictor import Positions, RopeTransformerPredictor, TransformerPredictor
+from jepa_playground.predictor import BlockCausalPredictor, Positions, RopeTransformerPredictor, TransformerPredictor
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.lejepa import train as lejepa_train
 from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
+from jepa_playground.variants.vjepa2 import train_ac
 from jepa_playground.views import Mask
-from tests.conftest import IJEPA_CONFIG, assert_each_action_matters, shipped_config
-from tests.test_train_smoke import LEJEPA_CONFIG, LEWM_CONFIG, VJEPA2_CONFIG, VJEPA_CONFIG
+from tests.conftest import IJEPA_CONFIG, assert_each_action_matters, randomise, shipped_config
+from tests.test_train_smoke import AC_CONFIG, LEJEPA_CONFIG, LEWM_CONFIG, VJEPA2_CONFIG, VJEPA_CONFIG
 
 # a 2 by 2 grid of patches, in two time steps for a clip. RoPE needs 6 numbers per head.
 SIZES = """model.image_size=8 model.patch_size=4 model.embedding_dimension=24 model.depth=1 model.num_heads=2
@@ -455,3 +456,103 @@ def test_the_loss_of_lewm_and_its_gradients_are_those_of_the_reference(setting: 
     assert wanted.keys() == dict(model.named_parameters()).keys()
     for name, param in model.named_parameters():
         torch.testing.assert_close(param.grad, wanted[name], rtol=1e-3, atol=1e-5)
+
+
+AC_SIZES = """encoder_checkpoint=null data.num_frames=5 model.image_size=8 model.patch_size=4
+    model.embedding_dimension=24 model.depth=1 model.num_heads=2 model.predictor_dimension=36 model.predictor_depth=2
+    model.predictor_num_heads=3""".split()
+AC_SETTINGS = {
+    "shipped": [],
+    "one-step": ["loss.auto_steps=1", "loss.prediction=mse"],
+    "every-step": ["loss.auto_steps=4", "loss.prediction=smooth_l1", "model.tubelet_size=1"],
+}
+
+
+def ac_reference_terms(
+    encoder: nn.Module,
+    predictor: nn.Module,
+    config: dict[str, Any],
+    frames: torch.Tensor,
+    actions: torch.Tensor,
+    states: torch.Tensor,
+) -> dict[str, torch.Tensor]:
+    """Returns the loss and its two terms of episodes [B, T, 3, 8, 8], one guess at a time.
+
+    A guess is made from the frames up to one and from the action and state of each, and never sees a later row.
+    """
+
+    tubelet, last = config["model"]["tubelet_size"], frames.size(1) - 1
+
+    def embed(frame: torch.Tensor) -> torch.Tensor:
+        return standardized(encoder(torch.stack([frame] * tubelet, dim=2) if tubelet > 1 else frame), -1)
+
+    def guess(seen: list[torch.Tensor]) -> torch.Tensor:
+        known = [torch.cat([actions[:, frame], states[:, frame]], dim=1) for frame in range(len(seen))]
+        predicted = predictor(torch.stack(seen, dim=1), conditioning=torch.stack(known, dim=1))
+        return standardized(predicted[:, -1], -1)
+
+    def error(guessed: torch.Tensor, frame: int) -> torch.Tensor:
+        far = (guessed - true[frame]).abs()
+        smooth = torch.where(far < 1, far.square() / 2, far - 0.5)
+        return {"mse": far.square(), "l1": far, "smooth_l1": smooth}[config["loss"]["prediction"]].mean()
+
+    with torch.no_grad():
+        true = [embed(frame) for frame in frames.unbind(dim=1)]
+    teacher = torch.stack([error(guess(true[:frame]), frame) for frame in range(1, last + 1)]).mean()
+    imagined = true[:1]
+    for _ in range(config["loss"]["auto_steps"]):
+        imagined.append(guess(imagined))
+    rollout = torch.stack([error(guessed, frame) for frame, guessed in enumerate(imagined) if frame]).mean()
+    return {"loss": teacher + rollout, "teacher_loss": teacher, "rollout_loss": rollout}
+
+
+@pytest.mark.parametrize("setting", AC_SETTINGS)
+def test_the_loss_of_the_action_conditioned_vjepa2_and_its_gradients_are_those_of_the_reference(setting: str) -> None:
+    config = shipped_config(AC_CONFIG, [*AC_SIZES, *AC_SETTINGS[setting]])
+    torch.manual_seed(0)
+    model = train_ac.build(config, torch.device("cpu"))[0]
+    randomise(model)
+    tubelet = config["model"]["tubelet_size"]
+    encoder = VisionTransformer(
+        *(8, 4), embedding_dimension=24, depth=1, num_heads=2, num_frames=tubelet, tubelet_size=tubelet, use_rope=True
+    )
+    encoder.load_state_dict(model.encoder.state_dict())
+    predictor = BlockCausalPredictor(2, 24, 36, depth=2, num_heads=3, action_dimension=2, state_dimension=2)
+    predictor.load_state_dict(model.predictor.state_dict())
+    frames, actions, states = torch.randn(3, 5, 3, 8, 8), torch.randn(3, 4, 2), torch.randn(3, 5, 2)
+    tokens = model.encode(frames)[:, :-1]
+    predict = model.representations
+    assert_each_action_matters(lambda taken: predict(tokens, taken, states[:, :-1])["prediction_"], actions)
+    assert_each_action_matters(lambda held: predict(tokens, actions, held)["prediction_"], states[:, :-1])
+
+    terms = train_ac.training_step(model, (frames, states, actions), STEP)
+    expected = ac_reference_terms(encoder, predictor, config, frames, actions, states)
+
+    assert terms.keys() == expected.keys()
+    for key, value in expected.items():
+        torch.testing.assert_close(terms[key], value, rtol=1e-4, atol=1e-6)
+    terms["loss"].backward()
+    expected["loss"].backward()
+    for param, wanted in zip(model.predictor.parameters(), predictor.parameters(), strict=True):
+        torch.testing.assert_close(param.grad, wanted.grad, rtol=1e-3, atol=1e-5)
+    assert all(param.grad is None and not param.requires_grad for param in model.encoder.parameters())
+
+
+@pytest.mark.parametrize(("steps", "rolled"), [(1, 4 / 3), (2, 6 / 6), (3, 8 / 9)])
+def test_the_two_terms_of_the_action_conditioned_vjepa2_worked_out_by_hand(steps: int, rolled: float) -> None:
+    def predictor(context: torch.Tensor, positions: Positions | None, conditioning: torch.Tensor) -> torch.Tensor:
+        action, state = conditioning[:, :, None, :1], conditioning[:, :, None, 1:]
+        return context + r * (action * torch.tensor([1.0, 1, -2]) + state * torch.tensor([1.0, -2, 1]))
+
+    # one episode of four frames of one token. Layer norm keeps each, as its mean is 0 and its spread 1.
+    r = math.sqrt(1.5)
+    frames = r * torch.tensor([[-1.0, 0, 1], [1, -1, 0], [1, 0, -1], [-1, 0, 1]]).view(1, 4, 1, 3)
+    actions, states = torch.tensor([[[1.0], [0], [-1]]]), torch.tensor([[[0.0], [1], [0], [9]]])
+
+    teacher, rollout = train_ac.ac_loss(predictor, frames, actions, states, steps)
+
+    # in units of r, and summed over the three numbers. From the true frames the guesses are (0, 1, -1), 4 off,
+    # (2, -3, 1) / sqrt(7), 2 + 2 / sqrt(7) off, and (0, -1, 1), 2 off.
+    assert teacher.item() == pytest.approx(r * (4 + 2 + 2 / math.sqrt(7) + 2) / 9, abs=1e-4)
+    # fed back, they are (0, 1, -1), then (1, -1, 0), 2 off, then (0, -2, 2), which layer norm halves, 2 off.
+    assert rollout.item() == pytest.approx(r * rolled, abs=1e-4)
