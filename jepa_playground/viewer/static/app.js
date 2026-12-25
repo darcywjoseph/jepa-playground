@@ -22,7 +22,7 @@ const SHEET = [
   { k: 'loss', title: 'Loss', log: true }, { k: 'probe_acc', title: 'Online probe accuracy [training batch]', f: pct }, { k: 'knn_acc', title: 'kNN accuracy', f: pct },
   { k: 'feature_std', title: 'Feature std, mean' }, { k: 'feature_std_min', title: 'Feature std, min' }, { k: 'rankme', title: 'RankMe, pooled features' }, { k: 'token_rankme', title: 'RankMe, tokens' },
   ...[['context_encoder_', 'trained encoder'], ['prediction_', 'predictions']].flatMap(([p, of]) => [{ k: p + 'feature_std', title: `Feature std, mean, ${of}` }, { k: p + 'feature_std_min', title: `Feature std, min, ${of}` }, { k: p + 'rankme', title: `RankMe, pooled features, ${of}` }, { k: p + 'token_rankme', title: `RankMe, tokens, ${of}` }]),
-  { k: 'prediction_loss', title: 'Prediction loss', log: true }, { k: 'mean_target_loss', title: 'Loss of predicting the mean target', log: true }, { k: 'true_action_loss', title: 'Loss with the true actions [held-out batch]', log: true }, { k: 'shuffled_action_loss', title: 'Loss with shuffled actions [held-out batch]', log: true }, ...[1, 3, 5].map(h => ({ k: 'rollout_mse_h' + h, title: `Rollout error after ${h} action${h > 1 ? 's' : ''} [held-out batch]`, log: true })), { k: 'regularizer_loss', title: 'Regulariser loss', log: true }, { k: 'probe_loss', title: 'Online probe loss', log: true },
+  { k: 'prediction_loss', title: 'Prediction loss', log: true }, { k: 'mean_target_loss', title: 'Loss of predicting the mean target', log: true }, { k: 'true_action_loss', title: 'Loss with the true actions [held-out batch]', log: true }, { k: 'shuffled_action_loss', title: 'Loss with shuffled actions [held-out batch]', log: true }, ...[['', 'Rollout error'], ['copy_', 'Error of predicting no change']].flatMap(([p, of]) => Array.from({ length: 15 }, (_, i) => i + 1).map(h => ({ k: `rollout_${p}mse_h${h}`, title: `${of} after ${h} action${h > 1 ? 's' : ''} [held-out batch]`, log: true }))), { k: 'regularizer_loss', title: 'Regulariser loss', log: true }, { k: 'probe_loss', title: 'Online probe loss', log: true },
   { k: 'target_norm', title: 'Target norm' }, { k: 'normalized_target_norm', title: 'Target norm, normalised' }, { k: 'target_encoder_distance', title: 'Target encoder distance, relative' },
   ...['encoder', 'linear_head', 'projector', 'predictor'].map(p => ({ k: p + '_grad_norm', title: `Gradient norm, ${p.replace('_', ' ')}`, log: true })),
   { k: 'lr', title: 'Learning rate', f: v => v.toExponential(1) }, { k: 'wd', title: 'Weight decay' },
@@ -417,7 +417,7 @@ function renderRun(el, r) {
   const draw = () => {
     head();
     const keys = Object.keys(r.series).filter(k => k !== 'epoch' && !k.endsWith('/epoch'));
-    const list = [...SHEET.filter(c => keys.includes(c.k)), ...keys.filter(k => !SHEET.some(c => c.k === k)).sort().map(k => ({ k, title: k }))];
+    const list = [...SHEET.filter(c => keys.includes(c.k)), ...keys.filter(k => !SHEET.some(c => c.k === k)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map(k => ({ k, title: k }))];
     L.charts = []; L.xmax = Math.max(1, r.step || 0);
     if (!list.length) { sheet.innerHTML = '<p class="muted">No metrics yet</p>'; return; }
     for (const p of sheet.querySelectorAll(':scope > p')) p.remove();

@@ -50,7 +50,12 @@ def test_the_signals_of_lewm_worked_out_by_hand() -> None:
 
     windows = {"action": actions, "other_action": actions.roll(1, dims=0)}
     metrics = world.action_metrics(model, windows, 3, CPU, latents=positions)
+    more = world.action_metrics(model, windows, 3, CPU, latents=positions, full=True)
 
+    assert {name: more.pop(name) for name in metrics} == metrics
+    # the windows move by 1, 2 and -1 times 1, 3, 6, 10 and 15 in all, and the mean square of 1, 2 and -1 is 2.
+    copies = {f"rollout_copy_mse_h{h}": 2 * moved**2 for h, moved in enumerate((1, 3, 6, 10, 15), 1)}
+    assert more == pytest.approx({"rollout_mse_h2": 4, "rollout_mse_h4": 16, **copies})
     assert metrics == pytest.approx(
         {
             "true_action_loss": 1,
@@ -277,6 +282,26 @@ def test_the_logged_rollout_error_is_that_of_the_rollout_evaluation_on_the_same_
     for h in world.LOGGED_HORIZONS:
         assert logged[f"rollout_mse_h{h}"] == pytest.approx(evaluated[f"mse_h{h}"], rel=1e-5)
     assert len({evaluated[f"mse_h{h}"] for h in range(1, horizon + 1)}) == horizon
+
+
+@pytest.mark.parametrize(("variant", "horizon"), [("lewm", 5), ("vjepa2_ac", 7)])
+def test_full_diagnostics_log_every_rollout_length_the_windows_hold_and_what_no_change_would_score(
+    variant: str, horizon: int, tmp_path: pathlib.Path
+) -> None:
+    config = tiny_config(variant, tmp_path / "no-data")
+    if variant == "vjepa2_ac":
+        config["data"]["num_frames"] = 8
+    config["optimization"].update(max_steps=3, start_lr=1e-2, lr=1e-2)
+    config["logging"]["diagnostics"] = "full"
+    variants.METHODS[variant].train(config)  # type: ignore[misc]
+
+    module: Any = sys.modules[variants.METHODS[variant].build.__module__]
+    settings = eval_cli.world_settings("rollout", [f"horizon={horizon}", f"windows={module.ACTION_WINDOWS}"])
+    evaluated = eval_cli.world_task(run.run_dir(config), "rollout", settings, CPU)["metrics"]
+
+    logged = {name: value for name, value in records(config)[-1].items() if name.startswith("rollout_")}
+    assert logged.pop("rollout_loss_predictor_grad_norm", None) is not None or variant == "lewm"
+    assert logged == pytest.approx({f"rollout_{name}": value for name, value in evaluated.items()}, rel=1e-5)
 
 
 class Blind(nn.Module):

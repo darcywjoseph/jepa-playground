@@ -14,13 +14,13 @@ from typing import Any
 
 import yaml
 
-# how often a run logs: this changes what a benchmark measures, but no other result.
-LOG_INTERVALS = {"logging.log_every", "logging.diagnostics_every"}
+# how often a run logs and how much: this changes what a benchmark measures, but no other result.
+LOG_SETTINGS = {"logging.log_every", "logging.diagnostics_every", "logging.diagnostics"}
 # the datasets whose files are the same in any data.data_dir. The folder of any other decides what is in the dataset:
 # Kinetics-400 is as many of its parts as were put there.
 DOWNLOADED_DATASETS = ("cifar10", "cifar100", "imagenette")
 # what a resume may change, so that a run can move to another folder or machine.
-RESUME_MAY_CHANGE = LOG_INTERVALS | {
+RESUME_MAY_CHANGE = LOG_SETTINGS | {
     "run.resume",
     "run.dir",
     "runtime.device",
@@ -91,11 +91,11 @@ def flatten(section: dict[str, Any], prefix: str = "") -> dict[str, Any]:
 
 
 def experiment_settings(config: dict[str, Any]) -> dict[str, Any]:
-    """Returns what the seeds of one experiment share: config without `run`, LOG_INTERVALS and a download's folder."""
+    """Returns what the seeds of one experiment share: config without `run`, LOG_SETTINGS and a download's folder."""
 
     data = config.get("data")
     downloaded = isinstance(data, dict) and data.get("dataset") in DOWNLOADED_DATASETS
-    ignored = LOG_INTERVALS | ({"data.data_dir"} if downloaded else set())
+    ignored = LOG_SETTINGS | ({"data.data_dir"} if downloaded else set())
     return {
         section: {name: setting for name, setting in value.items() if f"{section}.{name}" not in ignored}
         if isinstance(value, dict)

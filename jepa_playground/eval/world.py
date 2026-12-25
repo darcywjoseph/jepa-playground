@@ -184,6 +184,12 @@ def _rollout_mse(model: WorldModel, data: dict[str, Tensor], latents: Tensor, de
     return error.square().mean(dim=[0, *range(2, error.ndim)])
 
 
+def _copy_mse(latents: Tensor) -> Tensor:
+    """Returns the squared error of predicting no change from the first of the latents [N, H + 1, ...], [H]."""
+
+    return (latents[:, :1] - latents[:, 1:]).square().mean(dim=[0, *range(2, latents.ndim)])
+
+
 @torch.no_grad()
 def rollout_error(
     model: WorldModel, dataset: EpisodeDataset, settings: dict[str, Any], device: torch.device
@@ -201,12 +207,9 @@ def rollout_error(
 
     data = _windows(dataset, settings["windows"], settings["seed"])
     latents = encode(model, data["pixels"], device)  # [N, H + 1, ...]
-    true = latents[:, 1:]
-    dimensions = [0, *range(2, true.ndim)]
     error = _rollout_mse(model, data, latents, device)
-    copy = (latents[:, :1] - true).square().mean(dim=dimensions)
     metrics = {f"mse_h{h + 1}": float(value) for h, value in enumerate(error)}
-    return {**metrics, **{f"copy_mse_h{h + 1}": float(value) for h, value in enumerate(copy)}}
+    return {**metrics, **{f"copy_mse_h{h + 1}": float(value) for h, value in enumerate(_copy_mse(latents))}}
 
 
 def _other_actions(dataset: EpisodeDataset, count: int, seed: int) -> Tensor:
@@ -256,7 +259,12 @@ def logged_windows(episodes: Callable[[int], EpisodeDataset], num_steps: int, co
 
 @torch.no_grad()
 def action_metrics(
-    model: Any, data: dict[str, Tensor], num_steps: int, device: torch.device, latents: Tensor | None = None
+    model: Any,
+    data: dict[str, Tensor],
+    num_steps: int,
+    device: torch.device,
+    latents: Tensor | None = None,
+    full: bool = False,
 ) -> dict[str, float]:
     """Measures in eval mode whether the model's predictions depend on the actions and how fast rollouts drift.
 
@@ -265,12 +273,14 @@ def action_metrics(
         data: windows from `logged_windows`. Use the same ones at every step, so that only the model moves the numbers.
         num_steps: how many steps the method trains on.
         latents: those of the windows' frames, from an encoder that does not train; None encodes them.
+        full: also measure every other rollout length the windows hold, and "rollout_copy_mse_h<h>".
 
     Returns:
         "true_action_loss": the prediction loss on the windows.
         "shuffled_action_loss": the same with every window given its "other_action", and its own frames and states. A
             predictor that ignores the actions scores the same on both. Missing if the windows have no such column.
         "rollout_mse_h<h>": what `rollout_error` calls mse_h<h>, for each h of LOGGED_HORIZONS the windows hold.
+        "rollout_copy_mse_h<h>": what `rollout_error` calls copy_mse_h<h>, for the same windows.
     """
 
     with diagnostics.eval_mode(model):
@@ -282,10 +292,15 @@ def action_metrics(
             for name, key in (("true_action_loss", "action"), ("shuffled_action_loss", "other_action"))
             if key in data
         }
-        steps = LOGGED_HORIZONS[-1] + 1
+        steps = latents.size(1) if full else LOGGED_HORIZONS[-1] + 1
         rolled = {key: column[:, :steps] for key, column in data.items()}
         errors = _rollout_mse(model, rolled, latents[:, :steps], device).tolist()
-        return {**metrics, **{f"rollout_mse_h{h}": errors[h - 1] for h in LOGGED_HORIZONS if h <= len(errors)}}
+        for h, error in enumerate(errors, 1):
+            if full or h in LOGGED_HORIZONS:
+                metrics[f"rollout_mse_h{h}"] = error
+        if full:
+            metrics |= {f"rollout_copy_mse_h{h}": copy for h, copy in enumerate(_copy_mse(latents).tolist(), 1)}
+        return metrics
 
 
 def state_probe(

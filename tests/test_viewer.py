@@ -234,10 +234,10 @@ def test_runs_that_differ_only_by_seed_share_a_group_and_their_results_are_avera
 
 
 def test_runs_that_differ_only_in_settings_that_cannot_change_a_result_share_a_group(viewer: server.Viewer) -> None:
-    for name, data_dir, every in (("here", "data", 10), ("there", "/mnt/data", 50)):
+    for name, data_dir, every, level in (("here", "data", 10, "basic"), ("there", "/mnt/data", 50, "full")):
         config = {"variant": "lejepa", "run": {"name": name}, "data": {"dataset": "cifar10", "data_dir": data_dir}}
         (viewer.root / name).mkdir()
-        config["logging"] = {"log_every": every, "diagnostics_every": 10 * every}
+        config["logging"] = {"log_every": every, "diagnostics_every": 10 * every, "diagnostics": level}
         (viewer.root / name / "config.yaml").write_text(json.dumps(config))
 
     groups = {run["name"]: run["group"] for run in get(viewer, "/api/runs")["runs"]}

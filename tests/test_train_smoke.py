@@ -75,6 +75,7 @@ MASKED_SIGNALS = {
     *("target_encoder_distance", "encoder_grad_norm", "predictor_grad_norm"),
     *("target_norm", "normalized_target_norm", "mean_target_loss"),
 }
+LOSS_TERMS = ("prediction", "regularizer")
 ACTION_SIGNALS = {"true_action_loss", "shuffled_action_loss", "rollout_mse_h1", "rollout_mse_h3", "rollout_mse_h5"}
 # what each method logs as shipped. The masked ones have a projector only if the config names one.
 SIGNALS = {
@@ -515,6 +516,67 @@ def test_diagnostics_every_null_measures_no_collapse_and_trains_the_same(
         assert same_state(state[weights], expected[weights])
 
 
+MASKED_PULLS = {"prediction_loss_encoder", "prediction_loss_predictor", "regularizer_loss_encoder"}
+# the gradient norms logging.diagnostics=full adds for COLLAPSE_RUNS trained with a regulariser.
+FULL_NORMS = {
+    "ijepa": {*MASKED_PULLS, "encoder_block_0", "predictor_block_0"},
+    "vjepa": {*MASKED_PULLS, "encoder_block_0", "predictor_block_0"},
+    "vjepa2": {*MASKED_PULLS, "encoder_block_0", "predictor_block_0"},
+    "lejepa": {
+        *(f"{term}_loss_{part}" for term in LOSS_TERMS for part in ("encoder", "linear_head", "projector")),
+        *("encoder_block_0", "encoder_block_1"),
+    },
+    "lewm": {
+        *(f"{term}_loss_{part}" for term in LOSS_TERMS for part in ("encoder", "projector")),
+        *("prediction_loss_predictor", "encoder_block_0", "predictor_block_0"),
+    },
+    "vjepa2_ac": {"teacher_loss_predictor", "rollout_loss_predictor", "predictor_block_0"},
+}
+FULL_ROLLOUTS = {"rollout_mse_h2", "rollout_mse_h4", *(f"rollout_copy_mse_h{h}" for h in range(1, 6))}
+
+
+@pytest.mark.parametrize("variant", COLLAPSE_RUNS)
+def test_full_diagnostics_add_to_what_basic_logs_and_change_neither_its_values_nor_the_training(
+    variant: str, tmp_path: pathlib.Path
+) -> None:
+    overrides = ["logging.diagnostics_every=2", *(["loss.regularizer=sigreg"] if variant != "vjepa2_ac" else [])]
+    basic, full = (
+        collapse_run(variant, tmp_path / level, 3, *overrides, f"logging.diagnostics={level}")
+        for level in ("basic", "full")
+    )
+
+    added = {f"{norm}_grad_norm" for norm in FULL_NORMS[variant]}
+    added |= FULL_ROLLOUTS if ACTION_SIGNALS <= SIGNALS[variant] else set()
+    fewer, more = (read_jsonl(run.run_dir(config) / "metrics.jsonl") for config in (basic, full))
+    assert [{name: record[name] for name in old} for old, record in zip(fewer, more, strict=True)] == fewer
+    for old, record in zip(fewer, more, strict=True):
+        assert record.keys() - old.keys() == (added if "rankme" in old else set())
+        assert all(math.isfinite(value) for name, value in record.items() if name != "phase")
+        assert "rankme" not in old or old.keys() - {"phase", "step", "epoch"} == SIGNALS[variant]
+    for file in run.run_dir(basic).glob("ckpt*.pt"):
+        states = [torch.load(run.run_dir(config) / file.name) for config in (basic, full)]
+        for key in ("model", "predictor", "encoder"):
+            assert key not in states[0] or same_state(states[0][key], states[1][key])
+
+    assert not (run.run_dir(basic) / "media").exists()
+    images = read_jsonl(run.run_dir(full) / "media.jsonl")
+    prefixes = {name.removesuffix("token_rankme") for name in SIGNALS[variant] if name.endswith("token_rankme")}
+    phases = [f"{phase}/" for phase in PHASES] if variant == "vjepa2" else [""]
+    assert {(image["kind"], image["step"]) for image in images} == {
+        (f"{phase}held_out_{prefix}spectrum", step) for phase in phases for prefix in prefixes for step in (0, 2)
+    }
+
+
+@pytest.mark.parametrize("variant", COLLAPSE_RUNS)
+def test_an_unknown_level_of_diagnostics_is_refused_before_the_run_directory_is_made(
+    variant: str, tmp_path: pathlib.Path
+) -> None:
+    with pytest.raises(ValueError, match=r"^logging\.diagnostics is 'all'\. Set it to basic or full\.$"):
+        collapse_run(variant, tmp_path, 1, "logging.diagnostics=all")
+
+    assert not (tmp_path / "runs").exists()
+
+
 @pytest.mark.parametrize("variant", COLLAPSE_RUNS)
 @pytest.mark.parametrize("every", [0, -2])
 def test_a_diagnostics_interval_below_one_is_refused_before_the_run_directory_is_made(
@@ -891,6 +953,7 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
         ),
         (IJEPA_CONFIG, ["runtime.amp=fp8"], "runtime.amp is 'fp8'. Set it to none or bf16."),
         (IJEPA_CONFIG, ["logging.diagnostics_every=0"], "logging.diagnostics_every is 0. Set it to 1 or more, or to"),
+        (IJEPA_CONFIG, ["logging.diagnostics=all"], "logging.diagnostics is 'all'. Set it to basic or full."),
         (
             IJEPA_CONFIG,
             ["model.projector_hidden=[64]"],

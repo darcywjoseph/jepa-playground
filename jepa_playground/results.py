@@ -21,7 +21,7 @@ from collections.abc import Collection
 from typing import Any
 
 from jepa_playground import run
-from jepa_playground.config import LOG_INTERVALS, experiment_settings, flatten
+from jepa_playground.config import LOG_SETTINGS, experiment_settings, flatten
 from jepa_playground.sweep import short_key
 
 # two-sided 95% Student t critical values for 1 to 30 degrees of freedom; 1.96 beyond.
@@ -35,7 +35,7 @@ METRIC_COLUMNS = ("kind", "metric", "n", "mean", "std", "±95%")
 CHECKPOINT_KEYS = {"snapshot", "checkpoint_epoch", "checkpoint_step", "checkpoint_phase", "phase"}
 STEP_COLUMNS = ("phase", "step")
 # the machine and the logging of a run. If they differ, the lines under the table say so.
-WITHOUT_COLUMN = LOG_INTERVALS | {
+WITHOUT_COLUMN = LOG_SETTINGS | {
     "runtime.device",
     "runtime.amp",
     "runtime.compile",
@@ -111,7 +111,7 @@ def _conditions(result: dict[str, Any]) -> dict[str, Any]:
         **result["data"],
         **{name: meta.get(name) for name in ("phase", "device", "device_name")},
         # the share of training that logging takes, and the disk the data was read from.
-        **{key: config.get(key) for key in sorted(LOG_INTERVALS | {"data.data_dir"})},
+        **{key: config.get(key) for key in sorted(LOG_SETTINGS | {"data.data_dir"})},
     }
 
 

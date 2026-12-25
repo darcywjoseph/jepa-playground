@@ -195,6 +195,7 @@ def train(config: dict[str, Any]) -> torch.nn.Module:
     model, optimizer, loader = build(config, device)
     vit, predictor = model.encoder, model.predictor
     dataset = cast(toy_world.Trajectories, loader.dataset)
+    full = logs_config["diagnostics"] == "full"
     if logs_config["diagnostics_every"]:
         held_out = held_out_frames(config, dataset, 2 * config["model"]["embedding_dimension"])
         episodes = functools.partial(diagnosed_episodes, config, dataset, ACTION_WINDOWS)
@@ -223,7 +224,9 @@ def train(config: dict[str, Any]) -> torch.nn.Module:
         training.set_lr_and_weight_decay(optimizer, learning_rate, optimiser_config["weight_decay"])
 
         signals: dict[str, float] | None = {} if training.diagnostics_due(logs_config, step, total_steps) else None
-        loss, terms = training.optimize(model, optimizer, training_step, batch, step, device, settings, signals=signals)
+        loss, terms = training.optimize(
+            model, optimizer, training_step, batch, step, device, settings, signals=signals, full=full
+        )
 
         if step % logs_config["log_every"] == 0:
             training.log_step(path, epoch, step, loss, learning_rate, terms)
@@ -234,10 +237,11 @@ def train(config: dict[str, Any]) -> torch.nn.Module:
                 encoded = [torch.cat([model.encode(batch.to(device)).cpu() for batch in batches]), *taken]
                 if windows is not None:
                     clips = world_model.encode(model, windows["pixels"], device)
-            metrics = diagnostics.collapse_metrics(model, encoded, data_config["batch_size"], device)
+            pooled: dict[str, torch.Tensor] | None = {} if full else None
+            metrics = diagnostics.collapse_metrics(model, encoded, data_config["batch_size"], device, pooled)
             if windows is not None:
-                metrics |= world.action_metrics(model, windows, dataset.num_frames, device, clips)
-            training.log_diagnostics(path, epoch, step, {**metrics, **signals})
+                metrics |= world.action_metrics(model, windows, dataset.num_frames, device, clips, full)
+            training.log_diagnostics(path, epoch, step, {**metrics, **signals}, pooled=pooled)
         if logs_config["media_every"] and step % logs_config["media_every"] == 0:
             with runtime.autocast(device, settings):
                 log_media(path, step, model, *batch)
