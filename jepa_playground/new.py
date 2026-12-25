@@ -4,6 +4,7 @@ import argparse
 import importlib.util
 import keyword
 import pathlib
+import re
 import sys
 
 from jepa_playground.config import shipped_configs
@@ -35,13 +36,8 @@ def copy_example(name: str) -> pathlib.Path:
     texts = {file: (EXAMPLE / file).read_text() for file in FILES}
     folder.mkdir()
     for file, text in texts.items():
-        for old, new in (
-            ("jepa_playground.example", name),
-            ("jepa_playground/example", name),
-            ("example_fake", f"{name}_fake"),
-        ):
-            text = text.replace(old, new)
-        (folder / file).write_text(text)
+        # one pass, because the name itself may hold what is replaced.
+        (folder / file).write_text(re.sub(r"\bjepa_playground[./]example\b|\bexample(?=_fake\b)", name, text))
     return folder
 
 

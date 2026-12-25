@@ -55,28 +55,29 @@ def test_the_copy_trains_resumes_is_probed_and_lands_in_the_results_table(tmp_pa
     assert row[:5] == ["my_jepa_fake", "knn", "accuracy", "1", f"{result['metrics']['accuracy']:.4g}"]
 
 
+@pytest.mark.parametrize("name", ["my_jepa", "example_fake", "my_example", "fake", "example2"])
 def test_the_copy_is_the_shipped_example_with_its_name_changed(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    name: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
 
-    new.copy_example("my_jepa")
+    new.copy_example(name)
 
     changed = []
     shipped = [file for file in new.EXAMPLE.iterdir() if file.is_file()]
-    assert sorted(file.name for file in shipped) == sorted(file.name for file in (tmp_path / "my_jepa").iterdir())
+    assert sorted(file.name for file in shipped) == sorted(file.name for file in (tmp_path / name).iterdir())
     for file in shipped:
         before = file.read_bytes().splitlines(keepends=True)
-        after = (tmp_path / "my_jepa" / file.name).read_bytes().splitlines(keepends=True)
+        after = (tmp_path / name / file.name).read_bytes().splitlines(keepends=True)
         changed += [pair for pair in zip(before, after, strict=True) if pair[0] != pair[1]]
     changes = [(old.split(b"#")[0].strip(), copied.split(b"#")[0].strip()) for old, copied in changed]
     assert sorted(changes) == [
         (
             b"jepa-playground train jepa_playground/example/config.yaml optimization.lr=3e-4",
-            b"jepa-playground train my_jepa/config.yaml optimization.lr=3e-4",
+            f"jepa-playground train {name}/config.yaml optimization.lr=3e-4".encode(),
         ),
-        (b"name: example_fake", b"name: my_jepa_fake"),
-        (b"variant: jepa_playground.example.train", b"variant: my_jepa.train"),
+        (b"name: example_fake", f"name: {name}_fake".encode()),
+        (b"variant: jepa_playground.example.train", f"variant: {name}.train".encode()),
     ]
     assert all(old.partition(b"#")[2] == copied.partition(b"#")[2] for old, copied in changed)
 
