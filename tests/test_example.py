@@ -15,7 +15,7 @@ from jepa_playground.eval import diagnostics
 from jepa_playground.example import train as example
 from jepa_playground.jepa import JEPA
 from jepa_playground.predictor import Positions, TransformerPredictor
-from jepa_playground.views import Mask
+from jepa_playground.views import Batch, Mask
 from tests.conftest import TINY_IMAGE_MODEL, as_overrides, randomise
 
 CONFIG = str(pathlib.Path(example.__file__).with_name("config.yaml"))
@@ -71,7 +71,7 @@ def test_the_loss_and_its_gradient_are_those_worked_out_by_hand(
     inputs = torch.tensor([[[1.0], [2.0], [3.0], [4.0]]])
     mask = Mask(torch.tensor([[0, 1]]), [torch.tensor([[2]]), torch.tensor([[3]])])
 
-    terms = model(inputs, [mask], step=7)
+    terms = example.training_step(model, Batch(inputs, None, [mask]), step=7)
     terms["loss"].backward()
 
     values = {name: term.item() for name, term in terms.items()}
@@ -221,7 +221,7 @@ def test_training_moves_the_target_encoder_by_the_momentum_after_every_step(tmp_
         "run": {"dir": str(tmp_path)},
         "data": {"batch_size": 512},  # all of the fake images, so that a snapshot is taken after each step
         "model": TINY_IMAGE_MODEL,
-        "optimization": {"epochs": 2, "ema": [0.9, 0.9]},
+        "optimization": {"epochs": 2, "ema": [0.9, 0.5]},
         "logging": {"snapshot_every": 1},
     }
     config = load_config(CONFIG, as_overrides(settings))
@@ -236,6 +236,6 @@ def test_training_moves_the_target_encoder_by_the_momentum_after_every_step(tmp_
         first, second = (saved[f"context_encoder.{name}"] for saved in snapshots)
         assert not torch.equal(first, second)
         after_one = 0.9 * weight.detach() + 0.1 * first
-        after_two = 0.9 * after_one + 0.1 * second
+        after_two = 0.7 * after_one + 0.3 * second  # halfway from 0.9 to 0.5
         torch.testing.assert_close(snapshots[0][f"target_encoder.{name}"], after_one)
         torch.testing.assert_close(snapshots[1][f"target_encoder.{name}"], after_two)
