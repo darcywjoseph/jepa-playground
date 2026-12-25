@@ -3,9 +3,11 @@
 import copy
 import json
 import pathlib
+import random
 from collections.abc import Callable
 from typing import Any
 
+import numpy as np
 import pytest
 import torch
 from torch import nn
@@ -185,6 +187,43 @@ TERMS = {
 }
 
 
+def training_state(model: nn.Module, optimizer: torch.optim.Optimizer) -> dict[str, Any]:
+    """Returns a copy of all that a training step reads besides its batch, and of the gradients."""
+
+    tensors = {**dict(model.named_parameters()), **dict(model.named_buffers())}
+    return {
+        **{name: tensor.detach().clone() for name, tensor in tensors.items()},
+        **{f"{name}.grad": p.grad.clone() for name, p in model.named_parameters() if p.grad is not None},
+        **{
+            f"optimizer.{index}.{name}": torch.as_tensor(value).clone()
+            for index, values in optimizer.state_dict()["state"].items()
+            for name, value in values.items()
+        },
+        "requires_grad": {name: tensor.requires_grad for name, tensor in tensors.items()},
+        "training": {name: module.training for name, module in model.named_modules()},
+        "param_groups": optimizer.state_dict()["param_groups"],
+        "autograd": (torch.is_grad_enabled(), torch.is_inference_mode_enabled(), torch.is_anomaly_enabled()),
+        "autocast": torch.is_autocast_enabled("cpu"),
+        "torch_rng": torch.get_rng_state(),
+        "python_rng": random.getstate(),
+        "numpy_rng": [np.asarray(part).tolist() for part in np.random.get_state()],
+    }
+
+
+def differences(state: dict[str, Any], other: dict[str, Any]) -> list[str]:
+    """Returns the names under which two training states are not the same to the last bit."""
+
+    def same(value: Any, its: Any) -> bool:
+        return torch.equal(value, its) if isinstance(value, torch.Tensor) else value == its
+
+    shared = state.keys() & other.keys()
+    return sorted((state.keys() ^ other.keys()) | {name for name in shared if not same(state[name], other[name])})
+
+
+def gradient(state: dict[str, Any]) -> torch.Tensor:
+    return torch.cat([value.flatten() for name, value in state.items() if name.endswith(".grad")])
+
+
 @pytest.mark.parametrize(
     ("variant", "phase", "compiled"),
     [*((*case, False) for case in RUNS), *((name, None, True) for name in ("ijepa", "lejepa", "lewm", "vjepa2_ac"))],
@@ -220,18 +259,24 @@ def test_full_diagnostics_split_the_gradient_by_term_and_by_block_and_leave_the_
             if grads
         }
 
-    after, found = [], []
+    before, after, found, ran_compiled = [], [], [], []
+    is_compiling = torch.compile(torch.compiler.is_compiling, backend="eager") if compiled else lambda: False
     for full in (False, True):
         model, optimizer, batch = built()
         runtime.compile_modules(settings, *model.children())
+
+        def recorded_step(*args: Any, trained: tuple[Any, Any] = (model, optimizer)) -> dict[str, torch.Tensor]:
+            before.append(training_state(*trained))
+            ran_compiled.append(is_compiling())
+            return step(*args)
+
         signals: dict[str, float] = {}
         torch.manual_seed(1)
-        training.optimize(model, optimizer, step, batch, 0, CPU, settings, None, signals, full)
-        after.append({**model.state_dict(), "rng": torch.get_rng_state()})
+        training.optimize(model, optimizer, recorded_step, batch, 0, CPU, settings, None, signals, full)
+        after.append(training_state(model, optimizer))
         found.append(signals)
 
     basic, more = found
-    assert {name: more[name] for name in basic} == basic
     split = {name: more[name] for name in more.keys() - basic.keys()}
     by_term = {name: split.pop(name) for name in list(split) if name.startswith(TERMS[variant])}
     assert by_term == pytest.approx(expected, rel=1e-4)
@@ -239,7 +284,20 @@ def test_full_diagnostics_split_the_gradient_by_term_and_by_block_and_leave_the_
     for part in model.trained_parts():
         inside = [value for name, value in split.items() if name.startswith(f"{part}_block_")]
         assert sum(value**2 for value in inside) <= more.get(f"{part}_grad_norm", 0) ** 2 * (1 + 1e-5)
-    assert after[0].keys() == after[1].keys() and all(torch.equal(after[0][name], after[1][name]) for name in after[0])
+
+    # basic's forward pass, then those of full, which for a compiled model takes an uncompiled one before the step's.
+    assert ran_compiled == ([True, False, True] if compiled else [False, False])
+    assert [differences(before[0], state) for state in before[1:]] == [[]] * (len(before) - 1)
+    if compiled:
+        # the same compiled step may round differently from run to run. Other thread counts and graphs moved the
+        # gradient by up to 3e-6 of its norm. The weights are not compared: AdamW's first step has the size of the
+        # learning rate even where the gradient is only rounding error.
+        assert {name: more[name] for name in basic} == pytest.approx(basic, rel=1e-4)
+        assert (gradient(after[1]) - gradient(after[0])).norm() <= 1e-4 * gradient(after[0]).norm()
+        assert torch.equal(after[0]["torch_rng"], after[1]["torch_rng"])
+    else:
+        assert {name: more[name] for name in basic} == basic
+        assert differences(*after) == []
 
 
 @pytest.mark.parametrize(("variant", "phase"), RUNS)
