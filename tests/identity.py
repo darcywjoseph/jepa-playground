@@ -73,7 +73,7 @@ JOBS = {
         model.drop_path=0.3
         optimization.epochs=4 eval.knn_every=2""",
     "lewm": f"""lewm/pusht_LeWM {COMMON} {FAKE_DATA} {SCHEDULE}
-        data.frameskip=6 data.test_fraction=0.31 data.batch_size=28
+        data.frameskip=6 data.test_fraction=0.31 data.batch_size=28 views.num_frames=3
         model.image_size=33 model.patch_size=11 model.embedding_dimension=24 model.depth=4 model.num_heads=8
         model.norm_eps=1e-3 model.action_dimension=14
         optimization.epochs=12""",
@@ -90,7 +90,7 @@ SIGREG = "loss.regularizer=sigreg loss.regularizer_weight=0.13"
 SLICES = "loss.sigreg_num_slices=70"
 VICREG = "loss.regularizer=vicreg loss.regularizer_weight=0.13"
 PROJECTOR = "model.projector=mlp model.projector_hidden=[44,28] model.projector_dimension=22"
-PROJECTED = "model.projector_dimension=20"
+PROJECTED = "model.projector_hidden=[36,30] model.projector_dimension=20"
 BOTH_VIEWS = f"""{SIGREG} {SLICES} loss.regularizer_input=context_and_target loss.target=backprop {PROJECTOR}
     model.projector_activation=relu"""
 CLIP = "optimization.grad_clip=0.16"
@@ -130,29 +130,26 @@ RUNS = {
         "both_views": BOTH_VIEWS,
     },
     "lejepa": {
-        "shipped": f"{SIGREG} {SLICES} {PROJECTED} {WORKERS} model.projector_hidden=[36,30]",
-        "vicreg": f"{VICREG} {PROJECTED} model.projector_hidden=[36,30] model.pool=mean",
-        "none": f"""loss.regularizer=none {PROJECTED} model.projector_hidden=[36,30] model.learned_positions=false
-            optimization.max_steps=25""",
-        "imagenette": f"""{SIGREG} {SLICES} {PROJECTED} model.projector_hidden=[36,30] {REAL_IMAGES}
-            data.dataset=imagenette""",
-        "stopgrad": f"""{SIGREG} {SLICES} {PROJECTED} model.projector_hidden=[44,28]
+        "shipped": f"{SIGREG} {SLICES} {PROJECTED} {WORKERS}",
+        "vicreg": f"{VICREG} {PROJECTED} model.pool=mean",
+        "none": f"loss.regularizer=none {PROJECTED} model.learned_positions=false optimization.max_steps=25",
+        "imagenette": f"{SIGREG} {SLICES} {PROJECTED} {REAL_IMAGES} data.dataset=imagenette",
+        "stopgrad": f"""{SIGREG} {SLICES} model.projector_hidden=[44,28] model.projector_dimension=20
             model.projector_activation=gelu loss.target=stopgrad loss.prediction=smooth_l1
             loss.target_normalization=layer_norm""",
         "no_projector": f"{VICREG} model.projector=none model.pool=mean loss.prediction=l1",
     },
     "lewm": {
-        "shipped": f"{SIGREG} {SLICES} {CLIP} {WORKERS} {CAUSAL_ADALN}",
-        "vicreg": f"{VICREG} {CLIP} {CAUSAL_ADALN}",
-        "none": f"loss.regularizer=none optimization.grad_clip=null {CAUSAL_ADALN}",
-        "no_predictor": f"{SIGREG} {SLICES} {CLIP} model.predictor=none data.frameskip=9",
-        "pusht": f"{REAL_EPISODES} {CAUSAL_ADALN}",
-        "tworoom": f"{REAL_EPISODES} {CAUSAL_ADALN}",
-        "stopgrad": f"""{SIGREG} {SLICES} {CLIP} {CAUSAL_ADALN} views.num_frames=3 model.projector_hidden=[44,26]
+        "shipped": f"{SIGREG} {SLICES} {CLIP} {WORKERS} {PROJECTED} {CAUSAL_ADALN}",
+        "vicreg": f"{VICREG} {CLIP} {PROJECTED} {CAUSAL_ADALN} views.num_frames=2",
+        "none": f"loss.regularizer=none optimization.grad_clip=null {PROJECTED} {CAUSAL_ADALN}",
+        "no_predictor": f"{SIGREG} {SLICES} {CLIP} {PROJECTED} model.predictor=none data.frameskip=9",
+        "pusht": f"{REAL_EPISODES} {PROJECTED} {CAUSAL_ADALN} views.num_frames=11",
+        "tworoom": f"{REAL_EPISODES} {PROJECTED} {CAUSAL_ADALN}",
+        "stopgrad": f"""{SIGREG} {SLICES} {CLIP} {CAUSAL_ADALN} model.projector_hidden=[44,26]
             model.projector_activation=relu model.projector_dimension=20 loss.regularizer_input=context
             loss.target=stopgrad loss.prediction=smooth_l1 loss.target_normalization=layer_norm""",
-        "no_projector": f"""{VICREG} {CLIP} {CAUSAL_ADALN} views.num_frames=3 model.projector=none model.pool=mean
-            loss.prediction=l1""",
+        "no_projector": f"{VICREG} {CLIP} {CAUSAL_ADALN} model.projector=none model.pool=mean loss.prediction=l1",
     },
     "vjepa2_ac": {"shipped": "", "smooth_l1": "loss.prediction=smooth_l1"},
 }
@@ -168,13 +165,13 @@ DATA = {
 }
 KINETICS_VIDEOS = 24
 
-# Exempt from `ambiguous`. The data fixes image_size and action_dimension, TwoRoom ships windows of 2 frames, and the
-# CIFAR-10 run is too short for a second epoch, so kNN has to run on the first.
+# Exempt from `ambiguous`. The data fixes image_size and action_dimension, windows of 2 frames ship for TwoRoom, and
+# the CIFAR-10 run is too short for a second epoch, so kNN has to run on the first.
 NEEDED = {
     "ijepa cifar10": {"eval.knn_every"},
     "lewm vicreg": {"views.num_frames"},
     "lewm pusht": {"model.image_size", "model.action_dimension"},
-    "lewm tworoom": {"model.image_size", "model.action_dimension", "views.num_frames"},
+    "lewm tworoom": {"model.image_size", "model.action_dimension"},
     "vjepa2_ac shipped": {"model.image_size"},
     "vjepa2_ac smooth_l1": {"model.image_size"},
 }
@@ -199,23 +196,13 @@ USED_WITH = {
 # keeps its name but takes its value in another form, such as a list, is done the same way. A new key goes under
 # branch, with the value that trains as the base does, until the base has it too, and then in JOBS or RUNS.
 ONLY: dict[str, dict[str, str]] = {
-    "base": {
-        "lewm": "model.history_size=2 model.projector_hidden=36",
-        "lewm vicreg": "model.history_size=1",
-        "lewm pusht": "model.history_size=10",
-        "lewm tworoom": "model.history_size=1",
-    },
-    "branch": {
-        "lewm": "views.num_frames=3 model.projector_hidden=[36] model.projector_dimension=24",
-        "lewm vicreg": "views.num_frames=2",
-        "lewm pusht": "views.num_frames=11",
-        "lewm tworoom": "views.num_frames=2",
-    },
+    "base": {},
+    "branch": {},
 }
 
 # Runs of settings their branch added. One is skipped while the base lacks a setting it overrides, where any other run
 # fails. Once the base has them its name must go, or the script fails. ONLY does not apply to them.
-NEW: set[str] = {"lewm stopgrad", "lewm no_projector"}
+NEW: set[str] = set()
 
 # Augmentations and phases run in the order the config lists them.
 ORDERED = {"data.augmentations", "phases"}
