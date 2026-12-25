@@ -110,6 +110,8 @@ def held_out_episodes(config: dict[str, Any], num_steps: int, frameskip: int = 1
 def held_out_frames(config: dict[str, Any], dataset: toy_world.Trajectories, count: int) -> torch.Tensor:
     """Returns count frames [count, 1, 3, H, W] of held-out episodes; of training ones, with a warning, if none are.
 
+    Episodes with fewer give each of their frames once, with a warning.
+
     Args:
         dataset: the training episodes.
     """
@@ -120,8 +122,7 @@ def held_out_frames(config: dict[str, Any], dataset: toy_world.Trajectories, cou
         logger.warning("data.held_out_episodes is 0, so collapse is measured on training frames.")
         episodes = toy_world.episodes(min(len(dataset), count), dataset.num_frames, dataset.seed)
         frames = Episodes.from_episodes(episodes, 1)
-    training.warn_of_repeats(len(frames), count)
-    return visualize.held_out_frames(frames, count)
+    return visualize.held_out_frames(frames, training.collapse_count(len(frames), count))
 
 
 def training_step(model: VJEPA2AC, batch: Sequence[Any], step: int) -> dict[str, torch.Tensor]:
@@ -175,7 +176,8 @@ def train(config: dict[str, Any]) -> ACPredictor:
     model, optimizer, loader = build(config, device)
     vit, predictor = model.encoder, model.predictor
     dataset = cast(toy_world.Trajectories, loader.dataset)
-    held_out = held_out_frames(config, dataset, 2 * config["model"]["embedding_dimension"])
+    if logs_config["diagnostics_every"]:
+        held_out = held_out_frames(config, dataset, 2 * config["model"]["embedding_dimension"])
 
     total_steps = training.total_steps(config, loader)
     warmup_steps = training.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
@@ -202,7 +204,7 @@ def train(config: dict[str, Any]) -> ACPredictor:
 
         if step % logs_config["log_every"] == 0:
             training.log_step(path, epoch, step, loss, learning_rate, terms)
-        if step % logs_config["diagnostics_every"] == 0:
+        if training.diagnostics_due(logs_config, step, total_steps):
             # the encoder is frozen, so one measurement holds for the whole run.
             collapse = collapse or diagnostics.collapse_metrics(model, held_out, data_config["batch_size"], device)
             training.log_collapse(path, epoch, step, collapse)

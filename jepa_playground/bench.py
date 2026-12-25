@@ -235,10 +235,11 @@ def time_log_steps(
     config["logging"].update(log_every=2, diagnostics_every=4, media_every=None)
     disabled = logging.root.manager.disable
     # train takes only a config, so patching is the only way into its loop. The real total_steps raises when the
-    # dataset is smaller than a batch, and fake data can be.
+    # dataset is smaller than a batch, and fake data can be. The extra step is never run: a run's last step measures
+    # collapse, and here it would be one of the plain ones.
     with (
         tempfile.TemporaryDirectory() as directory,
-        mock.patch.multiple(training, steps=timed_steps, total_steps=lambda *_, **__: total),
+        mock.patch.multiple(training, steps=timed_steps, total_steps=lambda *_, **__: total + 1),
         contextlib.suppress(UntimedStep),
         register_optimizer_step_pre_hook(stop) as untimed,
     ):
@@ -304,7 +305,7 @@ def run_bench(
     Returns:
         {"schema", "kind": "bench", "metrics", "config", "data", "meta"}. metrics holds numbers only.
         The log-step and diagnostics ones are missing when time_log_steps returns None, and the diagnostics ones
-        for a config without logging.diagnostics_every.
+        for a config without logging.diagnostics_every or with it null.
 
     Raises:
         ValueError: if the variant or phase is wrong (see resolve_variant), or the loader is too short to time.
@@ -340,7 +341,7 @@ def run_bench(
         diagnosed, logged, plain = (1000 * np.array(part) for part in timed)
         metrics["loop_step_ms_median"] = per_step = float(np.median(plain))
         extras = {"log_step": (logged - plain, config["logging"]["log_every"])}
-        if "diagnostics_every" in config["logging"]:
+        if config["logging"].get("diagnostics_every") is not None:
             extras["diagnostics"] = (diagnosed - logged, config["logging"]["diagnostics_every"])
         added = {}
         for name, (extra, every) in extras.items():

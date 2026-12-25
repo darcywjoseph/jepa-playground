@@ -21,6 +21,7 @@ RESUME_MAY_CHANGE = SAME_RESULT | {
 
 NULL_TYPES: dict[str, type] = {
     "max_steps": int,
+    "diagnostics_every": int,
     "media_every": int,
     "knn_every": int,
     "grad_clip": float,

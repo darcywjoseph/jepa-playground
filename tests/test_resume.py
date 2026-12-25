@@ -219,7 +219,7 @@ def assert_same_run(path: pathlib.Path, expected: pathlib.Path) -> None:
         del checkpoint["config"], expected_checkpoint["config"]
         for key in checkpoint:
             assert same(checkpoint[key], expected_checkpoint[key]), f"{name}: {key} differs"
-    assert records(path) == records(expected)
+    assert (path / "metrics.jsonl").read_bytes() == (expected / "metrics.jsonl").read_bytes()
 
 
 @pytest.fixture(scope="module")

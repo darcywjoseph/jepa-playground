@@ -169,14 +169,16 @@ def training_step(model: LeWM, batch: Sequence[Any], step: int) -> dict[str, tor
 
 
 def held_out_frames(config: dict[str, Any], count: int) -> torch.Tensor:
-    """Returns count frames [count, 1, 3, H, W] of held-out episodes; of training ones, with a warning, if none are."""
+    """Returns count frames [count, 1, 3, H, W] of held-out episodes; of training ones, with a warning, if none are.
+
+    Episodes with fewer give each of their frames once, with a warning.
+    """
 
     training_frames, frames = split(config, all_episodes(config, 1, 1, ["pixels"]))
     if not len(frames):
         logger.warning("data.test_fraction is 0, so collapse is measured on training frames.")
         frames = training_frames
-    training.warn_of_repeats(len(frames), count)
-    return visualize.held_out_frames(frames, count)
+    return visualize.held_out_frames(frames, training.collapse_count(len(frames), count))
 
 
 def train(config: dict[str, Any]) -> LeWM:
@@ -186,7 +188,8 @@ def train(config: dict[str, Any]) -> LeWM:
 
     device, settings, path = training.start(config)
     model, optimizer, loader = build(config, device)
-    held_out = held_out_frames(config, 2 * config["model"]["embedding_dimension"])
+    if logs_config["diagnostics_every"]:
+        held_out = held_out_frames(config, 2 * config["model"]["embedding_dimension"])
 
     total_steps = training.total_steps(config, loader)
     warmup_steps = training.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
@@ -221,7 +224,7 @@ def train(config: dict[str, Any]) -> LeWM:
                 training.log_step(path, epoch, step, loss, learning_rate, terms)
 
             # after the images, because this forward pass overwrites what they are drawn from.
-            if step % logs_config["diagnostics_every"] == 0:
+            if training.diagnostics_due(logs_config, step, total_steps):
                 collapse = diagnostics.collapse_metrics(model, held_out, config["data"]["batch_size"], device)
                 training.log_collapse(path, epoch, step, collapse)
 

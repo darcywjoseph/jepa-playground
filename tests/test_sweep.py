@@ -234,6 +234,20 @@ def test_a_seed_no_run_can_train_with_is_refused_before_any_run_starts(
 
 
 @pytest.mark.parametrize("flags", [[], ["--print"]], ids=["train", "print"])
+def test_a_diagnostics_interval_below_one_is_refused_before_any_run_starts(
+    flags: list[str], sweep: Sweep, capfd: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        settings = {"encoder_checkpoint": [None], "logging.diagnostics_every": [50, 0]}
+        sweep({"config": AC, "settings": settings, "seeds": [0]}, *flags)
+
+    assert exit_info.value.code == 2
+    captured = capfd.readouterr()
+    assert "error: logging.diagnostics_every is 0. Set it " in captured.err.splitlines()[-1]
+    assert captured.out == "" and not pathlib.Path("runs").exists()
+
+
+@pytest.mark.parametrize("flags", [[], ["--print"]], ids=["train", "print"])
 def test_a_grid_over_a_setting_the_checkpoint_replaces_is_refused_before_any_run_starts(
     flags: list[str], sweep: Sweep, capfd: pytest.CaptureFixture[str]
 ) -> None:

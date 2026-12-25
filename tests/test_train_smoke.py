@@ -375,53 +375,127 @@ COLLAPSE_RUNS: dict[str, tuple[Any, str, dict[str, Any]]] = {
 }
 
 
-@pytest.mark.parametrize("variant", COLLAPSE_RUNS)
-def test_collapse_is_measured_on_at_least_twice_as_many_inputs_as_the_features_are_wide(
-    variant: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    module, config_path, values = COLLAPSE_RUNS[variant]
-    config = shipped_config(
-        config_path, as_overrides({**values, "runtime": {"device": "cpu"}, "run": {"dir": str(tmp_path)}})
-    )
-    if variant != "vjepa2":
-        config["optimization"]["max_steps"] = 1
-    measured = []
+def record_collapse_inputs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[torch.Tensor, int]]:
+    """Records the inputs of each collapse measurement and the width of their features."""
+
+    measured: list[tuple[torch.Tensor, int]] = []
     collapse_metrics = diagnostics.collapse_metrics
 
     def recording(model: Any, inputs: torch.Tensor, *args: Any) -> dict[str, float]:
-        measured.append((len(inputs), model.encode(inputs[:2]).size(-1)))
+        measured.append((inputs, model.encode(inputs[:2]).size(-1)))
         return collapse_metrics(model, inputs, *args)
 
     monkeypatch.setattr(diagnostics, "collapse_metrics", recording)
-    module.train(config)
+    return measured
 
-    assert len(measured) == (2 if variant == "vjepa2" else 1)
-    assert all(count >= 2 * width for count, width in measured)
-    assert len(set(measured)) == 1, "the phases differ"
+
+def collapse_run(variant: str, tmp_path: pathlib.Path, max_steps: int, *overrides: str) -> dict[str, Any]:
+    """Trains variant for max_steps, in each phase if it has them, and returns its config."""
+
+    module, config_path, values = COLLAPSE_RUNS[variant]
+    sections = [f"phases.{phase}" for phase in PHASES] if variant == "vjepa2" else ["optimization"]
+    common = as_overrides({**values, "runtime": {"device": "cpu"}, "run": {"dir": str(tmp_path / "runs")}})
+    limits = [f"{section}.{key}={max_steps}" for section in sections for key in ("epochs", "max_steps")]
+    config = shipped_config(config_path, [*common, *limits, *overrides])
+    module.train(config)
+    return config
+
+
+@pytest.mark.parametrize("variant", ["ijepa", "lejepa", "lewm", "vjepa2_ac"])
+def test_collapse_is_measured_on_at_least_twice_as_many_inputs_as_the_features_are_wide(
+    variant: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    measured = record_collapse_inputs(monkeypatch)
+
+    collapse_run(variant, tmp_path, 1)
+
+    [(inputs, width)] = measured
+    assert len(inputs) >= 2 * width
 
 
 @pytest.mark.parametrize(
-    ("variant", "override", "counts"),
+    ("variant", "override", "used", "wanted"),
     [
-        ("vjepa", "data.test_fraction=0.1", ["48 inputs, but the data has only 3 distinct"]),
-        ("lewm", "model.embedding_dimension=32", ["64 inputs, but the data has only 40 distinct"]),
-        ("lewm", "model.embedding_dimension=20", []),
-        ("vjepa2_ac", "data.held_out_episodes=1", ["48 inputs, but the data has only 32 distinct"]),
-        ("vjepa2_ac", "data.held_out_episodes=2", []),
+        ("vjepa", "data.test_fraction=0.1", 3, 384),
+        ("vjepa2", "data.test_fraction=0.1", 3, 384),
+        ("lejepa", "model.head_dimension=300", 512, 600),
+        ("lewm", "model.embedding_dimension=32", 40, 64),
+        ("vjepa2_ac", "data.held_out_episodes=1", 32, 48),
     ],
 )
-def test_a_run_warns_once_when_collapse_is_measured_on_repeated_inputs(
-    variant: str, override: str, counts: list[str], tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+def test_collapse_is_measured_once_on_each_held_out_input_when_there_are_too_few_and_the_run_says_so(
+    variant: str,
+    override: str,
+    used: int,
+    wanted: int,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    module, config_path, values, _ = MEDIA_RUNS[variant]
-    overrides = as_overrides({**values, "runtime": {"device": "cpu"}, "run": {"dir": str(tmp_path)}})
-    often = ["optimization.max_steps=2", "logging.diagnostics_every=1"]
+    measured = record_collapse_inputs(monkeypatch)
 
-    module.train(shipped_config(config_path, [*overrides, override, *often]))
+    collapse_run(variant, tmp_path, 2, override, "logging.diagnostics_every=1")
 
-    warnings = [message for message in caplog.messages if "distinct" in message]
-    assert len(warnings) == len(counts)
-    assert all(count in message for count, message in zip(counts, warnings, strict=True))
+    assert measured
+    for inputs, width in measured:
+        assert (len(inputs), 2 * width) == (used, wanted)
+        assert len(inputs.unique(dim=0)) == used
+    warnings = [message for message in caplog.messages if "rankme" in message and "wanted" in message]
+    assert len(warnings) == (2 if variant == "vjepa2" else 1)
+    assert all(f"{used} inputs" in warning and f"{wanted} wanted" in warning for warning in warnings)
+
+
+@pytest.mark.parametrize(
+    ("variant", "override"), [("lewm", "model.embedding_dimension=20"), ("vjepa2_ac", "data.held_out_episodes=2")]
+)
+def test_a_run_with_just_enough_held_out_inputs_does_not_warn(
+    variant: str, override: str, tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    collapse_run(variant, tmp_path, 1, override)
+
+    assert not [message for message in caplog.messages if "wanted" in message]
+
+
+@pytest.mark.parametrize(("every", "steps"), [(2, [0, 2, 3]), (3, [0, 3]), (50, [0, 3])])
+@pytest.mark.parametrize("variant", COLLAPSE_RUNS)
+def test_collapse_is_measured_at_the_last_step_too_and_once(
+    variant: str, every: int, steps: list[int], tmp_path: pathlib.Path
+) -> None:
+    config = collapse_run(variant, tmp_path, 4, f"logging.diagnostics_every={every}")
+
+    records = read_jsonl(run.run_dir(config) / "metrics.jsonl")
+    phases = PHASES if variant == "vjepa2" else (None,)
+    assert [(record.get("phase"), record["step"]) for record in records if "rankme" in record] == [
+        (phase, step) for phase in phases for step in steps
+    ]
+
+
+@pytest.mark.parametrize("variant", COLLAPSE_RUNS)
+def test_diagnostics_every_null_measures_no_collapse_and_trains_the_same(
+    variant: str, tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    measured = collapse_run(variant, tmp_path / "measured", 2)
+    caplog.clear()
+    off = collapse_run(variant, tmp_path / "off", 2, "logging.diagnostics_every=null")
+
+    assert "ollapse is measured" not in caplog.text
+    records, off_records = (read_jsonl(run.run_dir(config) / "metrics.jsonl") for config in (measured, off))
+    assert off_records == [record for record in records if "rankme" not in record] != records
+    for file in run.run_dir(off).glob("ckpt*.pt"):
+        state, expected = (torch.load(run.run_dir(config) / file.name) for config in (off, measured))
+        weights = "predictor" if variant == "vjepa2_ac" else "model"
+        assert same_state(state[weights], expected[weights])
+
+
+@pytest.mark.parametrize("variant", COLLAPSE_RUNS)
+@pytest.mark.parametrize("every", [0, -2])
+def test_a_diagnostics_interval_below_one_is_refused_before_the_run_directory_is_made(
+    every: int, variant: str, tmp_path: pathlib.Path
+) -> None:
+    with pytest.raises(ValueError, match=rf"^logging\.diagnostics_every is {every}\. Set it "):
+        collapse_run(variant, tmp_path, 1, f"logging.diagnostics_every={every}")
+
+    assert not (tmp_path / "runs").exists()
 
 
 @pytest.mark.parametrize("variant", MEDIA_RUNS)
@@ -769,6 +843,7 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
         (IJEPA_CONFIG, ["variant=my.methd.train"], "there is no module named 'my'"),
         (IJEPA_CONFIG, ["model.num_heads=5"], "model.num_heads is 5, which does not divide"),
         (IJEPA_CONFIG, ["runtime.amp=fp8"], "runtime.amp is 'fp8'. Set it to none or bf16."),
+        (IJEPA_CONFIG, ["logging.diagnostics_every=0"], "logging.diagnostics_every is 0. Set it to 1 or more, or to"),
         ("ijepa/configs/missing.yaml", [], "is neither a file nor the name of a shipped config"),
     ],
 )

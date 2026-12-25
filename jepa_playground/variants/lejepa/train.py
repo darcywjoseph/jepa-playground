@@ -141,7 +141,8 @@ def train(config: dict[str, Any]) -> LeJEPA:
     device, settings, path = training.start(config)
     model, optimizer, loader, num_classes = build(config, device)
     batch_size = config["data"]["batch_size"]
-    held_out_images = training.held_out_inputs(config, load_split, 2 * config["model"]["head_dimension"])
+    if logs_config["diagnostics_every"]:
+        held_out_images = training.held_out_inputs(config, load_split, 2 * config["model"]["head_dimension"])
 
     with contextlib.ExitStack() as hooks:
         # the probe reads the embeddings of the training forward pass instead of encoding again.
@@ -184,7 +185,7 @@ def train(config: dict[str, Any]) -> LeJEPA:
                 training.log_step(path, epoch, step, loss, learning_rate, terms, weight_decay)
 
             # after the images, because this forward pass overwrites head_output.
-            if step % logs_config["diagnostics_every"] == 0:
+            if training.diagnostics_due(logs_config, step, total_steps):
                 collapse = diagnostics.collapse_metrics(model, held_out_images, batch_size, device)
                 training.log_collapse(path, epoch, step, collapse)
 

@@ -238,6 +238,17 @@ def test_the_costs_of_logging_and_of_the_diagnostics_are_what_the_methods_own_lo
     assert metrics["diagnostics_share"] == pytest.approx(collapse / ten_steps)
 
 
+def test_a_config_with_its_diagnostics_off_has_no_diagnostics_cost(tmp_path: pathlib.Path) -> None:
+    config = tiny_config("vjepa2_ac", tmp_path / "no-data")
+    config["logging"]["diagnostics_every"] = None
+
+    result = bench.run_bench(config, warmup=1, steps=1, data_batches=0)
+
+    assert "log_step_share" in result["metrics"]
+    assert not [name for name in result["metrics"] if name.startswith("diagnostics")]
+    assert re.search(r"^diagnostics not measured", bench.summary(result), re.MULTILINE)
+
+
 @pytest.mark.parametrize("shared_optimize", [True, False])
 def test_a_method_with_its_own_training_loop_is_stopped_and_its_log_step_not_measured(
     shared_optimize: bool, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch

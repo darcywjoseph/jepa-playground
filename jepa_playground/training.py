@@ -40,8 +40,8 @@ class NonFiniteLoss(ArithmeticError):
 def check(config: dict[str, Any], overrides: Sequence[str] = (), resume: bool = False) -> None:
     """Raises, in one line, for a setting that cannot work.
 
-    Checked in order: the parts the config names, run.seed, runtime, with resume a run that differs from the config (see
-    `run.check_resume`), then what the config's method refuses.
+    Checked in order: the parts the config names, run.seed, logging, runtime, with resume a run that differs from the
+    config (see `run.check_resume`), then what the config's method refuses.
 
     Raises:
         ValueError: for any of these but a device this machine does not have.
@@ -51,11 +51,20 @@ def check(config: dict[str, Any], overrides: Sequence[str] = (), resume: bool = 
     method = variants.method(config)
     components.check(config, overrides)
     run.check_seed(config["run"]["seed"])
+    check_logging(config)
     runtime.check(config["runtime"])
     runtime.pick_device(config["runtime"]["device"])
     if resume:
         run.check_resume(config)
     method.check(config)
+
+
+def check_logging(config: dict[str, Any]) -> None:
+    """Raises ValueError, in one line, unless logging.diagnostics_every is at least 1, null or not in the config."""
+
+    every = config.get("logging", {}).get("diagnostics_every")
+    if every is not None and every < 1:
+        raise ValueError(f"logging.diagnostics_every is {every}. Set it to 1 or more, or to null for no diagnostics.")
 
 
 def read_config(path: str, overrides: Sequence[str] = ()) -> dict[str, Any]:
@@ -122,6 +131,7 @@ def start(config: dict[str, Any]) -> tuple[torch.device, runtime.Settings, pathl
     """
 
     configure_logging()
+    check_logging(config)
     device = runtime.pick_device(config["runtime"]["device"])
     settings = runtime.setup(device, config["runtime"])
     kind = "image" if variants.method(config).load_world_model is None else "world"
@@ -492,6 +502,13 @@ def log_step(
     run.log(path, {**({} if phase is None else {"phase": phase}), **record, **values})
 
 
+def diagnostics_due(logs_config: dict[str, Any], step: int, total_steps: int) -> bool:
+    """Returns whether to measure collapse at step: every diagnostics_every steps and at the last, never if null."""
+
+    every = logs_config["diagnostics_every"]
+    return every is not None and (step % every == 0 or step == total_steps - 1)
+
+
 def log_collapse(
     path: pathlib.Path, epoch: int, step: int, collapse: dict[str, float], phase: str | None = None
 ) -> None:
@@ -532,14 +549,15 @@ def knn(
     )
 
 
-def warn_of_repeats(distinct: int, needed: int) -> None:
-    """Logs a warning if collapse is measured on needed inputs but the data has fewer distinct ones."""
+def collapse_count(available: int, wanted: int) -> int:
+    """Returns how many inputs to measure collapse on: wanted, or all the available ones, with a warning, if fewer."""
 
-    if distinct < needed:
+    if available < wanted:
         logger.warning(
-            f"Collapse is measured on {needed} inputs, but the data has only {distinct} distinct ones, "
-            "so some repeat and rankme reads low."
+            f"Collapse is measured on {available} inputs, all the data has, instead of the {wanted} wanted, "
+            "so rankme reads lower."
         )
+    return min(available, wanted)
 
 
 def held_out_inputs(
@@ -550,7 +568,8 @@ def held_out_inputs(
 ) -> torch.Tensor:
     """Returns count test inputs for `diagnostics.collapse_metrics`, the same for every run on the data.
 
-    Data with no test split gives training inputs, without augmentation, and logs a warning.
+    Data with fewer gives each of them once, and data with no test split gives training inputs, without
+    augmentation. Both log a warning.
     """
 
     try:
@@ -560,8 +579,7 @@ def held_out_inputs(
     except ValueError as error:
         logger.warning(f"{error} Collapse is measured on training inputs instead.")
         dataset = load_split(config, "train", phase).dataset
-    warn_of_repeats(len(cast(Sized, dataset)), count)
-    return visualize.held_out(dataset, count)
+    return visualize.held_out(dataset, collapse_count(len(cast(Sized, dataset)), count))
 
 
 def train_masked(
@@ -599,7 +617,9 @@ def train_masked(
 
     logs_config, eval_config = config["logging"], config["eval"]
     batch_size = cast(int, loader.batch_size)
-    held_out = held_out_inputs(config, load_split, 2 * config["model"]["embedding_dimension"], phase)
+    total = total_steps(config, loader, phase)
+    if logs_config["diagnostics_every"]:
+        held_out = held_out_inputs(config, load_split, 2 * config["model"]["embedding_dimension"], phase)
     with contextlib.ExitStack() as hooks:
         target_output, watching = online.watch_target_tokens(model.evaluation_encoder)
         hooks.enter_context(watching)
@@ -631,7 +651,7 @@ def train_masked(
             if step % logs_config["log_every"] == 0:
                 log_step(path, epoch, step, loss, learning_rate, terms, weight_decay, phase)
 
-            if step % logs_config["diagnostics_every"] == 0:
+            if diagnostics_due(logs_config, step, total):
                 collapse = diagnostics.collapse_metrics(model, held_out, batch_size, device)
                 log_collapse(path, epoch, step, collapse, phase)
 
