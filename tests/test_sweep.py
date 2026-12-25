@@ -640,6 +640,12 @@ def test_an_evaluation_that_cannot_be_run_is_refused_before_any_run_starts(
     ("config", "settings", "evaluation", "error"),
     [
         ("lewm/pusht_LeWM", {}, "plan horizon=2", "receding_horizon is 5; use 1 to horizon, 2."),
+        (
+            "lewm/pusht_LeWM",
+            {"model.predictor": ["causal_adaln", "none"]},
+            "plan",
+            "model.predictor is 'none', which reads no actions, so every plan costs the same ",
+        ),
         ("lewm/pusht_LeWM", {}, "rollout samples=5", "Unknown config key samples. Keys at the top level: horizon, "),
         ("lewm/pusht_LeWM", {}, "probe=knn", "variant 'lewm' has no feature extraction"),
         ("lewm/pusht_LeWM", {"data.path": ["mine.lance"]}, "plan", "the run's config does not name its environment; "),

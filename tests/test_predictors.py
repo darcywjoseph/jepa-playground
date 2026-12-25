@@ -1,5 +1,6 @@
 """The predictors that read a conditioning: what reaches them, what they may see, and how the config picks one."""
 
+import dataclasses
 import pathlib
 from typing import Any
 
@@ -7,8 +8,9 @@ import pytest
 import torch
 from torch import nn
 
-from jepa_playground import components, training
+from jepa_playground import collect, components, training, variants
 from jepa_playground.encoder import VisionTransformer
+from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.predictor import (
     BlockCausalPredictor,
     CausalAdaLNPredictor,
@@ -21,7 +23,7 @@ from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.lewm.model import LeWM
 from jepa_playground.variants.vjepa2 import train_ac
 from jepa_playground.variants.vjepa2.model_ac import VJEPA2AC
-from tests.conftest import randomise
+from tests.conftest import randomise, run_cli
 from tests.test_bench import tiny_config
 from tests.test_resume import lewm_overrides
 from tests.test_train_smoke import LEWM_CONFIG, run_main
@@ -296,12 +298,34 @@ def test_a_predictor_registered_from_outside_is_checked_and_built_like_a_shipped
         components.check_predictor({"predictor": "halved", "predictor_depth": 2}, "conditioning")
 
 
-def test_the_config_chooses_the_predictor_a_lewm_run_trains(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+def test_a_lewm_run_without_a_predictor_trains_and_rolls_out_but_refuses_to_plan(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     overrides = [each for each in lewm_overrides(tmp_path) if not each.startswith("model.predictor_")]
 
     run_main(monkeypatch, training.main, LEWM_CONFIG, [*overrides, "model.predictor=none"])
 
-    checkpoint = torch.load(tmp_path / "runs/lewm_pusht/ckpt.pt")
+    run_dir = tmp_path / "runs/lewm_pusht"
+    checkpoint = torch.load(run_dir / "ckpt.pt")
     assert not [name for name in checkpoint["model"] if name.startswith("predictor.")]
+
+    run_cli(monkeypatch, eval_cli.main, str(run_dir), "rollout", "windows=4", "--device", "cpu")
+    assert (run_dir / "result-rollout.json").is_file()
+
+    def no_work(*args: Any) -> Any:
+        raise AssertionError("the model was built")
+
+    monkeypatch.setitem(
+        variants.METHODS, "lewm", dataclasses.replace(variants.METHODS["lewm"], load_world_model=no_work)
+    )
+    out = tmp_path / "planned.lance"
+    collecting = ("env=pusht", "policy=planner", f"run={run_dir}", f"out={out}", "episodes=1", "device=cpu")
+    for main, arguments in (
+        (eval_cli.main, (str(run_dir), "plan", "env=pusht", "--device", "cpu")),
+        (collect.main, collecting),
+    ):
+        with pytest.raises(SystemExit) as exit_info:
+            run_cli(monkeypatch, main, *arguments)
+        assert exit_info.value.code == 2
+        assert "main: error: model.predictor is 'none', which reads no actions" in capsys.readouterr().err
+    assert not (run_dir / "result-plan.json").exists() and not out.exists()

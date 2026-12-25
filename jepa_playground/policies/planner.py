@@ -39,8 +39,8 @@ def make(env_name: str, overrides: Sequence[str] = ()) -> Policy:
 
     Raises:
         FileNotFoundError: if run is not the directory of a trained run.
-        ValueError: if a setting is refused, the run's model is not a world model or was trained on another
-            environment.
+        ValueError: if a setting is refused, the run's model is not a world model, has no predictor or was trained on
+            another environment.
     """
 
     settings, planner_settings = planning.read_settings(SETTINGS, overrides)
@@ -55,6 +55,7 @@ def make(env_name: str, overrides: Sequence[str] = ()) -> Policy:
     method = variants.method(config)
     if method.load_world_model is None or method.held_out_episodes is None:
         raise ValueError(f"variant {config['variant']} is not a world model, so policy planner cannot use it")
+    planning.check_predictor(config)
     # a run whose data names no environment is taken on trust.
     if (trained_on := method.env(config)) not in (None, env_name):
         raise ValueError(f"the model of {settings['run']} was trained on {trained_on}, so it cannot plan in {env_name}")
