@@ -336,8 +336,7 @@ def test_the_mean_target_loss_is_what_the_method_gives_a_predictor_that_answers_
     variant: str, phase: str | None, prediction: str, tmp_path: pathlib.Path
 ) -> None:
     model, _, batch = build(variant, phase, tmp_path)
-    if variant != "lewm":  # its squared error is fixed
-        model.prediction_loss = getattr(losses, prediction)
+    model.prediction_loss = getattr(losses, prediction)
     model.eval()  # so the target is the one `encode` gives here
     inputs = batch[0]
     with torch.no_grad():
@@ -582,9 +581,9 @@ def test_the_predictions_the_diagnostics_measure_are_the_ones_the_loss_is_taken_
         if variant == "lewm":
             history = model.history_size
             assert_each_action_matters(
-                lambda taken: model.representations(inputs[:, :history], taken)["prediction_"], batch[1][:, :history]
+                lambda taken: model.representations(inputs[:, :history], taken)["prediction_"], batch.conditioning
             )
-            made = model.representations(inputs[:, :history], batch[1][:, :history])["prediction_"]
+            made = model.representations(inputs[:, :history], batch.conditioning)["prediction_"]
             loss, wanted = (made - tokens[:, 1:]).square().mean(), terms["prediction_loss"]
         elif variant == "vjepa2_ac":
             _, states, actions = batch

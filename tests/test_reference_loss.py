@@ -1,5 +1,6 @@
-"""The loss and gradients of each setting of the masked methods and LeJEPA, beside the same computation written out."""
+"""The loss and gradients of each setting of every method but V-JEPA 2-AC, beside the same computation written out."""
 
+import math
 from collections.abc import Iterable
 from typing import Any
 
@@ -11,11 +12,12 @@ from jepa_playground.encoder import VisionTransformer
 from jepa_playground.predictor import Positions, RopeTransformerPredictor, TransformerPredictor
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.lejepa import train as lejepa_train
+from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from jepa_playground.views import Mask
-from tests.conftest import IJEPA_CONFIG, shipped_config
-from tests.test_train_smoke import LEJEPA_CONFIG, VJEPA2_CONFIG, VJEPA_CONFIG
+from tests.conftest import IJEPA_CONFIG, assert_each_action_matters, shipped_config
+from tests.test_train_smoke import LEJEPA_CONFIG, LEWM_CONFIG, VJEPA2_CONFIG, VJEPA_CONFIG
 
 # a 2 by 2 grid of patches, in two time steps for a clip. RoPE needs 6 numbers per head.
 SIZES = """model.image_size=8 model.patch_size=4 model.embedding_dimension=24 model.depth=1 model.num_heads=2
@@ -59,8 +61,8 @@ def build(name: str, chosen: list[str]) -> tuple[Any, dict[str, Any]]:
     return vjepa_train.build_model(config), config
 
 
-def standardized(x: torch.Tensor, dim: int) -> torch.Tensor:
-    return (x - x.mean(dim, keepdim=True)) / (x.var(dim, correction=0, keepdim=True) + 1e-5).sqrt()
+def standardized(x: torch.Tensor, dim: int, eps: float = 1e-5) -> torch.Tensor:
+    return (x - x.mean(dim, keepdim=True)) / (x.var(dim, correction=0, keepdim=True) + eps).sqrt()
 
 
 def vicreg(x: torch.Tensor) -> torch.Tensor:
@@ -291,3 +293,165 @@ def test_the_loss_of_lejepa_and_its_gradients_are_those_of_the_reference(setting
     expected["loss"].backward()
     for param, wanted in zip(model.parameters(), reference.parameters(), strict=True):
         torch.testing.assert_close(param.grad, wanted.grad, rtol=1e-3, atol=1e-5)
+
+
+LEWM_SIZES = """data.frameskip=3 data.batch_size=5 model.image_size=8 model.patch_size=4 model.embedding_dimension=24
+    model.depth=2 model.num_heads=2 model.projector_hidden=[9] model.projector_dimension=7 model.predictor_depth=2
+    model.predictor_num_heads=3 model.predictor_head_dimension=5 model.predictor_mlp_dimension=11
+    model.predictor_dropout=0.0 model.predictor_output_hidden=13 loss.regularizer_weight=0.3""".split()
+NO_LEWM_PROJECTOR = [each for each in LEWM_SIZES if not each.startswith("model.projector_")] + ["model.projector=none"]
+FEW_SLICES = "loss.sigreg_num_slices=5"
+LEWM_SETTINGS = {
+    "shipped": [*LEWM_SIZES, FEW_SLICES],
+    "tworoom": [*LEWM_SIZES, FEW_SLICES, "views.num_frames=2"],
+    "context": [*LEWM_SIZES, FEW_SLICES, "loss.regularizer_input=context"],
+    "stopgrad": [*LEWM_SIZES, "loss.regularizer=vicreg", "loss.target=stopgrad", "loss.prediction=l1"],
+    "normalized": [
+        *(*LEWM_SIZES, "loss.regularizer=vicreg", "loss.regularizer_input=context"),
+        *("loss.target_normalization=layer_norm", "loss.prediction=smooth_l1", "model.projector_activation=relu"),
+    ],
+    "unregularized": [*LEWM_SIZES[:-1], "loss.regularizer=none", "views.num_frames=6"],
+    "no-projector": [*NO_LEWM_PROJECTOR, FEW_SLICES, "model.pool=mean"],
+    "no-predictor": [*(each for each in LEWM_SIZES if "predictor_" not in each), FEW_SLICES, "model.predictor=none"],
+}
+
+
+class LeWMReference(nn.Module):
+    """LeWM as its paper describes it, frame by frame, with a copy of a model's weights. Dropout is left out."""
+
+    def __init__(self, model: Any, config: dict[str, Any]) -> None:
+        super().__init__()
+        self.sizes = sizes = config["model"]
+        self.encoder = VisionTransformer(
+            8,
+            4,
+            embedding_dimension=24,
+            depth=2,
+            num_heads=2,
+            class_token=sizes["pool"] == "class_token",
+            learned_positions=True,
+            norm_eps=1e-12,
+        )
+        self.encoder.load_state_dict(model.encoder.state_dict())
+        rest = {name: param for name, param in model.named_parameters() if not name.startswith("encoder.")}
+        self.weights = {name: param.detach().clone().requires_grad_() for name, param in rest.items()}
+        self.mean, self.std = model.action_mean.clone(), model.action_std.clone()
+
+    def linear(self, name: str, x: torch.Tensor) -> torch.Tensor:
+        out = x @ self.weights[f"{name}.weight"].T
+        return out + self.weights[f"{name}.bias"] if f"{name}.bias" in self.weights else out
+
+    def norm(self, name: str, x: torch.Tensor, dim: int) -> torch.Tensor:
+        """Layer norm over the last dimension or batch norm over the first, with the learned scale and shift."""
+
+        return standardized(x, dim) * self.weights[f"{name}.weight"] + self.weights[f"{name}.bias"]
+
+    def mlp(self, name: str, x: torch.Tensor, activation: nn.Module) -> torch.Tensor:
+        """An MLP of one hidden layer with batch norm over every row of x [n, D]."""
+
+        return self.linear(f"{name}.4", activation(self.norm(f"{name}.1", self.linear(f"{name}.0", x), 0)))
+
+    def embed(self, frames: torch.Tensor) -> torch.Tensor:
+        """frames [n, 3, 8, 8] -> latents [n, P]."""
+
+        tokens = self.encoder(frames)
+        pooled = tokens[:, 0] if self.sizes["pool"] == "class_token" else tokens.sum(dim=1) / tokens.size(1)
+        if self.sizes["projector"] == "none":
+            return pooled
+        return self.mlp(
+            "projector.mlp", pooled, {"relu": nn.ReLU(), "gelu": nn.GELU()}[self.sizes["projector_activation"]]
+        )
+
+    def attend(self, name: str, x: torch.Tensor) -> torch.Tensor:
+        """x [B, T, P] -> [B, T, P]: each frame takes the values of itself and of the frames before it."""
+
+        x = self.norm(f"{name}.norm", x, -1)
+        queries, keys, values = self.linear(f"{name}.to_qkv", x).unflatten(-1, (3, 3, 5)).unbind(dim=2)  # [B, T, 3, 5]
+        out = []
+        for frame in range(x.size(1)):
+            seen = range(frame + 1)
+            likeness = [(queries[:, frame] * keys[:, earlier]).sum(-1) / math.sqrt(5) for earlier in seen]
+            weights = torch.stack(likeness).exp()
+            weights = weights / weights.sum(dim=0)
+            out.append(sum(weights[earlier][..., None] * values[:, earlier] for earlier in seen))
+        return self.linear(f"{name}.to_out.0", torch.stack(out, dim=1).flatten(2))
+
+    def predict(self, latents: torch.Tensor, actions: torch.Tensor) -> torch.Tensor:
+        """latents [B, T, P] and the action taken at each -> the guess for the latent after each, [B, T, P]."""
+
+        if self.sizes["predictor"] == "none":
+            return latents
+        c, silu = (actions - self.mean) / self.std, nn.SiLU()
+        c = self.linear("predictor.conditioning_encoder.1", self.linear("predictor.conditioning_encoder.0", c))
+        c = self.linear("predictor.conditioning_encoder.3", silu(c))
+        x = latents + self.weights["predictor.transformer.pos_embedding"][:, : latents.size(1)]
+        for index in range(2):
+            layer = f"predictor.transformer.layers.{index}"
+            shift, scale, gate, mlp_shift, mlp_scale, mlp_gate = self.linear(
+                f"{layer}.adaLN_modulation.1", silu(c)
+            ).chunk(6, dim=-1)
+            x = x + gate * self.attend(f"{layer}.attn", standardized(x, -1, 1e-6) * (1 + scale) + shift)
+            hidden = self.norm(f"{layer}.mlp.0", standardized(x, -1, 1e-6) * (1 + mlp_scale) + mlp_shift, -1)
+            x = x + mlp_gate * self.linear(f"{layer}.mlp.4", nn.functional.gelu(self.linear(f"{layer}.mlp.1", hidden)))
+        x = self.norm("predictor.transformer.norm", x, -1)
+        return self.mlp("predictor.output_projection.mlp", x.flatten(0, 1), nn.GELU()).unflatten(0, x.shape[:2])
+
+
+def lewm_reference_terms(
+    reference: LeWMReference, config: dict[str, Any], frames: torch.Tensor, actions: torch.Tensor
+) -> dict[str, torch.Tensor]:
+    """Returns the loss and its parts of windows [B, T, 3, 8, 8] and the action between each two frames."""
+
+    settings, num_frames = config["loss"], config["views"]["num_frames"]
+    z = reference.embed(frames.flatten(0, 1)).unflatten(0, frames.shape[:2])
+    guesses = reference.predict(z[:, : num_frames - 1], actions)
+    errors = []
+    for frame in range(num_frames - 1):
+        wanted = z[:, frame + 1].detach() if settings["target"] == "stopgrad" else z[:, frame + 1]
+        if settings["target_normalization"] == "layer_norm":
+            wanted = standardized(wanted, -1)
+        far = (guesses[:, frame] - wanted).abs()
+        smooth = torch.where(far < 1, far.square() / 2, far - 0.5)
+        errors.append({"mse": far.square(), "l1": far, "smooth_l1": smooth}[settings["prediction"]])
+    prediction_loss = torch.stack(errors).mean()
+    if settings["regularizer"] == "none":
+        return {"loss": prediction_loss}
+
+    penalised = range(num_frames if settings["regularizer_input"] == "context_and_target" else num_frames - 1)
+    slices = settings["sigreg_num_slices"]
+    penalty = torch.stack(
+        [vicreg(z[:, at]) if settings["regularizer"] == "vicreg" else sigreg(z[:, at], slices) for at in penalised]
+    ).mean()
+    return {"loss": prediction_loss + 0.3 * penalty, "prediction_loss": prediction_loss, "regularizer_loss": penalty}
+
+
+@pytest.mark.parametrize("setting", LEWM_SETTINGS)
+def test_the_loss_of_lewm_and_its_gradients_are_those_of_the_reference(setting: str) -> None:
+    config = shipped_config(LEWM_CONFIG, LEWM_SETTINGS[setting])
+    torch.manual_seed(0)
+    model = lewm_train.build_model(config)
+    with torch.no_grad():
+        for param in model.parameters():
+            param.add_(0.1 * torch.randn_like(param))
+    model.action_mean.copy_(torch.linspace(-1, 1, 6))
+    model.action_std.copy_(torch.linspace(0.5, 2, 6))
+    reference = LeWMReference(model, config)
+    num_frames = config["views"]["num_frames"]
+    frames, actions = torch.randn(5, num_frames, 3, 8, 8), 3 * torch.randn(5, num_frames - 1, 6)
+    if config["model"]["predictor"] != "none" and num_frames > 2:
+        latents = model.encode(frames)[:, :-1]
+        assert_each_action_matters(lambda taken: model.predict(latents, taken), actions)
+
+    terms = model(frames, actions, STEP)
+    expected = lewm_reference_terms(reference, config, frames, actions)
+
+    assert terms.keys() == expected.keys()
+    for key, value in expected.items():
+        torch.testing.assert_close(terms[key], value, rtol=1e-4, atol=1e-6)
+    terms["loss"].backward()
+    expected["loss"].backward()
+    wanted = {f"encoder.{name}": param.grad for name, param in reference.encoder.named_parameters()}
+    wanted |= {name: param.grad for name, param in reference.weights.items()}
+    assert wanted.keys() == dict(model.named_parameters()).keys()
+    for name, param in model.named_parameters():
+        torch.testing.assert_close(param.grad, wanted[name], rtol=1e-3, atol=1e-5)

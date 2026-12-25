@@ -20,11 +20,10 @@ import logging
 import math
 import pathlib
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, cast
 
 import torch
-from torch import nn
-from torch.utils.data import DataLoader, default_collate
+from torch.utils.data import DataLoader
 
 from jepa_playground import components, envs, runtime, training, variants
 from jepa_playground.data import to_pixels
@@ -37,8 +36,8 @@ from jepa_playground.data.episodes import (
     split_episodes,
 )
 from jepa_playground.eval import diagnostics, online, visualize, world
-from jepa_playground.projector import MLPProjector
 from jepa_playground.variants.lewm.model import LeWM
+from jepa_playground.views import Batch
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +88,7 @@ def split(config: dict[str, Any], episodes: Episodes) -> tuple[EpisodeSubset, Ep
 def collapse_frames(config: dict[str, Any]) -> int:
     """Returns how many held-out frames a run measures collapse on, if the data has as many."""
 
-    return 2 * int(config["model"]["embedding_dimension"])
+    return 2 * components.projected_dimension(config["model"])
 
 
 def held_out_episodes(config: dict[str, Any], num_steps: int, frameskip: int = 1) -> EpisodeSubset:
@@ -98,40 +97,39 @@ def held_out_episodes(config: dict[str, Any], num_steps: int, frameskip: int = 1
     return split(config, all_episodes(config, num_steps, frameskip, None))[1]
 
 
-def collate(windows: list[dict[str, torch.Tensor]]) -> tuple[torch.Tensor, torch.Tensor]:
-    """Returns (frames uint8 [B, T, 3, H, W], actions [B, T, A]) from a list of windows."""
+def conditioning(config: dict[str, Any]) -> dict[str, int]:
+    """Returns the width of each column of a window the predictor is given: the actions between two frames."""
 
-    batch = default_collate(windows)
-    return batch["pixels"].movedim(-1, -3), batch["action"]
+    return {"action": config["model"]["action_dimension"] * config["data"]["frameskip"]}
 
 
 def build_model(config: dict[str, Any]) -> LeWM:
-    """Builds LeWM from the encoder, the predictor and the regulariser the config names."""
+    """Builds LeWM from the parts the config names in the views, model and loss sections."""
 
-    model_config, loss_config = config["model"], config["loss"]
+    model_config, columns = config["model"], conditioning(config)
+    pool = components.lookup(components.POOLS, model_config["pool"], "model.pool")
     encoder = components.build_encoder(
         model_config,
         norm_eps=model_config["norm_eps"],
-        class_token=True,
+        class_token=pool.needs_class_token,
         learned_positions=True,
         rescale=False,
     )
-    dimension, history_size = model_config["embedding_dimension"], model_config["history_size"]
-    projector = MLPProjector(dimension, [model_config["projector_hidden"]], nn.GELU, dimension)
-    frameskip = config["data"]["frameskip"]
-    action_dimension = model_config["action_dimension"] * frameskip
+    # the predictor never sees the last frame of a window.
+    history_size = components.build_views(config["views"], encoder.grid_size, conditioning=columns).num_frames - 1
+    projector = components.build_projector(model_config)
     predictor = components.build_predictor(
-        model_config, encoder, action_dimension=action_dimension, history_size=history_size
+        model_config, encoder, action_dimension=columns["action"], history_size=history_size
     )
     return LeWM(
         encoder,
         projector,
         predictor,
-        action_dimension,
+        columns["action"],
         history_size,
-        components.build_regularizer(loss_config),
-        loss_config["regularizer_weight"],
-        action_block=frameskip,
+        pool,
+        **components.build_loss(config["loss"]),
+        action_block=config["data"]["frameskip"],
     )
 
 
@@ -147,18 +145,21 @@ def build(
 
     Returns:
         (model, optimizer, loader). The optimiser's param group has no learning rate or weight decay set yet; the
-        training loop sets both every step. The loader yields (frames uint8 [B, T, 3, H, W], actions [B, T, A])
-        with T = model.history_size + 1.
+        training loop sets both every step. The loader yields a `views.Batch` of windows [B, T, 3, H, W], whose
+        conditioning is the actions [B, T - 1, A].
     """
 
     data_config = config["data"]
     model = build_model(config).to(device)
 
-    episodes = all_episodes(config, model.history_size + 1, data_config["frameskip"], ["pixels", "action"])
+    grid_size = cast(int, model.encoder.grid_size)
+    view_maker = components.build_views(config["views"], grid_size, conditioning=conditioning(config))
+    episodes = all_episodes(config, view_maker.num_frames, data_config["frameskip"], ["pixels", "action"])
     # measured over the whole file, as the official code does.
     model.action_mean.copy_(episodes.action_mean)
     model.action_std.copy_(episodes.action_std)
-    loader = training.train_loader(split(config, episodes)[0], data_config, collate, WORKER_START_METHOD)
+    windows = view_maker.wrap(split(config, episodes)[0])
+    loader = training.train_loader(windows, data_config, view_maker, WORKER_START_METHOD)
 
     # every parameter decays, biases and norms too, as in the official code.
     optimizer = training.build_optimizer(device, model, decay_biases_and_norms=True)
@@ -173,16 +174,14 @@ def load_world_model(config: dict[str, Any], checkpoint: dict[str, Any], device:
     return model.requires_grad_(False).eval()
 
 
-def training_step(model: LeWM, batch: Sequence[Any], step: int) -> dict[str, torch.Tensor]:
+def training_step(model: LeWM, batch: Batch, step: int) -> dict[str, torch.Tensor]:
     """Returns {"loss": the loss to backpropagate, and its parts if regularised} for a batch on the model's device.
 
     Args:
-        batch: (frames [B, T, 3, H, W], actions [B, T, A]).
         step: the optimiser step, which seeds the regulariser.
     """
 
-    frames, actions = batch
-    terms: dict[str, torch.Tensor] = model(frames, actions, step)
+    terms: dict[str, torch.Tensor] = model(batch.inputs, batch.conditioning, step)
     return terms
 
 
@@ -256,8 +255,9 @@ def train(config: dict[str, Any]) -> LeWM:
             )
 
             if media_every and step % media_every == 0:
-                pictures = to_pixels(batch[0].flatten(0, 1)[: visualize.SHOWN])
-                visualize.log_patch_features(path, step, pictures, encoder_output["tokens"][:, 1:])
+                pictures = to_pixels(batch.inputs.flatten(0, 1)[: visualize.SHOWN])
+                patches = encoder_output["tokens"][:, -(cast(int, model.encoder.grid_size) ** 2) :]
+                visualize.log_patch_features(path, step, pictures, patches)
                 visualize.log_spectrum(path, step, latents["tokens"])
 
             if step % logs_config["log_every"] == 0:
@@ -275,9 +275,10 @@ def train(config: dict[str, Any]) -> LeWM:
 
 
 def check(config: dict[str, Any]) -> None:
-    """Raises ValueError, in one line, unless the predictor can read actions and data.path is a Lance dataset."""
+    """Raises ValueError, in one line, for views, a predictor, a target or a data.path that cannot work."""
 
-    components.check_predictor(config["model"], "conditioning")
+    components.check_windows(config, conditioning(config))
+    components.check_no_copy(config["loss"])
     data_path = config["data"]["path"]
     if config["data"]["fake_data"]:
         return

@@ -57,7 +57,8 @@ TINY_LEWM_MODEL = {
     "embedding_dimension": 16,
     "depth": 1,
     "num_heads": 2,
-    "projector_hidden": 32,
+    "projector_hidden": [32],
+    "projector_dimension": 16,
     "predictor_depth": 1,
     "predictor_num_heads": 2,
     "predictor_head_dimension": 8,
@@ -448,7 +449,7 @@ def test_collapse_is_measured_on_at_least_twice_as_many_inputs_as_the_features_a
         ("vjepa", "data.test_fraction=0.1", 3, 384),
         ("vjepa2", "data.test_fraction=0.1", 3, 384),
         ("lejepa", "model.linear_head_dimension=300", 512, 600),
-        ("lewm", "data.test_fraction=0 model.embedding_dimension=128", 240, 256),
+        ("lewm", "data.test_fraction=0 model.projector_dimension=128", 240, 256),
         ("vjepa2_ac", "data.held_out_episodes=1", 32, 48),
     ],
 )
@@ -475,7 +476,7 @@ def test_collapse_is_measured_once_on_each_held_out_input_when_there_are_too_few
 
 
 @pytest.mark.parametrize(
-    ("variant", "override"), [("lewm", "model.embedding_dimension=20"), ("vjepa2_ac", "data.held_out_episodes=2")]
+    ("variant", "override"), [("lewm", "model.projector_dimension=20"), ("vjepa2_ac", "data.held_out_episodes=2")]
 )
 def test_a_run_with_just_enough_held_out_inputs_does_not_warn(
     variant: str, override: str, tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
@@ -969,6 +970,10 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
             ["model.projector_dimension=64"],
             "model.projector_dimension is only used when model.projector is",
         ),
+        *(
+            (config, ["model.projector=mlp", "model.projector_dimension=0"], "model.projector_dimension is 0. Set it")
+            for config in (IJEPA_CONFIG, VJEPA_CONFIG, VJEPA2_CONFIG, LEJEPA_CONFIG, LEWM_CONFIG)
+        ),
         (IJEPA_CONFIG, ["model.projector=linear"], "model.projector is 'linear'; use one of: none, mlp."),
         (
             IJEPA_CONFIG,
@@ -1015,9 +1020,9 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
             (
                 config,
                 ["views.type=tube"],
-                "views.type is 'tube', which is not known. Set it to one of: multiblock, multiblock_3d, augmented, or",
+                "views.type is 'tube', which is not known. Set it to one of: multiblock, multiblock_3d, augmented, win",
             )
-            for config in (IJEPA_CONFIG, VJEPA_CONFIG, VJEPA2_CONFIG, LEJEPA_CONFIG)
+            for config in (IJEPA_CONFIG, VJEPA_CONFIG, VJEPA2_CONFIG, LEJEPA_CONFIG, LEWM_CONFIG)
         ),
         (
             IJEPA_CONFIG,
@@ -1108,6 +1113,41 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
                 ("transformer_rope", "positions"),
                 ("causal_adaln", "conditioning"),
                 ("block_causal", "conditioning"),
+            )
+        ),
+        (LEWM_CONFIG, ["loss.target=ema"], "'ema', but this method keeps no EMA copy of its encoder. Use stopgrad"),
+        (LEWM_CONFIG, ["model.pool=max"], "model.pool is 'max'; use one of: class_token, mean."),
+        (LEWM_CONFIG, ["views.num_frames=1"], "'windows', whose num_frames is 1, but a window needs at least 2"),
+        (LEWM_CONFIG, ["views.type=augmented"], "'augmented', which does not take views.num_frames."),
+        (LEWM_CONFIG, ["model.history_size=3"], "Unknown config key model.history_size."),
+        (LEWM_CONFIG, ["loss.rollout_steps=2"], "Unknown config key loss.rollout_steps."),
+        (LEWM_CONFIG, ["model.projector_hidden=64"], "model.projector_hidden is [2048] (list) in the config"),
+        (LEWM_CONFIG, ["loss.regularizer=vicreg", "loss.sigreg_num_slices=8"], "loss.sigreg_num_slices is only used"),
+        *(
+            (LEWM_CONFIG, ["loss.regularizer=none", f"{key}={value}"], f"{key} is only used when loss.regularizer is")
+            for key, value in (("loss.regularizer_weight", "0.1"), ("loss.regularizer_input", "context"))
+        ),
+        *(
+            (LEWM_CONFIG, ["model.projector=none", f"{key}={value}"], f"{key} is only used when model.projector is")
+            for key, value in (
+                ("model.projector_hidden", "[64]"),
+                ("model.projector_activation", "relu"),
+                ("model.projector_dimension", "64"),
+            )
+        ),
+        (
+            LEWM_CONFIG,
+            ["model.projector_hidden=[]", "model.projector_activation=relu"],
+            "model.projector_activation is only used between layers, and model.projector_hidden is []",
+        ),
+        *(
+            (LEWM_CONFIG, [f"{key}=mystery"], f"{key} is 'mystery'; use one of: ")
+            for key in (
+                "model.projector",
+                "loss.prediction",
+                "loss.target",
+                "loss.target_normalization",
+                "loss.regularizer_input",
             )
         ),
         ("ijepa/configs/missing.yaml", [], "is neither a file nor the name of a shipped config"),

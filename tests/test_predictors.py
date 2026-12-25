@@ -8,7 +8,7 @@ import pytest
 import torch
 from torch import nn
 
-from jepa_playground import collect, components, training, variants
+from jepa_playground import collect, components, targets, training, variants
 from jepa_playground.encoder import VisionTransformer
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.predictor import (
@@ -48,8 +48,6 @@ class Recorder(nn.Module):
 
 class FrameValue(nn.Module):
     """An encoder whose class token is the first pixel of the frame."""
-
-    class_token = True
 
     def forward(self, frames: torch.Tensor) -> torch.Tensor:
         return frames[:, :1, :1, 0]
@@ -177,18 +175,83 @@ def test_lewm_gives_its_predictor_the_normalised_actions_in_order() -> None:
     model = lewm(recorder)
     model.action_mean.copy_(torch.tensor([1.0, 10.0]))
     model.action_std.copy_(torch.tensor([2.0, 5.0]))
-    actions = torch.tensor([[[3.0, 20.0], [1.0, 5.0], [torch.nan, torch.nan], [9.0, 9.0]]])
+    actions = torch.tensor([[[3.0, 20.0], [1.0, 5.0], [torch.nan, torch.nan]]])
 
     model(frames_of([0.0, 1.0, 2.0, 3.0]), actions)
 
-    # (3 - 1) / 2 and (20 - 10) / 5, then 0 and (5 - 10) / 5. The last frame's action leads out of the window.
+    # (3 - 1) / 2 and (20 - 10) / 5, then 0 and (5 - 10) / 5.
     assert recorder.seen == [[[[1.0, 2.0], [0.0, -1.0], [0.0, 0.0]]]]
+
+
+class AddsUp(nn.Module):
+    """Predicts for each frame the sum of the frames up to it and the action taken at it, 0 where there is none."""
+
+    def forward(self, context: torch.Tensor, positions: Any = None, conditioning: Any = None) -> torch.Tensor:
+        return context.cumsum(dim=1) + conditioning[..., :1]
+
+
+def test_lewm_is_scored_on_the_frame_each_action_leads_to() -> None:
+    model = lewm(AddsUp())
+    # 1 + 1 = 2, 1 + 2 + 2 = 5 and 1 + 2 + 5 - 4 = 4. The second number of an action is not read.
+    frames, actions = frames_of([1.0, 2.0, 5.0, 4.0]), torch.tensor([[[1.0, 9.0], [2.0, 9.0], [-4.0, 9.0]]])
+
+    assert model(frames, actions)["loss"].item() == 0
+    # each guess gets the action of the frame after, and the last that of the first: 1, -6 and 5 too far.
+    assert model(frames, actions.roll(-1, dims=1))["loss"].item() == pytest.approx((1 + 36 + 25) / 3)
+
+
+def test_a_rollout_of_lewm_adds_each_guess_to_a_history_that_forgets_the_oldest_frame() -> None:
+    model = lewm(AddsUp(), history_size=2)
+    first = torch.tensor([1.0, 10.0, 100.0, 1000.0])
+    actions = torch.stack([first, torch.zeros(4)], dim=1).view(1, 1, 4, 2)
+
+    # from the last frame seen, 3: 3 + 1 = 4, 3 + 4 + 10 = 17, 4 + 17 + 100 = 121 and 17 + 121 + 1000 = 1138.
+    imagined = model.rollout(torch.tensor([[[7.0], [3.0]]]), actions)
+
+    assert imagined.flatten().tolist() == [4, 17, 121, 1138]
+    assert model.cost(imagined, torch.tensor([[1140.0]])).item() == 4
+
+
+@pytest.mark.parametrize(("regularize_target", "penalty"), [(True, 40 / 4), (False, 12 / 3)])
+def test_the_regulariser_of_lewm_sees_every_frame_or_all_but_the_last(regularize_target: bool, penalty: float) -> None:
+    seen = []
+
+    def mean(latents: torch.Tensor, step: int) -> torch.Tensor:
+        seen.append((latents.flatten().tolist(), step))
+        return latents.mean()
+
+    model = LeWM(
+        FrameValue(),
+        nn.Identity(),
+        NoPredictor(),
+        2,
+        regularizer=mean,
+        regularizer_weight=0.5,
+        regularize_target=regularize_target,
+        action_block=1,
+    )
+    windows = torch.cat([frames_of([0.0, 2.0, 4.0, 20.0]), frames_of([2.0, 6.0, 10.0, 36.0])])
+
+    terms = model(windows, torch.zeros(2, 3, 2), step=7)
+
+    # one penalty per time step, over the windows: 1, 4, 7 and 28.
+    steps = [([0.0, 2.0], 7), ([2.0, 6.0], 7), ([4.0, 10.0], 7), ([20.0, 36.0], 7)]
+    assert seen == steps[: 4 if regularize_target else 3]
+    changes = (4 + 4 + 256 + 16 + 16 + 676) / 6
+    assert terms["regularizer_loss"].item() == penalty
+    assert terms["prediction_loss"].item() == pytest.approx(changes)
+    assert terms["loss"].item() == pytest.approx(changes + 0.5 * penalty)
+
+
+def test_lewm_refuses_targets_from_an_ema_copy() -> None:
+    with pytest.raises(ValueError, match="no EMA copy"):
+        LeWM(FrameValue(), nn.Identity(), NoPredictor(), 2, target=targets.EMA, action_block=1)
 
 
 def test_lewm_without_a_predictor_scores_the_change_between_frames_and_imagines_none() -> None:
     model = lewm(NoPredictor())
 
-    terms = model(frames_of([0.0, 1.0, 3.0, 7.0]), torch.randn(1, 4, 2))
+    terms = model(frames_of([0.0, 1.0, 3.0, 7.0]), torch.randn(1, 3, 2))
     imagined = model.rollout(torch.tensor([[[5.0], [2.0]]]), torch.randn(1, 3, 4, 2))
 
     assert terms["loss"].item() == 7.0  # (1 + 4 + 16) / 3
@@ -241,10 +304,11 @@ def test_a_frame_sees_its_own_and_earlier_inputs_and_none_of_a_later_frame(name:
 def test_each_method_builds_the_shipped_predictor_with_the_sizes_of_its_config(tmp_path: pathlib.Path) -> None:
     config = tiny_config("lewm", tmp_path)
     # no two are equal, so a size read from the wrong key shows.
+    config["views"]["num_frames"] = 6
     config["model"].update(
-        history_size=5,
-        embedding_dimension=22,
-        projector_hidden=31,
+        embedding_dimension=26,
+        projector_hidden=[31],
+        projector_dimension=22,
         predictor_depth=2,
         predictor_num_heads=3,
         predictor_head_dimension=7,
@@ -260,7 +324,7 @@ def test_each_method_builds_the_shipped_predictor_with_the_sizes_of_its_config(t
     assert shapes["predictor.transformer.layers.1.attn.to_qkv.weight"] == (3 * 3 * 7, 22)
     assert shapes["predictor.transformer.layers.1.mlp.1.weight"] == (33, 22)
     assert shapes["predictor.output_projection.mlp.0.weight"] == (35, 22)
-    assert shapes["projector.mlp.0.weight"] == (31, 22)
+    assert shapes["projector.mlp.0.weight"] == (31, 26)
     assert {module.p for module in model.predictor.transformer.modules() if isinstance(module, nn.Dropout)} == {0.25}
     assert "predictor.transformer.layers.2.attn.to_qkv.weight" not in shapes
 

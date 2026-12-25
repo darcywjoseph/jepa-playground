@@ -27,11 +27,12 @@ class Batch(NamedTuple):
     """What a training step is given.
 
     Attributes:
-        inputs: images [B, 3, H, W], clips [B, 3, T, H, W], or V views of each image [B * V, 3, H, W] with those of an
-            image next to each other.
+        inputs: images [B, 3, H, W], clips [B, 3, T, H, W], V views of each image [B * V, 3, H, W] with those of an
+            image next to each other, or windows of frames [B, T, 3, H, W].
         labels: [B], or [B * V] for views, or None for data without any.
         masks: the masks of each input, empty for a method that has none.
-        conditioning: [B, T - 1, C], what is known and done at each frame, or None.
+        conditioning: [B, T - 1, C], what is known and done at each frame of a window but the last, or None. Row t is
+            of frame t and leads to frame t + 1.
     """
 
     inputs: Tensor
@@ -43,20 +44,22 @@ class Batch(NamedTuple):
 class ViewMaker(Protocol):
     """What every entry of `VIEWS` is: a class whose instances make the batches of the training loader.
 
-    Its constructor is given the settings of the config's views section, and grid_size (patches along a side) and
-    num_time_steps (tubelets along a clip, 1 for an image) if it takes them. One without num_time_steps is for images
-    alone.
+    Its constructor is given the settings of the config's views section, and if it takes them grid_size (patches along
+    a side), num_time_steps (tubelets along a clip, 1 for an image) and conditioning_columns (the columns of a window
+    that make its conditioning, in order). One without num_time_steps is for images alone.
+
+    One that provides None also has num_views, the views of each image. A batch must hold all the views of one image
+    before those of the next, which is checked only through its labels. One that provides "conditioning" has num_frames,
+    the frames of a window. Its samples are windows of that many, as `data.episodes.EpisodeDataset` gives them.
+    A window must not cross an episode boundary, which cannot be checked from the batch.
 
     Attributes:
         provides: what a batch holds besides the inputs, "positions" for masks, "conditioning" or None.
         num_masks: masks per input, each of which gets its own mask token; 0 without masks.
-        num_views: views of each image, needed when provides is None. A batch must hold all the views of one image
-            before those of the next, which is checked only through its labels.
     """
 
     provides: str | None
     num_masks: int
-    num_views: int
 
     def __init__(self, *args: Any, **kwargs: Any) -> None: ...
 
@@ -68,17 +71,18 @@ class ViewMaker(Protocol):
 
 
 class CheckedViews:
-    """A view maker whose batches a model can train on: one that `check_masks` or `check_augmented` refuses is never
-    returned.
+    """A view maker whose batches a model can train on: one that `check_masks`, `check_augmented` or `check_windows`
+    refuses is never returned.
 
     `components.build_views` puts every view maker in one, and this is the training loader's collate_fn.
     """
 
-    def __init__(self, maker: ViewMaker, name: str, tokens_per_input: int) -> None:
+    def __init__(self, maker: ViewMaker, name: str, tokens_per_input: int, conditioning_dimension: int = 0) -> None:
         """
         Args:
             name: the config's views.type, for the errors.
             tokens_per_input: how many tokens the encoder makes of an input.
+            conditioning_dimension: C, the width of the conditioning the method takes.
         """
 
         self.maker = maker
@@ -86,6 +90,8 @@ class CheckedViews:
         self.tokens_per_input = tokens_per_input
         self.num_masks = maker.num_masks
         self.num_views = getattr(maker, "num_views", 1)
+        self.num_frames = getattr(maker, "num_frames", 1)
+        self.conditioning_dimension = conditioning_dimension
 
     def wrap(self, dataset: Dataset) -> Dataset:
         """Returns the dataset to draw the samples from."""
@@ -97,7 +103,8 @@ class CheckedViews:
         """Returns the batch the view maker makes of samples.
 
         Raises:
-            ValueError: if it is not a `Batch`, `check_masks` refuses its masks or `check_augmented` its views.
+            ValueError: if it is not a `Batch`, `check_masks` refuses its masks, `check_augmented` its views or
+                `check_windows` its windows.
             OutsideError: if a view maker from outside the package raises an error.
         """
 
@@ -109,6 +116,8 @@ class CheckedViews:
             check_masks(batch.masks, self.num_masks, len(batch.inputs), self.tokens_per_input)
             if self.maker.provides is None:
                 check_augmented(batch, len(samples), self.num_views)
+            elif self.maker.provides == "conditioning":
+                check_windows(batch, len(samples), self.num_frames, self.conditioning_dimension)
         except ValueError as error:
             raise ValueError(f"views.type is {self.name!r}, which made a batch that cannot be used: {error}") from None
         return batch
@@ -119,7 +128,6 @@ class MaskedViews:
 
     provides: str | None = "positions"
     num_masks = 1
-    num_views = 1
 
     def wrap(self, dataset: Dataset) -> Dataset:
         """Returns dataset as it is."""
@@ -337,11 +345,47 @@ class AugmentedViews:
         return Batch(inputs.flatten(0, 1), labels.repeat_interleave(inputs.size(1)), [])
 
 
+class WindowViews:
+    """Runs of consecutive frames of an episode with what is known and done at each, as the dataset has cut them."""
+
+    provides: str | None = "conditioning"
+    num_masks = 0
+
+    def __init__(self, num_frames: int, conditioning_columns: Sequence[str]) -> None:
+        """
+        Args:
+            num_frames: T, the frames of a window, the one predicted last included.
+            conditioning_columns: the columns of a window set side by side as its conditioning.
+        """
+
+        self.num_frames = num_frames
+        self.conditioning_columns = conditioning_columns
+
+    def wrap(self, dataset: Dataset) -> Dataset:
+        """Returns dataset as it is."""
+
+        return dataset
+
+    def __call__(self, samples: list) -> Batch:
+        """Batches windows, dicts of "pixels" [T, H, W, 3] and columns [T, ...], without the last row of a column."""
+
+        windows = default_collate(samples)
+        columns = [windows[name][:, : self.num_frames - 1].float() for name in self.conditioning_columns]
+        return Batch(windows["pixels"].movedim(-1, -3), None, [], torch.cat(columns, dim=-1))
+
+
 VIEWS: dict[str, type[ViewMaker]] = {
     "multiblock": MultiBlockViews,
     "multiblock_3d": MultiBlock3DViews,
     "augmented": AugmentedViews,
+    "windows": WindowViews,
 }
+
+
+def _form(value: Any) -> str:
+    """Returns the shape of a tensor, or the type of anything else, for an error."""
+
+    return f"shape {list(value.shape)}" if isinstance(value, Tensor) else f"type {type(value).__name__}"
 
 
 def check_augmented(batch: Batch, num_images: int, num_views: int) -> None:
@@ -353,19 +397,40 @@ def check_augmented(batch: Batch, num_images: int, num_views: int) -> None:
     inputs, labels = batch.inputs, batch.labels
     total = num_views * num_images
     if not isinstance(inputs, Tensor) or inputs.ndim == 0 or len(inputs) != total:
-        found = f"shape {list(inputs.shape)}" if isinstance(inputs, Tensor) else f"type {type(inputs).__name__}"
         raise ValueError(
-            f"its inputs have {found}, but must be a tensor of {total} views: num_views is {num_views}, for each of "
-            f"{num_images} images."
+            f"its inputs have {_form(inputs)}, but must be a tensor of {total} views: num_views is {num_views}, for "
+            f"each of {num_images} images."
         )
     if labels is None:
         return
     if not isinstance(labels, Tensor) or labels.shape != (total,):
-        found = f"shape {list(labels.shape)}" if isinstance(labels, Tensor) else f"type {type(labels).__name__}"
-        raise ValueError(f"its labels have {found}, but must be a tensor of {total}, one for each view.")
+        raise ValueError(f"its labels have {_form(labels)}, but must be a tensor of {total}, one for each view.")
     of_image = labels.view(num_images, num_views)
     if (of_image != of_image[:, :1]).any():
         raise ValueError("the views of an image must be next to each other, but their labels differ.")
+
+
+def check_windows(batch: Batch, num_windows: int, num_frames: int, conditioning_dimension: int) -> None:
+    """Raises ValueError unless batch has num_windows windows of num_frames frames, and a row of conditioning for each
+    frame but the last.
+    """
+
+    inputs, conditioning = batch.inputs, batch.conditioning
+    if not isinstance(inputs, Tensor) or inputs.ndim != 5 or inputs.shape[:3] != (num_windows, num_frames, 3):
+        raise ValueError(
+            f"its inputs have {_form(inputs)}, but must be a tensor [{num_windows}, {num_frames}, 3, H, W]: num_frames "
+            f"is {num_frames}, for each of {num_windows} windows."
+        )
+    if inputs.dtype not in (torch.uint8, torch.float32):
+        raise ValueError(f"its inputs are {inputs.dtype}, but must be torch.uint8, or torch.float32 if normalised.")
+    expected = (num_windows, num_frames - 1, conditioning_dimension)
+    if not isinstance(conditioning, Tensor) or conditioning.shape != expected:
+        raise ValueError(
+            f"its conditioning has {_form(conditioning)}, but must be a tensor {list(expected)}: for each window, a "
+            f"row of {conditioning_dimension} numbers for every frame but the last."
+        )
+    if conditioning.dtype != torch.float32:
+        raise ValueError(f"its conditioning is {conditioning.dtype}, but must be torch.float32.")
 
 
 def check_masks(masks: Sequence[Mask], num_masks: int, batch_size: int, tokens_per_input: int) -> None:
