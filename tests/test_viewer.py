@@ -222,6 +222,36 @@ def test_runs_that_differ_only_in_settings_that_cannot_change_a_result_share_a_g
     assert groups["here"] == groups["there"]
 
 
+def test_the_results_of_snapshots_are_served_against_their_steps_and_apart_from_the_finished_runs(
+    viewer: server.Viewer,
+) -> None:
+    config = {"variant": "vjepa2", "run": {"name": "first"}, "phases": {"pretrain": {}, "cooldown": {}}}
+    path = viewer.root / "first"
+    (path / "config.yaml").write_text(json.dumps(config))
+
+    def write(folder: str, accuracy: float, data: dict[str, Any]) -> None:
+        (path / folder).mkdir(parents=True, exist_ok=True)
+        result = {"schema": "jepa.result/v1", "kind": "knn", "metrics": {"accuracy": accuracy}, "config": config}
+        (path / folder / "result-knn.json").write_text(json.dumps(result | {"data": {"k": 20, **data}}))
+
+    for phase, steps in (("cooldown", (8, 100)), ("pretrain", (16, 100))):
+        for step in steps:
+            at = {"checkpoint_step": step, "checkpoint_phase": phase, "snapshot": True}
+            write(f"snapshots/{phase}-{step}", step + (phase == "cooldown") / 2, at)
+    write(".", 0.25, {"checkpoint_step": 100})
+    (path / "snapshots" / "cooldown-100" / "result-linear.json").write_text('{"schema": "jepa.result/v1", "kind": "lin')
+
+    curve = {"kind": "knn", "data": {"k": 20}, "metric": "accuracy"}
+    curves = [
+        {**curve, "phase": "pretrain", "steps": [16, 100], "values": [16.0, 100.0]},
+        {**curve, "phase": "cooldown", "steps": [8, 100], "values": [8.5, 100.5]},
+    ]
+    assert get(viewer, "/api/snapshots") == {"first": curves}
+    assert get(viewer, "/api/runs/first")["snapshots"] == curves
+    assert get(viewer, "/api/runs/first")["results"] == {"knn": {"accuracy": 0.25}}
+    assert [(row["n"], row["mean"]) for row in get(viewer, "/api/results")] == [(1, 0.25)]
+
+
 def test_the_last_planning_evaluation_is_served_apart_from_the_other_media(viewer: server.Viewer) -> None:
     def line(kind: str, step: int, meta: dict[str, Any]) -> str:
         path = f"media/{kind}/{step:08d}.png"

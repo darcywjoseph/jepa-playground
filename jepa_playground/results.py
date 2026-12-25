@@ -10,7 +10,9 @@ of its own, marked (final).
 """
 
 import argparse
+import itertools
 import json
+import math
 import os
 import pathlib
 import re
@@ -202,6 +204,25 @@ def by_step(group: list[dict[str, Any]]) -> list[dict[str, Any]]:
         rows += [{**row, "name": _name(group), "phase": phase, "step": step, "final": final} for row in _average(seeds)]
     metrics = list(dict.fromkeys(row["metric"] for row in rows))
     return sorted(rows, key=lambda row: metrics.index(row["metric"]))
+
+
+def curves(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Returns each metric of one run's snapshots against step, for the viewer.
+
+    Returns:
+        One dict per kind of result, evaluation settings, metric and phase: {"kind", "data", "metric", "phase",
+        "steps", "values"}. "data" holds the settings, and a value that is not finite is left out.
+    """
+
+    found = []
+    for group in _group(results, CHECKPOINT_KEYS):
+        data = {key: value for key, value in sorted(_conditions(group[0]).items()) if key not in CHECKPOINT_KEYS}
+        for (metric, phase), points in itertools.groupby(by_step(group), lambda row: (row["metric"], row["phase"])):
+            kept = [(row["step"], row["mean"]) for row in points if math.isfinite(row["mean"])]
+            steps, values = [step for step, _ in kept], [value for _, value in kept]
+            curve = {"kind": group[0]["kind"], "data": data, "metric": metric, "phase": phase}
+            found.append({**curve, "steps": steps, "values": values})
+    return found
 
 
 def _values(key: str, found: list[dict[str, Any]]) -> set[str | None]:

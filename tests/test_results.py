@@ -556,3 +556,18 @@ def test_the_note_on_snapshot_results_names_the_folders_that_were_not_given(
     results.main()
 
     assert capsys.readouterr().out.splitlines()[-1].endswith(f"To see them, give: {other}.")
+
+
+def test_the_curves_of_a_run_hold_the_value_of_each_step_by_phase(snapshots: Snapshots) -> None:
+    snapshots([8, 16, 100], config=PHASES, phase="cooldown")
+    path = snapshots([16, 100], config=PHASES, phase="pretrain")
+    broken = path / "pretrain-16" / "result-knn.json"
+    broken.write_text(json.dumps(json.loads(broken.read_text()) | {"metrics": {"accuracy": float("nan")}}))
+
+    curves = results.curves(results.load_results([path]))
+
+    assert curves == [
+        {"kind": "knn", "data": {"k": 20}, "metric": "accuracy", "phase": phase, "steps": steps, "values": values}
+        for phase, steps in (("pretrain", [100]), ("cooldown", [8, 16, 100]))
+        for values in [[value(step, phase=phase) for step in steps]]
+    ]

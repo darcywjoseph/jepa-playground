@@ -122,6 +122,8 @@ main { padding: var(--sp-6) var(--margin) var(--sp-6); }
 .plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; }
 .ln { fill: none; stroke: var(--spark); stroke-width: 1.5px; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
 .band { stroke: none; opacity: var(--band); }
+.pt { stroke-width: 5px; }
+.points .plot svg { overflow: visible; }
 .gl { stroke: var(--grid); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .gl.base { stroke: var(--rule); }
 .xh { position: absolute; top: -3px; bottom: -3px; width: 0; border-left: 1px solid var(--accent); pointer-events: none; }
@@ -159,6 +161,7 @@ td.mono { font-family: var(--mono); font-size: var(--fs-s); }
 .runhead .big { font-size: var(--fs-hero); line-height: 1; letter-spacing: -.04em; font-weight: 300; }
 .runhead .of { color: var(--ink-3); font-size: var(--fs-s); text-align: right; }
 .sheet { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-6) var(--sp-6); }
+.sheet.wide { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .sheet .val { font-size: var(--fs-l); font-weight: 300; }
 .facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-4) var(--sp-5); margin: 0; }
 .facts dt { font-size: var(--fs-s); color: var(--ink-3); }

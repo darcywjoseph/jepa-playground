@@ -237,12 +237,20 @@ class Viewer(ThreadingHTTPServer):
         if keys is None:
             summary |= {"meta": meta, "offset": offset, "steps_per_second": None}
             summary["media"] = latest_media(path)
+            summary["snapshots"] = self.snapshots(name)
             # shortcut: no time is logged per record, so this is the average since the start, pauses included,
             # and a resumed run has none.
             if step and "resumes" not in meta and isinstance(meta.get("time"), str):
                 seconds = modified - datetime.fromisoformat(meta["time"]).timestamp()
                 summary["steps_per_second"] = step / seconds if seconds > 0 else None
         return summary
+
+    def snapshots(self, name: str) -> list[dict[str, Any]]:
+        """Returns the metrics of a run's snapshots against step, as `jepa_playground.results.curves` does."""
+
+        from jepa_playground import results
+
+        return results.curves(_load_results(sorted((self.root / name).glob("snapshots/*/result-*.json"))))
 
     def results(self) -> list[dict[str, Any]]:
         """Returns the rows `jepa_playground.results` prints for every run, each with the "model" kind it belongs to."""
@@ -251,12 +259,8 @@ class Viewer(ThreadingHTTPServer):
 
         loaded = []
         for file in sorted(file for name in self.names() for file in (self.root / name).glob("result-*.json")):
-            try:
-                found = results.load_results([file])
-            except (OSError, ValueError):
-                continue
             meta = _read(file.parent / "meta.json", json.loads) or {}
-            loaded += [(run_kind(meta, result["config"]), result) for result in found]
+            loaded += [(run_kind(meta, result["config"]), result) for result in _load_results([file])]
         rows = []
         for model in ("image", "world"):
             mine = [result for kind, result in loaded if kind == model]
@@ -269,6 +273,20 @@ def run_kind(meta: dict[str, Any], config: dict[str, Any]) -> str:
 
     older = "world" if config.get("variant") in OLDER_WORLD_VARIANTS else "image"
     return str(meta.get("kind") or older)
+
+
+def _load_results(files: list[pathlib.Path]) -> list[dict[str, Any]]:
+    """Returns the results in files without those that are missing, half written or in another schema."""
+
+    from jepa_playground import results
+
+    loaded = []
+    for file in files:
+        try:
+            loaded += results.load_results([file])
+        except (OSError, ValueError):
+            continue
+    return loaded
 
 
 def _read(file: pathlib.Path, load: Any) -> Any:
@@ -299,6 +317,8 @@ class Handler(BaseHTTPRequestHandler):
             )
         elif parts == ["api", "results"]:
             self.send_json(self.server.results())
+        elif parts == ["api", "snapshots"]:
+            self.send_json({name: self.server.snapshots(name) for name in self.server.names()})
         elif parts[:2] == ["api", "runs"] and len(parts) >= 3 and parts[2] in self.server.names():
             if len(parts) == 3:
                 self.send_json(self.server.summary(parts[2], keys=None, points=1000))
