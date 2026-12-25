@@ -462,6 +462,6 @@ class VisionTransformer(nn.Module):
 
 
 def rope_vision_transformer(**options: Any) -> VisionTransformer:
-    """The vision transformer with 3D RoPE instead of sin-cos positions, so it carries over to another clip length."""
+    """The vision transformer with 3D RoPE in place of sin-cos positions. Learned ones are kept."""
 
     return VisionTransformer(use_rope=True, **options)
