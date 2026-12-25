@@ -68,6 +68,17 @@ def check_logging(config: dict[str, Any]) -> None:
             raise ValueError(f"logging.{key} is {every}. Set it to 1 or more, or to null for no {made}.")
 
 
+def resolve(config: dict[str, Any]) -> None:
+    """Sets, in place, what the config takes from elsewhere: its method's `resolve` and its view maker's defaults.
+
+    Raises:
+        ValueError: if the method cannot read its settings, or the view maker or one of its defaults cannot be used.
+    """
+
+    variants.method(config).resolve(config)
+    components.record_view_defaults(config)
+
+
 def read_config(path: str, overrides: Sequence[str] = ()) -> dict[str, Any]:
     """Returns the config that training path with overrides uses: loaded, resolved by its method and checked.
 
@@ -78,10 +89,9 @@ def read_config(path: str, overrides: Sequence[str] = ()) -> dict[str, Any]:
     """
 
     config = load_config(path, overrides)
-    method = variants.method(config)
-    method.resolve(config)
+    resolve(config)
     check(config, overrides, resume=True)
-    if method.train is None:
+    if variants.method(config).train is None:
         raise ValueError(f"variant {config['variant']!r} registers no train(config), so there is nothing to run.")
     return config
 
@@ -128,10 +138,12 @@ def main(description: str | None = "Trains the method the config's variant key n
 def start(config: dict[str, Any]) -> tuple[torch.device, runtime.Settings, pathlib.Path]:
     """Returns the device, the runtime settings in effect and the run directory, started or resumed.
 
-    Also shows the run's progress lines, as `configure_logging` does, for a train called from Python.
+    Also shows the run's progress lines, as `configure_logging` does, and records the defaults of the config's view
+    maker in config, for a train called from Python.
     """
 
     configure_logging()
+    components.record_view_defaults(config)
     check_logging(config)
     device = runtime.pick_device(config["runtime"]["device"])
     settings = runtime.setup(device, config["runtime"])

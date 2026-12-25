@@ -504,6 +504,41 @@ def test_masks_a_model_cannot_train_on_are_refused_before_the_run_and_in_each_ba
         components.build_views(config["views"], GRID)(image_batch())
 
 
+class WithDefaults(RandomPatches):
+    def __init__(self, grid_size: int, visible_share: float = 0.5, unused: Any = (1, 2)) -> None:
+        super().__init__(grid_size, visible_share)
+
+
+WITH_DEFAULTS = f"{__name__}.{WithDefaults.__name__}"
+
+
+def test_a_run_records_the_defaults_of_its_view_maker_and_does_not_resume_with_others(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = config_with_views(tmp_path / "mine.yaml", IJEPA_CONFIG, {"type": WITH_DEFAULTS})
+    overrides = [*tiny_overrides(tmp_path, "smooth_l1"), "run.name=defaults"]
+    run_main(monkeypatch, training.main, path, overrides)
+
+    saved = yaml.safe_load((tmp_path / "runs/defaults/config.yaml").read_text())
+    assert saved["views"] == {"type": WITH_DEFAULTS, "visible_share": 0.5, "unused": [1, 2]}
+
+    overrides.append("run.resume=true")
+    assert training.read_config(path, overrides)["views"] == saved["views"]
+    monkeypatch.setattr(WithDefaults.__init__, "__defaults__", (0.25, (1, 2)))
+    with pytest.raises(ValueError, match="needs the config .* started with, but views.visible_share differs from it."):
+        training.read_config(path, overrides)
+
+
+def test_a_default_that_a_config_file_cannot_hold_is_refused(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(WithDefaults.__init__, "__defaults__", (0.5, torch.float32))
+    path = config_with_views(tmp_path / "mine.yaml", IJEPA_CONFIG, {"type": WITH_DEFAULTS})
+
+    with pytest.raises(ValueError, match="whose default for unused is torch.float32, which a config file cannot hold"):
+        training.read_config(path, ["runtime.device=cpu"])
+
+
 def test_a_target_may_share_tokens_with_the_context_and_the_check_says_how_many(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

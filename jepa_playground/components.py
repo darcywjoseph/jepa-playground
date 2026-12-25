@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any, TypeVar, cast
 
 import torch
+import yaml
 from torch import nn
 
 from jepa_playground import encoder, losses, predictor, projector, regularizers, targets, views
@@ -294,6 +295,32 @@ def check_views(views_config: dict[str, Any]) -> None:
     ]
     if missing:
         raise ValueError(f"views.type is {name!r}, which needs {', '.join(missing)} in the config file.")
+
+
+def record_view_defaults(config: dict[str, Any]) -> None:
+    """Sets, in place, the views settings the config leaves out to the defaults of its view maker.
+
+    A run's saved config then holds the values it trained with, and a changed default is a changed setting.
+
+    Raises:
+        ValueError: if there is no such view maker or a YAML file cannot hold one of its defaults.
+    """
+
+    if "views" not in config:
+        return
+    section = config["views"]
+    name = section["type"]
+    for key, argument in constructor_arguments(view_maker(name)).items():
+        if key in VIEW_SIZES or key in section or argument.default is argument.empty:
+            continue
+        try:
+            # as reading the saved config gives it back: a tuple as a list.
+            section[key] = yaml.safe_load(yaml.safe_dump(argument.default))
+        except yaml.YAMLError:
+            raise ValueError(
+                f"views.type is {name!r}, whose default for {key} is {argument.default!r}, which a config file cannot "
+                "hold. Make it a number, a string, a boolean, null, or a list or mapping of those."
+            ) from None
 
 
 def check_masks(config: dict[str, Any], num_time_steps: int = 1) -> None:
