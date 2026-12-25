@@ -153,12 +153,17 @@ def test_a_failed_run_does_not_stop_the_sweep_but_the_command_ends_in_error(
             [f"vjepa2_kinetics400_cooldown.epochs={c}_pretrain.epochs={p}_s0" for p in (5, 6) for c in (1, 2)],
         ),
         (
+            "vjepa2/kinetics400_VJEPA2",
+            {"phases.cooldown.epochs": [1, 2]},
+            [f"vjepa2_kinetics400_cooldown.epochs={c}_s0" for c in (1, 2)],
+        ),
+        (
             "lewm/pusht_LeWM",
             {"data.path": ["data/pusht.lance", "/disk/other.h5"]},
             ["lewm_pusht_path=pusht_s0", "lewm_pusht_path=other_s0"],
         ),
     ],
-    ids=["seeds-only", "one-value", "int", "list", "null", "same-last-part", "dataset"],
+    ids=["seeds-only", "one-value", "int", "list", "null", "same-last-part", "one-of-same-last-part", "dataset"],
 )
 def test_a_run_is_named_after_the_settings_that_vary_and_its_seed(
     config: str, settings: dict[str, Any], names: list[str], sweep: Sweep, capfd: pytest.CaptureFixture[str]
