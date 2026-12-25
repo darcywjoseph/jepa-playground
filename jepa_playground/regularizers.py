@@ -1,10 +1,31 @@
 """Regularisers that stop embeddings collapsing: each maps (embeddings [N, D], step) to a scalar, in float32."""
 
+import dataclasses
+
 import torch
 from torch.nn import functional as F
 
 # official VICReg coefficients for its variance and covariance terms.
 VICREG_VARIANCE_WEIGHT, VICREG_COVARIANCE_WEIGHT = 25.0, 1.0
+
+
+@dataclasses.dataclass(frozen=True)
+class RegularizerInput:
+    """Which embeddings a regulariser penalises.
+
+    Attributes:
+        summary: what it does in one line, for the parts command.
+        includes_target: the target's embeddings are penalised too, not only the context's.
+    """
+
+    summary: str
+    includes_target: bool
+
+
+CONTEXT = RegularizerInput("Penalises the embeddings the predictor is given.", includes_target=False)
+CONTEXT_AND_TARGET = RegularizerInput(
+    "Penalises the target's embeddings too. With masks it needs loss.target=backprop.", includes_target=True
+)
 
 
 def sigreg(embeddings: torch.Tensor, step: int, num_slices: int = 256) -> torch.Tensor:

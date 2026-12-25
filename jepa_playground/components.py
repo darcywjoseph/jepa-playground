@@ -20,10 +20,10 @@ Part = TypeVar("Part")
 
 ENCODERS: dict[str, Callable[..., encoder.VisionTransformer]] = {
     "vit": encoder.VisionTransformer,
-    "vit_rope": functools.partial(encoder.VisionTransformer, use_rope=True),
+    "vit_rope": encoder.rope_vision_transformer,
 }
 POOLS = {"class_token": encoder.CLASS_TOKEN, "mean": encoder.MEAN}
-PROJECTORS: dict[str, Callable[..., nn.Module]] = {"none": nn.Identity, "mlp": projector.MLPProjector}
+PROJECTORS: dict[str, Callable[..., nn.Module]] = {"none": projector.NoProjector, "mlp": projector.MLPProjector}
 ACTIVATIONS: dict[str, type[nn.Module]] = {"relu": nn.ReLU, "gelu": nn.GELU}
 PREDICTORS: dict[str, type[predictor.Predictor]] = {
     "none": predictor.NoPredictor,
@@ -47,11 +47,11 @@ PREDICTOR_SIZES = {
 VIEW_SIZES = {"grid_size", "num_time_steps", "conditioning_columns"}
 PREDICTION_LOSSES = {"smooth_l1": losses.smooth_l1, "l1": losses.l1, "mse": losses.mse}
 REGULARIZERS = {"none": None, "sigreg": regularizers.sigreg, "vicreg": regularizers.vicreg}
-# whether the regulariser also sees the target's embeddings.
-REGULARIZER_INPUTS = {"context": False, "context_and_target": True}
+REGULARIZER_INPUTS = {"context": regularizers.CONTEXT, "context_and_target": regularizers.CONTEXT_AND_TARGET}
 
 # map config key to the registry its value is looked up in.
 REGISTRIES: dict[str, Mapping[str, Any]] = {
+    "views.type": views.VIEWS,
     "model.encoder": ENCODERS,
     "model.pool": POOLS,
     "model.projector": PROJECTORS,
@@ -63,6 +63,8 @@ REGISTRIES: dict[str, Mapping[str, Any]] = {
     "loss.regularizer": REGULARIZERS,
     "loss.regularizer_input": REGULARIZER_INPUTS,
 }
+# the keys of REGISTRIES that also take a class from outside the package, as module.Class.
+TAKES_OUTSIDE = {"views.type"}
 USED_ONLY_BY: dict[str, tuple[str, tuple[str, ...]]] = {
     "model.projector_hidden": ("model.projector", ("mlp",)),
     "model.projector_activation": ("model.projector", ("mlp",)),
@@ -267,7 +269,7 @@ def build_loss(loss_config: dict[str, Any]) -> dict[str, Any]:
     if "regularizer_input" in loss_config:
         parts["regularize_target"] = lookup(
             REGULARIZER_INPUTS, loss_config["regularizer_input"], "loss.regularizer_input"
-        )
+        ).includes_target
     return parts
 
 
@@ -523,7 +525,7 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
 
     for key, registry in REGISTRIES.items():
         section, name = key.split(".")
-        if name in config.get(section, {}):
+        if name in config.get(section, {}) and key not in TAKES_OUTSIDE:
             lookup(registry, config[section][name], key)
     if "views" in config:
         check_views(config["views"])

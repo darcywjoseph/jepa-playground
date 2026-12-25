@@ -9,7 +9,7 @@ D = embedding dimension
 import dataclasses
 import math
 from collections.abc import Callable
-from typing import cast
+from typing import Any, cast
 
 import torch
 from torch import nn
@@ -324,10 +324,12 @@ class Pool:
     """One way to make the tokens of an encoder one.
 
     Attributes:
+        summary: what it does in one line, for the parts command.
         reduce: maps the tokens [B, N, D] to [B, 1, D].
         needs_class_token: the encoder has to put a class token in front of the patch tokens.
     """
 
+    summary: str
     reduce: Callable[[torch.Tensor], torch.Tensor]
     needs_class_token: bool
 
@@ -337,12 +339,16 @@ class Pool:
         return self.reduce(tokens)
 
 
-CLASS_TOKEN = Pool(lambda tokens: tokens[:, :1], needs_class_token=True)
-MEAN = Pool(lambda tokens: tokens.mean(dim=1, keepdim=True), needs_class_token=False)
+CLASS_TOKEN = Pool(
+    "Takes the class token, which the encoder then puts in front of the patch tokens.",
+    lambda tokens: tokens[:, :1],
+    needs_class_token=True,
+)
+MEAN = Pool("Averages the patch tokens.", lambda tokens: tokens.mean(dim=1, keepdim=True), needs_class_token=False)
 
 
 class VisionTransformer(nn.Module):
-    """Vision Transformer – turns an image of patches into vectors."""
+    """A vision transformer over the patches of an image or clip, with sin-cos positions unless they are learned."""
 
     position_embedding: torch.Tensor  # absent with RoPE unless positions are learned
     class_token: nn.Parameter | None
@@ -453,3 +459,9 @@ class VisionTransformer(nn.Module):
         for block in self.blocks:
             x = block(x, keep_idx)
         return self.norm(x)
+
+
+def rope_vision_transformer(**options: Any) -> VisionTransformer:
+    """The vision transformer with 3D RoPE instead of sin-cos positions, so it carries over to another clip length."""
+
+    return VisionTransformer(use_rope=True, **options)
