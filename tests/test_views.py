@@ -15,11 +15,12 @@ from torch.utils.data import Dataset, Subset, default_collate
 from jepa_playground import components, training
 from jepa_playground.config import OutsideError, load_config
 from jepa_playground.variants.ijepa import train as ijepa_train
+from jepa_playground.variants.lejepa import train as lejepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
-from jepa_playground.views import Batch, Mask, MaskedViews, MultiBlock3DViews, MultiBlockViews
+from jepa_playground.views import AugmentedViews, Batch, Mask, MaskedViews, MultiBlock3DViews, MultiBlockViews
 from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, VARIANTS, as_overrides
 from tests.test_components import tiny_overrides
-from tests.test_train_smoke import TINY_VIDEO_MODEL, VJEPA_CONFIG, run_main
+from tests.test_train_smoke import LEJEPA_CONFIG, TINY_LEJEPA_MODEL, TINY_VIDEO_MODEL, VJEPA_CONFIG, run_main
 
 GRID = 8
 TIME_STEPS = 4
@@ -370,6 +371,76 @@ def test_a_mask_in_a_file_of_ones_own_trains_and_is_evaluated_and_benchmarked_fr
     assert status == 0, output
 
 
+HALF_NOISY = '''
+import os
+import pathlib
+
+import torch
+from torch.utils.data import Dataset, default_collate
+
+from jepa_playground.views import Batch
+
+
+class Draws(Dataset):
+    def __init__(self, dataset: Dataset, count: int) -> None:
+        self.dataset, self.count = dataset, count
+
+    def __len__(self) -> int:
+        return len(self.dataset)
+
+    def __getitem__(self, index: int) -> list:
+        return [self.dataset[index] for _ in range(self.count)]
+
+
+class HalfNoisy:
+    """Views of each image as the augmentations draw them, then as many with noise added."""
+
+    provides = None
+    num_masks = 0
+
+    def __init__(self, noise: float, num_pairs: int = 1) -> None:
+        self.noise = noise
+        self.num_views = 2 * num_pairs
+
+    def wrap(self, dataset: Dataset) -> Dataset:
+        return Draws(dataset, self.num_views)
+
+    def __call__(self, samples: list) -> Batch:
+        images, labels = default_collate([draw for draws in samples for draw in draws])
+        noisy = torch.arange(len(images)) % self.num_views >= self.num_views // 2
+        images[noisy] += self.noise * torch.randn_like(images[noisy])
+        with pathlib.Path("drawn.txt").open("a") as file:
+            file.write(f"{os.getpid()} {self.noise} {len(images)}\\n")
+        return Batch(images, labels, [])
+'''
+
+
+def test_augmented_views_in_a_file_of_ones_own_train_lejepa_and_are_evaluated_and_benchmarked_from_the_command_line(
+    tmp_path: pathlib.Path,
+) -> None:
+    (tmp_path / "pairs.py").write_text(HALF_NOISY)
+    config_with_views(tmp_path / "mine.yaml", LEJEPA_CONFIG, {"type": "pairs.HalfNoisy", "noise": 0.1})
+    data = {"fake_data": True, "batch_size": 32, "num_workers": 2}
+    tiny = as_overrides({"model": TINY_LEJEPA_MODEL, "data": data, "eval": {"online_probe": True}})
+    overrides = [*tiny, "runtime.device=cpu", "optimization.max_steps=2", "views.noise=0.3"]
+
+    status, output = command(tmp_path, "train", "mine.yaml", *overrides, "run.dir=runs", "run.name=pairs")
+    assert status == 0, output
+    saved = yaml.safe_load((tmp_path / "runs/pairs/config.yaml").read_text())
+    assert saved["views"] == {"type": "pairs.HalfNoisy", "noise": 0.3, "num_pairs": 1}
+    drawn = [line.split() for line in (tmp_path / "drawn.txt").read_text().splitlines()]
+    # the command itself tries one batch, and each worker draws its own.
+    assert len({process for process, *_ in drawn}) == 3 and {(*rest,) for _, *rest in drawn} == {("0.3", "64")}
+
+    status, output = command(tmp_path, "eval", "runs/pairs", "probe=knn", "--device", "cpu")
+    assert status == 0 and (tmp_path / "runs/pairs/result-knn.json").is_file(), output
+
+    status, output = command(
+        tmp_path, "bench", "mine.yaml", *overrides, "--warmup", "0", "--steps", "1", "--data-batches", "1"
+    )
+    assert status == 0, output
+
+
 def test_a_config_with_a_mask_of_ones_own_is_still_checked_against_the_shipped_one(tmp_path: pathlib.Path) -> None:
     path = config_with_views(tmp_path / "mine.yaml", IJEPA_CONFIG, {"type": RANDOM_PATCHES, "visible_share": 0.5})
     text = pathlib.Path(path).read_text()
@@ -411,8 +482,8 @@ def test_a_config_with_a_mask_of_ones_own_is_still_checked_against_the_shipped_o
             IJEPA_CONFIG,
             {"type": "rows"},
             [],
-            "views.type is 'rows', which is not known. Set it to one of: multiblock, multiblock_3d, or to a class of "
-            "your own, as module.Class from the directory you run in.",
+            "views.type is 'rows', which is not known. Set it to one of: multiblock, multiblock_3d, augmented, or to "
+            "a class of your own, as module.Class from the directory you run in.",
         ),
         (IJEPA_CONFIG, {"type": "no_such_file.Rows"}, [], "there is no module named 'no_such_file'. Set it to one of"),
         (IJEPA_CONFIG, {"type": "tests.test_views.Rows"}, [], "tests.test_views has no class 'Rows'. Set it to one of"),
@@ -423,6 +494,12 @@ def test_a_config_with_a_mask_of_ones_own_is_still_checked_against_the_shipped_o
         (IJEPA_CONFIG, None, ["variant=.my.train"], "variant is '.my.train', which starts with a dot. Set it to one"),
         (IJEPA_CONFIG, {"type": "multiblock_3d", "num_target_blocks": 4}, [], "a list with one number per mask."),
         (VJEPA_CONFIG, {"type": "multiblock"}, [], "'multiblock', which masks images, but this method trains on clips"),
+        (IJEPA_CONFIG, {"type": "augmented"}, [], "'augmented', which makes no masks, but this method predicts masked"),
+        (LEJEPA_CONFIG, {"type": "multiblock"}, [], "'multiblock', which gives positions, but this method compares"),
+        (LEJEPA_CONFIG, {"type": "augmented"}, [], "Missing config key views.num_views."),
+        (LEJEPA_CONFIG, {"type": "augmented", "num_views": 2, "num_crops": 6}, [], "Unknown config key views.num_"),
+        (LEJEPA_CONFIG, {"type": "no_such_file.Views"}, [], "there is no module named 'no_such_file'. Set it to one"),
+        (LEJEPA_CONFIG, {"type": "pathlib.Path"}, [], "views.MaskedViews, or of AugmentedViews for whole views of an"),
     ],
 )
 def test_views_that_cannot_work_are_refused_in_one_line_before_the_run_directory_is_made(
@@ -502,6 +579,88 @@ def test_masks_a_model_cannot_train_on_are_refused_before_the_run_and_in_each_ba
     assert str(refused.value).startswith(f"views.type is {FIXED!r}, which made a batch that cannot be used: ")
     with pytest.raises(ValueError, match=re.escape(str(refused.value))):
         components.build_views(config["views"], GRID)(image_batch())
+
+
+class FixedViews(AugmentedViews):
+    """Returns the batch a test makes of the one it would have returned."""
+
+    change: Any = None
+
+    def __call__(self, samples: list) -> Batch:
+        batch: Batch = type(self).change(super().__call__(samples))
+        return batch
+
+
+def view_by_view(batch: Batch) -> Batch:
+    """Reorders the three views of each image to the first of every image, then the second, then the third."""
+
+    order = torch.arange(len(batch.inputs)).view(-1, 3).T.flatten()
+    assert batch.labels is not None
+    return batch._replace(inputs=batch.inputs[order], labels=batch.labels[order])
+
+
+FIXED_VIEWS = f"{__name__}.{FixedViews.__name__}"
+WRONG_VIEWS: dict[str, tuple[Any, str]] = {
+    "no batch": (tuple, "it must be a views.Batch, not tuple."),
+    "a view missing": (
+        lambda batch: batch._replace(inputs=batch.inputs[1:]),
+        "its inputs have shape [11, 3, 32, 32], but must be a tensor of 12 views: num_views is 3, for each of 4",
+    ),
+    "views in a dimension of their own": (
+        lambda batch: batch._replace(inputs=batch.inputs.unflatten(0, (BATCH, 3))),
+        "its inputs have shape [4, 3, 3, 32, 32], but must be a tensor of 12 views",
+    ),
+    "a list": (lambda batch: batch._replace(inputs=list(batch.inputs)), "its inputs have type list, but must be a"),
+    "a label for each image": (
+        lambda batch: batch._replace(labels=batch.labels[::3]),
+        "its labels have shape [4], but must be a tensor of 12, one for each view.",
+    ),
+    "the first view of every image first": (
+        view_by_view,
+        "the views of an image must be next to each other, but their labels differ.",
+    ),
+    "masks": (
+        lambda batch: batch._replace(masks=[Mask(CONTEXT, [TARGET])]),
+        "num_masks is 0, but its number of masks is 1.",
+    ),
+}
+
+
+@pytest.mark.parametrize(("change", "message"), WRONG_VIEWS.values(), ids=WRONG_VIEWS)
+def test_views_a_model_cannot_train_on_are_refused_before_the_run_and_in_each_batch(
+    change: Any, message: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(FixedViews, "change", staticmethod(change))
+    views = {"type": FIXED_VIEWS, "num_views": 3}
+    config = load_config(config_with_views(tmp_path / "mine.yaml", LEJEPA_CONFIG, views))
+    config["data"]["batch_size"] = BATCH
+
+    with pytest.raises(ValueError, match=re.escape(message)) as refused:
+        lejepa_train.check(config)
+    assert str(refused.value).startswith(f"views.type is {FIXED_VIEWS!r}, which made a batch that cannot be used: ")
+    maker = components.build_views(views, GRID)
+    dataset: Any = maker.wrap([(torch.zeros(3, 32, 32), label) for label in range(BATCH)])  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match=re.escape(str(refused.value))):
+        maker([dataset[index] for index in range(BATCH)])
+
+
+def test_views_of_another_size_than_the_model_takes_are_refused_before_the_run(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        FixedViews, "change", staticmethod(lambda batch: batch._replace(inputs=batch.inputs[..., :16, :16]))
+    )
+    views = {"type": FIXED_VIEWS, "num_views": 3}
+
+    with pytest.raises(ValueError, match=re.escape("inputs of shape [3, 16, 16], but the model takes [3, 32, 32].")):
+        lejepa_train.check(load_config(config_with_views(tmp_path / "mine.yaml", LEJEPA_CONFIG, views)))
+
+
+def test_views_without_labels_are_taken(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(FixedViews, "change", staticmethod(lambda batch: batch._replace(labels=None)))
+    views = {"type": FIXED_VIEWS, "num_views": 3}
+
+    lejepa_train.check(load_config(config_with_views(tmp_path / "mine.yaml", LEJEPA_CONFIG, views)))
 
 
 class BatchesItself(Fixed):
@@ -686,9 +845,16 @@ def test_a_target_may_share_tokens_with_the_context_and_the_check_says_how_many(
     ]
 
 
-@pytest.mark.parametrize("train", [ijepa_train, vjepa_train])
-def test_the_check_of_the_masks_leaves_the_random_numbers_as_they_were(train: Any) -> None:
-    config = load_config("ijepa/cifar10_IJEPA" if train is ijepa_train else "vjepa/kinetics400_VJEPA")
+@pytest.mark.parametrize(
+    ("train", "shipped"),
+    [
+        (ijepa_train, "ijepa/cifar10_IJEPA"),
+        (vjepa_train, "vjepa/kinetics400_VJEPA"),
+        (lejepa_train, "lejepa/cifar10_LeJEPA"),
+    ],
+)
+def test_the_check_of_the_views_leaves_the_random_numbers_as_they_were(train: Any, shipped: str) -> None:
+    config = load_config(shipped)
     state = torch.get_rng_state()
 
     train.check(config)

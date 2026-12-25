@@ -62,7 +62,7 @@ JOBS = {
         phases.pretrain.warmup_fraction=0.23
         phases.cooldown.num_frames=27 phases.cooldown.batch_size=6 phases.cooldown.epochs=14""",
     "lejepa": f"""lejepa/cifar10_LeJEPA {COMMON} {FAKE_DATA} {PROBES} {SCHEDULE} {CROP}
-        data.batch_size=60 data.num_views=3
+        data.batch_size=60
         data.augmentations.color_jitter.brightness=0.7 data.augmentations.color_jitter.contrast=0.6
         data.augmentations.color_jitter.saturation=0.5 data.augmentations.color_jitter.hue=0.15
         data.augmentations.color_jitter.p=0.75 data.augmentations.random_grayscale.p=0.25
@@ -70,7 +70,7 @@ JOBS = {
         data.augmentations.gaussian_blur.p=0.55 data.augmentations.random_solarize.threshold=90
         data.augmentations.random_solarize.p=0.33 data.augmentations.random_horizontal_flip.p=0.45
         model.image_size=50 model.patch_size=10 model.embedding_dimension=24 model.depth=5 model.num_heads=8
-        model.drop_path=0.3 model.head_dimension=40 model.projector_hidden=36 model.projector_dimension=20
+        model.drop_path=0.3
         optimization.epochs=4 eval.knn_every=2""",
     "lewm": f"""lewm/pusht_LeWM {COMMON} {FAKE_DATA} {SCHEDULE}
         data.frameskip=6 data.test_fraction=0.31 data.batch_size=28
@@ -90,6 +90,8 @@ SIGREG = "loss.regularizer=sigreg loss.regularizer_weight=0.13"
 SLICES = "loss.sigreg_num_slices=70"
 VICREG = "loss.regularizer=vicreg loss.regularizer_weight=0.13"
 PROJECTOR = "model.projector=mlp model.projector_hidden=[44,28] model.projector_dimension=22"
+PROJECTED = "model.projector_dimension=20"
+LEJEPA_SIZES = "views.num_views=3 model.linear_head_dimension=40"
 BOTH_VIEWS = f"""{SIGREG} {SLICES} loss.regularizer_input=context_and_target loss.target=backprop {PROJECTOR}
     model.projector_activation=relu"""
 CLIP = "optimization.grad_clip=0.16"
@@ -129,10 +131,14 @@ RUNS = {
         "both_views": BOTH_VIEWS,
     },
     "lejepa": {
-        "shipped": f"{SIGREG} {SLICES} {WORKERS}",
-        "vicreg": f"{VICREG} model.class_token=false",
-        "none": "loss.regularizer=none model.learned_positions=false optimization.max_steps=25",
-        "imagenette": f"{SIGREG} {SLICES} {REAL_IMAGES} data.dataset=imagenette",
+        "shipped": f"{SIGREG} {SLICES} {PROJECTED} {WORKERS}",
+        "vicreg": f"{VICREG} {PROJECTED}",
+        "none": f"loss.regularizer=none {PROJECTED} model.learned_positions=false optimization.max_steps=25",
+        "imagenette": f"{SIGREG} {SLICES} {PROJECTED} {REAL_IMAGES} data.dataset=imagenette",
+        "stopgrad": f"""{SIGREG} {SLICES} {LEJEPA_SIZES} {PROJECTED} model.projector_hidden=[44,28]
+            model.projector_activation=gelu loss.target=stopgrad loss.prediction=smooth_l1
+            loss.target_normalization=layer_norm""",
+        "no_projector": f"{VICREG} {LEJEPA_SIZES} model.projector=none model.pool=mean loss.prediction=l1",
     },
     "lewm": {
         "shipped": f"{SIGREG} {SLICES} {CLIP} {WORKERS} {CAUSAL_ADALN}",
@@ -186,11 +192,20 @@ USED_WITH = {
 # from JOBS or RUNS, old name under base and new name under branch. Move the new name back after the merge. A key that
 # keeps its name but takes its value in another form, such as a list, is done the same way. A new key goes under
 # branch, with the value that trains as the base does, until the base has it too, and then in JOBS or RUNS.
-ONLY: dict[str, dict[str, str]] = {"base": {}, "branch": {}}
+ONLY: dict[str, dict[str, str]] = {
+    "base": {
+        "lejepa": "data.num_views=3 model.head_dimension=40 model.projector_hidden=36",
+        "lejepa vicreg": "model.class_token=false",
+    },
+    "branch": {
+        "lejepa": "views.num_views=3 model.linear_head_dimension=40 model.projector_hidden=[36,36]",
+        "lejepa vicreg": "model.pool=mean",
+    },
+}
 
 # Runs of settings their branch added. One is skipped while the base lacks a setting it overrides, where any other run
 # fails. Once the base has them its name must go, or the script fails. ONLY does not apply to them.
-NEW: set[str] = set()
+NEW: set[str] = {"lejepa stopgrad", "lejepa no_projector"}
 
 # Augmentations and phases run in the order the config lists them.
 ORDERED = {"data.augmentations", "phases"}

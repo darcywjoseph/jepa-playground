@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 import torch
 
+from jepa_playground import components
 from jepa_playground.config import config_files, load_config
 from tests.identity import (
     DATA,
@@ -166,11 +167,12 @@ def test_a_setting_whose_form_changed_is_listed_and_not_compared_in_the_configs_
 
 
 @pytest.mark.parametrize("run", [" ".join(case) for case in cases()])
-def test_no_run_could_train_the_same_from_the_wrong_setting(run: str) -> None:
+def test_no_run_is_refused_or_could_train_the_same_from_the_wrong_setting(run: str) -> None:
     method, name = run.split()
     path, *overrides = arguments(method, name, "branch", "data")
     config = load_config(path, overrides)
 
+    components.check(config, overrides)
     assert ambiguous(config, [load_config(name) for name in config_files()], NEEDED.get(run, ()), matched(run)) == []
 
 
@@ -180,7 +182,12 @@ def test_no_two_switches_agree_in_every_run_of_a_method(method: str) -> None:
     runs = []
     for name in RUNS[method]:
         path, *overrides = arguments(method, name, "branch", "data")
-        runs.append({key: value for key, value in settings(load_config(path, overrides)) if type(value) is bool})
+        # model.pool switches the encoder's class token on and off.
+        chosen = {
+            key: value == "class_token" if key == "model.pool" else value
+            for key, value in settings(load_config(path, overrides))
+        }
+        runs.append({key: value for key, value in chosen.items() if type(value) is bool})
     values = {key: [run[key] for run in runs] for key in runs[0]}
     varied = {key: seen for key, seen in values.items() if len(set(seen)) > 1}
 

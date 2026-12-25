@@ -16,9 +16,8 @@ run:
 data:
   dataset: cifar10 # cifar10 | cifar100 | imagenette | folder (<data_dir>/train/<class>/ and test/<class>/)
   data_dir: data
-  batch_size: 256 # images; the model sees batch_size * num_views views a step
-  num_views: 4
-  augmentations: # applied in this order to each view; keys of AUGMENTATIONS in jepa_playground.data.images
+  batch_size: 256 # images; the model sees batch_size * views.num_views views a step
+  augmentations: # drawn anew for each view and applied in this order; keys of AUGMENTATIONS in jepa_playground.data.images
     random_resized_crop: {scale: [0.08, 1.0]}
     color_jitter: {brightness: 0.8, contrast: 0.8, saturation: 0.8, hue: 0.2, p: 0.8}
     random_grayscale: {p: 0.2}
@@ -28,9 +27,15 @@ data:
   num_workers: 4
   fake_data: false
 
+views:
+  type: augmented # a key of VIEWS in jepa_playground.views
+  num_views: 4
+
 model:
   encoder: vit # a key of ENCODERS in jepa_playground.components
-  class_token: true # false = the embedding is the mean of the patch tokens
+  pool: class_token # class_token | mean (of the patch tokens)
+  projector: mlp # mlp | none (its output is what is compared and regularised; evaluation reads the linear head)
+  predictor: none # each view's projection is its own prediction
   learned_positions: true # false = fixed sin-cos positions
   image_size: 32
   patch_size: 4
@@ -38,11 +43,15 @@ model:
   depth: 6
   num_heads: 3
   drop_path: 0.1
-  head_dimension: 512 # width of the embedding that is probed
-  projector_hidden: 2048
+  linear_head_dimension: 512 # width of the embedding that is probed, a linear map of the pooled token
+  projector_hidden: [2048, 2048] # width of each hidden layer, any number of them
+  projector_activation: relu # relu | gelu
   projector_dimension: 16
 
 loss:
+  prediction: mse # mse | l1 | smooth_l1 (between each view's projection and the target)
+  target: backprop # backprop | stopgrad (the mean projection of an image's views; both train alike with mse and no normalisation)
+  target_normalization: none # none | layer_norm (each target to mean 0 and spread 1)
   regularizer: sigreg # sigreg | vicreg | none (a penalty on the projections against collapse)
   regularizer_weight: 0.0204 # loss = prediction loss + weight * penalty. the paper's lambda of 0.02 is 0.02 / 0.98 here
   sigreg_num_slices: 256 # random directions SIGReg tests along

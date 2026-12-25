@@ -6,7 +6,9 @@ K = number of patches actually kept (after masking)
 D = embedding dimension
 """
 
+import dataclasses
 import math
+from collections.abc import Callable
 from typing import cast
 
 import torch
@@ -315,6 +317,28 @@ def rescale_blocks(blocks: nn.ModuleList) -> None:
         for layer, block in enumerate(cast(list[Block], blocks), start=1):
             block.attention.project.weight.div_(math.sqrt(2 * layer))
             cast(nn.Linear, block.mlp[-1]).weight.div_(math.sqrt(2 * layer))
+
+
+@dataclasses.dataclass(frozen=True)
+class Pool:
+    """One way to make the tokens of an encoder one.
+
+    Attributes:
+        reduce: maps the tokens [B, N, D] to [B, 1, D].
+        needs_class_token: the encoder has to put a class token in front of the patch tokens.
+    """
+
+    reduce: Callable[[torch.Tensor], torch.Tensor]
+    needs_class_token: bool
+
+    def __call__(self, tokens: torch.Tensor) -> torch.Tensor:
+        """Returns the tokens [B, N, D] as one an input, [B, 1, D]."""
+
+        return self.reduce(tokens)
+
+
+CLASS_TOKEN = Pool(lambda tokens: tokens[:, :1], needs_class_token=True)
+MEAN = Pool(lambda tokens: tokens.mean(dim=1, keepdim=True), needs_class_token=False)
 
 
 class VisionTransformer(nn.Module):

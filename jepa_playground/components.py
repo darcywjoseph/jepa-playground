@@ -22,6 +22,7 @@ ENCODERS: dict[str, Callable[..., encoder.VisionTransformer]] = {
     "vit": encoder.VisionTransformer,
     "vit_rope": functools.partial(encoder.VisionTransformer, use_rope=True),
 }
+POOLS = {"class_token": encoder.CLASS_TOKEN, "mean": encoder.MEAN}
 PROJECTORS: dict[str, Callable[..., nn.Module]] = {"none": nn.Identity, "mlp": projector.MLPProjector}
 ACTIVATIONS: dict[str, type[nn.Module]] = {"relu": nn.ReLU, "gelu": nn.GELU}
 PREDICTORS: dict[str, type[predictor.Predictor]] = {
@@ -52,6 +53,7 @@ REGULARIZER_INPUTS = {"context": False, "context_and_target": True}
 # map config key to the registry its value is looked up in.
 REGISTRIES: dict[str, Mapping[str, Any]] = {
     "model.encoder": ENCODERS,
+    "model.pool": POOLS,
     "model.projector": PROJECTORS,
     "model.projector_activation": ACTIVATIONS,
     "model.predictor": PREDICTORS,
@@ -138,7 +140,7 @@ def view_maker(name: str) -> type[views.ViewMaker]:
     if not (hasattr(part, "provides") and hasattr(part, "wrap")):
         raise ValueError(
             f"views.type is {name!r}, which is not a view maker. Make it a subclass of "
-            "jepa_playground.views.MaskedViews."
+            "jepa_playground.views.MaskedViews, or of AugmentedViews for whole views of an image."
         )
     return cast(type[views.ViewMaker], part)
 
@@ -222,9 +224,12 @@ def build_regularizer(loss_config: dict[str, Any]) -> Callable[[torch.Tensor, in
 
 
 def build_loss(loss_config: dict[str, Any]) -> dict[str, Any]:
-    """Returns the parts the config's loss section names, as arguments of the JEPA constructor."""
+    """Returns the parts the config's loss section names, as arguments of a model's constructor.
 
-    return {
+    regularize_target is only among them if the section has a regularizer_input.
+    """
+
+    parts = {
         "prediction_loss": lookup(PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction"),
         "target": lookup(targets.TARGETS, loss_config["target"], "loss.target"),
         "regularizer": build_regularizer(loss_config),
@@ -232,8 +237,12 @@ def build_loss(loss_config: dict[str, Any]) -> dict[str, Any]:
         "target_normalization": lookup(
             targets.TARGET_NORMALIZATIONS, loss_config["target_normalization"], "loss.target_normalization"
         ),
-        "regularize_target": lookup(REGULARIZER_INPUTS, loss_config["regularizer_input"], "loss.regularizer_input"),
     }
+    if "regularizer_input" in loss_config:
+        parts["regularize_target"] = lookup(
+            REGULARIZER_INPUTS, loss_config["regularizer_input"], "loss.regularizer_input"
+        )
+    return parts
 
 
 def check_regularizer_input(loss_config: dict[str, Any]) -> None:
@@ -247,18 +256,18 @@ def check_regularizer_input(loss_config: dict[str, Any]) -> None:
         )
 
 
-def check_predictor(model_config: dict[str, Any], provides: str) -> None:
+def check_predictor(model_config: dict[str, Any], provides: str | None) -> None:
     """Raises ValueError for a predictor the method cannot feed.
 
     Args:
-        provides: what the method gives a predictor besides the context, "positions" or "conditioning".
+        provides: what the method gives a predictor besides the context: "positions", "conditioning" or None.
     """
 
     name = model_config["predictor"]
     part = lookup(PREDICTORS, name, "model.predictor")
     if part.requires is not None and part.requires != provides:
         raise ValueError(
-            f"model.predictor is {name!r}, which requires {part.requires}, but this method has {provides}."
+            f"model.predictor is {name!r}, which requires {part.requires}, but this method has {provides or 'none'}."
         )
     if part.requires is None and provides == "positions":
         raise ValueError(
@@ -343,7 +352,21 @@ def check_masks(config: dict[str, Any], num_time_steps: int = 1) -> None:
     try_batch(maker, (3, *frames, model["image_size"], model["image_size"]), config["data"]["batch_size"])
 
 
-def try_batch(maker: views.CheckedViews, input_shape: Sequence[int], batch_size: int) -> None:
+def check_augmented(config: dict[str, Any]) -> None:
+    """Raises ValueError for views or a predictor that a method comparing the views of an image cannot use."""
+
+    model, name = config["model"], config["views"]["type"]
+    provides = view_maker(name).provides
+    if provides is not None:
+        raise ValueError(
+            f"views.type is {name!r}, which gives {provides}, but this method compares whole views of an image."
+        )
+    maker = build_views(config["views"], model["image_size"] // model["patch_size"])
+    check_predictor(model, provides)
+    try_batch(maker, (3, model["image_size"], model["image_size"]), config["data"]["batch_size"])
+
+
+def try_batch(maker: views.CheckedViews, input_shape: tuple[int, ...], batch_size: int) -> None:
     """Makes one batch of noise and leaves torch's generator as it was. Warns of targets the context shows.
 
     Raises:
@@ -353,7 +376,9 @@ def try_batch(maker: views.CheckedViews, input_shape: Sequence[int], batch_size:
 
     chosen = f"views.type is {maker.name!r}"
     with torch.random.fork_rng(devices=[]):
-        noise = cast(Dataset, [(torch.randn(*input_shape), 0)] * batch_size)
+        image = torch.randn(*input_shape)
+        # two labels, so that views of different images next to each other do not pass for those of one.
+        noise = cast(Dataset, [(image, index % 2) for index in range(batch_size)])
         try:
             data: Any = maker.wrap(noise)
             samples = [data[index % len(data)] for index in range(batch_size)]
@@ -367,6 +392,13 @@ def try_batch(maker: views.CheckedViews, input_shape: Sequence[int], batch_size:
             batch = maker(samples)
         except RuntimeError as error:
             raise ValueError(f"{chosen}, which cannot make a batch: {error}") from error
+    if not batch.masks:
+        if batch.inputs.shape[1:] != input_shape:
+            raise ValueError(
+                f"{chosen}, which made inputs of shape {list(batch.inputs.shape[1:])}, but the model takes "
+                f"{list(input_shape)}."
+            )
+        return
     shown = views.visible_share(batch.masks)
     if shown:
         logger.warning(
