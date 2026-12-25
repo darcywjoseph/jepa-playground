@@ -186,7 +186,7 @@ TERMS = {
 
 @pytest.mark.parametrize(
     ("variant", "phase", "compiled"),
-    [*((*case, False) for case in RUNS), ("ijepa", None, True), ("lejepa", None, True), ("vjepa2_ac", None, True)],
+    [*((*case, False) for case in RUNS), *((name, None, True) for name in ("ijepa", "lejepa", "lewm", "vjepa2_ac"))],
 )
 def test_full_diagnostics_split_the_gradient_by_term_and_by_block_and_leave_the_step_as_it_is(
     variant: str, phase: str | None, compiled: bool, tmp_path: pathlib.Path
@@ -239,6 +239,23 @@ def test_full_diagnostics_split_the_gradient_by_term_and_by_block_and_leave_the_
         inside = [value for name, value in split.items() if name.startswith(f"{part}_block_")]
         assert sum(value**2 for value in inside) <= more.get(f"{part}_grad_norm", 0) ** 2 * (1 + 1e-5)
     assert after[0].keys() == after[1].keys() and all(torch.equal(after[0][name], after[1][name]) for name in after[0])
+
+
+@pytest.mark.parametrize(("variant", "phase"), RUNS)
+def test_full_diagnostics_measure_the_gradient_before_it_is_clipped(
+    variant: str, phase: str | None, tmp_path: pathlib.Path
+) -> None:
+    unclipped: dict[str, float] = {}
+    clipped: dict[str, float] = {}
+    for clip, signals in ((None, unclipped), (1e-3, clipped)):
+        model, optimizer, batch = build(variant, phase, tmp_path)
+        torch.manual_seed(1)
+        step = variants.METHODS[variant].training_step
+        training.optimize(model, optimizer, step, batch, 0, CPU, SETTINGS, clip, signals, full=True)
+
+    assert any("_block_" in name for name in clipped)
+    assert max(value for name, value in clipped.items() if name.endswith("_grad_norm")) > 1e-3
+    assert clipped == unclipped
 
 
 def answer_with(model: Any, variant: str, mean: torch.Tensor) -> None:

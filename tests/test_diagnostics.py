@@ -1,6 +1,7 @@
 """Per-dimension spread and effective rank of [N, D] features, and the collapse metrics of a model."""
 
 import math
+import pathlib
 import statistics
 
 import numpy as np
@@ -8,6 +9,8 @@ import pytest
 import torch
 from torch import nn
 
+from jepa_playground import training
+from jepa_playground.eval import visualize
 from jepa_playground.eval.diagnostics import collapse_metrics, effective_rank, feature_std
 
 
@@ -169,3 +172,36 @@ def test_the_collapse_metrics_encode_in_eval_mode_and_give_the_model_back_in_its
 
     assert measure(model, inputs) == measure(Encodes(), inputs)
     assert model.training and model.layer.training
+
+
+def test_the_features_kept_of_each_representation_are_the_means_of_its_tokens() -> None:
+    class EncodesTwice(Encodes):
+        def representations(self, inputs: torch.Tensor) -> dict[str, torch.Tensor]:
+            return {"": inputs, "prediction_": 10 * inputs}
+
+    inputs = torch.tensor([[[1.0, 0.0], [3.0, 4.0]], [[5.0, 2.0], [7.0, 0.0]], [[0.0, 0.0], [2.0, 6.0]]])
+    pooled: dict[str, torch.Tensor] = {}
+
+    collapse_metrics(EncodesTwice(), [inputs], 2, torch.device("cpu"), pooled)
+
+    assert {prefix: features.tolist() for prefix, features in pooled.items()} == {
+        "": [[2, 2], [6, 1], [1, 3]],
+        "prediction_": [[20, 20], [60, 10], [10, 30]],
+    }
+
+
+def test_the_spectrum_of_each_representation_is_drawn_from_its_own_features(tmp_path: pathlib.Path) -> None:
+    pooled = {
+        "": equal_singular_values(8),
+        "context_encoder_": equal_singular_values(5),
+        "prediction_": equal_singular_values(1),
+    }
+
+    training.log_diagnostics(tmp_path, 0, 3, {"rankme": 8.0}, "pretrain", pooled)
+
+    drawn = {file.parent.name: file.read_bytes() for file in tmp_path.rglob("*.png")}
+    for prefix, features in pooled.items():
+        visualize.log_spectrum(tmp_path / "expected", 3, features, f"held_out_{prefix}spectrum")
+    expected = {file.parent.name: file.read_bytes() for file in (tmp_path / "expected").rglob("*.png")}
+    assert len(set(expected.values())) == 3
+    assert drawn == expected
