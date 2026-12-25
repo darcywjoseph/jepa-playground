@@ -258,7 +258,7 @@ def test_full_diagnostics_split_the_gradient_by_term_and_by_block_and_leave_the_
         }
 
     before, after, found, ran_compiled = [], [], [], []
-    is_compiling = torch.compile(torch.compiler.is_compiling, backend="eager") if compiled else lambda: False
+    is_compiling = torch.compile(lambda: torch.compiler.is_compiling(), backend="eager") if compiled else lambda: False
     for full in (False, True):
         model, optimizer, batch = built()
         runtime.compile_modules(settings, *model.children())
