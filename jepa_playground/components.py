@@ -9,6 +9,7 @@ import torch
 from torch import nn
 
 from jepa_playground import encoder, losses, predictor, projector, regularizers, targets, views
+from jepa_playground.config import import_outside
 
 Part = TypeVar("Part")
 
@@ -45,7 +46,6 @@ REGULARIZER_INPUTS = {"context": False, "context_and_target": True}
 
 # map config key to the registry its value is looked up in.
 REGISTRIES: dict[str, Mapping[str, Any]] = {
-    "views.type": views.VIEWS,
     "model.encoder": ENCODERS,
     "model.projector": PROJECTORS,
     "model.projector_activation": ACTIVATIONS,
@@ -111,6 +111,33 @@ def build_projector(model_config: dict[str, Any]) -> nn.Module:
     )
 
 
+def view_maker(name: str) -> type[views.ViewMaker]:
+    """Returns the class views.type names: a shipped one by its name in `VIEWS`, or another as module.Class.
+
+    Raises:
+        ValueError: if there is no such class, or it is not a view maker.
+    """
+
+    if name in views.VIEWS:
+        return views.VIEWS[name]
+    hint = (
+        f"Set it to one of: {', '.join(views.VIEWS)}, or to a class of your own, as module.Class from the directory "
+        "you run in."
+    )
+    module, _, class_name = str(name).rpartition(".")
+    if not module:
+        raise ValueError(f"views.type is {name!r}, which is not known. {hint}")
+    part = getattr(import_outside(module, "views.type", name, hint), class_name, None)
+    if not isinstance(part, type):
+        raise ValueError(f"views.type is {name!r}, and {module} has no class {class_name!r}. {hint}")
+    if not hasattr(part, "provides"):
+        raise ValueError(
+            f"views.type is {name!r}, which is not a view maker. Make it a subclass of "
+            "jepa_playground.views.MaskedViews."
+        )
+    return cast(type[views.ViewMaker], part)
+
+
 def build_views(views_config: dict[str, Any], grid_size: int, num_time_steps: int = 1) -> views.ViewMaker:
     """Returns the view maker views.type names, given the other settings of the section and the sizes it takes.
 
@@ -120,7 +147,7 @@ def build_views(views_config: dict[str, Any], grid_size: int, num_time_steps: in
         num_time_steps: tubelets along time of a clip, 1 for an image.
     """
 
-    part = lookup(views.VIEWS, views_config["type"], "views.type")
+    part = view_maker(views_config["type"])
     available = {**views_config, "grid_size": grid_size, "num_time_steps": num_time_steps}
     return part(**{name: available[name] for name in constructor_arguments(part) if name in available})
 
@@ -245,14 +272,14 @@ def check_views(views_config: dict[str, Any]) -> None:
 
     name = views_config["type"]
     taken = {
-        key: argument
-        for key, argument in constructor_arguments(lookup(views.VIEWS, name, "views.type")).items()
-        if key not in VIEW_SIZES
+        key: argument for key, argument in constructor_arguments(view_maker(name)).items() if key not in VIEW_SIZES
     }
     unknown = [f"views.{key}" for key in views_config if key != "type" and key not in taken]
     if unknown:
         raise ValueError(
-            f"views.type is {name!r}, which does not take {', '.join(unknown)}. It takes: {', '.join(taken) or 'none'}."
+            f"views.type is {name!r}, which does not take {', '.join(unknown)}. "
+            f"It takes: {', '.join(taken) or 'none'}. "
+            "In the config file, give views the settings of its type and no others."
         )
     missing = [
         f"views.{key}"
@@ -271,7 +298,7 @@ def check_masks(config: dict[str, Any], num_time_steps: int = 1) -> None:
     """
 
     model, name = config["model"], config["views"]["type"]
-    part = lookup(views.VIEWS, name, "views.type")
+    part = view_maker(name)
     if part.provides != "positions":
         raise ValueError(f"views.type is {name!r}, which makes no masks, but this method predicts masked positions.")
     if num_time_steps > 1 and "num_time_steps" not in constructor_arguments(part):

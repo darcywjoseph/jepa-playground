@@ -1,8 +1,10 @@
 """Read a YAML config and apply `dotted.key=value` overrides from the command line."""
 
 import functools
+import importlib
 import pathlib
 import re
+import types
 from collections.abc import Sequence
 from typing import Any
 
@@ -177,6 +179,27 @@ def config_file(path: str) -> pathlib.Path:
             f"{path} is neither a file nor the name of a shipped config. `jepa-playground config` lists the names."
         )
     return shipped
+
+
+def import_outside(module: str, key: str, name: str, hint: str) -> types.ModuleType:
+    """Imports a module from outside the package, found from the directory the command runs in.
+
+    Args:
+        key: the config key whose value names the module.
+        name: that value.
+        hint: what the key can be set to, which ends the error.
+
+    Raises:
+        ValueError: if there is no such module.
+    """
+
+    try:
+        return importlib.import_module(module)
+    except ModuleNotFoundError as error:
+        # a module missing inside the imported code is a bug to show in full.
+        if error.name is None or not f"{module}.".startswith(f"{error.name}."):
+            raise
+        raise ValueError(f"{key} is {name!r}, and there is no module named {error.name!r}. {hint}") from None
 
 
 @functools.cache

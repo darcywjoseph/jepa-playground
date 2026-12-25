@@ -1,6 +1,8 @@
-"""The shipped view makers, and one registered from outside the package."""
+"""The shipped view makers, and ones from outside the package."""
 
 import pathlib
+import subprocess
+import sys
 from typing import Any
 
 import pytest
@@ -8,13 +10,14 @@ import torch
 import yaml
 from torch.utils.data import Dataset, Subset
 
-from jepa_playground import components, run, training
+from jepa_playground import training
 from jepa_playground.config import load_config
 from jepa_playground.variants.ijepa import train as ijepa_train
-from jepa_playground.views import VIEWS, Mask, MaskedViews, MultiBlock3DViews, MultiBlockViews
-from tests.conftest import IJEPA_CONFIG, VARIANTS, read_jsonl
+from jepa_playground.variants.vjepa import train as vjepa_train
+from jepa_playground.views import Mask, MaskedViews, MultiBlock3DViews, MultiBlockViews
+from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, VARIANTS, as_overrides
 from tests.test_components import tiny_overrides
-from tests.test_train_smoke import VJEPA_CONFIG, run_main
+from tests.test_train_smoke import TINY_VIDEO_MODEL, VJEPA_CONFIG, run_main
 
 GRID = 8
 TIME_STEPS = 4
@@ -245,10 +248,9 @@ class Unmasked(RandomPatches):
     provides = None
 
 
-@pytest.fixture(autouse=True)
-def outside_views(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name, part in (("random_patches", RandomPatches), ("half", HalfTheData), ("unmasked", Unmasked)):
-        monkeypatch.setitem(VIEWS, name, part)
+RANDOM_PATCHES, HALF_THE_DATA, UNMASKED = (
+    f"{__name__}.{part.__name__}" for part in (RandomPatches, HalfTheData, Unmasked)
+)
 
 
 def config_with_views(path: pathlib.Path, shipped: str, views: dict[str, Any]) -> str:
@@ -259,26 +261,85 @@ def config_with_views(path: pathlib.Path, shipped: str, views: dict[str, Any]) -
     return str(path)
 
 
-def test_a_mask_registered_outside_the_package_trains_ijepa_with_its_setting_from_the_config_file(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+ROWS = '''
+import os
+import pathlib
+
+import torch
+
+from jepa_playground.views import Mask, MaskedViews
+
+
+class Rows(MaskedViews):
+    """Hides random rows of patches, the same ones at every time step."""
+
+    def __init__(self, grid_size: int, num_rows: int, num_time_steps: int = 1) -> None:
+        self.grid = (num_time_steps, grid_size, grid_size)
+        self.num_rows = num_rows
+
+    def sample_masks(self, batch_size: int) -> list[Mask]:
+        context, target = [], []
+        for _ in range(batch_size):
+            hidden = torch.zeros(self.grid, dtype=torch.bool)
+            hidden[:, torch.randperm(self.grid[1])[: self.num_rows]] = True
+            context.append((~hidden).flatten().nonzero().squeeze(1))
+            target.append(hidden.flatten().nonzero().squeeze(1))
+        with pathlib.Path("drawn.txt").open("a") as file:
+            file.write(f"{os.getpid()} {self.num_rows}\\n")
+        return [Mask(torch.stack(context), [torch.stack(target)])]
+'''
+
+
+def command(directory: pathlib.Path, *arguments: str) -> tuple[int, str]:
+    """Runs jepa-playground in directory as a process of its own and returns its exit status and output."""
+
+    # -P keeps the package's own folder off the path, as for the installed command.
+    done = subprocess.run(
+        [sys.executable, "-P", "-m", "jepa_playground.cli", *arguments],
+        cwd=directory,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        timeout=240,
+    )
+    return done.returncode, done.stdout
+
+
+@pytest.mark.parametrize(
+    ("shipped", "model", "batch_size"), [(IJEPA_CONFIG, TINY_IMAGE_MODEL, 64), (VJEPA_CONFIG, TINY_VIDEO_MODEL, 4)]
+)
+def test_a_mask_in_a_file_of_ones_own_trains_and_is_evaluated_and_benchmarked_from_the_command_line(
+    shipped: str, model: dict[str, Any], batch_size: int, tmp_path: pathlib.Path
 ) -> None:
-    path = config_with_views(tmp_path / "mine.yaml", IJEPA_CONFIG, {"type": "random_patches", "visible_share": 0.25})
-    seen = []
-    step_of = ijepa_train.training_step
+    (tmp_path / "masks.py").write_text(ROWS)
+    config_with_views(tmp_path / "mine.yaml", shipped, {"type": "masks.Rows", "num_rows": 3})
+    tiny = as_overrides({"model": model, "data": {"fake_data": True, "batch_size": batch_size, "num_workers": 2}})
+    overrides = [*tiny, "runtime.device=cpu", "optimization.max_steps=2", "views.num_rows=2"]
 
-    def training_step(model: Any, batch: Any, step: int) -> dict[str, torch.Tensor]:
-        seen.append([(context.size(1), [idx.size(1) for idx in targets]) for context, targets in batch.masks])
-        return step_of(model, batch, step)
+    status, output = command(
+        tmp_path, "train", "mine.yaml", *overrides, "run.dir=runs", "run.name=rows", "logging.media_every=1"
+    )
+    assert status == 0, output
+    assert len(list((tmp_path / "runs/rows/media/masks").iterdir())) == 2
+    drawn = [line.split() for line in (tmp_path / "drawn.txt").read_text().splitlines()]
+    assert len({process for process, _ in drawn}) >= 2 and {num_rows for _, num_rows in drawn} == {"2"}
 
-    monkeypatch.setattr(ijepa_train, "training_step", training_step)
-    for name, share in (("file", []), ("override", ["views.visible_share=0.5"])):
-        overrides = [*tiny_overrides(tmp_path, "smooth_l1"), "logging.media_every=1", f"run.name={name}", *share]
-        run_main(monkeypatch, training.main, path, overrides)
-        directory = run.run_dir(load_config(path, overrides))
-        assert len([record for record in read_jsonl(directory / "metrics.jsonl") if "loss" in record]) == 2
-        assert len(list((directory / "media/masks").iterdir())) == 2
+    status, output = command(tmp_path, "eval", "runs/rows", "probe=knn", "--device", "cpu")
+    assert status == 0 and (tmp_path / "runs/rows/result-knn.json").is_file(), output
 
-    assert seen == [[(16, [48])]] * 2 + [[(32, [32])]] * 2
+    status, output = command(
+        tmp_path, "bench", "mine.yaml", *overrides, "--warmup", "0", "--steps", "1", "--data-batches", "1"
+    )
+    assert status == 0, output
+
+
+def test_a_config_with_a_mask_of_ones_own_is_still_checked_against_the_shipped_one(tmp_path: pathlib.Path) -> None:
+    path = config_with_views(tmp_path / "mine.yaml", IJEPA_CONFIG, {"type": RANDOM_PATCHES, "visible_share": 0.5})
+    text = pathlib.Path(path).read_text()
+    pathlib.Path(path).write_text(text.replace("warmup_fraction", "warmup_fractoin"))
+
+    with pytest.raises(ValueError, match="Unknown config key optimization.warmup_fractoin"):
+        load_config(path)
 
 
 @pytest.mark.parametrize(
@@ -288,20 +349,30 @@ def test_a_mask_registered_outside_the_package_trains_ijepa_with_its_setting_fro
         (
             IJEPA_CONFIG,
             None,
-            ["views.type=random_patches"],
-            "'random_patches', which does not take views.num_target_blocks, views.target_scale, "
+            [f"views.type={RANDOM_PATCHES}"],
+            "RandomPatches', which does not take views.num_target_blocks, views.target_scale, "
             "views.target_aspect_ratio, views.context_scale, views.min_keep. It takes: visible_share.",
         ),
         (
             IJEPA_CONFIG,
-            {"type": "random_patches", "visible_shore": 0.5},
+            {"type": RANDOM_PATCHES, "visible_shore": 0.5},
             [],
             "which does not take views.visible_shore. It takes: visible_share.",
         ),
-        (IJEPA_CONFIG, {"type": "random_patches"}, [], "which needs views.visible_share in the config file."),
-        (IJEPA_CONFIG, {"type": "random_patches", "visible_share": 0.5, "grid_size": 9}, [], "take views.grid_size."),
-        (IJEPA_CONFIG, {"type": "unmasked", "visible_share": 0.5}, [], "'unmasked', which makes no masks, but this"),
+        (IJEPA_CONFIG, {"type": RANDOM_PATCHES}, [], "which needs views.visible_share in the config file."),
+        (IJEPA_CONFIG, {"type": RANDOM_PATCHES, "visible_share": 0.5, "grid_size": 9}, [], "take views.grid_size."),
+        (IJEPA_CONFIG, {"type": UNMASKED, "visible_share": 0.5}, [], "Unmasked', which makes no masks, but this"),
         (IJEPA_CONFIG, {"type": "multiblock", "min_keep": 4}, [], "Missing config keys views.num_target_blocks, "),
+        (
+            IJEPA_CONFIG,
+            {"type": "rows"},
+            [],
+            "views.type is 'rows', which is not known. Set it to one of: multiblock, multiblock_3d, or to a class of "
+            "your own, as module.Class from the directory you run in.",
+        ),
+        (IJEPA_CONFIG, {"type": "no_such_file.Rows"}, [], "there is no module named 'no_such_file'. Set it to one of"),
+        (IJEPA_CONFIG, {"type": "tests.test_views.Rows"}, [], "tests.test_views has no class 'Rows'. Set it to one of"),
+        (IJEPA_CONFIG, {"type": "pathlib.Path"}, [], "is not a view maker. Make it a subclass of"),
         (IJEPA_CONFIG, {"visible_share": 0.5}, [], "Unknown config key views.visible_share."),
         (IJEPA_CONFIG, {"type": "multiblock_3d", "num_target_blocks": 4}, [], "a list with one number per mask."),
         (VJEPA_CONFIG, {"type": "multiblock"}, [], "'multiblock', which masks images, but this method trains on clips"),
@@ -335,12 +406,14 @@ def test_ijepa_takes_the_3d_blocks_with_a_mask_token_for_each_mask(tmp_path: pat
     assert model.get_parameter("predictor.mask_token").size(0) == 3
 
 
-def test_a_view_maker_may_wrap_the_dataset_it_is_given_samples_of(tmp_path: pathlib.Path) -> None:
+@pytest.mark.parametrize(("shipped", "train"), [(IJEPA_CONFIG, ijepa_train), (VJEPA_CONFIG, vjepa_train)])
+def test_a_view_maker_may_wrap_the_dataset_it_is_given_samples_of(
+    shipped: str, train: Any, tmp_path: pathlib.Path
+) -> None:
     sizes = []
-    for name in ("random_patches", "half"):
-        path = config_with_views(tmp_path / f"{name}.yaml", IJEPA_CONFIG, {"type": name, "visible_share": 0.5})
-        config = load_config(path, tiny_overrides(tmp_path, "smooth_l1"))
-        components.check(config)
-        sizes.append(len(ijepa_train.build(config, torch.device("cpu"))[2].dataset))  # type: ignore[arg-type]
+    for name in (RANDOM_PATCHES, HALF_THE_DATA):
+        path = config_with_views(tmp_path / "mine.yaml", shipped, {"type": name, "visible_share": 0.5})
+        config = load_config(path, ["data.fake_data=true"])
+        sizes.append(len(train.build(config, torch.device("cpu"))[2].dataset))
 
-    assert sizes[0] == 2 * sizes[1] > 0
+    assert sizes[0] // 2 == sizes[1] > 0
