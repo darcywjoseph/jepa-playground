@@ -2,6 +2,7 @@
 
 import pathlib
 import sys
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -13,6 +14,7 @@ from jepa_playground.data.episodes import Episodes
 from jepa_playground.envs import toy_world
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.eval import world
+from jepa_playground.predictor import NoPredictor
 from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.lewm.model import LeWM
 from jepa_playground.variants.vjepa2.model_ac import VJEPA2AC
@@ -24,13 +26,22 @@ from tests.test_train_smoke import AC_CONFIG, LEWM_CONFIG, same_state
 CPU = torch.device("cpu")
 
 
+class Predicts(nn.Module):
+    """A predictor that gives what function(context, conditioning) returns."""
+
+    def __init__(self, function: Callable[[torch.Tensor, torch.Tensor], torch.Tensor]) -> None:
+        super().__init__()
+        self.function = function
+
+    def forward(self, context: torch.Tensor, positions: Any = None, conditioning: Any = None) -> torch.Tensor:
+        return self.function(context, conditioning)
+
+
 def test_the_signals_of_lewm_worked_out_by_hand() -> None:
     encoder = nn.Identity()
     encoder.class_token = True  # type: ignore[assignment]
-    model = LeWM(encoder, 1, 1, history_size=2, predictor_depth=1, action_block=1)
     # each window moves by its action at every step, and the model predicts 1 too far.
-    model.embed_actions = lambda actions: actions  # type: ignore[method-assign]
-    model.predict = lambda latents, actions: latents + actions + 1  # type: ignore[method-assign]
+    model = LeWM(encoder, nn.Identity(), Predicts(lambda x, actions: x + actions + 1), 1, 2, action_block=1)
     actions = torch.tensor([1.0, 2.0, -1.0]).view(3, 1, 1) * torch.arange(1, 7).view(1, 6, 1)
     positions = actions.cumsum(dim=1) - actions
     actions[:, -1] = torch.nan  # an episode's last step has none
@@ -52,11 +63,10 @@ def test_the_signals_of_lewm_worked_out_by_hand() -> None:
 
 
 def test_the_signals_of_the_action_conditioned_vjepa2_worked_out_by_hand() -> None:
-    def turn(frames: torch.Tensor, actions: torch.Tensor, states: torch.Tensor) -> torch.Tensor:
-        return torch.where((states + actions).unsqueeze(-1) > 0, frames, -frames)
+    def turn(frames: torch.Tensor, conditioning: torch.Tensor) -> torch.Tensor:
+        return torch.where(conditioning.sum(dim=-1)[..., None, None] > 0, frames, -frames)
 
-    model = VJEPA2AC(nn.Identity(), nn.Module(), torch.add, 1, losses.l1)  # type: ignore[arg-type]
-    model.predictor.forward = turn  # type: ignore[method-assign]
+    model = VJEPA2AC(nn.Identity(), Predicts(turn), torch.add, 1, losses.l1)  # type: ignore[arg-type]
     up, down = [1.0, -1.0], [-1.0, 1.0]  # layer norm keeps both
     tokens = torch.tensor([[up, up], [up, down], [down, up]]).view(3, 2, 1, 2)
     states = torch.tensor([0.5, 0.5, -0.5]).view(3, 1, 1).repeat(1, 2, 1)
@@ -113,8 +123,7 @@ def test_short_episodes_leave_out_the_long_horizons_and_then_the_signals_and_the
         min(64, 4 * (length - steps + 1)),
         steps,
     )
-    model = VJEPA2AC(nn.Identity(), nn.Module(), toy_world.step, 1, losses.l1)  # type: ignore[arg-type]
-    model.predictor.forward = lambda frames, *_: frames  # type: ignore[method-assign]
+    model = VJEPA2AC(nn.Identity(), NoPredictor(), toy_world.step, 1, losses.l1)  # type: ignore[arg-type]
     metrics = world.action_metrics(model, windows, 3, CPU, latents=torch.randn(len(windows["action"]), steps, 1, 2))
     assert [name for name in metrics if "rollout" in name] == [f"rollout_mse_h{h}" for h in horizons]
 
@@ -141,8 +150,18 @@ def test_the_logged_rollout_error_is_that_of_the_rollout_evaluation_on_the_same_
     assert len({evaluated[f"mse_h{h}"] for h in range(1, horizon + 1)}) == horizon
 
 
-def ignore_actions(module: nn.Module, inputs: tuple[torch.Tensor, ...]) -> tuple[torch.Tensor, ...]:
-    return inputs[0], torch.zeros_like(inputs[1]), *inputs[2:]
+class Blind(nn.Module):
+    """A predictor given zeros for the action, the first columns of the conditioning."""
+
+    def __init__(self, predictor: nn.Module, action_columns: int) -> None:
+        super().__init__()
+        self.predictor = predictor
+        self.action_columns = action_columns
+
+    def forward(self, context: torch.Tensor, positions: Any = None, conditioning: Any = None) -> torch.Tensor:
+        seen = torch.arange(conditioning.size(-1)) >= self.action_columns
+        predicted: torch.Tensor = self.predictor(context, conditioning=conditioning * seen)
+        return predicted
 
 
 def colours(states: torch.Tensor, background: torch.Tensor) -> torch.Tensor:
@@ -159,8 +178,8 @@ TOY_RUNS: dict[str, tuple[str, dict[str, Any]]] = {
             "data": {"fake_data": True, "frameskip": 1, "num_workers": 0, "batch_size": 32},
             "model": {
                 **{"image_size": 64, "patch_size": 16, "embedding_dimension": 32, "depth": 1, "num_heads": 2},
-                **{"projector_hidden": 64, "predictor_depth": 2, "predictor_heads": 2},
-                **{"predictor_head_dimension": 16, "predictor_mlp_dimension": 64},
+                **{"projector_hidden": 64, "predictor_depth": 2, "predictor_num_heads": 2},
+                **{"predictor_head_dimension": 16, "predictor_mlp_dimension": 64, "predictor_output_hidden": 64},
             },
             "optimization": {"lr": 1e-3},
         },
@@ -195,7 +214,7 @@ def test_shuffled_actions_cost_a_trained_model_a_lot_and_one_blind_to_actions_no
 
     def build_blind(*args: Any) -> tuple[Any, ...]:
         model, *rest = build_seeing(*args)
-        model.predictor.register_forward_pre_hook(ignore_actions)
+        model.predictor = Blind(model.predictor, action_columns=2)
         return model, *rest
 
     path, values = TOY_RUNS[variant]

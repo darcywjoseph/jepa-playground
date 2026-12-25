@@ -114,12 +114,15 @@ def fit_to_run(config: dict[str, Any], task: str, settings: dict[str, Any]) -> N
     """Sets the env of a world task's settings, in place, to the run's if it is None.
 
     Raises:
-        ValueError: if the config's variant is not a world model, or neither names an environment the task needs.
+        ValueError: if the config's variant is not a world model, its predictor cannot plan and the task is plan, or
+            neither names an environment the task needs.
     """
 
     method = variants.method(config)
     if method.load_world_model is None or method.held_out_episodes is None:
         raise ValueError(f"variant {config['variant']} is not a world model, so it has no {task} evaluation.")
+    if task == "plan":
+        planning.check_predictor(config)
     if "env" in settings and settings["env"] is None:
         settings["env"] = method.env(config)
         if settings["env"] is None:

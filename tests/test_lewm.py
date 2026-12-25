@@ -7,15 +7,16 @@ import sys
 
 import pytest
 import torch
+from torch import nn
 
 from jepa_playground import results, training
 from jepa_playground.data.episodes import append_episodes
 from jepa_playground.encoder import VisionTransformer
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.variants.lewm import train as lewm_train
-from jepa_playground.variants.lewm.model import ActionPredictor, LeWM, from_official
+from jepa_playground.variants.lewm.model import LeWM, from_official
 from jepa_playground.world_model import WorldModel
-from tests.conftest import shipped_config
+from tests.conftest import assert_each_action_matters, randomise, shipped_config
 from tests.test_bench import tiny_config
 from tests.test_resume import lewm_overrides
 from tests.test_train_smoke import LEWM_CONFIG, run_main, run_records
@@ -24,10 +25,11 @@ CPU = torch.device("cpu")
 
 
 def build(tmp_path: pathlib.Path) -> tuple[lewm_train.LeWM, torch.Tensor, torch.Tensor]:
-    """A tiny model in evaluation mode with one batch of training windows."""
+    """A tiny model in evaluation mode that reads its actions, with one batch of training windows."""
 
     torch.manual_seed(0)
     model, _, loader = lewm_train.build(tiny_config("lewm", tmp_path), CPU)
+    randomise(model.predictor)
     frames, actions = next(iter(loader))
     return model.eval(), frames, actions
 
@@ -45,10 +47,12 @@ def test_the_loss_refuses_windows_that_are_not_one_step_longer_than_the_history(
 
 def test_the_loss_is_the_error_of_each_next_latent_plus_the_weighted_penalty(tmp_path: pathlib.Path) -> None:
     model, frames, actions = build(tmp_path)
+    latents = model.encode(frames)
+    assert_each_action_matters(lambda taken: model.predict(latents[:, :3], taken), actions[:, :3])
+
     terms = model(frames, actions, step=3)
 
-    latents = model.encode(frames)
-    predicted = model.predict(latents[:, :3], model.embed_actions(actions[:, :3]))
+    predicted = model.predict(latents[:, :3], actions[:, :3])
     torch.testing.assert_close(terms["prediction_loss"], (predicted - latents[:, 1:]).square().mean())
     expected = terms["prediction_loss"] + model.regularizer_weight * terms["regularizer_loss"]
     torch.testing.assert_close(terms["loss"], expected)
@@ -56,11 +60,13 @@ def test_the_loss_is_the_error_of_each_next_latent_plus_the_weighted_penalty(tmp
 
 
 def test_the_data_statistics_are_stored_and_a_missing_action_counts_as_the_mean_one(tmp_path: pathlib.Path) -> None:
-    model, _, actions = build(tmp_path)
+    model, frames, _ = build(tmp_path)
     assert model.action_std.shape == (10,) and not torch.equal(model.action_std, torch.ones(10))
 
-    mean_action = model.action_mean.expand(1, 1, -1)
-    torch.testing.assert_close(model.embed_actions(torch.full((1, 1, 10), torch.nan)), model.embed_actions(mean_action))
+    latents, mean_action = model.encode(frames[:1, :1]), model.action_mean.expand(1, 1, -1)
+    missing = model.predict(latents, torch.full((1, 1, 10), torch.nan))
+    torch.testing.assert_close(missing, model.predict(latents, mean_action))
+    assert not torch.allclose(missing, model.predict(latents, mean_action + model.action_std))
     assert "action_mean" in model.state_dict()
 
 
@@ -69,16 +75,16 @@ def test_lewm_is_a_world_model_whose_rollout_feeds_each_prediction_back_in(tmp_p
     assert isinstance(model, WorldModel)
     latents = model.encode(frames[:2, :1])
     actions = torch.randn(2, 3, 5, 10)
+    assert_each_action_matters(lambda taken: model.rollout(latents, taken), actions)
 
     predicted = model.rollout(latents, actions)
     assert predicted.shape == (2, 3, 5, 16)
 
     # by hand for one candidate: the predictor sees at most the last three latents and their actions.
-    embedded = model.embed_actions(actions[1, 2][None])
     imagined = latents[1:, :1]
     for h in range(5):
         first = max(0, h - 2)
-        step = model.predict(imagined[:, first:], embedded[:, first : h + 1])[:, -1:]
+        step = model.predict(imagined[:, first:], actions[1:, 2, first : h + 1])[:, -1:]
         imagined = torch.cat([imagined, step], dim=1)
     torch.testing.assert_close(predicted[1, 2], imagined[0, 1:], atol=1e-5, rtol=0)
 
@@ -86,19 +92,6 @@ def test_lewm_is_a_world_model_whose_rollout_feeds_each_prediction_back_in(tmp_p
     torch.testing.assert_close(
         model.cost(predicted, goal)[1, 2], (imagined[0, -1] - goal[1]).square().sum(), rtol=1e-4, atol=0
     )
-
-
-def test_the_predictor_does_not_let_a_step_see_later_steps_and_starts_blind_to_actions() -> None:
-    torch.manual_seed(0)
-    predictor = ActionPredictor(16, history_size=3, depth=2, num_heads=2, head_dimension=8, mlp_dimension=32).eval()
-    latents, actions = torch.randn(2, 3, 16), torch.randn(2, 3, 16)
-
-    out = predictor(latents, actions)
-    changed = latents.clone()
-    changed[:, 2] += 1
-    torch.testing.assert_close(predictor(changed, actions)[:, :2], out[:, :2])
-    # the layers that read the action start at zero.
-    torch.testing.assert_close(predictor(latents, torch.randn(2, 3, 16)), out)
 
 
 def train_tiny_run(tmp_path: pathlib.Path, *overrides: str) -> pathlib.Path:
@@ -194,7 +187,7 @@ def test_a_lewm_run_names_its_environment_only_when_its_file_name_names_exactly_
 def test_an_encoder_without_a_class_token_is_refused() -> None:
     encoder = VisionTransformer(image_size=8, patch_size=4, embedding_dimension=16, depth=1, num_heads=2)
     with pytest.raises(ValueError, match="class_token=True"):
-        LeWM(encoder, 16, action_dimension=2, action_block=1)
+        LeWM(encoder, nn.Identity(), nn.Identity(), action_dimension=2, action_block=1)
 
 
 def as_published(state: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
@@ -224,13 +217,17 @@ def as_published(state: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
             published[f"encoder.embeddings.patch_embeddings.projection.{kind}"] = value
         elif stem == "encoder.norm":
             published[f"encoder.layernorm.{kind}"] = value
-        elif stem.startswith("action_encoder."):
-            index = stem.removeprefix("action_encoder.")
+        elif stem.startswith("predictor.conditioning_encoder."):
+            index = stem.removeprefix("predictor.conditioning_encoder.")
             published[f"action_encoder.{actions[index]}.{kind}"] = value.unsqueeze(-1) if index == "0" else value
-        elif stem.startswith(("predictor.layers.", "predictor.norm")):
-            published[key.replace("predictor.", "predictor.transformer.").replace(".mlp.", ".mlp.net.")] = value
+        elif key == "predictor.transformer.pos_embedding":
+            published["predictor.pos_embedding"] = value
+        elif stem.startswith("predictor.transformer."):
+            published[key.replace(".mlp.", ".mlp.net.")] = value
         else:
-            published[key] = value
+            mlp, index = stem.split(".mlp.")
+            name = {"projector": "projector", "predictor.output_projection": "pred_proj"}[mlp]
+            published[f"{name}.net.{'3' if index == '4' else index}.{kind}"] = value
     return published
 
 
@@ -248,6 +245,9 @@ def test_weights_under_the_published_names_load_into_the_model_and_predict_the_s
     fresh.load_state_dict({**statistics, **from_official(published)}, strict=True)
 
     torch.testing.assert_close(fresh.encode(frames), model.encode(frames), atol=1e-4, rtol=0)
+    latents = model.encode(frames)[:, :3]
+    assert_each_action_matters(lambda taken: model.predict(latents, taken), actions[:, :3])
+    torch.testing.assert_close(fresh.predict(latents, actions[:, :3]), model.predict(latents, actions[:, :3]))
 
 
 @pytest.mark.parametrize(

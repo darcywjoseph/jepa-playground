@@ -8,7 +8,7 @@ import torch
 from torch import nn
 
 from jepa_playground.encoder import VisionTransformer
-from jepa_playground.predictor import Predictor
+from jepa_playground.predictor import Positions, RopeTransformerPredictor, TransformerPredictor
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
@@ -95,14 +95,13 @@ class Reference(nn.Module):
             use_rope=use_rope,
         )
         self.projector = nn.ParameterList([param.detach().clone() for param in model.projector.parameters()])
-        self.predictor = Predictor(
+        self.predictor = (RopeTransformerPredictor if use_rope else TransformerPredictor)(
             2,
             7 if sizes["projector"] == "mlp" else 24,
             36,
             depth=2,
             num_heads=3,
             num_time_steps=2 if is_clip else 1,
-            use_rope=use_rope,
             num_mask_tokens=2 if is_clip else 1,
         )
         self.encoder.load_state_dict(model.context_encoder.state_dict())
@@ -131,7 +130,7 @@ def reference_terms(
     for mask_index, (visible, blocks) in enumerate(masks):
         contexts.append(trained.embed(x, torch.tensor(visible)))
         differences = [
-            trained.predictor(contexts[-1], torch.tensor(visible), torch.tensor(block), mask_index)
+            trained.predictor(contexts[-1], Positions(torch.tensor(visible), torch.tensor(block), mask_index))
             - torch.stack([tokens[idx] for tokens, idx in zip(wanted, block, strict=True)])
             for block in blocks
         ]

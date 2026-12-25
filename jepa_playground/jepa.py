@@ -8,6 +8,7 @@ from torch import nn
 
 from jepa_playground import ema, losses, targets
 from jepa_playground.encoder import gather_tokens
+from jepa_playground.predictor import Positions
 
 
 class JEPA(nn.Module):
@@ -30,7 +31,8 @@ class JEPA(nn.Module):
         """
         Args:
             encoder: the context encoder.
-            predictor: predicts target tokens from context tokens, both as wide as the projector gives them.
+            predictor: predicts target tokens from context tokens and their `predictor.Positions`, both as wide as the
+                projector gives them.
             prediction_loss: scalar loss between predictions and targets; see jepa_playground.losses.
             target: how targets are made; see jepa_playground.targets. The default is the paper's EMA copy.
             regularizer: scalar penalty on the embeddings; see jepa_playground.regularizers.
@@ -101,7 +103,7 @@ class JEPA(nn.Module):
         predictions = []
         for mask_index, (context_idx, target_idx) in enumerate(zip(masks[::2], masks[1::2], strict=True)):
             context = self.projector(self.context_encoder(inputs, keep_idx=context_idx))
-            predictions.append(self.predictor(context, context_idx, target_idx, mask_index))
+            predictions.append(self.predictor(context, Positions(context_idx, target_idx, mask_index)))
         return {**made, "prediction_": torch.cat(predictions, dim=1)}
 
     def trained_parts(self) -> dict[str, nn.Module]:

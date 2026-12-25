@@ -11,7 +11,7 @@ from jepa_playground import components, losses, targets
 from jepa_playground.encoder import VisionTransformer
 from jepa_playground.masking.block import MultiBlockMaskCollator
 from jepa_playground.masking.tube import TubeMaskCollator
-from jepa_playground.predictor import Predictor
+from jepa_playground.predictor import Positions, RopeTransformerPredictor, TransformerPredictor
 from jepa_playground.variants.ijepa.model import IJEPA
 from jepa_playground.variants.vjepa.model import VJEPA
 
@@ -38,10 +38,8 @@ class OffsetPredictor(nn.Module):
         super().__init__()
         self.offsets = offsets
 
-    def forward(
-        self, context: torch.Tensor, context_idx: torch.Tensor, target_idx: torch.Tensor, mask_index: int = 0
-    ) -> torch.Tensor:
-        return PATTERN + self.offsets[target_idx][..., None]
+    def forward(self, context: torch.Tensor, positions: Positions) -> torch.Tensor:
+        return PATTERN + self.offsets[positions.target_idx][..., None]
 
 
 def tiny_ijepa(
@@ -55,10 +53,10 @@ def tiny_ijepa(
     vit = VisionTransformer(
         image_size=8, patch_size=patch_size, embedding_dimension=embedding_dimension, depth=1, num_heads=1
     )
-    predictor = Predictor(
+    predictor = TransformerPredictor(
         vit.grid_size,
         embedding_dimension=embedding_dimension,
-        predictor_dimension=embedding_dimension,
+        dimension=embedding_dimension,
         depth=1,
         num_heads=1,
     )
@@ -84,10 +82,10 @@ def tiny_vjepa(
         num_frames=4,
         tubelet_size=2,
     )
-    predictor = components.PREDICTORS["transformer_rope" if use_rope else "transformer"](
+    predictor = (RopeTransformerPredictor if use_rope else TransformerPredictor)(
         vit.grid_size,
         embedding_dimension=embedding_dimension,
-        predictor_dimension=embedding_dimension,
+        dimension=embedding_dimension,
         depth=1,
         num_heads=num_heads,
         num_time_steps=vit.num_time_steps,
@@ -291,8 +289,8 @@ def test_an_encoder_with_a_class_token_is_refused(model: type[IJEPA] | type[VJEP
     vit = components.ENCODERS["vit_rope" if use_rope else "vit"](
         image_size=8, patch_size=2, embedding_dimension=24, depth=1, num_heads=2, class_token=True
     )
-    predictor = components.PREDICTORS["transformer_rope" if use_rope else "transformer"](
-        vit.grid_size, embedding_dimension=24, predictor_dimension=24, depth=1, num_heads=2
+    predictor = (RopeTransformerPredictor if use_rope else TransformerPredictor)(
+        vit.grid_size, embedding_dimension=24, dimension=24, depth=1, num_heads=2
     )
 
     with pytest.raises(ValueError, match="class_token=False"):

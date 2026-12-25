@@ -16,8 +16,9 @@ import pytest
 import torch
 from torch import nn
 
-from jepa_playground import run, training, variants
+from jepa_playground import components, run, training, variants
 from jepa_playground.eval import diagnostics
+from jepa_playground.predictor import BlockCausalPredictor
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.ijepa.model import IJEPA
 from jepa_playground.variants.lejepa import train as lejepa_train
@@ -26,7 +27,6 @@ from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa.model import VJEPA
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from jepa_playground.variants.vjepa2 import train_ac
-from jepa_playground.variants.vjepa2.model_ac import ACPredictor
 from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, VARIANTS, Crash, as_overrides, read_jsonl, shipped_config
 
 STEPS = 5
@@ -60,9 +60,10 @@ TINY_LEWM_MODEL = {
     "num_heads": 2,
     "projector_hidden": 32,
     "predictor_depth": 1,
-    "predictor_heads": 2,
+    "predictor_num_heads": 2,
     "predictor_head_dimension": 8,
     "predictor_mlp_dimension": 32,
+    "predictor_output_hidden": 32,
 }
 LEJEPA_IMAGENETTE_CONFIG = "lejepa/configs/imagenette_LeJEPA.yaml"
 VJEPA_CONFIG = "vjepa/configs/kinetics400_VJEPA.yaml"
@@ -683,7 +684,7 @@ def test_vjepa2_trains_both_phases_and_the_cooldown_starts_from_the_pretrained_w
 class ACRun(NamedTuple):
     overrides: list[str]
     config: dict[str, Any]
-    predictor: ACPredictor
+    predictor: nn.Module
     encoder_at_load: State
     predictor_at_birth: State
     output: str
@@ -707,14 +708,14 @@ def train_ac_recorded(overrides: list[str]) -> ACRun:
     config = shipped_config(AC_CONFIG, overrides)
     with pytest.MonkeyPatch.context() as monkeypatch, logged() as output:
         encoders = record_builds(monkeypatch, train_ac, "load_frozen_encoder")
-        predictors = record_builds(monkeypatch, train_ac, "ACPredictor")
+        predictors = record_builds(monkeypatch, components, "build_predictor")
         predictor = train_ac.train(config)
     return ACRun(overrides, config, predictor, encoders[0][1], predictors[0][1], output.getvalue())
 
 
 def assert_ac_run_trained_only_the_predictor(ac: ACRun) -> None:
     model_config = ac.config["model"]
-    assert isinstance(ac.predictor, ACPredictor)
+    assert isinstance(ac.predictor, BlockCausalPredictor)
     assert_finite(ac.predictor)
     checkpoint = load_checkpoint(
         run.run_dir(ac.config) / "ckpt.pt", {"predictor", "encoder", "optimizer", "epoch", "step", "config"}
@@ -723,12 +724,14 @@ def assert_ac_run_trained_only_the_predictor(ac: ACRun) -> None:
     assert checkpoint["config"] == ac.config
     assert same_state(checkpoint["predictor"], ac.predictor.state_dict())
 
-    fresh = ACPredictor(
+    fresh = BlockCausalPredictor(
         model_config["image_size"] // model_config["patch_size"],
-        embedding_dimension=model_config["embedding_dimension"],
-        predictor_dimension=model_config["predictor_dimension"],
-        depth=model_config["predictor_depth"],
-        num_heads=model_config["predictor_num_heads"],
+        model_config["embedding_dimension"],
+        model_config["predictor_dimension"],
+        model_config["predictor_depth"],
+        model_config["predictor_num_heads"],
+        action_dimension=2,
+        state_dimension=2,
     )
     fresh.load_state_dict(checkpoint["predictor"], strict=True)
     train_ac.load_frozen_encoder(None, model_config).load_state_dict(checkpoint["encoder"], strict=True)
@@ -948,6 +951,47 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
         ),
         (IJEPA_CONFIG, ["loss.regularizer_input=target"], "is 'target'; use one of: context, context_and_target."),
         (IJEPA_CONFIG, ["loss.target_normalization=l2"], "loss.target_normalization is 'l2'; use one of: layer_norm"),
+        *(
+            (config, [f"model.predictor={name}"], f"model.predictor is '{name}', which {reason}")
+            for config in (IJEPA_CONFIG, VJEPA_CONFIG, VJEPA2_CONFIG)
+            for name, reason in (
+                ("none", "reads no positions, but this method predicts masked positions."),
+                ("causal_adaln", "requires conditioning, but this method has positions."),
+                ("block_causal", "requires conditioning, but this method has positions."),
+            )
+        ),
+        *(
+            (config, [f"model.predictor={name}", *others], f"'{name}', which requires positions, but this method has")
+            for config, others in ((LEWM_CONFIG, ["data.fake_data=true"]), (AC_CONFIG, ["encoder_checkpoint=null"]))
+            for name in ("transformer", "transformer_rope")
+        ),
+        (
+            LEWM_CONFIG,
+            ["model.predictor=block_causal", "data.fake_data=true"],
+            "model.predictor is 'block_causal', which needs model.predictor_dimension, not in this method's config.",
+        ),
+        (
+            AC_CONFIG,
+            ["model.predictor=causal_adaln", "encoder_checkpoint=null"],
+            "which needs model.predictor_head_dimension, model.predictor_mlp_dimension, model.predictor_dropout, "
+            "model.predictor_output_hidden, not in this method's config.",
+        ),
+        (AC_CONFIG, ["model.predictor=none", "encoder_checkpoint=null"], "'none', but the predictor is all that"),
+        (LEWM_CONFIG, ["model.predictor=gru"], "is 'gru'; use one of: none, transformer, transformer_rope, causal_"),
+        *(
+            (LEWM_CONFIG, ["model.predictor=none", override], f"{key} is not used when model.predictor is 'none'.")
+            for key, override in (
+                (override.partition("=")[0], override)
+                for override in (
+                    "model.predictor_depth=2",
+                    "model.predictor_num_heads=2",
+                    "model.predictor_head_dimension=8",
+                    "model.predictor_mlp_dimension=32",
+                    "model.predictor_dropout=0.2",
+                    "model.predictor_output_hidden=32",
+                )
+            )
+        ),
         ("ijepa/configs/missing.yaml", [], "is neither a file nor the name of a shipped config"),
     ],
 )

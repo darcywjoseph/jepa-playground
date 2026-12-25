@@ -8,6 +8,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+import torch
 import yaml
 
 import jepa_playground
@@ -66,6 +67,24 @@ def as_overrides(values: dict[str, Any], prefix: str = "") -> list[str]:
             assert yaml.safe_load(text) == value, f"{prefix}{key}={text} does not read back as {value!r}"
             overrides.append(f"{prefix}{key}={text}")
     return overrides
+
+
+def randomise(module: torch.nn.Module) -> None:
+    """Moves every weight of a new module off its start, where LeWM's predictor ignores the actions."""
+
+    with torch.no_grad():
+        for parameter in module.parameters():
+            parameter.add_(0.2 * torch.randn_like(parameter))
+
+
+def assert_each_action_matters(predict: Callable[[torch.Tensor], torch.Tensor], actions: torch.Tensor) -> None:
+    """Fails unless giving any one frame the action of another, in actions [..., T, A], changes what predict returns."""
+
+    predicted, shifted = predict(actions), actions.roll(1, dims=-2)
+    for frame in range(actions.size(-2)):
+        changed = actions.clone()
+        changed[..., frame, :] = shifted[..., frame, :]
+        assert (predict(changed) - predicted).abs().max() > 1e-3, f"the action of frame {frame} changes nothing"
 
 
 def shipped_config(relative_path: str, overrides: list[str]) -> dict[str, Any]:
