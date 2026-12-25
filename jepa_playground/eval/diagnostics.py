@@ -121,7 +121,8 @@ def target_metrics(comparison: losses.Comparison) -> dict[str, float]:
         "target_norm": the L2 norm of a target embedding before normalisation, averaged over all of them.
         "normalized_target_norm": the same after it, missing for a method that does not normalise its targets.
         "mean_target_loss": the prediction loss of answering, at every position, the batch's mean target there. A
-            predictor that ignores its input does no better.
+            predictor that ignores its input ends near it. For mse the mean is the best such answer. For l1 it is the
+            median and for smooth_l1 a value between the two, so there one can end slightly below mean_target_loss.
     """
 
     metrics = {"target_norm": comparison.target.norm(dim=-1).mean().item()}
