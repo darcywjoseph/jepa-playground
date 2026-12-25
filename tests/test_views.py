@@ -410,6 +410,7 @@ def test_a_config_with_a_mask_of_ones_own_is_still_checked_against_the_shipped_o
         (IJEPA_CONFIG, {"type": "no_such_file.Rows"}, [], "there is no module named 'no_such_file'. Set it to one of"),
         (IJEPA_CONFIG, {"type": "tests.test_views.Rows"}, [], "tests.test_views has no class 'Rows'. Set it to one of"),
         (IJEPA_CONFIG, {"type": "pathlib.Path"}, [], "is not a view maker. Make it a subclass of"),
+        (IJEPA_CONFIG, {"type": "jepa_playground.views.MaskedViews"}, [], "MaskedViews has no sample_masks, which a"),
         (IJEPA_CONFIG, {"visible_share": 0.5}, [], "Unknown config key views.visible_share."),
         (IJEPA_CONFIG, {"type": "multiblock_3d", "num_target_blocks": 4}, [], "a list with one number per mask."),
         (VJEPA_CONFIG, {"type": "multiblock"}, [], "'multiblock', which masks images, but this method trains on clips"),
@@ -454,8 +455,8 @@ FIXED = f"{__name__}.{Fixed.__name__}"
 WRONG_MASKS = {
     "no list": (Mask(CONTEXT, [TARGET]), "it must return a list of views.Mask."),
     "plain tuple": ([(CONTEXT, [TARGET])], "it must return a list of views.Mask."),
-    "none": ([], "it returned 0 masks, but num_masks is 1."),
-    "one too many": ([Mask(CONTEXT, [TARGET])] * 2, "it returned 2 masks, but num_masks is 1."),
+    "none": ([], "num_masks is 1, but the number of masks it returned is 0."),
+    "one too many": ([Mask(CONTEXT, [TARGET])] * 2, "num_masks is 1, but the number of masks it returned is 2."),
     "targets not in a list": ([Mask(CONTEXT, TARGET)], "target_idxs of mask 0 must be a list"),  # type: ignore[arg-type]
     "no targets": ([Mask(CONTEXT, [])], "target_idxs of mask 0 must be a list"),
     "one row for the batch": (

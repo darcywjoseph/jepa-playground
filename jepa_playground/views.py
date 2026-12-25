@@ -83,7 +83,7 @@ class MaskedViews:
         `check_masks` says what a mask must hold.
         """
 
-        raise NotImplementedError("it is not written, and a masking scheme needs it")
+        raise NotImplementedError(f"{type(self).__name__} has no sample_masks, which a masking scheme needs")
 
     def draw_masks(self, batch_size: int) -> list[Mask]:
         """Returns the masks `sample_masks` draws.
@@ -275,7 +275,7 @@ def check_masks(masks: Sequence[Mask], num_masks: int, batch_size: int, tokens_p
     if not isinstance(masks, list | tuple) or not all(isinstance(mask, Mask) for mask in masks):
         raise ValueError("it must return a list of views.Mask.")
     if len(masks) != num_masks:
-        raise ValueError(f"it returned {len(masks)} masks, but num_masks is {num_masks}.")
+        raise ValueError(f"num_masks is {num_masks}, but the number of masks it returned is {len(masks)}.")
 
     for number, (context_idx, target_idxs) in enumerate(masks):
         if not isinstance(target_idxs, list | tuple) or len(target_idxs) == 0:
