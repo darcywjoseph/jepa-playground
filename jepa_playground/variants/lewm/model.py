@@ -5,12 +5,13 @@ from collections.abc import Callable
 import torch
 from torch import nn
 
-from jepa_playground import losses, regularizers
+from jepa_playground import losses, regularizers, targets
 from jepa_playground.data import normalised
+from jepa_playground.encoder import CLASS_TOKEN
 
 
 class LeWM(nn.Module):
-    """LeWM. Its latent is one vector per frame: the encoder's class token after a projector."""
+    """LeWM. Its latent is one vector per frame: the encoder's pooled token after a projector."""
 
     action_mean: torch.Tensor
     action_std: torch.Tensor
@@ -23,34 +24,51 @@ class LeWM(nn.Module):
         predictor: nn.Module,
         action_dimension: int,
         history_size: int = 3,
+        pool: Callable[[torch.Tensor], torch.Tensor] = CLASS_TOKEN,
+        prediction_loss: Callable[[torch.Tensor, torch.Tensor], torch.Tensor] = losses.mse,
+        target: targets.Target = targets.BACKPROP,
         regularizer: Callable[[torch.Tensor, int], torch.Tensor] | None = regularizers.sigreg,
         regularizer_weight: float = 0.09,
+        target_normalization: Callable[[torch.Tensor], torch.Tensor] = targets.unchanged,
+        regularize_target: bool = True,
         *,
         action_block: int,
     ) -> None:
         """
         Args:
-            encoder: maps images [B, C, H, W] to tokens [B, 1 + N, D], the class token first.
-            projector: maps the class token [B, D] to the latent [B, D].
+            encoder: maps images [B, C, H, W] to tokens [B, N, D].
+            projector: maps the pooled token [B, D] to the latent [B, P].
             predictor: predicts the next latent of each step from latents and a conditioning, which is the actions
                 normalised; see jepa_playground.predictor.
             action_dimension: A, the width of one step's action: the environment's action times action_block.
-            history_size: how many of the latest steps the predictor sees.
+            history_size: how many of the latest frames the predictor sees. A training window has one more.
+            pool: makes the encoder's tokens one, [B, 1, D].
+            prediction_loss: scalar loss between predictions and targets; see jepa_playground.losses.
+            target: whether the loss reaches the encoder through the target too; see jepa_playground.targets.
             regularizer: scalar penalty on one time step's latents; see jepa_playground.regularizers.
             regularizer_weight: lambda. The loss is prediction loss + lambda * penalty.
+            target_normalization: applied to the targets [B, T - 1, P] before the loss.
+            regularize_target: penalise every frame of a window, not only those the predictor sees.
             action_block: how many environment actions one step holds, the frameskip of the training windows.
 
         Raises:
-            ValueError: if the encoder has no class token.
+            ValueError: if target asks for an EMA copy.
         """
 
         super().__init__()
-        if getattr(encoder, "class_token", None) is None:
-            raise ValueError("LeWM's latent is the encoder's class token. Build the encoder with class_token=True.")
+
+        if target.copies:
+            raise ValueError("LeWM keeps no EMA copy of its encoder to make targets with.")
+
         self.history_size = history_size
         self.action_block = action_block
+        self.pool = pool
+        self.prediction_loss = prediction_loss
+        self.target = target
         self.regularizer = regularizer
         self.regularizer_weight = regularizer_weight
+        self.target_normalization = target_normalization
+        self.regularize_target = regularize_target
         self.encoder = encoder
         self.projector = projector
         self.predictor = predictor
@@ -59,17 +77,17 @@ class LeWM(nn.Module):
         self.register_buffer("action_std", torch.ones(action_dimension))
 
     def encode(self, frames: torch.Tensor) -> torch.Tensor:
-        """frames [B, T, 3, H, W], uint8 or already normalised -> latents [B, T, D]."""
+        """frames [B, T, 3, H, W], uint8 or already normalised -> latents [B, T, P]."""
 
         frames = normalised(frames)
-        latents: torch.Tensor = self.projector(self.encoder(frames.flatten(0, 1))[:, 0])
+        latents: torch.Tensor = self.projector(self.pool(self.encoder(frames.flatten(0, 1))).squeeze(1))
         return latents.unflatten(0, frames.shape[:2])
 
     def predict(self, latents: torch.Tensor, actions: torch.Tensor) -> torch.Tensor:
-        """Returns the predicted next latent of each step, [B, T, D].
+        """Returns the predicted next latent of each step, [B, T, P].
 
         Args:
-            latents: [B, T, D] with T at most history_size.
+            latents: [B, T, P] with T at most history_size.
             actions: [B, T, A] in environment units. A step with no action (NaN) counts as the mean one.
         """
 
@@ -83,13 +101,15 @@ class LeWM(nn.Module):
         """The prediction loss of windows whose frames are encoded already.
 
         Args:
-            latents: [B, T, D] with T at most history_size + 1.
+            latents: [B, T, P] with T at most history_size + 1.
             actions: the action taken at each step but the last, in environment units, [B, T - 1, A].
             states: unused; LeWM predicts from pixels alone.
         """
 
         predicted = self.predict(latents[:, :-1], actions)
-        return (predicted - latents[:, 1:]).square().mean()
+        with torch.set_grad_enabled(self.target.gradient and torch.is_grad_enabled()):
+            target = self.target_normalization(latents[:, 1:])
+        return self.prediction_loss(predicted, target)
 
     def representations(self, frames: torch.Tensor, actions: torch.Tensor) -> dict[str, torch.Tensor]:
         """Returns the tokens `diagnostics.collapse_metrics` measures.
@@ -112,11 +132,11 @@ class LeWM(nn.Module):
 
         Args:
             frames: [B, T, 3, H, W] with T = history_size + 1.
-            actions: [B, T, A] in environment units; action t is taken at frame t.
+            actions: [B, T - 1, A] in environment units; action t is taken at frame t and leads to frame t + 1.
             step: the optimiser step, passed to the regulariser.
 
         Returns:
-            {"loss": scalar to backpropagate, "prediction_loss": squared error of each step's predicted next latent,
+            {"loss": scalar to backpropagate, "prediction_loss": the loss of each step's predicted next latent,
             "regularizer_loss": the penalty, averaged over time steps}. Without a regulariser there is only "loss".
         """
 
@@ -127,18 +147,24 @@ class LeWM(nn.Module):
                 "the history and the step that follows it."
             )
         latents = self.encode(frames)
-        prediction_loss = self.latent_loss(latents, actions[:, :history])
-        target = latents[:, 1:].detach().float()
-        self.comparison = losses.Comparison(target, None, lambda prediction: (prediction - target).square().mean())
-        if self.regularizer is None:
-            return {"loss": prediction_loss}
+        self.keep_comparison(latents[:, 1:])
+        prediction_loss = self.latent_loss(latents, actions)
+        penalties = []
+        if self.regularizer is not None:
+            penalised = latents if self.regularize_target else latents[:, :-1]
+            penalties = [self.regularizer(at_step, step) for at_step in penalised.unbind(dim=1)]
+        return losses.combine([prediction_loss], penalties, self.regularizer_weight)
 
-        regularizer_loss = torch.stack([self.regularizer(at_step, step) for at_step in latents.unbind(dim=1)]).mean()
-        return {
-            "loss": prediction_loss + self.regularizer_weight * regularizer_loss,
-            "prediction_loss": prediction_loss,
-            "regularizer_loss": regularizer_loss,
-        }
+    def keep_comparison(self, target: torch.Tensor) -> None:
+        """Keeps a step's targets [B, T - 1, P] and what the loss compares with them, for the diagnostics."""
+
+        target = target.detach().float()
+        compared = self.target_normalization(target)
+        self.comparison = losses.Comparison(
+            target,
+            None if compared is target else compared,
+            lambda prediction: self.prediction_loss(prediction, compared),
+        )
 
     def rollout(self, latents: torch.Tensor, actions: torch.Tensor, state: torch.Tensor | None = None) -> torch.Tensor:
         """Imagines the latents that follow each action sequence, feeding every prediction back in.
@@ -146,17 +172,17 @@ class LeWM(nn.Module):
         Only the last frame seen is used: the actions that led to it are not given, and the predictor needs them.
 
         Args:
-            latents: latents of the frames seen so far, [B, T0, D].
+            latents: latents of the frames seen so far, [B, T0, P].
             actions: candidate sequences in environment units, [B, S, H, A].
             state: unused; LeWM predicts from pixels alone.
 
         Returns:
-            The predicted latent after each action, [B, S, H, D].
+            The predicted latent after each action, [B, S, H, P].
         """
 
         samples, horizon = actions.shape[1:3]
         plans = actions.flatten(0, 1)  # [B * S, H, A]
-        imagined = latents[:, None, -1:].expand(-1, samples, -1, -1).flatten(0, 1)  # [B * S, 1, D]
+        imagined = latents[:, None, -1:].expand(-1, samples, -1, -1).flatten(0, 1)  # [B * S, 1, P]
         for h in range(horizon):
             first = max(0, h + 1 - self.history_size)
             predicted = self.predict(imagined[:, first:], plans[:, first : h + 1])[:, -1:]
@@ -167,8 +193,8 @@ class LeWM(nn.Module):
         """Squared distance between the last predicted latent and the goal's.
 
         Args:
-            predicted: [B, S, H, D], from rollout.
-            goal: the latent of each goal frame, [B, D].
+            predicted: [B, S, H, P], from rollout.
+            goal: the latent of each goal frame, [B, P].
 
         Returns:
             [B, S].

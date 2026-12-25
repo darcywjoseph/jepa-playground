@@ -44,7 +44,7 @@ PREDICTOR_SIZES = {
     "conditioning_dimension",
 }
 # what a view maker's constructor may ask for that no views setting gives.
-VIEW_SIZES = {"grid_size", "num_time_steps"}
+VIEW_SIZES = {"grid_size", "num_time_steps", "conditioning_columns"}
 PREDICTION_LOSSES = {"smooth_l1": losses.smooth_l1, "l1": losses.l1, "mse": losses.mse}
 REGULARIZERS = {"none": None, "sigreg": regularizers.sigreg, "vicreg": regularizers.vicreg}
 # whether the regulariser also sees the target's embeddings.
@@ -140,33 +140,46 @@ def view_maker(name: str) -> type[views.ViewMaker]:
     if not (hasattr(part, "provides") and hasattr(part, "wrap")):
         raise ValueError(
             f"views.type is {name!r}, which is not a view maker. Make it a subclass of "
-            "jepa_playground.views.MaskedViews, or of AugmentedViews for whole views of an image."
+            "jepa_playground.views.MaskedViews, of AugmentedViews for whole views of an image, or of WindowViews for "
+            "windows of frames."
         )
     return cast(type[views.ViewMaker], part)
 
 
-def build_views(views_config: dict[str, Any], grid_size: int, num_time_steps: int = 1) -> views.CheckedViews:
+def build_views(
+    views_config: dict[str, Any],
+    grid_size: int,
+    num_time_steps: int = 1,
+    conditioning: Mapping[str, int] | None = None,
+) -> views.CheckedViews:
     """Returns the view maker views.type names, given the other settings of the section and the sizes it takes.
 
     Args:
         views_config: the config's views section.
         grid_size: patches along a side of the encoder's input.
         num_time_steps: tubelets along time of a clip, 1 for an image.
+        conditioning: the width of each column of a window that makes the conditioning, in the order they go in.
 
     Raises:
-        ValueError: if the view maker does not say how many masks, or whole views, it makes of an input.
+        ValueError: if the view maker does not say how many masks, whole views or frames it makes of an input.
     """
 
     name = views_config["type"]
     part = view_maker(name)
-    available = {**views_config, "grid_size": grid_size, "num_time_steps": num_time_steps}
+    columns = conditioning or {}
+    available = {
+        **views_config,
+        "grid_size": grid_size,
+        "num_time_steps": num_time_steps,
+        "conditioning_columns": tuple(columns),
+    }
     with outside_code("views.type", name):
         maker = part(**{key: available[key] for key in constructor_arguments(part) if key in available})
-    needed = ["num_masks", "num_views"] if maker.provides is None else ["num_masks"]
-    missing = [attribute for attribute in needed if not hasattr(maker, attribute)]
+    counts = {None: ["num_views"], "conditioning": ["num_frames"]}
+    missing = [each for each in ["num_masks", *counts.get(maker.provides, [])] if not hasattr(maker, each)]
     if missing:
         raise ValueError(f"views.type is {name!r}, a class without {' or '.join(missing)}, which it must have.")
-    return views.CheckedViews(maker, name, tokens_per_input=grid_size**2 * num_time_steps)
+    return views.CheckedViews(maker, name, grid_size**2 * num_time_steps, sum(columns.values()))
 
 
 def constructor_arguments(part: type) -> dict[str, inspect.Parameter]:
@@ -182,6 +195,13 @@ def constructor_arguments(part: type) -> dict[str, inspect.Parameter]:
         if not any(argument.kind is argument.VAR_KEYWORD for argument in arguments):
             break
     return found
+
+
+def projected_dimension(model_config: dict[str, Any]) -> int:
+    """Returns the width of what the projector gives, which is the encoder's without one."""
+
+    projects = model_config.get("projector", "none") != "none"
+    return int(model_config["projector_dimension" if projects else "embedding_dimension"])
 
 
 def build_predictor(
@@ -204,7 +224,6 @@ def build_predictor(
     """
 
     part = lookup(PREDICTORS, model_config["predictor"], "model.predictor")
-    projects = model_config.get("projector", "none") != "none"
     settings = {
         key.removeprefix("predictor_"): value for key, value in model_config.items() if key.startswith("predictor_")
     }
@@ -212,7 +231,7 @@ def build_predictor(
         **settings,
         "grid_size": vit.grid_size,
         "num_time_steps": vit.num_time_steps,
-        "embedding_dimension": model_config["projector_dimension" if projects else "embedding_dimension"],
+        "embedding_dimension": projected_dimension(model_config),
         "action_dimension": action_dimension,
         "state_dimension": state_dimension,
         "conditioning_dimension": action_dimension + state_dimension,
@@ -260,6 +279,16 @@ def check_regularizer_input(loss_config: dict[str, Any]) -> None:
         raise ValueError(
             "loss.regularizer_input is 'context_and_target', which needs loss.target=backprop: with "
             f"{loss_config['target']!r} no gradient reaches the target's embeddings."
+        )
+
+
+def check_no_copy(loss_config: dict[str, Any]) -> None:
+    """Raises ValueError for a target made by an EMA copy, for a method that keeps none."""
+
+    target = loss_config["target"]
+    if targets.TARGETS[target].copies:
+        raise ValueError(
+            f"loss.target is {target!r}, but this method keeps no EMA copy of its encoder. Use stopgrad or backprop."
         )
 
 
@@ -377,8 +406,42 @@ def check_augmented(config: dict[str, Any]) -> None:
     try_batch(maker, (3, model["image_size"], model["image_size"]), config["data"]["batch_size"])
 
 
-def try_batch(maker: views.CheckedViews, input_shape: tuple[int, ...], batch_size: int) -> None:
+def check_windows(config: dict[str, Any], conditioning: Mapping[str, int]) -> None:
+    """Raises ValueError for views or a predictor that a method predicting the next frame of a window cannot use.
+
+    Args:
+        conditioning: as `build_views` takes it.
+    """
+
+    model, name = config["model"], config["views"]["type"]
+    provides = view_maker(name).provides
+    if provides != "conditioning":
+        raise ValueError(
+            f"views.type is {name!r}, which gives {provides or 'whole views of an image'}, but this method trains on "
+            "windows of frames with a conditioning for each."
+        )
+    check_predictor(model, provides)
+    maker = build_views(config["views"], model["image_size"] // model["patch_size"], conditioning=conditioning)
+    if maker.num_frames < 2:
+        raise ValueError(
+            f"views.type is {name!r}, whose num_frames is {maker.num_frames}, but a window needs at least 2: one to "
+            "predict from and the one after it."
+        )
+    input_shape = (maker.num_frames, 3, model["image_size"], model["image_size"])
+    try_batch(maker, input_shape, config["data"]["batch_size"], conditioning)
+
+
+def try_batch(
+    maker: views.CheckedViews,
+    input_shape: tuple[int, ...],
+    batch_size: int,
+    conditioning: Mapping[str, int] | None = None,
+) -> None:
     """Makes one batch of noise and leaves torch's generator as it was. Warns of targets the context shows.
+
+    Args:
+        input_shape: that of one input the model takes.
+        conditioning: as `build_views` takes it. The noise is then windows of an episode, not (input, label) pairs.
 
     Raises:
         ValueError: if a model cannot train on the batch, or the package refuses to make it.
@@ -387,16 +450,22 @@ def try_batch(maker: views.CheckedViews, input_shape: tuple[int, ...], batch_siz
 
     chosen = f"views.type is {maker.name!r}"
     with torch.random.fork_rng(devices=[]):
-        image = torch.randn(*input_shape)
-        # two labels, so that views of different images next to each other do not pass for those of one.
-        noise = cast(Dataset, [(image, index % 2) for index in range(batch_size)])
+        noise: list[Any]
+        if conditioning is None:
+            image = torch.randn(*input_shape)
+            # two labels, so that views of different images next to each other do not pass for those of one.
+            noise = [(image, index % 2) for index in range(batch_size)]
+        else:
+            columns = {name: torch.randn(input_shape[0], width) for name, width in conditioning.items()}
+            pixels = torch.randint(0, 256, input_shape, dtype=torch.uint8).movedim(-3, -1)
+            noise = [{"pixels": pixels, **columns}] * batch_size
         try:
-            data: Any = maker.wrap(noise)
+            data: Any = maker.wrap(cast(Dataset, noise))
             samples = [data[index % len(data)] for index in range(batch_size)]
         except Exception as error:  # its wrap may need what only the real dataset has.
             logger.warning(
-                f"{chosen}, whose wrap does not take a list of (input, label) pairs, so no batch was tried before "
-                f"the run: {error}"
+                f"{chosen}, whose wrap does not take a plain list of samples, so no batch was tried before the run: "
+                f"{error}"
             )
             return
         try:

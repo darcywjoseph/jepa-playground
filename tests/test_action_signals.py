@@ -19,6 +19,7 @@ from jepa_playground.predictor import NoPredictor
 from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.lewm.model import LeWM
 from jepa_playground.variants.vjepa2.model_ac import VJEPA2AC
+from jepa_playground.views import Batch
 from jepa_playground.world_model import channels_first
 from tests.conftest import as_overrides, randomise, shipped_config
 from tests.test_bench import tiny_config
@@ -40,10 +41,8 @@ class Predicts(nn.Module):
 
 
 def test_the_signals_of_lewm_worked_out_by_hand() -> None:
-    encoder = nn.Identity()
-    encoder.class_token = True  # type: ignore[assignment]
     # each window moves by its action at every step, and the model predicts 1 too far.
-    model = LeWM(encoder, nn.Identity(), Predicts(lambda x, actions: x + actions + 1), 1, 2, action_block=1)
+    model = LeWM(nn.Identity(), nn.Identity(), Predicts(lambda x, actions: x + actions + 1), 1, 2, action_block=1)
     actions = torch.tensor([1.0, 2.0, -1.0]).view(3, 1, 1) * torch.arange(1, 7).view(1, 6, 1)
     positions = actions.cumsum(dim=1) - actions
     actions[:, -1] = torch.nan  # an episode's last step has none
@@ -198,7 +197,11 @@ def training_loss(variant: str, model: Any, data: dict[str, torch.Tensor], actio
     """The prediction loss the method's training step gives the first steps of windows with one of their actions."""
 
     frames, taken = normalised(channels_first(data["pixels"][:, :steps])), data[actions][:, :steps]
-    batch = (frames, taken) if variant == "lewm" else (frames, data["proprio"][:, :steps], taken[:, :-1])
+    batch = (
+        Batch(frames, None, [], taken[:, :-1])
+        if variant == "lewm"
+        else (frames, data["proprio"][:, :steps], taken[:, :-1])
+    )
     module: Any = sys.modules[variants.METHODS[variant].build.__module__]
     terms = module.training_step(model.eval(), batch, 0)
     return float(terms["prediction_loss" if variant == "lewm" else "loss"])
@@ -208,7 +211,9 @@ def loss_config(variant: str, tmp_path: pathlib.Path) -> dict[str, Any]:
     """A tiny config whose loss is none of the defaults of the code."""
 
     config = tiny_config(variant, tmp_path / "no-data")
-    if variant == "vjepa2_ac":
+    if variant == "lewm":
+        config["loss"].update(prediction="smooth_l1", target="stopgrad", target_normalization="layer_norm")
+    else:
         config["data"]["num_frames"] = 6
         config["loss"].update(prediction="mse", auto_steps=2)
     return config
@@ -307,7 +312,7 @@ TOY_RUNS: dict[str, tuple[str, dict[str, Any]]] = {
             "data": {"fake_data": True, "frameskip": 1, "num_workers": 0, "batch_size": 32},
             "model": {
                 **{"image_size": 64, "patch_size": 16, "embedding_dimension": 32, "depth": 1, "num_heads": 2},
-                **{"projector_hidden": 64, "predictor_depth": 2, "predictor_num_heads": 2},
+                **{"projector_hidden": [64], "projector_dimension": 32, "predictor_depth": 2, "predictor_num_heads": 2},
                 **{"predictor_head_dimension": 16, "predictor_mlp_dimension": 64, "predictor_output_hidden": 64},
             },
             "optimization": {"lr": 1e-3},

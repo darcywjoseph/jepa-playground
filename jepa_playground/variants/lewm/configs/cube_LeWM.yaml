@@ -21,8 +21,14 @@ data:
   num_workers: 6
   fake_data: false # true = a few episodes of noise, for tests and benchmarks
 
+views:
+  type: windows # a key of VIEWS in jepa_playground.views
+  num_frames: 4 # frames of a window; the predictor sees all but the last. official: 4 (2 for TwoRoom)
+
 model:
   encoder: vit # a key of ENCODERS in jepa_playground.components
+  pool: class_token # class_token | mean (of the patch tokens)
+  projector: mlp # mlp | none (its output is the latent, which is predicted, regularised and planned in)
   image_size: 224
   patch_size: 14
   embedding_dimension: 192 # ViT-tiny, as the official encoder
@@ -30,8 +36,9 @@ model:
   num_heads: 3
   norm_eps: 1.0e-12 # the layer norm epsilon of the Hugging Face ViT the official code uses
   action_dimension: 5 # of one environment action; the model's input is frameskip times this
-  history_size: 3 # frames the predictor sees; a training window is one more. official: 3 (1 for TwoRoom)
-  projector_hidden: 2048
+  projector_hidden: [2048] # width of each hidden layer, any number of them
+  projector_activation: gelu # relu | gelu
+  projector_dimension: 192 # width of the latent
   predictor: causal_adaln # causal_adaln | none (no predictor: the next latent is guessed to be the same)
   predictor_depth: 6
   predictor_num_heads: 16
@@ -41,7 +48,11 @@ model:
   predictor_output_hidden: 2048 # hidden width of the MLP that ends the predictor
 
 loss:
+  prediction: mse # mse | l1 | smooth_l1 (between each predicted latent and the next frame's)
+  target: backprop # backprop | stopgrad (whether the loss also reaches the encoder through the next frame's latent)
+  target_normalization: none # none | layer_norm (each target to mean 0 and spread 1)
   regularizer: sigreg # sigreg | vicreg | none (a penalty on each time step's latents against collapse)
+  regularizer_input: context_and_target # context_and_target (every frame of a window) | context (all but the last)
   regularizer_weight: 0.09 # lambda: loss = prediction loss + lambda * penalty. official code: 0.09; paper: 0.1
   sigreg_num_slices: 1024 # random directions SIGReg tests along
 

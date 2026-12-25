@@ -8,16 +8,14 @@ import sys
 
 import pytest
 import torch
-from torch import nn
 
 from jepa_playground import results, training
 from jepa_playground.config import load_config
 from jepa_playground.data.episodes import append_episodes, split_episodes
-from jepa_playground.encoder import VisionTransformer
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.eval import world
 from jepa_playground.variants.lewm import train as lewm_train
-from jepa_playground.variants.lewm.model import LeWM, from_official
+from jepa_playground.variants.lewm.model import from_official
 from jepa_playground.world_model import WorldModel
 from tests.conftest import VARIANTS, assert_each_action_matters, randomise, shipped_config
 from tests.test_bench import tiny_config
@@ -33,8 +31,8 @@ def build(tmp_path: pathlib.Path) -> tuple[lewm_train.LeWM, torch.Tensor, torch.
     torch.manual_seed(0)
     model, _, loader = lewm_train.build(tiny_config("lewm", tmp_path), CPU)
     randomise(model.predictor)
-    frames, actions = next(iter(loader))
-    return model.eval(), frames, actions
+    batch = next(iter(loader))
+    return model.eval(), batch.inputs, batch.conditioning
 
 
 @pytest.mark.parametrize("steps", [3, 6])
@@ -51,11 +49,11 @@ def test_the_loss_refuses_windows_that_are_not_one_step_longer_than_the_history(
 def test_the_loss_is_the_error_of_each_next_latent_plus_the_weighted_penalty(tmp_path: pathlib.Path) -> None:
     model, frames, actions = build(tmp_path)
     latents = model.encode(frames)
-    assert_each_action_matters(lambda taken: model.predict(latents[:, :3], taken), actions[:, :3])
+    assert_each_action_matters(lambda taken: model.predict(latents[:, :3], taken), actions)
 
     terms = model(frames, actions, step=3)
 
-    predicted = model.predict(latents[:, :3], actions[:, :3])
+    predicted = model.predict(latents[:, :3], actions)
     torch.testing.assert_close(terms["prediction_loss"], (predicted - latents[:, 1:]).square().mean())
     expected = terms["prediction_loss"] + model.regularizer_weight * terms["regularizer_loss"]
     torch.testing.assert_close(terms["loss"], expected)
@@ -150,7 +148,7 @@ def test_fake_data_gives_the_diagnostics_as_much_as_a_shipped_run_and_trains_on_
     path: pathlib.Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     config = load_config(str(path), ["data.fake_data=true", "model.image_size=4"])
-    steps, frameskip = config["model"]["history_size"] + 1, config["data"]["frameskip"]
+    steps, frameskip = config["views"]["num_frames"], config["data"]["frameskip"]
 
     frames, _ = lewm_train.held_out_frames(config, 384)
     windows = world.logged_windows(
@@ -165,6 +163,17 @@ def test_fake_data_gives_the_diagnostics_as_much_as_a_shipped_run_and_trains_on_
     assert training_windows.indices == alone.indices and len(training_windows.episodes) == 5
     trained_on = episodes.columns["pixels"].flatten(1)
     assert not (held_out[0]["pixels"].flatten(1)[:, None] == trained_on).all(dim=-1).any()
+
+
+def test_the_patches_drawn_of_an_encoder_without_a_class_token_are_all_of_them(tmp_path: pathlib.Path) -> None:
+    overrides = [each for each in lewm_overrides(tmp_path) if not each.startswith("model.projector_")]
+    settings = ["model.pool=mean", "model.projector=none", "logging.media_every=1", "optimization.max_steps=1"]
+
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        run_main(monkeypatch, training.main, LEWM_CONFIG, [*overrides, *settings])
+
+    media = tmp_path / "runs/lewm_pusht/media"
+    assert {path.name for path in media.iterdir()} >= {"patch_features", "spectrum"}
 
 
 def test_the_shipped_schedule_moves_the_learning_rate_every_step_as_the_official_code_does(
@@ -207,12 +216,6 @@ def test_a_lewm_run_names_its_environment_only_when_its_file_name_names_exactly_
         "does not name its environment; give env= one of: cube, pusht, reacher, scene, toy, tworoom."
         in capsys.readouterr().err
     )
-
-
-def test_an_encoder_without_a_class_token_is_refused() -> None:
-    encoder = VisionTransformer(image_size=8, patch_size=4, embedding_dimension=16, depth=1, num_heads=2)
-    with pytest.raises(ValueError, match="class_token=True"):
-        LeWM(encoder, nn.Identity(), nn.Identity(), action_dimension=2, action_block=1)
 
 
 def as_published(state: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
@@ -271,21 +274,21 @@ def test_weights_under_the_published_names_load_into_the_model_and_predict_the_s
 
     torch.testing.assert_close(fresh.encode(frames), model.encode(frames), atol=1e-4, rtol=0)
     latents = model.encode(frames)[:, :3]
-    assert_each_action_matters(lambda taken: model.predict(latents, taken), actions[:, :3])
-    torch.testing.assert_close(fresh.predict(latents, actions[:, :3]), model.predict(latents, actions[:, :3]))
+    assert_each_action_matters(lambda taken: model.predict(latents, taken), actions)
+    torch.testing.assert_close(fresh.predict(latents, actions), model.predict(latents, actions))
 
 
 @pytest.mark.parametrize(
-    ("name", "model"),
+    ("name", "changed"),
     [
-        ("cube", {"action_dimension": 5}),
+        ("cube", {"model": {"action_dimension": 5}}),
         ("reacher", {}),
-        ("scene", {"action_dimension": 5}),
-        ("tworoom", {"history_size": 1}),
+        ("scene", {"model": {"action_dimension": 5}}),
+        ("tworoom", {"views": {"num_frames": 2}}),
     ],
 )
 def test_a_lewm_config_differs_from_the_pusht_one_only_in_its_run_its_data_and_what_its_environment_needs(
-    name: str, model: dict[str, int]
+    name: str, changed: dict[str, dict[str, int]]
 ) -> None:
     pusht, other = (
         shipped_config("lewm/configs/pusht_LeWM.yaml", []),
@@ -294,5 +297,6 @@ def test_a_lewm_config_differs_from_the_pusht_one_only_in_its_run_its_data_and_w
 
     assert other["run"]["name"] == f"lewm_{name}" and other["data"]["path"] != pusht["data"]["path"]
     pusht["run"]["name"], pusht["data"]["path"] = other["run"]["name"], other["data"]["path"]
-    pusht["model"].update(model)
+    for section, values in changed.items():
+        pusht[section].update(values)
     assert other == pusht

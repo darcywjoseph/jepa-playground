@@ -13,7 +13,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader
 
-from jepa_playground import components, runtime, targets, training, variants
+from jepa_playground import components, runtime, training, variants
 from jepa_playground.data import images
 from jepa_playground.encoder import init_weights
 from jepa_playground.eval import diagnostics, online, visualize
@@ -170,11 +170,7 @@ def check(config: dict[str, Any]) -> None:
 
     images.check(config)
     components.check_augmented(config)
-    target = config["loss"]["target"]
-    if targets.TARGETS[target].copies:
-        raise ValueError(
-            f"loss.target is {target!r}, but this method keeps no EMA copy of its encoder. Use stopgrad or backprop."
-        )
+    components.check_no_copy(config["loss"])
 
 
 variants.register("lejepa", variants.Method(build, training_step, images.load_split, check=check, train=train))

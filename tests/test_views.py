@@ -14,13 +14,32 @@ from torch.utils.data import Dataset, Subset, default_collate
 
 from jepa_playground import components, training
 from jepa_playground.config import OutsideError, load_config
+from jepa_playground.data import normalised
+from jepa_playground.data.episodes import Episodes
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.lejepa import train as lejepa_train
+from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.vjepa import train as vjepa_train
-from jepa_playground.views import AugmentedViews, Batch, Mask, MaskedViews, MultiBlock3DViews, MultiBlockViews
+from jepa_playground.views import (
+    AugmentedViews,
+    Batch,
+    Mask,
+    MaskedViews,
+    MultiBlock3DViews,
+    MultiBlockViews,
+    WindowViews,
+)
 from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, VARIANTS, as_overrides
 from tests.test_components import tiny_overrides
-from tests.test_train_smoke import LEJEPA_CONFIG, TINY_LEJEPA_MODEL, TINY_VIDEO_MODEL, VJEPA_CONFIG, run_main
+from tests.test_train_smoke import (
+    LEJEPA_CONFIG,
+    LEWM_CONFIG,
+    TINY_LEJEPA_MODEL,
+    TINY_LEWM_MODEL,
+    TINY_VIDEO_MODEL,
+    VJEPA_CONFIG,
+    run_main,
+)
 
 GRID = 8
 TIME_STEPS = 4
@@ -264,6 +283,32 @@ def test_multiblock_redraws_targets_on_a_small_grid_instead_of_failing() -> None
                 assert not set(context_row.tolist()) & set(target_row.tolist())
 
 
+def test_windows_give_the_action_and_state_of_each_frame_but_the_last_in_the_order_the_method_names_them() -> None:
+    # every number of a row is the row it is of, the state 100 more and the second number of an action half more.
+    rows = torch.arange(9.0)
+    episode = {
+        "pixels": rows.byte().view(-1, 1, 1, 1).expand(-1, 2, 4, 3),
+        "action": torch.stack([rows, rows + 0.5], dim=1),
+        "state": rows[:, None] + 100,
+    }
+    episodes = Episodes.from_episodes([episode], num_steps=3, frameskip=2)
+    samples = [episodes[1], episodes[4]]  # frames 1, 3, 5 and 4, 6, 8
+
+    batch = WindowViews(num_frames=3, conditioning_columns=("action", "state"))(samples)
+    swapped = WindowViews(num_frames=3, conditioning_columns=("state", "action"))(samples)
+
+    assert batch.inputs.dtype == torch.uint8 and batch.inputs.shape == (2, 3, 3, 2, 4)
+    assert batch.inputs[:, :, 0, 0, 0].tolist() == [[1, 3, 5], [4, 6, 8]]
+    assert batch.labels is None and batch.masks == []
+    assert batch.conditioning is not None and swapped.conditioning is not None
+    # a frame's action is that of its row and of the row the frameskip leaves out.
+    assert batch.conditioning.tolist() == [
+        [[1, 1.5, 2, 2.5, 101], [3, 3.5, 4, 4.5, 103]],
+        [[4, 4.5, 5, 5.5, 104], [6, 6.5, 7, 7.5, 106]],
+    ]
+    assert swapped.conditioning[1].tolist() == [[104, 4, 4.5, 5, 5.5], [106, 6, 6.5, 7, 7.5]]
+
+
 class RandomPatches(MaskedViews):
     """Shows a random share of the patches and predicts the rest."""
 
@@ -303,6 +348,11 @@ class SaysNoCount:
 
 class SaysNoViews(SaysNoCount):
     provides = None
+    num_masks = 0
+
+
+class SaysNoLength(SaysNoCount):
+    provides = "conditioning"
     num_masks = 0
 
 
@@ -462,6 +512,68 @@ def test_augmented_views_in_a_file_of_ones_own_train_lejepa_and_are_evaluated_an
     assert status == 0, output
 
 
+DIMMED = '''
+import os
+import pathlib
+
+import torch
+from torch.utils.data import Dataset, Subset
+
+from jepa_playground.views import Batch
+
+
+class Dimmed:
+    """Windows of frames, each window darkened by a share of its own, with noise added to the actions."""
+
+    provides = "conditioning"
+    num_masks = 0
+
+    def __init__(self, num_frames: int, noise: float, conditioning_columns: tuple, darkest: float = 0.5) -> None:
+        self.num_frames, self.noise, self.darkest = num_frames, noise, darkest
+        [self.column] = conditioning_columns
+
+    def wrap(self, dataset: Dataset) -> Dataset:
+        return Subset(dataset, range(0, len(dataset), 2))
+
+    def __call__(self, samples: list) -> Batch:
+        frames = torch.stack([window["pixels"] for window in samples]).movedim(-1, 2)
+        shares = self.darkest + (1 - self.darkest) * torch.rand(len(frames), 1, 1, 1, 1)
+        actions = torch.stack([window[self.column] for window in samples])[:, :-1]
+        with pathlib.Path("drawn.txt").open("a") as file:
+            file.write(f"{os.getpid()} {self.noise} {self.column} {list(frames.shape)}\\n")
+        return Batch((frames * shares).byte(), None, [], actions + self.noise * torch.randn_like(actions))
+'''
+
+
+def test_windows_in_a_file_of_ones_own_train_lewm_and_are_evaluated_and_benchmarked_from_the_command_line(
+    tmp_path: pathlib.Path,
+) -> None:
+    (tmp_path / "dim.py").write_text(DIMMED)
+    config_with_views(tmp_path / "mine.yaml", LEWM_CONFIG, {"type": "dim.Dimmed", "num_frames": 4, "noise": 0.1})
+    data = {"fake_data": True, "batch_size": 8, "num_workers": 2, "test_fraction": 0.5}
+    tiny = as_overrides({"model": TINY_LEWM_MODEL, "data": data})
+    overrides = [*tiny, "runtime.device=cpu", "optimization.max_steps=2", "views.noise=0.3", "views.num_frames=3"]
+
+    status, output = command(tmp_path, "train", "mine.yaml", *overrides, "run.dir=runs", "run.name=dimmed")
+    assert status == 0, output
+    saved = yaml.safe_load((tmp_path / "runs/dimmed/config.yaml").read_text())
+    assert saved["views"] == {"type": "dim.Dimmed", "num_frames": 3, "noise": 0.3, "darkest": 0.5}
+    weights = torch.load(tmp_path / "runs/dimmed/ckpt.pt")["model"]
+    assert weights["predictor.transformer.pos_embedding"].shape == (1, 2, 16)
+    drawn = [line.split(" ", 1) for line in (tmp_path / "drawn.txt").read_text().splitlines()]
+    # the command itself tries one batch, and each worker draws its own.
+    assert len({process for process, _ in drawn}) == 3
+    assert {rest for _, rest in drawn} == {"0.3 action [8, 3, 3, 28, 28]"}
+
+    status, output = command(tmp_path, "eval", "runs/dimmed", "rollout", "windows=4", "--device", "cpu")
+    assert status == 0 and (tmp_path / "runs/dimmed/result-rollout.json").is_file(), output
+
+    status, output = command(
+        tmp_path, "bench", "mine.yaml", *overrides, "--warmup", "0", "--steps", "1", "--data-batches", "1"
+    )
+    assert status == 0, output
+
+
 def test_a_config_with_a_mask_of_ones_own_is_still_checked_against_the_shipped_one(tmp_path: pathlib.Path) -> None:
     path = config_with_views(tmp_path / "mine.yaml", IJEPA_CONFIG, {"type": RANDOM_PATCHES, "visible_share": 0.5})
     text = pathlib.Path(path).read_text()
@@ -503,8 +615,8 @@ def test_a_config_with_a_mask_of_ones_own_is_still_checked_against_the_shipped_o
             IJEPA_CONFIG,
             {"type": "rows"},
             [],
-            "views.type is 'rows', which is not known. Set it to one of: multiblock, multiblock_3d, augmented, or to "
-            "a class of your own, as module.Class from the directory you run in.",
+            "views.type is 'rows', which is not known. Set it to one of: multiblock, multiblock_3d, augmented, "
+            "windows, or to a class of your own, as module.Class from the directory you run in.",
         ),
         (IJEPA_CONFIG, {"type": "no_such_file.Rows"}, [], "there is no module named 'no_such_file'. Set it to one of"),
         (IJEPA_CONFIG, {"type": "tests.test_views.Rows"}, [], "tests.test_views has no class 'Rows'. Set it to one of"),
@@ -523,7 +635,21 @@ def test_a_config_with_a_mask_of_ones_own_is_still_checked_against_the_shipped_o
         (LEJEPA_CONFIG, {"type": "augmented"}, [], "Missing config key views.num_views."),
         (LEJEPA_CONFIG, {"type": "augmented", "num_views": 2, "num_crops": 6}, [], "Unknown config key views.num_"),
         (LEJEPA_CONFIG, {"type": "no_such_file.Views"}, [], "there is no module named 'no_such_file'. Set it to one"),
-        (LEJEPA_CONFIG, {"type": "pathlib.Path"}, [], "views.MaskedViews, or of AugmentedViews for whole views of an"),
+        (IJEPA_CONFIG, {"type": "windows", "num_frames": 4}, [], "'windows', which makes no masks, but this method"),
+        (LEJEPA_CONFIG, {"type": "windows", "num_frames": 4}, [], "'windows', which gives conditioning, but this"),
+        (LEWM_CONFIG, {"type": "multiblock"}, [], "gives positions, but this method trains on windows of frames with"),
+        (LEWM_CONFIG, {"type": "augmented"}, [], "gives whole views of an image, but this method trains on windows"),
+        (LEWM_CONFIG, {"type": "windows"}, [], "Missing config key views.num_frames."),
+        (
+            LEWM_CONFIG,
+            {"type": "windows", "num_frames": 4, "conditioning_columns": ["state"]},
+            [],
+            "Unknown config key views.conditioning_columns.",
+        ),
+        (LEWM_CONFIG, {"type": f"{__name__}.FixedWindows"}, [], "FixedWindows', which needs views.num_frames in the"),
+        (LEWM_CONFIG, {"type": f"{__name__}.SaysNoLength"}, [], "SaysNoLength', a class without num_frames, which it"),
+        (LEWM_CONFIG, {"type": "no_such_file.Windows"}, [], "there is no module named 'no_such_file'. Set it to one"),
+        (LEJEPA_CONFIG, {"type": "pathlib.Path"}, [], "views.MaskedViews, of AugmentedViews for whole views of an"),
     ],
 )
 def test_views_that_cannot_work_are_refused_in_one_line_before_the_run_directory_is_made(
@@ -685,6 +811,124 @@ def test_views_without_labels_are_taken(tmp_path: pathlib.Path, monkeypatch: pyt
     views = {"type": FIXED_VIEWS, "num_views": 3}
 
     lejepa_train.check(load_config(config_with_views(tmp_path / "mine.yaml", LEJEPA_CONFIG, views)))
+
+
+class FixedWindows(WindowViews):
+    """Returns the batch a test makes of the one it would have returned."""
+
+    change: Any = None
+
+    def __call__(self, samples: list) -> Batch:
+        batch: Batch = type(self).change(super().__call__(samples))
+        return batch
+
+
+FIXED_WINDOWS = f"{__name__}.{FixedWindows.__name__}"
+WRONG_WINDOWS: dict[str, tuple[Any, str]] = {
+    "no batch": (tuple, "it must be a views.Batch, not tuple."),
+    "a frame too few": (
+        lambda batch: batch._replace(inputs=batch.inputs[:, 1:], conditioning=batch.conditioning[:, 1:]),
+        "its inputs have shape [4, 2, 3, 28, 28], but must be a tensor [4, 3, 3, H, W]: num_frames is 3, for each of 4",
+    ),
+    "a frame too many": (
+        lambda batch: batch._replace(inputs=batch.inputs[:, [0, 1, 2, 2]]),
+        "its inputs have shape [4, 4, 3, 28, 28], but must be a tensor [4, 3, 3, H, W]",
+    ),
+    "a window missing": (
+        lambda batch: batch._replace(inputs=batch.inputs[1:], conditioning=batch.conditioning[1:]),
+        "its inputs have shape [3, 3, 3, 28, 28], but must be a tensor [4, 3, 3, H, W]",
+    ),
+    "colours last": (
+        lambda batch: batch._replace(inputs=batch.inputs.movedim(2, -1)),
+        "its inputs have shape [4, 3, 28, 28, 3], but must be a tensor [4, 3, 3, H, W]",
+    ),
+    "frames in one dimension": (
+        lambda batch: batch._replace(inputs=batch.inputs.flatten(0, 1)),
+        "its inputs have shape [12, 3, 28, 28], but must be a tensor [4, 3, 3, H, W]",
+    ),
+    "a list": (lambda batch: batch._replace(inputs=list(batch.inputs)), "its inputs have type list, but must be a"),
+    "frames in double precision": (
+        lambda batch: batch._replace(inputs=batch.inputs.double()),
+        "its inputs are torch.float64, but must be torch.uint8, or torch.float32 if normalised.",
+    ),
+    "an action for the last frame": (
+        lambda batch: batch._replace(conditioning=batch.conditioning[:, [0, 1, 1]]),
+        "its conditioning has shape [4, 3, 10], but must be a tensor [4, 2, 10]: for each window, a row of 10 numbers",
+    ),
+    "an action missing": (
+        lambda batch: batch._replace(conditioning=batch.conditioning[:, 1:]),
+        "its conditioning has shape [4, 1, 10], but must be a tensor [4, 2, 10]",
+    ),
+    "the actions of a window missing": (
+        lambda batch: batch._replace(conditioning=batch.conditioning[1:]),
+        "its conditioning has shape [3, 2, 10], but must be a tensor [4, 2, 10]",
+    ),
+    "one number of an action": (
+        lambda batch: batch._replace(conditioning=batch.conditioning[..., :1]),
+        "its conditioning has shape [4, 2, 1], but must be a tensor [4, 2, 10]",
+    ),
+    "no actions": (lambda batch: batch._replace(conditioning=None), "its conditioning has type NoneType, but must be"),
+    "actions in whole numbers": (
+        lambda batch: batch._replace(conditioning=batch.conditioning.long()),
+        "its conditioning is torch.int64, but must be torch.float32.",
+    ),
+    "actions in double precision": (
+        lambda batch: batch._replace(conditioning=batch.conditioning.double()),
+        "its conditioning is torch.float64, but must be torch.float32.",
+    ),
+    "masks": (
+        lambda batch: batch._replace(masks=[Mask(CONTEXT, [TARGET])]),
+        "num_masks is 0, but its number of masks is 1.",
+    ),
+}
+
+
+def windows_config(tmp_path: pathlib.Path) -> dict[str, Any]:
+    """A tiny LeWM config with `FixedWindows` of 3 frames, in batches of BATCH."""
+
+    path = config_with_views(tmp_path / "mine.yaml", LEWM_CONFIG, {"type": FIXED_WINDOWS, "num_frames": 3})
+    data = {"fake_data": True, "batch_size": BATCH, "num_workers": 0}
+    return load_config(path, as_overrides({"model": TINY_LEWM_MODEL, "data": data}))
+
+
+@pytest.mark.parametrize(("change", "message"), WRONG_WINDOWS.values(), ids=WRONG_WINDOWS)
+def test_windows_a_model_cannot_train_on_are_refused_before_the_run_and_in_each_batch(
+    change: Any, message: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(FixedWindows, "change", staticmethod(change))
+    config = windows_config(tmp_path)
+
+    with pytest.raises(ValueError, match=re.escape(message)) as refused:
+        lewm_train.check(config)
+    assert str(refused.value).startswith(f"views.type is {FIXED_WINDOWS!r}, which made a batch that cannot be used: ")
+    loader = lewm_train.build(config, torch.device("cpu"))[2]
+    with pytest.raises(ValueError, match=re.escape(str(refused.value))):
+        next(iter(loader))
+
+
+def test_windows_of_frames_of_another_size_than_the_model_takes_are_refused_before_the_run(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        FixedWindows, "change", staticmethod(lambda batch: batch._replace(inputs=batch.inputs[..., :14, :14]))
+    )
+
+    message = "inputs of shape [3, 3, 14, 14], but the model takes [3, 3, 28, 28]."
+    with pytest.raises(ValueError, match=re.escape(message)):
+        lewm_train.check(windows_config(tmp_path))
+
+
+def test_windows_may_be_normalised_already(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        FixedWindows, "change", staticmethod(lambda batch: batch._replace(inputs=normalised(batch.inputs)))
+    )
+    config = windows_config(tmp_path)
+
+    lewm_train.check(config)
+    model, _, loader = lewm_train.build(config, torch.device("cpu"))
+    batch = next(iter(loader))
+
+    assert batch.inputs.dtype == torch.float32 and lewm_train.training_step(model, batch, 0)["loss"].isfinite()
 
 
 class BatchesItself(Fixed):
@@ -875,10 +1119,12 @@ def test_a_target_may_share_tokens_with_the_context_and_the_check_says_how_many(
         (ijepa_train, "ijepa/cifar10_IJEPA"),
         (vjepa_train, "vjepa/kinetics400_VJEPA"),
         (lejepa_train, "lejepa/cifar10_LeJEPA"),
+        (lewm_train, "lewm/pusht_LeWM"),
     ],
 )
 def test_the_check_of_the_views_leaves_the_random_numbers_as_they_were(train: Any, shipped: str) -> None:
     config = load_config(shipped)
+    config["data"]["fake_data"] = True
     state = torch.get_rng_state()
 
     train.check(config)
