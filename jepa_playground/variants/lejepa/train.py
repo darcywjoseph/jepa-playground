@@ -16,7 +16,7 @@ from torch.utils.data import DataLoader, Dataset, default_collate
 from jepa_playground import components, regularizers, runtime, training, variants
 from jepa_playground.data import images
 from jepa_playground.eval import diagnostics, online, visualize
-from jepa_playground.variants.ijepa.train import check, load_split
+from jepa_playground.variants.ijepa.train import check
 from jepa_playground.variants.lejepa.model import LeJEPA
 
 logger = logging.getLogger(__name__)
@@ -48,12 +48,8 @@ def build_model(config: dict[str, Any]) -> LeJEPA:
     """Builds LeJEPA from the encoder the config names in model.encoder and the regulariser in the loss section."""
 
     model_config, loss_config = config["model"], config["loss"]
-    encoder = components.lookup(components.ENCODERS, model_config["encoder"], "model.encoder")(
-        image_size=model_config["image_size"],
-        patch_size=model_config["patch_size"],
-        embedding_dimension=model_config["embedding_dimension"],
-        depth=model_config["depth"],
-        num_heads=model_config["num_heads"],
+    encoder = components.build_encoder(
+        model_config,
         class_token=model_config["class_token"],
         learned_positions=model_config["learned_positions"],
         drop_path=model_config["drop_path"],
@@ -106,9 +102,7 @@ def build(
     loader = training.train_loader(Views(train_set.dataset, data_config["num_views"]), data_config, flatten_views)
 
     # every parameter decays, biases and norms too, as in the reference.
-    optimizer = torch.optim.AdamW(
-        [{"params": list(model.parameters()), "decay": True}], **runtime.adamw_options(device)
-    )
+    optimizer = training.build_optimizer(device, model, decay_biases_and_norms=True)
 
     return model, optimizer, loader, train_set.num_classes
 
@@ -142,7 +136,7 @@ def train(config: dict[str, Any]) -> LeJEPA:
     model, optimizer, loader, num_classes = build(config, device)
     batch_size = config["data"]["batch_size"]
     if logs_config["diagnostics_every"]:
-        held_out_images = training.held_out_inputs(config, load_split, 2 * config["model"]["head_dimension"])
+        held_out_images = training.held_out_inputs(config, images.load_split, 2 * config["model"]["head_dimension"])
 
     with contextlib.ExitStack() as hooks:
         # the probe reads the embeddings of the training forward pass instead of encoding again.
@@ -150,7 +144,7 @@ def train(config: dict[str, Any]) -> LeJEPA:
         hooks.enter_context(watching)
         media_every = logs_config["media_every"]
         if media_every:
-            held_out = visualize.held_out(load_split(config, "test").dataset).to(device)
+            held_out = visualize.held_out(images.load_split(config, "test").dataset).to(device)
             held_out_pictures = images.unnormalize(held_out, config["data"]["dataset"])
         probe = None
         if eval_config["online_probe"]:
@@ -165,7 +159,7 @@ def train(config: dict[str, Any]) -> LeJEPA:
         parts: dict[str, training.Stateful] = {"model": model, "optimizer": optimizer}
         if probe is not None:
             parts["probe"] = probe
-        knn = functools.partial(training.knn, config, model, load_split, batch_size, device, path)
+        knn = functools.partial(training.knn, config, model, images.load_split, batch_size, device, path)
         runtime.compile_modules(settings, *model.children())
         for epoch, step, (views, labels) in training.steps(config, path, loader, parts, device, end_epoch=knn):
             learning_rate, weight_decay = training.set_cosine_schedule(
@@ -192,7 +186,7 @@ def train(config: dict[str, Any]) -> LeJEPA:
     return model
 
 
-variants.register("lejepa", variants.Method(build, training_step, load_split, check=check, train=train))
+variants.register("lejepa", variants.Method(build, training_step, images.load_split, check=check, train=train))
 
 if __name__ == "__main__":
     training.main(__doc__)

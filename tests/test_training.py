@@ -67,6 +67,19 @@ def test_a_resume_keeps_the_fused_setting_of_the_optimiser_it_built_not_the_chec
     assert [group["fused"] for group in optimizer.param_groups] == [None]
 
 
+@pytest.mark.parametrize("decay_all", [False, True])
+def test_build_optimizer_trains_every_module_and_decays_biases_and_norms_only_when_asked(decay_all: bool) -> None:
+    modules = [torch.nn.Linear(2, 3), torch.nn.LayerNorm(3)]
+
+    optimizer = training.build_optimizer(torch.device("cpu"), *modules, decay_biases_and_norms=decay_all)
+    training.set_lr_and_weight_decay(optimizer, learning_rate=0.5, weight_decay=0.1)
+
+    decays = {param: group["weight_decay"] for group in optimizer.param_groups for param in group["params"]}
+    weight, bias = modules[0].parameters()
+    rest = 0.1 if decay_all else 0.0
+    assert decays == {weight: 0.1, bias: rest, **dict.fromkeys(modules[1].parameters(), rest)}
+
+
 def test_a_loader_with_workers_keeps_them_and_draws_each_item_from_its_own_seed() -> None:
     loader = training.train_loader(Noise(), {"batch_size": 4, "num_workers": 2}, with_noise)
     torch.manual_seed(0)

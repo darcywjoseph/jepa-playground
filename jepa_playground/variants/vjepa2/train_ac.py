@@ -31,15 +31,8 @@ ENCODER_KEYS = ("encoder", "image_size", "patch_size", "tubelet_size", "embeddin
 def load_frozen_encoder(checkpoint: str | None, model_config: dict[str, Any]) -> encoder.VisionTransformer:
     """Builds the encoder model.encoder names, loads a V-JEPA 2 checkpoint's weights into it and freezes it."""
 
-    vit = components.lookup(components.ENCODERS, model_config["encoder"], "model.encoder")(
-        image_size=model_config["image_size"],
-        patch_size=model_config["patch_size"],
-        embedding_dimension=model_config["embedding_dimension"],
-        depth=model_config["depth"],
-        num_heads=model_config["num_heads"],
-        num_frames=model_config["tubelet_size"],
-        tubelet_size=model_config["tubelet_size"],
-    )
+    tubelet_size = model_config["tubelet_size"]
+    vit = components.build_encoder(model_config, num_frames=tubelet_size, tubelet_size=tubelet_size)
     if checkpoint is not None:
         state = torch.load(checkpoint, map_location="cpu")["model"]
         # a run without an EMA copy has no target encoder. Its encoder made the targets.
@@ -81,7 +74,7 @@ def build(
     )
     loader = training.train_loader(dataset, data_config)
 
-    optimizer = torch.optim.AdamW(training.sort_parameter_groups(predictor), **runtime.adamw_options(device))
+    optimizer = training.build_optimizer(device, predictor)
 
     loss_config = config["loss"]
     prediction_loss = components.lookup(components.PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction")
