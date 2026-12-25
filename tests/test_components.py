@@ -10,6 +10,7 @@ import torch
 from torch import nn
 
 from jepa_playground import components, encoder, losses, run, training
+from jepa_playground.predictor import Positions
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
@@ -133,10 +134,10 @@ def test_build_predictor_builds_the_named_predictor_at_the_size_the_config_gives
     name: str, rope_grid_size: int | None
 ) -> None:
     model_config = {**MODEL, "predictor": name}
-    predictor = components.build_predictor(model_config, components.build_encoder(model_config))
+    predictor: Any = components.build_predictor(model_config, components.build_encoder(model_config))
 
     context_idx, target_idx = torch.arange(10)[None], torch.arange(46, 49)[None]
-    assert predictor(torch.zeros(1, 10, 48), context_idx, target_idx).shape == (1, 3, 48)
+    assert predictor(torch.zeros(1, 10, 48), Positions(context_idx, target_idx)).shape == (1, 3, 48)
     assert block_settings(predictor) == [(64, 4, rope_grid_size)] * 3
     assert predictor.mask_token.shape == (1, 1, 64) and predictor.mask_token.any()
 
@@ -149,14 +150,14 @@ def test_build_projector_and_predictor_take_the_projected_width_only_from_a_proj
         model_config = {**MODEL, **sizes, "projector": name}
 
         projected = components.build_projector(model_config)(context)
-        prediction = components.build_predictor(model_config, vit)(projected, context_idx, target_idx)
+        prediction = components.build_predictor(model_config, vit)(projected, Positions(context_idx, target_idx))
 
         assert projected.shape == (2, 10, width) and prediction.shape == (2, 3, width)
 
 
 def test_build_predictor_covers_a_clip_and_takes_what_the_method_decides() -> None:
     vit = components.build_encoder(MODEL, num_frames=12, tubelet_size=3)
-    predictor = components.build_predictor(MODEL, vit, num_mask_tokens=4, zero_init_mask_tokens=True)
+    predictor: Any = components.build_predictor(MODEL, vit, num_mask_tokens=4, zero_init_mask_tokens=True)
 
     assert predictor.position_embedding.shape == (1, 4 * 49, 64)
     assert predictor.mask_token.shape == (4, 1, 64) and not predictor.mask_token.any()

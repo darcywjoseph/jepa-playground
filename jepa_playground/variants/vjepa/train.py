@@ -194,7 +194,7 @@ def train(config: dict[str, Any]) -> VJEPA:
 
 
 def check(config: dict[str, Any]) -> None:
-    """Raises ValueError, in one line, for data settings that cannot work or a regulariser on targets without gradient.
+    """Raises ValueError, in one line, for data settings, a predictor or a regulariser input that cannot work.
 
     The data settings are the dataset, the augmentations and the held-out videos.
     """
@@ -203,6 +203,7 @@ def check(config: dict[str, Any]) -> None:
     images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"], v2)
     if config["eval"]["knn_every"] is not None and not config["data"]["test_fraction"]:
         raise ValueError("eval.knn_every tests on held-out videos, but data.test_fraction is 0.")
+    components.check_predictor(config["model"], "positions")
     components.check_regularizer_input(config["loss"])
 
 

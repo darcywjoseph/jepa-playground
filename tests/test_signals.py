@@ -14,6 +14,7 @@ from jepa_playground import losses, run, runtime, targets, training, variants
 from jepa_playground.encoder import gather_tokens
 from jepa_playground.envs import toy_world
 from jepa_playground.eval import diagnostics
+from jepa_playground.predictor import Positions
 from jepa_playground.variants.lejepa.model import LeJEPA
 from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.vjepa import train as vjepa_train
@@ -140,8 +141,8 @@ def test_the_gradient_norms_are_those_of_the_loss_before_clipping_and_leave_the_
 def answer_with(model: Any, variant: str, mean: torch.Tensor) -> None:
     """Makes model's predictor give mean [1, ..., P], the prediction at every position, whatever it is asked with."""
 
-    def masked(context: torch.Tensor, context_idx: torch.Tensor, target_idx: Any, mask_index: int = 0) -> torch.Tensor:
-        return gather_tokens(mean.expand(len(context), -1, -1), target_idx)
+    def masked(context: torch.Tensor, positions: Positions) -> torch.Tensor:
+        return gather_tokens(mean.expand(len(context), -1, -1), positions.target_idx)
 
     def by_frame(frames: torch.Tensor, *_: torch.Tensor) -> torch.Tensor:
         return mean[:, : frames.size(1)].repeat(len(frames), *[1] * (mean.dim() - 1))
@@ -194,7 +195,7 @@ def test_mixed_precision_hands_the_diagnostics_float32_targets(
 
 def test_the_mean_target_loss_of_the_action_conditioned_vjepa2_worked_out_by_hand() -> None:
     model = VJEPA2AC(Raw(), nn.Module(), toy_world.step, 1, losses.l1)  # type: ignore[arg-type]
-    model.predictor.forward = lambda frames, actions, states: frames  # type: ignore[method-assign]
+    model.predictor.forward = lambda context, positions, conditioning: context  # type: ignore[method-assign]
     up, down = [1.0, -1.0], [-1.0, 1.0]  # layer norm keeps both
     first = [3.0, -3.0]  # is never predicted, so its norm must not count
     # frame 1 differs between the two episodes and frame 2 does not.
@@ -255,7 +256,7 @@ def test_the_trained_encoder_its_copy_and_the_predictions_are_each_measured_unde
 
     def predict(images: torch.Tensor) -> torch.Tensor:
         context = model.context_encoder(images, keep_idx=context_idx[: len(images)])
-        made: torch.Tensor = model.predictor(context, context_idx[: len(images)], target_idx[: len(images)])
+        made: torch.Tensor = model.predictor(context, Positions(context_idx[: len(images)], target_idx[: len(images)]))
         return made
 
     found = diagnostics.collapse_metrics(model, [images, context_idx, target_idx], 7, CPU)
@@ -312,7 +313,9 @@ def test_a_vjepa_run_logs_the_collapse_of_its_predictions_for_all_mask_types_tog
     small, small_target, large, large_target = training.held_out_masks(loader, videos)
     with torch.no_grad(), diagnostics.eval_mode(model):
         made = [
-            model.predictor(model.context_encoder(videos, keep_idx=context_idx), context_idx, target_idx, mask_index)
+            model.predictor(
+                model.context_encoder(videos, keep_idx=context_idx), Positions(context_idx, target_idx, mask_index)
+            )
             for mask_index, (context_idx, target_idx) in enumerate([(small, small_target), (large, large_target)])
         ]
     pooled = torch.cat(made, dim=1).mean(dim=1)

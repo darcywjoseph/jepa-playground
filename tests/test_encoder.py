@@ -1,6 +1,5 @@
 """Tests for token gathering, patch embedding, the Vision Transformer encoder and the predictor."""
 
-import functools
 import math
 import re
 from collections.abc import Callable
@@ -12,9 +11,13 @@ from torch import nn
 
 from jepa_playground import losses
 from jepa_playground.encoder import Block, PatchEmbedding, VisionTransformer, gather_tokens
-from jepa_playground.predictor import Predictor
+from jepa_playground.predictor import (
+    BlockCausalPredictor,
+    Positions,
+    RopeTransformerPredictor,
+    TransformerPredictor,
+)
 from jepa_playground.variants.vjepa.model import VJEPA
-from jepa_playground.variants.vjepa2.model_ac import ACPredictor
 
 # image 8, patch 2: a 4x4 grid of 16 patches.
 KEEP_IDX = torch.tensor([[0, 3, 5, 6, 9, 15], [1, 2, 4, 8, 13, 14]])
@@ -47,12 +50,11 @@ def images() -> torch.Tensor:
     return torch.randn(2, 3, 8, 8)
 
 
-def predictor(use_rope: bool = False) -> Predictor:
+def predictor(use_rope: bool = False) -> TransformerPredictor:
     # grid 2, so 4 positions; head dimension 12 leaves RoPE 4 numbers per axis.
     torch.manual_seed(0)
-    model = Predictor(
-        grid_size=2, embedding_dimension=24, predictor_dimension=24, depth=1, num_heads=2, use_rope=use_rope
-    )
+    part = RopeTransformerPredictor if use_rope else TransformerPredictor
+    model = part(grid_size=2, embedding_dimension=24, dimension=24, depth=1, num_heads=2)
     randomise(model)
     return model
 
@@ -161,10 +163,10 @@ def predictor_inputs() -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
 def test_predictor_gives_one_prediction_per_target_whatever_their_order(use_rope: bool) -> None:
     model = predictor(use_rope)
     context, context_idx, target_idx = predictor_inputs()
-    prediction = model(context, context_idx, target_idx)
+    prediction = model(context, Positions(context_idx, target_idx))
 
     assert prediction.shape == (2, 2, 24)
-    flipped = model(context, context_idx, target_idx.flip(1))
+    flipped = model(context, Positions(context_idx, target_idx.flip(1)))
     torch.testing.assert_close(flipped, prediction.flip(1), rtol=0, atol=1e-5)
 
 
@@ -173,7 +175,7 @@ def test_predictor_tells_target_positions_apart(use_rope: bool) -> None:
     # Every target starts as the same mask token, so only its position can make the two predictions differ.
     model = predictor(use_rope)
     context, context_idx, target_idx = predictor_inputs()
-    prediction = model(context, context_idx, target_idx)
+    prediction = model(context, Positions(context_idx, target_idx))
     assert (prediction[:, 0] - prediction[:, 1]).abs().max() > 1e-3
 
 
@@ -181,13 +183,16 @@ def test_predictor_tells_target_positions_apart(use_rope: bool) -> None:
 def test_predictor_output_depends_on_the_context(use_rope: bool) -> None:
     model = predictor(use_rope)
     context, context_idx, target_idx = predictor_inputs()
-    difference = model(context, context_idx, target_idx) - model(context + 1.0, context_idx, target_idx)
+    difference = model(context, Positions(context_idx, target_idx)) - model(
+        context + 1.0, Positions(context_idx, target_idx)
+    )
     assert difference.abs().max() > 1e-3
 
 
 def test_predictor_gradients_reach_the_mask_token_and_the_input_projection() -> None:
     model = predictor()
-    model(*predictor_inputs()).pow(2).sum().backward()
+    context, context_idx, target_idx = predictor_inputs()
+    model(context, Positions(context_idx, target_idx)).pow(2).sum().backward()
 
     for param in (model.mask_token, model.input_projection.weight):
         assert param.grad is not None
@@ -206,10 +211,14 @@ def test_rope_model_with_heads_too_small_to_hold_three_axes_is_refused_at_constr
         )
 
 
-@pytest.mark.parametrize("build", [functools.partial(Predictor, use_rope=True), ACPredictor])
+def block_causal(**sizes: int) -> BlockCausalPredictor:
+    return BlockCausalPredictor(action_dimension=2, state_dimension=2, **sizes)
+
+
+@pytest.mark.parametrize("build", [RopeTransformerPredictor, block_causal])
 def test_rope_predictor_with_heads_too_small_names_its_own_number_of_heads(build: Callable[..., nn.Module]) -> None:
     with pytest.raises(ValueError, match=r"RoPE needs at least 6 .* or lower predictor_num_heads\.$"):
-        build(grid_size=2, predictor_dimension=12, depth=1, num_heads=3)
+        build(grid_size=2, embedding_dimension=12, dimension=12, depth=1, num_heads=3)
 
 
 def test_rope_model_with_six_numbers_per_head_is_accepted() -> None:
@@ -332,8 +341,8 @@ def test_learned_positions_are_trained_and_tell_patches_apart(use_rope: bool) ->
     "build",
     [
         lambda: VisionTransformer(image_size=32, patch_size=8, embedding_dimension=192, depth=3, num_heads=3),
-        lambda: Predictor(grid_size=4, embedding_dimension=192, predictor_dimension=192, depth=3, num_heads=3),
-        lambda: ACPredictor(grid_size=4, embedding_dimension=192, predictor_dimension=192, depth=3, num_heads=3),
+        lambda: TransformerPredictor(grid_size=4, embedding_dimension=192, dimension=192, depth=3, num_heads=3),
+        lambda: block_causal(grid_size=4, embedding_dimension=192, dimension=192, depth=3, num_heads=3),
     ],
 )
 def test_each_block_starts_with_its_output_weights_shrunk_by_its_depth(build: Any) -> None:
@@ -370,7 +379,7 @@ def test_the_patch_embedding_starts_at_std_002_with_zero_bias(num_frames: int) -
 def test_vjepa_trains_one_mask_token_per_mask_type() -> None:
     torch.manual_seed(0)
     encoder = VisionTransformer(image_size=8, patch_size=4, embedding_dimension=24, depth=1, num_heads=2, num_frames=4)
-    predictor = Predictor(
+    predictor = TransformerPredictor(
         encoder.grid_size, 24, 24, depth=1, num_heads=2, num_time_steps=2, num_mask_tokens=2, zero_init_mask_tokens=True
     )
     model = VJEPA(encoder, predictor, losses.l1)

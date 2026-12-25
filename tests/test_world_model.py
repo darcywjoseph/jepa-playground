@@ -4,11 +4,11 @@ import pathlib
 
 import pytest
 import torch
-from torch.nn import functional as F
 
 from jepa_playground.envs import toy_world
+from jepa_playground.predictor import BlockCausalPredictor
 from jepa_playground.variants.vjepa2 import train_ac
-from jepa_playground.variants.vjepa2.model_ac import ACPredictor
+from jepa_playground.variants.vjepa2.model_ac import predict_frames
 from jepa_playground.world_model import WorldModel
 from tests.test_bench import tiny_config
 
@@ -52,13 +52,12 @@ def test_vjepa2_ac_is_a_world_model_whose_rollout_feeds_each_prediction_back_in(
     assert predicted.shape == (ENVIRONMENTS, SAMPLES, HORIZON, *latents.shape[2:])
 
     first_action = actions[1, 2, :1][None]  # [1, 1, 2]
-    first = model.predictor(latents[1:], first_action, states[1:])
-    first = F.layer_norm(first, (first.size(-1),))
+    first = predict_frames(model.predictor, latents[1:], first_action, states[1:])
     torch.testing.assert_close(predicted[1, 2, 0], first[0, 0], atol=1e-5, rtol=0)
 
     moved = torch.cat([states[1:], toy_world.step(states[1:], first_action)], dim=1)
-    second = model.predictor(torch.cat([latents[1:], first], dim=1), actions[1, 2][None], moved)[:, -1]
-    second = F.layer_norm(second, (second.size(-1),))
+    seen = torch.cat([latents[1:], first], dim=1)
+    second = predict_frames(model.predictor, seen, actions[1, 2][None], moved)[:, -1]
     torch.testing.assert_close(predicted[1, 2, 1], second[0], atol=1e-5, rtol=0)
 
 
@@ -109,25 +108,10 @@ def test_vjepa2_ac_encodes_single_frames_whatever_the_encoders_tubelet(
     assert latents.shape[:2] == (2, 3) and latents.ndim == 4
 
 
-def test_the_action_conditioned_predictor_refuses_frames_of_another_grid() -> None:
-    predictor = ACPredictor(grid_size=2, embedding_dimension=12, predictor_dimension=18, depth=1, num_heads=3)
-    actions, states = torch.zeros(1, 3, 2), torch.zeros(1, 3, 2)
+def test_the_block_causal_predictor_refuses_frames_of_another_grid() -> None:
+    predictor = BlockCausalPredictor(2, 12, 18, depth=1, num_heads=3, action_dimension=2, state_dimension=2)
+    conditioning = torch.zeros(1, 3, 4)
 
-    assert predictor(torch.zeros(1, 3, 4, 12), actions, states).shape == (1, 3, 4, 12)
+    assert predictor(torch.zeros(1, 3, 4, 12), conditioning=conditioning).shape == (1, 3, 4, 12)
     with pytest.raises(ValueError, match="9 tokens"):
-        predictor(torch.zeros(1, 3, 9, 12), actions, states)
-
-
-def test_a_step_of_the_action_conditioned_predictor_sees_its_own_inputs_and_none_of_a_later_step() -> None:
-    torch.manual_seed(0)
-    predictor = ACPredictor(grid_size=2, embedding_dimension=12, predictor_dimension=18, depth=2, num_heads=3).eval()
-    inputs = [torch.randn(2, 4, 4, 12), torch.randn(2, 4, 2), torch.randn(2, 4, 2)]
-    predicted = predictor(*inputs)
-
-    for which in range(3):
-        for step in range(4):
-            changed = [value.clone() for value in inputs]
-            changed[which][:, step] += 5
-            moved = (predictor(*changed) - predicted).abs().flatten(2).amax(dim=(0, 2)) > 1e-5  # [T]
-
-            assert moved.tolist() == [at >= step for at in range(4)]
+        predictor(torch.zeros(1, 3, 9, 12), conditioning=conditioning)

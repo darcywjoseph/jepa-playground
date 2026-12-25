@@ -5,6 +5,7 @@ import torch
 from jepa_playground import losses
 from jepa_playground.encoder import gather_tokens
 from jepa_playground.jepa import JEPA
+from jepa_playground.predictor import Positions
 
 
 class VJEPA(JEPA):
@@ -42,7 +43,7 @@ class VJEPA(JEPA):
         # masks may be different sizes so each gets its own context + predictor pass.
         for mask_index, (context_idx, target_idx) in enumerate(zip(context_idxs, target_idxs, strict=True)):
             context_embeddings = self.projector(self.context_encoder(videos, keep_idx=context_idx))  # [B, K, P]
-            prediction = self.predictor(context_embeddings, context_idx, target_idx, mask_index)
+            prediction = self.predictor(context_embeddings, Positions(context_idx, target_idx, mask_index))
             target = gather_tokens(normalized_target, target_idx)  # [B, M, P]
 
             prediction_losses.append(self.prediction_loss(prediction, target))

@@ -21,6 +21,7 @@ from collections.abc import Sequence
 from typing import Any
 
 import torch
+from torch import nn
 from torch.utils.data import DataLoader, default_collate
 
 from jepa_playground import components, envs, runtime, training, variants
@@ -34,6 +35,7 @@ from jepa_playground.data.episodes import (
     split_episodes,
 )
 from jepa_playground.eval import diagnostics, online, visualize
+from jepa_playground.projector import MLPProjector
 from jepa_playground.variants.lewm.model import LeWM
 
 logger = logging.getLogger(__name__)
@@ -80,7 +82,7 @@ def collate(windows: list[dict[str, torch.Tensor]]) -> tuple[torch.Tensor, torch
 
 
 def build_model(config: dict[str, Any]) -> LeWM:
-    """Builds LeWM from the encoder the config names in model.encoder and the regulariser in the loss section."""
+    """Builds LeWM from the encoder, the predictor and the regulariser the config names."""
 
     model_config, loss_config = config["model"], config["loss"]
     encoder = components.build_encoder(
@@ -90,21 +92,22 @@ def build_model(config: dict[str, Any]) -> LeWM:
         learned_positions=True,
         rescale=False,
     )
-    regularizer = components.build_regularizer(loss_config)
+    dimension, history_size = model_config["embedding_dimension"], model_config["history_size"]
+    projector = MLPProjector(dimension, [model_config["projector_hidden"]], nn.GELU, dimension)
+    frameskip = config["data"]["frameskip"]
+    action_dimension = model_config["action_dimension"] * frameskip
+    predictor = components.build_predictor(
+        model_config, encoder, action_dimension=action_dimension, history_size=history_size
+    )
     return LeWM(
         encoder,
-        model_config["embedding_dimension"],
-        model_config["action_dimension"] * config["data"]["frameskip"],
-        model_config["history_size"],
-        model_config["projector_hidden"],
-        model_config["predictor_depth"],
-        model_config["predictor_heads"],
-        model_config["predictor_head_dimension"],
-        model_config["predictor_mlp_dimension"],
-        model_config["predictor_dropout"],
-        regularizer,
+        projector,
+        predictor,
+        action_dimension,
+        history_size,
+        components.build_regularizer(loss_config),
         loss_config["regularizer_weight"],
-        action_block=config["data"]["frameskip"],
+        action_block=frameskip,
     )
 
 
@@ -226,8 +229,9 @@ def train(config: dict[str, Any]) -> LeWM:
 
 
 def check(config: dict[str, Any]) -> None:
-    """Raises ValueError, in one line, unless data.path is a Lance dataset."""
+    """Raises ValueError, in one line, unless the predictor can read actions and data.path is a Lance dataset."""
 
+    components.check_predictor(config["model"], "conditioning")
     data_path = config["data"]["path"]
     if config["data"]["fake_data"]:
         return

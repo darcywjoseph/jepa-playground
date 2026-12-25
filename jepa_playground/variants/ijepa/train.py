@@ -152,9 +152,10 @@ def train(config: dict[str, Any]) -> IJEPA:
 
 
 def check(config: dict[str, Any]) -> None:
-    """Raises ValueError, in one line, for unknown data settings or a regulariser on targets that get no gradient."""
+    """Raises ValueError, in one line, for data settings, a predictor or a regulariser input that cannot work."""
 
     images.check(config)
+    components.check_predictor(config["model"], "positions")
     components.check_regularizer_input(config["loss"])
 
 

@@ -42,7 +42,7 @@ VIDEO = f"""{CROP} data.augmentations.random_resized_crop.ratio=[0.8,1.3]
     data.augmentations.random_horizontal_flip.p=0.45 data.test_fraction=0.21 data.frameskip=20
     mask.num_blocks=[15,3] mask.spatial_scales=[0.07,0.4] mask.aspect_ratio=[0.7,1.6] mask.min_keep=12
     model.image_size=65 model.patch_size=13 model.tubelet_size=9 model.embedding_dimension=48 model.depth=2
-    model.num_heads=8 model.predictor_dimension=128 model.predictor_num_heads=16 model.predictor_depth=5
+    model.num_heads=8 model.predictor_dimension=144 model.predictor_num_heads=24 model.predictor_depth=5
     eval.knn_every=10"""
 
 # The odd values are deliberate. No two settings in a run share a number and none has its shipped value, so code that
@@ -52,7 +52,7 @@ JOBS = {
         mask.num_target_blocks=3 mask.target_scale=[0.12,0.18] mask.target_aspect_ratio=[0.7,1.6]
         mask.context_scale=[0.8,0.95] mask.min_keep=10
         model.image_size=72 model.patch_size=9 model.embedding_dimension=24 model.depth=2 model.num_heads=8
-        model.predictor_dimension=32 model.predictor_num_heads=16 model.predictor_depth=5
+        model.predictor_dimension=36 model.predictor_num_heads=12 model.predictor_depth=5
         optimization.epochs=6 optimization.final_weight_decay=0.3 eval.knn_every=4""",
     "vjepa": f"""vjepa/kinetics400_VJEPA {COMMON} {FAKE_DATA} {PROBES} {SCHEDULE} {VIDEO}
         data.batch_size=4 model.num_frames=18
@@ -76,8 +76,7 @@ JOBS = {
         data.frameskip=6 data.test_fraction=0.31 data.batch_size=28
         model.image_size=33 model.patch_size=11 model.embedding_dimension=24 model.depth=5 model.num_heads=8
         model.norm_eps=1e-3 model.action_dimension=4 model.history_size=2 model.projector_hidden=36
-        model.predictor_depth=3 model.predictor_heads=9 model.predictor_head_dimension=10
-        model.predictor_mlp_dimension=48 model.predictor_dropout=0.2 optimization.epochs=12""",
+        optimization.epochs=12""",
     "vjepa2_ac": f"""vjepa2/toy_VJEPA2_AC {COMMON} {SCHEDULE} encoder_checkpoint=null
         data.num_episodes=25 data.num_frames=9 data.batch_size=8 data.held_out_episodes=13 data.held_out_frames=12
         model.patch_size=16 model.tubelet_size=6 model.embedding_dimension=24 model.depth=2 model.num_heads=4
@@ -95,6 +94,8 @@ BOTH_VIEWS = f"""{SIGREG} {SLICES} loss.regularizer_input=context_and_target los
     model.projector_activation=relu"""
 CLIP = "optimization.grad_clip=0.16"
 REAL_IMAGES = "data.fake_data=false data.data_dir={data}/.. optimization.max_steps=15"
+CAUSAL_ADALN = """model.predictor_depth=3 model.predictor_head_dimension=10 model.predictor_mlp_dimension=48
+    model.predictor_dropout=0.2"""
 # Episodes train at the size they were stored at, so the patches are huge to keep this cheap.
 REAL_EPISODES = f"""data.fake_data=false data.path={{data}} model.image_size=224 model.patch_size=56
     model.action_dimension=2 optimization.max_steps=15 {SIGREG} {SLICES} {CLIP}"""
@@ -134,11 +135,12 @@ RUNS = {
         "imagenette": f"{SIGREG} {SLICES} {REAL_IMAGES} data.dataset=imagenette",
     },
     "lewm": {
-        "shipped": f"{SIGREG} {SLICES} {CLIP} {WORKERS}",
-        "vicreg": f"{VICREG} {CLIP} model.history_size=1",
-        "none": "loss.regularizer=none optimization.grad_clip=null",
-        "pusht": f"{REAL_EPISODES} model.history_size=4",
-        "tworoom": f"{REAL_EPISODES} model.history_size=1",
+        "shipped": f"{SIGREG} {SLICES} {CLIP} {WORKERS} {CAUSAL_ADALN}",
+        "vicreg": f"{VICREG} {CLIP} model.history_size=1 {CAUSAL_ADALN}",
+        "none": f"loss.regularizer=none optimization.grad_clip=null {CAUSAL_ADALN}",
+        "no_predictor": f"{SIGREG} {SLICES} {CLIP} model.predictor=none data.frameskip=9",
+        "pusht": f"{REAL_EPISODES} model.history_size=4 {CAUSAL_ADALN}",
+        "tworoom": f"{REAL_EPISODES} model.history_size=1 {CAUSAL_ADALN}",
     },
     "vjepa2_ac": {"shipped": "", "smooth_l1": "loss.prediction=smooth_l1"},
 }
@@ -165,8 +167,13 @@ NEEDED = {
     "vjepa2_ac smooth_l1": {"model.image_size"},
 }
 
+PREDICTORS = ("transformer", "transformer_rope", "causal_adaln", "block_causal")
 # `train` refuses to change these unless the other key has one of the values listed.
 USED_WITH = {
+    **{
+        f"model.predictor_{setting}": ("model.predictor", PREDICTORS)
+        for setting in ("depth", "num_heads", "head_dimension", "mlp_dimension", "dropout", "output_hidden")
+    },
     "model.projector_hidden": ("model.projector", ("mlp",)),
     "model.projector_dimension": ("model.projector", ("mlp",)),
     "optimization.ema": ("loss.target", ("ema",)),
@@ -179,13 +186,13 @@ USED_WITH = {
 # from JOBS or RUNS, old name under base and new name under branch. Move the new name back after the merge. A new key
 # goes under branch, with the value that trains as the base does, until the base has it too, and then in JOBS or RUNS.
 ONLY: dict[str, dict[str, str]] = {
-    "base": {},
-    "branch": {},
+    "base": {"lewm": "model.predictor_heads=9"},
+    "branch": {"lewm": "model.predictor_num_heads=9 model.predictor_output_hidden=36"},
 }
 
 # Runs of settings their branch added. One is skipped while the base lacks a setting it overrides, where any other run
 # fails. Once the base has them its name must go, or the script fails. ONLY does not apply to them.
-NEW: set[str] = set()
+NEW: set[str] = {"lewm no_predictor"}
 
 # Augmentations and phases run in the order the config lists them.
 ORDERED = {"data.augmentations", "phases"}
@@ -305,13 +312,13 @@ def ambiguous(
     # Results don't depend on the number of workers.
     skipped = {"data.num_workers", *matched}
     found = {key: value for key, value in numbers(config).items() if key.partition("[")[0] not in skipped}
+    chosen = dict(settings(config))
+    unused = {key for key, (chooser, choices) in USED_WITH.items() if chosen.get(chooser, choices[0]) not in choices}
     lines = [
         f"{key} and {other} are both {value}"
         for (key, value), (other, same) in itertools.combinations(found.items(), 2)
-        if value == same
+        if value == same and not {key.partition("[")[0], other.partition("[")[0]} <= unused
     ]
-    chosen = dict(settings(config))
-    unused = {key for key, (chooser, choices) in USED_WITH.items() if chosen.get(chooser, choices[0]) not in choices}
     # A shipped value may also be a default in the code, and 0 or 1 often does nothing.
     ships = {pair for other in shipped for pair in numbers(other).items()}
     return lines + [

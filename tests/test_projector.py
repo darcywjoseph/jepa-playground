@@ -85,7 +85,7 @@ def test_the_ema_copy_of_the_projector_normalises_by_the_batch_as_the_trained_on
     model.add_module("context_encoder", NumberedEncoder())
     model.add_module("target_encoder", NumberedEncoder())
     model.add_module("predictor", nn.Module())
-    model.predictor.forward = lambda context, context_idx, target_idx: torch.zeros(2, 1, 1)  # type: ignore[method-assign]
+    model.predictor.forward = lambda context, positions: torch.zeros(2, 1, 1)  # type: ignore[method-assign]
 
     terms = model(torch.zeros(2, 3, 8, 8), torch.tensor([[0], [1]]), [torch.tensor([[3], [3]])])
 
@@ -118,7 +118,7 @@ def test_ijepa_predicts_compares_and_penalises_projected_embeddings() -> None:
     )
     model.add_module("context_encoder", NumberedEncoder())
     model.add_module("predictor", nn.Module())
-    model.predictor.forward = lambda context, context_idx, target_idx: context + 1  # type: ignore[method-assign]
+    model.predictor.forward = lambda context, positions: context + 1  # type: ignore[method-assign]
 
     terms = model(torch.zeros(2, 3, 8, 8), torch.tensor([[3], [1]]), [torch.tensor([[0], [2]])])
 
