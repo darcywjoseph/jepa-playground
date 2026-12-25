@@ -946,7 +946,11 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
             )
         ),
         *(
-            (config, ["views.type=tube"], "views.type is 'tube'; use one of: multiblock, multiblock_3d.")
+            (
+                config,
+                ["views.type=tube"],
+                "views.type is 'tube', which is not known. Set it to one of: multiblock, multiblock_3d, or",
+            )
             for config in (IJEPA_CONFIG, VJEPA_CONFIG, VJEPA2_CONFIG)
         ),
         (
