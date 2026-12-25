@@ -583,7 +583,7 @@ import os
 import pathlib
 
 import torch
-from torch.utils.data import Dataset
+from torch.utils.data import Dataset, Subset
 
 from jepa_playground.views import Batch
 
@@ -598,7 +598,7 @@ class Noisy:
         self.num_frames, self.noise, self.columns = num_frames, noise, conditioning_columns
 
     def wrap(self, dataset: Dataset) -> Dataset:
-        return dataset
+        return Subset(dataset, range(0, len(dataset), 2))
 
     def __call__(self, samples: list) -> Batch:
         frames = torch.stack([window["pixels"] for window in samples]).movedim(-1, 2)
@@ -614,15 +614,16 @@ def test_windows_in_a_file_of_ones_own_train_the_action_conditioned_vjepa2_from_
 ) -> None:
     (tmp_path / "noisy.py").write_text(NOISY)
     config_with_views(tmp_path / "mine.yaml", AC_CONFIG, {"type": "noisy.Noisy", "num_frames": 4, "noise": 0.1})
-    data = {"num_episodes": 12, "batch_size": 4, "num_workers": 2}
+    data = {"num_episodes": 24, "batch_size": 4, "num_workers": 2}
     tiny = as_overrides({"encoder_checkpoint": None, "model": TINY_VIDEO_MODEL, "data": data})
 
-    overrides = [*tiny, "runtime.device=cpu", "optimization.max_steps=2", "views.noise=0.3", "views.num_frames=3"]
+    overrides = [*tiny, "runtime.device=cpu", "optimization.epochs=1", "views.noise=0.3", "views.num_frames=3"]
 
     status, output = command(tmp_path, "train", "mine.yaml", *overrides, "run.dir=runs", "run.name=noisy")
 
     assert status == 0, output
-    assert torch.load(tmp_path / "runs/noisy/ckpt.pt")["step"] == 2
+    # 24 episodes, of which its wrap keeps half, in batches of 4.
+    assert torch.load(tmp_path / "runs/noisy/ckpt.pt")["step"] == 3
     drawn = [line.split(" ", 1) for line in (tmp_path / "drawn.txt").read_text().splitlines()]
     # the command itself tries one batch, and each worker draws its own.
     assert len({process for process, _ in drawn}) == 3

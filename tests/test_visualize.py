@@ -12,7 +12,9 @@ from torchvision.io import read_image
 from jepa_playground import components
 from jepa_playground.encoder import gather_tokens
 from jepa_playground.eval import visualize
-from tests.conftest import shipped_config
+from jepa_playground.variants.vjepa2 import train_ac
+from tests.conftest import randomise, shipped_config
+from tests.test_bench import tiny_config
 from tests.test_projector import METHODS
 
 WHITE = torch.ones(1, 3, 4, 4)
@@ -209,6 +211,33 @@ def test_the_prediction_error_is_drawn_against_the_target_the_loss_used(
     assert len(drawn) >= 2 and len(compared) == masks * len(drawn)
     for (target_idxs, wanted), used in zip(drawn, compared[masks - 1 :: masks], strict=True):
         torch.testing.assert_close(torch.cat([gather_tokens(wanted, idx) for idx in target_idxs]), used)
+
+
+def test_the_prediction_error_of_vjepa2_ac_is_the_teacher_forced_loss_of_the_windows_drawn(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    drawn: list[torch.Tensor] = []
+    overlay = visualize.error_overlay
+
+    def error_overlay(images: torch.Tensor, error: torch.Tensor, nrow: int) -> torch.Tensor:
+        drawn.append(error)
+        return overlay(images, error, nrow)
+
+    monkeypatch.setattr(visualize, "error_overlay", error_overlay)
+    torch.manual_seed(0)
+    config = tiny_config("vjepa2_ac", tmp_path)
+    config["data"]["batch_size"] = 3
+    model, _, loader = train_ac.build(config, torch.device("cpu"))
+    randomise(model.predictor)
+    batch = next(iter(loader))
+    # large, as an untrained predictor hardly tells the states of nearby frames apart.
+    batch = batch._replace(conditioning=10 * torch.randn_like(batch.conditioning))
+
+    train_ac.log_media(tmp_path, 0, model, batch)
+
+    first_two = batch._replace(inputs=batch.inputs[:2], conditioning=batch.conditioning[:2])
+    [error] = drawn
+    torch.testing.assert_close(error.mean(), train_ac.training_step(model, first_two, 0)["teacher_loss"].detach())
 
 
 class Patches(nn.Module):
