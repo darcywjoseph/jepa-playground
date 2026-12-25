@@ -1,9 +1,9 @@
-"""A method outside the package goes through every shared tool, found by the train module its config names."""
+"""Both example methods go through every shared tool, found by the train module their config names."""
 
 import json
 import pathlib
 import sys
-from typing import Any
+from typing import Any, NamedTuple
 
 import pytest
 import torch
@@ -12,17 +12,53 @@ from jepa_playground import bench, results, run, training
 from jepa_playground.config import load_config
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.eval import features
-from tests.conftest import Crash
+from jepa_playground.example import train as example
+from tests.conftest import TINY_IMAGE_MODEL, Crash, as_overrides
 from tests.toy_method import train as toy
 
 CONFIG = str(pathlib.Path(toy.__file__).with_name("config.yaml"))
 
 
+class Case(NamedTuple):
+    """A method in a folder of its own and what a run of it gives."""
+
+    config: str
+    overrides: list[str]
+    variant: str
+    steps: int
+    parameters: int
+    features: tuple[int, int]
+    num_classes: int
+
+
+CASES = {
+    "toy": Case(CONFIG, [], "tests.toy_method.train", 16, 76, (64, 4), 2),
+    "example": Case(
+        str(pathlib.Path(example.__file__).with_name("config.yaml")),
+        as_overrides(
+            {
+                "runtime": {"device": "cpu"},
+                "model": TINY_IMAGE_MODEL,
+                "optimization": {"epochs": 2},
+                "logging": {"log_every": 1},
+            }
+        ),
+        "jepa_playground.example.train",
+        8,
+        7_968,
+        (512, 16),
+        10,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", CASES.values(), ids=CASES.keys())
 def test_a_method_in_its_own_folder_trains_resumes_and_is_benchmarked_probed_and_tabled(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    case: Case, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def train(name: str, *overrides: str) -> dict[str, Any]:
-        monkeypatch.setattr(sys, "argv", ["train", CONFIG, f"run.dir={tmp_path}", f"run.name={name}", *overrides])
+        chosen = [f"run.dir={tmp_path}", f"run.name={name}", *case.overrides, *overrides]
+        monkeypatch.setattr(sys, "argv", ["train", case.config, *chosen])
         training.main()
         state: dict[str, Any] = torch.load(tmp_path / name / "ckpt.pt")
         return state
@@ -39,17 +75,18 @@ def test_a_method_in_its_own_folder_trains_resumes_and_is_benchmarked_probed_and
         train("crashed")
     resumed = train("crashed", "run.resume=true")
 
-    assert (resumed["epoch"], resumed["step"]) == (straight["epoch"], straight["step"]) == (1, 16)
+    assert (resumed["epoch"], resumed["step"]) == (straight["epoch"], straight["step"]) == (1, case.steps)
     assert all(torch.equal(resumed["model"][key], value) for key, value in straight["model"].items())
     assert (tmp_path / "crashed/metrics.jsonl").read_text() == (tmp_path / "straight/metrics.jsonl").read_text()
 
     config = load_config(str(tmp_path / "straight/config.yaml"))
     timed = bench.run_bench(config, None, warmup=1, steps=2, data_batches=2)
-    assert timed["meta"]["variant"] == "tests.toy_method.train" and timed["metrics"]["parameters_trainable"] == 76
+    assert timed["meta"]["variant"] == case.variant
+    assert timed["metrics"]["parameters_trainable"] == case.parameters
     assert timed["metrics"]["data_samples_per_second"] > 0
 
     test_features, test_labels = features.run_features(tmp_path / "straight", "test")
-    assert test_features.shape == (64, 4) and set(test_labels.tolist()) == {0, 1}
+    assert test_features.shape == case.features and set(test_labels.tolist()) == set(range(case.num_classes))
 
     for seed in ("straight", "seed1"):
         if seed == "seed1":
@@ -57,7 +94,7 @@ def test_a_method_in_its_own_folder_trains_resumes_and_is_benchmarked_probed_and
         monkeypatch.setattr(sys, "argv", ["eval", str(tmp_path / seed), "--device", "cpu"])
         eval_cli.main()
         result = json.loads((tmp_path / seed / "result-knn.json").read_text())
-        assert result["config"]["variant"] == "tests.toy_method.train" and 0 <= result["metrics"]["accuracy"] <= 1
+        assert result["config"]["variant"] == case.variant and 0 <= result["metrics"]["accuracy"] <= 1
 
     rows = results.aggregate(results.load_results([tmp_path / "straight", tmp_path / "seed1"]))
     assert {(row["kind"], row["n"]) for row in rows} == {("knn", 2), ("linear", 2)}

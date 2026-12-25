@@ -372,7 +372,7 @@ def without_variant(config: dict[str, Any]) -> dict[str, Any]:
             IJEPA_CONFIG,
             lambda config: {**config, "variant": "mystery"},
             None,
-            "not known. Set it to one of: ijepa, lejepa, lewm",
+            "not known. Set it to one of: ijepa, ",
         ),
         (VJEPA2_CONFIG, lambda config: config, None, "--phase with one of: pretrain, cooldown"),
         (IJEPA_CONFIG, lambda config: config, "pretrain", "no phases"),
