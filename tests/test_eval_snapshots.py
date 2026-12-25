@@ -357,5 +357,7 @@ def test_the_results_of_snapshots_are_never_shown_as_or_averaged_with_the_finish
 
     together = results.load_results([path, path / "snapshots"])
     assert [row["n"] for row in results.aggregate(together)] == [1] * 5
-    run_cli(monkeypatch, results.main, str(path / "snapshots"))
-    assert "checkpoint_phase=cooldown  checkpoint_step=8" in capsys.readouterr().out
+    run_cli(monkeypatch, results.main, str(path), str(path / "snapshots"))
+    lines = capsys.readouterr().out.splitlines()
+    pretrain, cooldown = [["pretrain", "4"], ["pretrain", "8"]], [["cooldown", "4"], ["cooldown", "8"]]
+    assert [line.split()[3:-4] for line in lines[1:]] == [*pretrain, *cooldown, ["cooldown", "8", "(final)"]]

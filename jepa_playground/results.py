@@ -1,6 +1,12 @@
 """A table of result files, averaged over the runs that differ only by seed, with a column per setting that differs.
 
-Usage: jepa-playground results runs/
+Usage:
+    jepa-playground results runs/
+    jepa-playground results runs/*/snapshots
+
+The second reads the results of snapshots, which eval writes with checkpoint=, and has a row per training step: the mean
+over the seeds measured at that step, with n saying how many. The result of a finished run given with them is in a row
+of its own, marked (final).
 """
 
 import argparse
@@ -9,6 +15,7 @@ import os
 import pathlib
 import re
 import statistics
+from collections.abc import Collection
 from typing import Any
 
 from jepa_playground import run
@@ -22,6 +29,9 @@ T_95 = (
     *(2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042),
 )
 METRIC_COLUMNS = ("kind", "metric", "n", "mean", "std", "±95%")
+# what a result's data says of the checkpoint it was measured on, and the columns that show it.
+CHECKPOINT_KEYS = {"snapshot", "checkpoint_epoch", "checkpoint_step", "checkpoint_phase"}
+STEP_COLUMNS = ("phase", "step")
 # the machine and the logging of a run. If they differ, the lines under the table say so.
 WITHOUT_COLUMN = LOG_INTERVALS | {
     "runtime.device",
@@ -70,10 +80,13 @@ def _runs_without_results(paths: list[pathlib.Path]) -> list[pathlib.Path]:
 
 
 def _snapshot_note(paths: list[pathlib.Path]) -> str:
-    """Returns a line that says which run directories in paths have results of snapshots, or "" if none has."""
+    """Returns a line that names the folders of snapshot results that the run directories in paths have, or "".
+
+    A folder that is in paths itself is left out.
+    """
 
     files = [file for path in paths for part in ("", "*/") for file in path.glob(f"{part}snapshots/*/result-*.json")]
-    folders = ", ".join(sorted({str(file.parents[1]) for file in files}))
+    folders = ", ".join(sorted(map(str, {file.parents[1] for file in files} - set(paths))))
     return f"Results of snapshots are not in the table of a run. To see them, give: {folders}." if folders else ""
 
 
@@ -97,13 +110,18 @@ def _conditions(result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _group(results: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
-    """Groups the results that are seeds of one experiment, in the order they come."""
+def _group(results: list[dict[str, Any]], without: Collection[str] = ()) -> list[list[dict[str, Any]]]:
+    """Groups the results that are seeds of one experiment, in the order they come.
+
+    Args:
+        without: the names in a result's data that do not tell two groups apart.
+    """
 
     groups: dict[str, list[dict[str, Any]]] = {}
     for result in results:
         # as JSON, because Python takes 1, 1.0 and True for equal.
-        key = json.dumps([result["kind"], _settings(result), _conditions(result)], sort_keys=True)
+        conditions = {key: value for key, value in _conditions(result).items() if key not in without}
+        key = json.dumps([result["kind"], _settings(result), conditions], sort_keys=True)
         groups.setdefault(key, []).append(result)
     return list(groups.values())
 
@@ -151,6 +169,39 @@ def _average(group: list[dict[str, Any]]) -> list[dict[str, Any]]:
             }
         )
     return rows
+
+
+def _checkpoint(result: dict[str, Any]) -> tuple[str | None, int | None, bool]:
+    """Returns the phase and step of the checkpoint a result was measured on, and whether it is a finished run's."""
+
+    data, phases = result["data"], list(result["config"].get("phases") or [None])
+    # the result of a finished run does not name its phase, which is the last.
+    return data.get("checkpoint_phase", phases[-1]), data.get("checkpoint_step"), not data.get("snapshot")
+
+
+def by_step(group: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Averages the seeds of one experiment at each checkpoint they were measured on.
+
+    Args:
+        group: results of one kind that differ only by seed and checkpoint.
+
+    Returns:
+        The rows of `aggregate`, each with "phase", "step" and "final", which says that it is of the finished run and
+        not of a snapshot. They are listed by metric, then in the order of training.
+    """
+
+    phases = list(group[0]["config"].get("phases") or [None])
+
+    def position(seeds: list[dict[str, Any]]) -> tuple[int, int, bool]:
+        phase, step, final = _checkpoint(seeds[0])
+        return phases.index(phase), -1 if step is None else step, final
+
+    rows = []
+    for seeds in sorted(_group(group), key=position):
+        phase, step, final = _checkpoint(seeds[0])
+        rows += [{**row, "name": _name(group), "phase": phase, "step": step, "final": final} for row in _average(seeds)]
+    metrics = list(dict.fromkeys(row["metric"] for row in rows))
+    return sorted(rows, key=lambda row: metrics.index(row["metric"]))
 
 
 def _values(key: str, found: list[dict[str, Any]]) -> set[str | None]:
@@ -227,9 +278,12 @@ def table(results: list[dict[str, Any]]) -> str:
 
     The run names are shown only when the settings do not tell the rows apart. The lines under the table name what
     else differs between its rows, since that may explain a difference as well as the settings do.
+
+    If any of the results is of a snapshot, there is a row for each step, in the order of training.
     """
 
-    groups = _group(results)
+    stepped = any(result["data"].get("snapshot") for result in results)
+    groups = _group(results, CHECKPOINT_KEYS if stepped else ())
     columns = _setting_columns([_settings(group[0]) for group in groups])
 
     def position(group: list[dict[str, Any]]) -> list[tuple[bool, Any]]:
@@ -244,21 +298,33 @@ def table(results: list[dict[str, Any]]) -> str:
     named = not columns or any(len(same) > 1 for same in alike.values())
 
     keys = {key for result in results for key in flatten(result["config"])}
-    header = [short_key(key, {*keys, "run", *METRIC_COLUMNS}) for key in columns]
-    lines = [[*(["run"] if named else []), *header, *METRIC_COLUMNS]]
+    phased = any(_checkpoint(result)[0] for result in results)
+    shown = STEP_COLUMNS[0 if phased else 1 :] if stepped else ()
+    header = [short_key(key, {*keys, "run", *METRIC_COLUMNS, *shown}) for key in columns]
+    lines = [[*(["run"] if named else []), *header, *METRIC_COLUMNS[:2], *shown, *METRIC_COLUMNS[2:]]]
     for (_, *cells), same in alike.items():
-        for row in (row for group in same for row in _average(group)):
+        for row in (row for group in same for row in (by_step(group) if stepped else _average(group))):
             numbers = ("-" if row[name] is None else f"{row[name]:.4g}" for name in ("mean", "std", "half_width"))
             name = [row["name"]] if named else []
-            lines.append([*name, *cells, row["kind"], row["metric"], str(row["n"]), *numbers])
-    return "\n\n".join([_align(lines), *_notes(list(alike.values()), columns)])
+            at = [_step_cell(row, column) for column in shown]
+            lines.append([*name, *cells, row["kind"], row["metric"], *at, str(row["n"]), *numbers])
+    return "\n\n".join([_align(lines), *_notes(list(alike.values()), columns, CHECKPOINT_KEYS if stepped else ())])
 
 
-def _notes(alike: list[list[list[dict[str, Any]]]], columns: list[str]) -> list[str]:
+def _step_cell(row: dict[str, Any], column: str) -> str:
+    """Returns the text of one of STEP_COLUMNS for a row of `by_step`."""
+
+    if row[column] is None:
+        return "-"
+    return f"{row[column]} (final)" if column == "step" and row["final"] else str(row[column])
+
+
+def _notes(alike: list[list[list[dict[str, Any]]]], columns: list[str], without: Collection[str]) -> list[str]:
     """Returns what the table has to say about differences that have no column.
 
     Args:
         alike: the groups, listed together where they share a kind and the value of every column.
+        without: the names in a result's data that the groups were made without.
     """
 
     groups = [same[0] for same in alike]  # the others of same are told apart below
@@ -267,7 +333,7 @@ def _notes(alike: list[list[list[dict[str, Any]]]], columns: list[str]) -> list[
     others = [key for key in _differing(settings) if key not in columns and len(_values(key, settings) - {None}) > 1]
     for kind in dict.fromkeys(group[0]["kind"] for group in groups):
         conditions = [_conditions(group[0]) for group in groups if group[0]["kind"] == kind]
-        others += [key for key in _differing(conditions) if key not in columns]
+        others += [key for key in _differing(conditions) if key not in {*columns, *without}]
     notes = [f"Also different between rows: {', '.join(dict.fromkeys(others))}."] if others else []
 
     apart = []
@@ -275,7 +341,7 @@ def _notes(alike: list[list[list[dict[str, Any]]]], columns: list[str]) -> list[
         if len(same) == 1:
             continue
         found = [{**_settings(group[0]), **_conditions(group[0])} for group in same]
-        cells = [[f"{key}={_cell(flat, key)}" for key in _differing(found)] for flat in found]
+        cells = [[f"{key}={_cell(flat, key)}" for key in _differing(found) if key not in without] for flat in found]
         apart.append(_align([[_name(group), *line] for group, line in zip(same, cells, strict=True)]))
     if apart:
         heading = "Rows with the same settings that were not averaged, and what differs:"
@@ -291,7 +357,8 @@ def main() -> None:
         "paths",
         nargs="+",
         type=pathlib.Path,
-        help="run directories, the directory that holds them, or result files, e.g. runs/",
+        help="run directories, the directory that holds them, or result files, e.g. runs/; for the results at each "
+        "step, the snapshots folders of runs, e.g. runs/*/snapshots",
     )
     args = parser.parse_args()
 

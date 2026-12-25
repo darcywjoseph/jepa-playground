@@ -3,6 +3,7 @@
 import json
 import pathlib
 import shlex
+import statistics
 import sys
 from collections.abc import Callable
 from typing import Any
@@ -401,3 +402,157 @@ def test_a_benchmark_of_another_phase_is_not_averaged_in() -> None:
         one["meta"] = {"device": "cpu", "device_name": "cpu", "phase": phase}
 
     assert [row["n"] for row in results.aggregate(timed)] == [1, 1]
+
+
+PHASES = {"variant": "vjepa2", "phases.pretrain.num_frames": 16, "phases.cooldown.num_frames": 64}
+
+
+def value(step: int, seed: int = 0, phase: str = "", kind: str = "knn") -> float:
+    """A metric that no other step, seed, phase or kind has."""
+
+    return step + seed / 10 + 1000 * ("", "pretrain", "cooldown").index(phase) + 5000 * (kind == "linear")
+
+
+Snapshots = Callable[..., pathlib.Path]
+
+
+@pytest.fixture
+def snapshots(tmp_path: pathlib.Path) -> Snapshots:
+    """Returns a function that writes the results of a run's snapshots, each with the `value` of its step."""
+
+    def write(
+        steps: list[int],
+        seed: int = 0,
+        config: dict[str, Any] | None = None,
+        phase: str = "",
+        kind: str = "knn",
+        **data: Any,
+    ) -> pathlib.Path:
+        name = "_".join(
+            [*(f"{key}{setting}" for key, setting in (config or {}).items() if key != "variant"), f"s{seed}"]
+        )
+        path = tmp_path / "runs" / name / "snapshots"
+        for step in steps:
+            at: dict[str, Any] = {"checkpoint_step": step, "checkpoint_epoch": step // 4, "snapshot": True}
+            at |= {"checkpoint_phase": phase} if phase else {}
+            one = trained(config or {}, seed, value(step, seed, phase, kind), **data, **at) | {"kind": kind}
+            # not padded with zeros, so that the names of the folders are not in the order of the steps.
+            run.write_result(one, path / f"{phase}-{step}".strip("-") / f"result-{kind}.json")
+        return path
+
+    return write
+
+
+@pytest.fixture
+def rows(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> Callable[..., list[dict[str, str]]]:
+    """Returns a function that runs the command on paths and gives each row of its table by column."""
+
+    def command(*paths: pathlib.Path) -> list[dict[str, str]]:
+        monkeypatch.setattr(sys, "argv", ["results", *map(str, paths)])
+        results.main()
+        lines = capsys.readouterr().out.split("\n\n")[0].splitlines()
+        header, *cells = ([cell.strip() for cell in line.split("  ") if cell.strip()] for line in lines)
+        return [dict(zip(header, line, strict=True)) for line in cells]
+
+    return command
+
+
+Rows = Callable[..., list[dict[str, str]]]
+
+
+def test_each_kind_of_snapshot_result_shows_its_own_steps_by_size(snapshots: Snapshots, rows: Rows) -> None:
+    path = snapshots([8, 16, 100])
+    snapshots([16], kind="linear")
+
+    found = rows(path)
+
+    assert list(found[0]) == ["run", "kind", "metric", "step", "n", "mean", "std", "±95%"]
+    assert [(row["kind"], row["step"], float(row["mean"])) for row in found] == [
+        *(("knn", str(step), value(step)) for step in (8, 16, 100)),
+        ("linear", "16", value(16, kind="linear")),
+    ]
+    # a snapshot given alone is labelled too.
+    assert [row["step"] for row in rows(path / "16")] == ["16", "16"]
+
+
+def test_seeds_are_averaged_at_each_step_over_those_that_have_it(snapshots: Snapshots, rows: Rows) -> None:
+    paths = [snapshots([8, 16, 100], seed=0), snapshots([8, 100], seed=1), snapshots([100, 200], seed=2)]
+
+    found = rows(*paths)
+
+    seeds = {8: [0, 1], 16: [0], 100: [0, 1, 2], 200: [2]}
+    assert [(row["run"], row["step"], row["n"]) for row in found] == [
+        ("run", str(step), str(len(at))) for step, at in seeds.items()
+    ]
+    for row, (step, at) in zip(found, seeds.items(), strict=True):
+        assert float(row["mean"]) == pytest.approx(statistics.fmean(value(step, seed) for seed in at), abs=0.05)
+    assert [row["std"] for row in found] == ["0.07071", "-", "0.1", "-"]
+
+
+def test_the_phases_of_a_run_come_in_the_order_of_its_config(snapshots: Snapshots, rows: Rows) -> None:
+    for seed in (0, 1):
+        snapshots([8, 100], seed, PHASES, "cooldown")
+        path = snapshots([16, 100], seed, PHASES, "pretrain")
+
+    found = rows(*path.parents[1].glob("*/snapshots"))
+
+    expected = [("pretrain", 16), ("pretrain", 100), ("cooldown", 8), ("cooldown", 100)]
+    assert [(row["phase"], row["step"], row["n"]) for row in found] == [(phase, str(n), "2") for phase, n in expected]
+    assert [float(row["mean"]) for row in found] == [
+        pytest.approx(value(step, phase=phase) + 0.05, abs=0.5) for phase, step in expected
+    ]
+
+
+def test_the_result_of_the_finished_run_has_a_row_of_its_own_after_its_last_snapshot(
+    snapshots: Snapshots, rows: Rows, tmp_path: pathlib.Path
+) -> None:
+    for config, phase in (({"variant": "ijepa"}, ""), (PHASES, "cooldown")):
+        path = snapshots([8, 100], config=config, phase=phase)
+        final = trained(config, accuracy=0.25, checkpoint_step=100, checkpoint_epoch=25)
+        run.write_result(final, path.parent / "result-knn.json")
+
+        found = rows(path.parent, path)
+
+        assert [(row["step"], row["n"], float(row["mean"])) for row in found] == [
+            *((str(step), "1", value(step, phase=phase)) for step in (8, 100)),
+            ("100 (final)", "1", 0.25),
+        ]
+        assert [row.get("phase", "") for row in found] == [phase] * 3
+        # without the snapshots folder the table is the one of finished runs.
+        (row,) = rows(path.parent)
+        assert ("step" not in row, row["n"], float(row["mean"])) == (True, "1", 0.25)
+
+
+def test_experiments_and_evaluations_that_differ_keep_a_curve_each(
+    snapshots: Snapshots, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    slow, fast = ({"model.depth": 4, "optimization.lr": lr} for lr in (0.1, 0.2))
+    paths = [snapshots([8, 100], seed, slow) for seed in (0, 1)] + [snapshots([8], 0, fast)]
+    paths.append(snapshots([8, 100], 2, fast, episodes=50))
+    monkeypatch.setattr(sys, "argv", ["results", *map(str, paths)])
+
+    results.main()
+
+    table, *notes = capsys.readouterr().out.split("\n\n")
+    header, *lines = (line.split() for line in table.splitlines())
+    assert header == ["run", "lr", "kind", "metric", "step", "n", "mean", "std", "±95%"]
+    assert [(line[1], line[4], line[5]) for line in lines] == [
+        *(("0.1", "8", "2"), ("0.1", "100", "2"), ("0.2", "8", "1")),
+        *(("0.2", "8", "1"), ("0.2", "100", "1")),
+    ]
+    # the steps have a column, so they are not listed as a difference.
+    assert [line.split() for line in notes[-1].splitlines()[1:]] == [
+        ["run_s0", "episodes=-"],
+        ["run_s2", "episodes=50"],
+    ]
+
+
+def test_the_note_on_snapshot_results_names_the_folders_that_were_not_given(
+    snapshots: Snapshots, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    given, other = snapshots([8], seed=0), snapshots([8], seed=1)
+    monkeypatch.setattr(sys, "argv", ["results", str(given.parents[1]), str(given)])
+
+    results.main()
+
+    assert capsys.readouterr().out.splitlines()[-1].endswith(f"To see them, give: {other}.")
