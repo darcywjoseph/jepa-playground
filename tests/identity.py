@@ -183,8 +183,9 @@ USED_WITH = {
 }
 
 # Overrides for one side, keyed by method or by run ("ijepa sigreg"). If you rename a config key, move its override here
-# from JOBS or RUNS, old name under base and new name under branch. Move the new name back after the merge. A new key
-# goes under branch, with the value that trains as the base does, until the base has it too, and then in JOBS or RUNS.
+# from JOBS or RUNS, old name under base and new name under branch. Move the new name back after the merge. A key that
+# keeps its name but takes its value in another form, such as a list, is done the same way. A new key goes under
+# branch, with the value that trains as the base does, until the base has it too, and then in JOBS or RUNS.
 ONLY: dict[str, dict[str, str]] = {"base": {}, "branch": {}}
 
 # Runs of settings their branch added. One is skipped while the base lacks a setting it overrides, where any other run
@@ -211,6 +212,13 @@ def matched(run: str) -> set[str]:
     old, new = ([override.partition("=") for override in only(run, side)] for side in ("base", "branch"))
     renamed = {value for _, _, value in old}
     return {key for key, _, value in new if value not in renamed}
+
+
+def reshaped(method: str) -> set[str]:
+    """Returns the keys ONLY gives each side of a method's runs another value for, as their form changed."""
+
+    old, new = (dict(override.split("=", 1) for override in only(method, side)) for side in ("base", "branch"))
+    return {key for key, value in old.items() if new.get(key, value) != value}
 
 
 def arguments(method: str, name: str, side: str, data: object = None) -> list[str]:
@@ -326,13 +334,22 @@ def ambiguous(
 
 
 def compare_configs(base: dict[str, Any], branch: dict[str, Any]) -> tuple[bool, str, list[str]]:
-    """Returns whether the settings both sides ship are equal, a summary, and a line per setting only one side has."""
+    """Returns whether the settings both sides ship are equal, a summary, and a line per setting not compared.
+
+    Those are the settings only one side has and the `reshaped` ones.
+    """
 
     shared = sorted(base.keys() & branch.keys())
     old, new = (
         {f"{name} {key}": value for name in shared for key, value in settings(side[name])} for side in (base, branch)
     )
-    both = [key for key in old if key in new]
+    changed = [
+        found
+        for name in shared
+        for key in sorted(reshaped(str(base[name].get("variant"))))
+        if (found := f"{name} {key}") in old and found in new
+    ]
+    both = [key for key in old if key in new and key not in changed]
     # repr, because True == 1 and NaN != NaN.
     differences = [
         f"{key} is {old[key]} on the base and {new[key]} on the branch"
@@ -342,17 +359,21 @@ def compare_configs(base: dict[str, Any], branch: dict[str, Any]) -> tuple[bool,
     if not both:
         differences.append("no setting in common")
 
-    alone = [
-        f"only on the {side}: {name}"
-        for side, names, others in (("base", base, branch), ("branch", branch, base))
-        for name in names
-        if name not in others
-    ] + [
-        f"only on the {side}: {key}, {value}"
-        for side, values, others in (("base", old, new), ("branch", new, old))
-        for key, value in values.items()
-        if key not in others
-    ]
+    alone = (
+        [
+            f"only on the {side}: {name}"
+            for side, names, others in (("base", base, branch), ("branch", branch, base))
+            for name in names
+            if name not in others
+        ]
+        + [
+            f"only on the {side}: {key}, {value}"
+            for side, values, others in (("base", old, new), ("branch", new, old))
+            for key, value in values.items()
+            if key not in others
+        ]
+        + [f"in another form: {key}, {old[key]} on the base and {new[key]} on the branch" for key in changed]
+    )
     line = "; ".join(
         ["differs", *differences] if differences else [f"same, {len(both)} settings in {len(shared)} files"]
     )
@@ -572,7 +593,8 @@ def main() -> None:
     if untrained:
         print(f"SKIPPED {len(untrained)} runs the base cannot train, so nothing checked them: {', '.join(untrained)}.")
     if alone:
-        print("NOT COMPARED, as one side lacks them. Check that its code does what the value on the other side says:")
+        print("NOT COMPARED, as one side lacks them or has them in another form. Check that its code does what the")
+        print("value on the other side says:")
         print(*(f"    {name}" for name in alone), sep="\n")
     sys.exit(bool(failed))
 

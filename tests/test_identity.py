@@ -149,6 +149,22 @@ def test_a_setting_both_sides_ship_must_be_equal(branch: dict[str, Any], same: b
     assert result == same and message in "; ".join([line, *alone])
 
 
+def test_a_setting_whose_form_changed_is_listed_and_not_compared_in_the_configs_of_that_method_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(ONLY, "base", {"lejepa": "model.hidden=3 model.depth=2", "ijepa": ""})
+    monkeypatch.setitem(ONLY, "branch", {"lejepa": "model.hidden=[3,3] model.depth=2"})
+
+    def ships(variant: str, hidden: Any, depth: int = 4) -> dict[str, Any]:
+        return {"a/b": {"variant": variant, "model": {"hidden": hidden, "depth": depth}}}
+
+    line = "in another form: a/b model.hidden, 8 on the base and [8, 8] on the branch"
+    same = "same, 2 settings in 1 files"
+    assert compare_configs(ships("lejepa", 8), ships("lejepa", [8, 8])) == (True, same, [line])
+    assert not compare_configs(ships("lejepa", 8), ships("lejepa", [8, 8], depth=5))[0]
+    assert not compare_configs(ships("ijepa", 8), ships("ijepa", [8, 8]))[0]
+
+
 @pytest.mark.parametrize("run", [" ".join(case) for case in cases()])
 def test_no_run_could_train_the_same_from_the_wrong_setting(run: str) -> None:
     method, name = run.split()
