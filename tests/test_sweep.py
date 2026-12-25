@@ -439,6 +439,26 @@ def test_a_result_from_before_the_run_was_trained_to_its_end_does_not_count(
     assert result("toy_s0", "knn")["data"]["checkpoint_step"] == 16
 
 
+@pytest.mark.parametrize("by_hand", [False, True], ids=["sweep", "by-hand"])
+def test_a_run_trained_again_in_place_is_evaluated_again(
+    by_hand: bool, sweep: Sweep, capfd: pytest.CaptureFixture[str]
+) -> None:
+    old, new = ({"config": TOY, "settings": {"optimization.lr": [lr]}, "seeds": [0]} for lr in (0.01, 0.001))
+    sweep({**old, "eval": ["probe=knn"]})
+    pathlib.Path("runs/toy_s0/ckpt.pt").unlink()
+    if by_hand:
+        cli.main(["train", TOY, "optimization.lr=0.001", "run.name=toy_s0", "run.resume=true"])
+    else:
+        sweep(new)
+    assert not list(pathlib.Path("runs/toy_s0").glob("result-*.json"))
+    capfd.readouterr()
+
+    sweep({**new, "eval": ["probe=knn"]})
+
+    assert started(capfd.readouterr().out) == ["toy_s0 eval probe=knn"]
+    assert result("toy_s0", "knn")["config"]["optimization"]["lr"] == 0.001
+
+
 def test_a_failed_evaluation_does_not_stop_the_sweep_but_the_command_ends_in_error(
     sweep: Sweep, capfd: pytest.CaptureFixture[str]
 ) -> None:

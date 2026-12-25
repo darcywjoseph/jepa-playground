@@ -25,6 +25,9 @@ from jepa_playground.config import RESUME_MAY_CHANGE, compared, load_config
 PACKAGE_DIR = pathlib.Path(__file__).parent
 SCHEMA = "jepa.result/v1"
 
+# what the eval command writes in evaluation_dir: results and caches.
+EVALUATION_FILES = ("result-*.json", "analysis.json", "features-*.pt", "latents.pt")
+
 logger = logging.getLogger(__name__)
 
 
@@ -146,7 +149,8 @@ def start_run(
             the two apart.
 
     Returns:
-        The run directory. A new run writes `config.yaml` and `meta.json`. A resume adds to "resumes" in `meta.json`
+        The run directory. A new run writes `config.yaml` and `meta.json` and deletes what is left of a run that was
+        there before: its metrics, media, snapshots and EVALUATION_FILES. A resume adds to "resumes" in `meta.json`
         and drops the `metrics.jsonl` and `media.jsonl` records that no checkpoint covers. A resume on another device,
         amp, compile or number of workers than the run started on logs a warning, as its results will differ from an
         uninterrupted run's.
@@ -188,6 +192,9 @@ def start_run(
         (path / "media.jsonl").unlink(missing_ok=True)
         shutil.rmtree(path / "media", ignore_errors=True)
         shutil.rmtree(path / "snapshots", ignore_errors=True)
+        for pattern in EVALUATION_FILES:
+            for file in path.glob(pattern):
+                file.unlink()
 
     seed_everything(config["run"]["seed"])
     return path
