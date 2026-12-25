@@ -25,7 +25,7 @@
 
 ---
 
-`jepa-playground` can be used to train and evaluate JEPA models from the command line. It contains six methods from literature, each is defined in a single YAML config. The config designates the encoder, predictor, loss, target and regulariser. Any component can be swapped out with a command-line override and comparison between runs is easy.
+`jepa-playground` can be used to train and evaluate JEPA models from the command line. It contains six methods from literature, each is defined in a single YAML config. The config designates the encoder, predictor, loss, target and regulariser. Components can be swapped out with a command-line override and comparison between runs is easy.
 
 ## Installation
 
@@ -56,7 +56,7 @@ jepa-playground view runs/                                  # open the viewer
 
 Training writes everything to `runs/ijepa_cifar10/`: the config, metrics, a checkpoint, and the commit and versions it ran with.
 
-`jepa-playground config` lists every shipped config.
+`jepa-playground config` lists every shipped config and sweep grid.
 
 ## Methods
 
@@ -66,21 +66,21 @@ Training writes everything to `runs/ijepa_cifar10/`: the config, metrics, a chec
 | V-JEPA | [Bardes et al., 2024](https://arxiv.org/abs/2404.08471) | Kinetics-400 | `vjepa/kinetics400_VJEPA` |
 | V-JEPA 2 | [Assran et al., 2025](https://arxiv.org/abs/2506.09985) | Kinetics-400 | `vjepa2/kinetics400_VJEPA2` |
 | V-JEPA 2-AC | [Assran et al., 2025](https://arxiv.org/abs/2506.09985) | a toy control environment | `vjepa2/toy_VJEPA2_AC` |
-| LeJEPA | [Balestriero & LeCun, 2025](https://arxiv.org/abs/2511.08544) | CIFAR-10, Imagenette, your own images | `lejepa/cifar10_LeJEPA`, `lejepa/imagenette_LeJEPA` |
-| LeWM | [Maes et al., 2026](https://arxiv.org/abs/2603.19312) | PushT episodes | `lewm/pusht_LeWM` |
+| LeJEPA | [Balestriero & LeCun, 2025](https://arxiv.org/abs/2511.08544) | CIFAR-10, CIFAR-100, Imagenette, your own images | `lejepa/cifar10_LeJEPA`, `lejepa/imagenette_LeJEPA` |
+| LeWM | [Maes et al., 2026](https://arxiv.org/abs/2603.19312) | PushT, TwoRoom, Reacher, Cube and Scene episodes | `lewm/pusht_LeWM` |
 
 Note the shipped configs are sized for one GPU or a laptop, not for the papers' full-scale runs.
 
 ## Components
 
-A config can be used to pick each part of the model.
+A config can be used to pick each part of the model. These are the main ones, and `jepa-playground parts` lists them all with the methods each is for.
 
 | Config key | Choices |
 | --- | --- |
 | `model.encoder` | `vit`, `vit_rope` |
-| `model.predictor` | `transformer`, `transformer_rope` |
+| `model.predictor` | `none`, `transformer`, `transformer_rope`, `causal_adaln`, `block_causal` |
 | `loss.prediction` | `smooth_l1`, `l1`, `mse` |
-| `loss.target` | `ema`, `stopgrad`, `none` |
+| `loss.target` | `ema`, `stopgrad`, `backprop` |
 | `loss.regularizer` | `none`, `sigreg`, `vicreg` |
 
 They can be changed with an override. For example, this trains I-JEPA with no EMA target encoder and SIGReg against collapse:
@@ -89,7 +89,9 @@ They can be changed with an override. For example, this trains I-JEPA with no EM
 jepa-playground train ijepa.yaml run.name=ijepa_sigreg loss.target=stopgrad loss.regularizer=sigreg
 ```
 
-To add a part of your own, write it beside the existing ones and add one line to its registry in [`components.py`](jepa_playground/components.py). To add a whole method, copy [`tests/toy_method/`](tests/toy_method), a complete method in about 80 lines that works with every command here.
+`jepa-playground sweep` trains and evaluates every combination of a grid of settings and seeds.
+
+To add a part of your own, write it beside the existing ones and add one line to its registry, which [`components.py`](jepa_playground/components.py) lists by config key. To add a whole method, run `jepa-playground new my_jepa`, which copies a small working JEPA for you to change.
 
 ## Evaluation
 
@@ -103,7 +105,7 @@ To add a part of your own, write it beside the existing ones and add one line to
 | `state_probe` | R² of a ridge regression from latent to environment state |
 | `analysis` | state probes and PCA of the latents, for the viewer |
 
-World Models also get the below eval metrics (i.e. LeWM or V-JEPA 2-AC):
+The last four tasks need a world model (i.e. LeWM or V-JEPA 2-AC). `plan` can use any of these planners:
 
 | Planner | Type |
 | --- | --- |
@@ -117,6 +119,8 @@ World Models also get the below eval metrics (i.e. LeWM or V-JEPA 2-AC):
 jepa-playground results runs/*      # one table, averaged over runs that differ only by seed
 jepa-playground bench ijepa.yaml    # time the training step and the data loader separately
 ```
+
+With `logging.snapshot_every` set, training also keeps snapshots of the weights. `checkpoint=all` evaluates each one, and `jepa-playground results runs/*/snapshots` shows the results by training step.
 
 ## Viewer
 
@@ -179,6 +183,7 @@ jepa-playground bench-env cube    # measure it on your machine
 | Your own images | `data.dataset=folder`, with one sub-folder per class under `train/` and `test/` |
 | Kinetics-400 | download `train.csv` and any number of the `tar.gz` parts from the [CVDF mirror](https://github.com/cvdfoundation/kinetics-dataset) into `data/kinetics400/` and `data/kinetics400/targz/` |
 | PushT episodes | download the `pusht_expert_train.lance` folder from [`galilai-group/lewm-pusht`](https://huggingface.co/datasets/galilai-group/lewm-pusht) and point `data.path` at it |
+| Other episodes | record them with `jepa-playground collect`, or turn a stable-worldmodel HDF5 file into Lance with `jepa-playground convert` |
 
 ## Questions
 
