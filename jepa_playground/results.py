@@ -182,7 +182,7 @@ def _checkpoint(result: dict[str, Any]) -> tuple[str | None, int | None, bool]:
 
 
 def by_step(group: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Averages the seeds of one experiment at each checkpoint they were measured on.
+    """Averages the seeds of one experiment at each step they were measured at, whatever epoch each was in.
 
     Args:
         group: results of one kind that differ only by seed and checkpoint.
@@ -194,13 +194,16 @@ def by_step(group: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
     phases = list(group[0]["config"].get("phases") or [None])
 
-    def position(seeds: list[dict[str, Any]]) -> tuple[int, int, bool]:
-        phase, step, final = _checkpoint(seeds[0])
+    def position(checkpoint: tuple[str | None, int | None, bool]) -> tuple[int, int, bool]:
+        phase, step, final = checkpoint
         return phases.index(phase), -1 if step is None else step, final
 
+    found: dict[tuple[str | None, int | None, bool], list[dict[str, Any]]] = {}
+    for result in group:
+        found.setdefault(_checkpoint(result), []).append(result)
     rows = []
-    for seeds in sorted(_group(group), key=position):
-        phase, step, final = _checkpoint(seeds[0])
+    for phase, step, final in sorted(found, key=position):
+        seeds = found[phase, step, final]
         rows += [{**row, "name": _name(group), "phase": phase, "step": step, "final": final} for row in _average(seeds)]
     metrics = list(dict.fromkeys(row["metric"] for row in rows))
     return sorted(rows, key=lambda row: metrics.index(row["metric"]))

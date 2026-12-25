@@ -489,6 +489,24 @@ def test_seeds_are_averaged_at_each_step_over_those_that_have_it(snapshots: Snap
     assert [row["std"] for row in found] == ["0.07071", "-", "0.1", "-"]
 
 
+def test_seeds_that_reach_a_step_in_different_epochs_are_averaged_there(
+    snapshots: Snapshots, rows: Rows, tmp_path: pathlib.Path
+) -> None:
+    for seed, (epoch, accuracy) in enumerate([(4, 0.25), (3, 0.5), (4, 0.9)]):
+        path = snapshots([500], seed)
+        at = {"checkpoint_step": 1000, "checkpoint_epoch": epoch}
+        run.write_result(trained({}, seed, accuracy, **at, snapshot=True), path / "1000" / "result-knn.json")
+        run.write_result(trained({}, seed, accuracy + 0.05, **at), path.parent / "result-knn.json")
+
+    found = rows(*(tmp_path / "runs").glob("*/snapshots"), tmp_path / "runs")
+
+    assert [(row["step"], row["n"], row["mean"]) for row in found] == [
+        ("500", "3", "500.1"),
+        ("1000", "3", "0.55"),
+        ("1000 (final)", "3", "0.6"),
+    ]
+
+
 def test_the_phases_of_a_run_come_in_the_order_of_its_config(snapshots: Snapshots, rows: Rows) -> None:
     for seed in (0, 1):
         snapshots([8, 100], seed, PHASES, "cooldown")
