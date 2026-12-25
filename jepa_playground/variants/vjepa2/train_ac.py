@@ -32,7 +32,7 @@ from jepa_playground.variants.vjepa2.model_ac import (
 logger = logging.getLogger(__name__)
 
 HELD_OUT_SEED = 1
-ACTION_WINDOWS = 16  # held-out windows the action signals are measured on; 64 would cost over two training steps
+ACTION_WINDOWS = 12  # held-out windows the action signals are measured on; 64 would cost over two training steps
 ENCODER_KEYS = ("encoder", "image_size", "patch_size", "tubelet_size", "embedding_dimension", "depth", "num_heads")
 
 
