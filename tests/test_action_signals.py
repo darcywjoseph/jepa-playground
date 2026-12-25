@@ -178,6 +178,20 @@ def test_a_single_held_out_episode_leaves_out_the_shuffled_loss_alone_and_the_ru
         assert ACTION_SIGNALS - reading.keys() == {"shuffled_action_loss"}
 
 
+def test_a_predictor_that_reads_no_actions_has_no_action_signals_and_the_run_says_so_once(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    config = tiny_config("lewm", tmp_path / "no-data")
+    config["model"]["predictor"] = "none"
+    config["optimization"].update(max_steps=3)
+    config["logging"]["diagnostics_every"] = 1
+
+    variants.METHODS["lewm"].train(config)  # type: ignore[misc]
+
+    assert len(records(config)) == 3 and not any(ACTION_SIGNALS & reading.keys() for reading in records(config))
+    assert len([message for message in caplog.messages if "the action signals are not logged" in message]) == 1
+
+
 @pytest.mark.parametrize(
     ("variant", "overrides", "horizon"),
     [("lewm", {}, 5), ("vjepa2_ac", {}, 5), ("vjepa2_ac", {"num_frames": 8}, 7)],  # windows of 6, 6 and 8 steps

@@ -219,8 +219,15 @@ def train(config: dict[str, Any]) -> LeWM:
     model, optimizer, loader = build(config, device)
     if logs_config["diagnostics_every"]:
         held_out = held_out_frames(config, collapse_frames(config))
-        episodes = functools.partial(diagnosed_episodes, config)
-        windows = world.logged_windows(episodes, model.history_size + 1, ACTION_WINDOWS)
+        windows = None
+        predictor = config["model"]["predictor"]
+        if components.PREDICTORS[predictor].requires is None:
+            logger.warning(
+                f"model.predictor is {predictor!r}, which reads no actions, so the action signals are not logged."
+            )
+        else:
+            episodes = functools.partial(diagnosed_episodes, config)
+            windows = world.logged_windows(episodes, model.history_size + 1, ACTION_WINDOWS)
 
     total_steps = training.total_steps(config, loader)
     warmup_steps = training.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
