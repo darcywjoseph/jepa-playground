@@ -41,7 +41,7 @@ def test_the_copy_trains_resumes_is_probed_and_lands_in_the_results_table(tmp_pa
     )
 
     launch(sys.executable, "-c", KILLED_TRAIN, *train, exit_code=9)
-    resumed = launch(COMMAND, *train, "run.resume=true")
+    resumed = launch(sys.executable, "-m", "my_jepa.train", *train[1:], "run.resume=true")
     launch(COMMAND, "eval", "runs/my_jepa_fake", "--device", "cpu")
     table = launch(COMMAND, "results", "runs/my_jepa_fake")
 
