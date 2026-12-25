@@ -69,6 +69,7 @@ optimization:
 logging:
   log_every: 50
   diagnostics_every: 100 # log collapse, gradient and target diagnostics every this many steps and at the last, null for never
+  diagnostics: basic # basic | full (also gradient norms by block and by loss term, and images of the spectra behind rankme; adds 0.1% to training time, 0.7% with a regularizer)
   media_every: null # log images of the masks, prediction error and features for the viewer every this many steps
   snapshot_every: null # save the weights under snapshots/ every this many epochs and at the last, null for never
 

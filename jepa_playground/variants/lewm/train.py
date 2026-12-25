@@ -216,6 +216,7 @@ def train(config: dict[str, Any]) -> LeWM:
 
     device, settings, path = training.start(config)
     model, optimizer, loader = build(config, device)
+    grad_clip, full = optimiser_config["grad_clip"], logs_config["diagnostics"] == "full"
     if logs_config["diagnostics_every"]:
         held_out = held_out_frames(config, collapse_frames(config))
         windows = None
@@ -250,7 +251,7 @@ def train(config: dict[str, Any]) -> LeWM:
 
             signals: dict[str, float] | None = {} if training.diagnostics_due(logs_config, step, total_steps) else None
             loss, terms = training.optimize(
-                model, optimizer, training_step, batch, step, device, settings, optimiser_config["grad_clip"], signals
+                model, optimizer, training_step, batch, step, device, settings, grad_clip, signals, full
             )
 
             if media_every and step % media_every == 0:
@@ -264,10 +265,11 @@ def train(config: dict[str, Any]) -> LeWM:
 
             # after the images, because this forward pass overwrites what they are drawn from.
             if signals is not None:
-                metrics = diagnostics.collapse_metrics(model, held_out, config["data"]["batch_size"], device)
+                pooled: dict[str, torch.Tensor] | None = {} if full else None
+                metrics = diagnostics.collapse_metrics(model, held_out, config["data"]["batch_size"], device, pooled)
                 if windows is not None:
-                    metrics |= world.action_metrics(model, windows, model.history_size + 1, device)
-                training.log_diagnostics(path, epoch, step, {**metrics, **signals})
+                    metrics |= world.action_metrics(model, windows, model.history_size + 1, device, full=full)
+                training.log_diagnostics(path, epoch, step, {**metrics, **signals}, pooled=pooled)
 
     return model
 

@@ -16,7 +16,8 @@ Diagnostics:
     the log step after it.
 
     The shares of training assume the config's logging.log_every and logging.diagnostics_every. They leave out
-    waiting for data, checkpoints, the kNN check and the images of logging.media_every.
+    waiting for data, checkpoints, the kNN check and the images of logging.media_every. What the diagnostics measure,
+    and so their cost, is set by logging.diagnostics.
 
 Data:
     The loader as configured, with no model. `--data-batches 0` skips it.
@@ -393,11 +394,12 @@ def summary(result: dict[str, Any]) -> str:
         log_line = "not measured (it needs logging.log_every in the config and a train that loops over training.steps)"
 
     if "diagnostics_share" in metrics:
+        logs_config = result["config"]["logging"]
         diagnostics_line = (
             f"{metrics['diagnostics_extra_ms_median']:+.1f} ms median "
             f"(p10 {metrics['diagnostics_extra_ms_p10']:+.1f}, p90 {metrics['diagnostics_extra_ms_p90']:+.1f}), "
-            f"{metrics['diagnostics_share']:.2%} of training at diagnostics_every "
-            f"{result['config']['logging']['diagnostics_every']}"
+            f"{metrics['diagnostics_share']:.2%} of training at diagnostics_every {logs_config['diagnostics_every']}, "
+            f"level {logs_config['diagnostics']}"
         )
     else:
         diagnostics_line = "not measured"

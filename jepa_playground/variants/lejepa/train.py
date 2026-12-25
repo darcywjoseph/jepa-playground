@@ -109,6 +109,7 @@ def train(config: dict[str, Any]) -> LeJEPA:
     device, settings, path = training.start(config)
     model, optimizer, loader, num_classes = build(config, device)
     batch_size = config["data"]["batch_size"]
+    full = logs_config["diagnostics"] == "full"
     if logs_config["diagnostics_every"]:
         count = 2 * config["model"]["linear_head_dimension"]
         held_out_images = (training.held_out_inputs(config, images.load_split, count),)
@@ -144,7 +145,7 @@ def train(config: dict[str, Any]) -> LeJEPA:
 
             signals: dict[str, float] | None = {} if training.diagnostics_due(logs_config, step, total_steps) else None
             loss, terms = training.optimize(
-                model, optimizer, training_step, batch, step, device, settings, signals=signals
+                model, optimizer, training_step, batch, step, device, settings, signals=signals, full=full
             )
 
             if probe is not None:
@@ -159,8 +160,9 @@ def train(config: dict[str, Any]) -> LeJEPA:
 
             # after the images, because this forward pass overwrites head_output.
             if signals is not None:
-                metrics = diagnostics.collapse_metrics(model, held_out_images, batch_size, device)
-                training.log_diagnostics(path, epoch, step, {**metrics, **signals})
+                pooled: dict[str, torch.Tensor] | None = {} if full else None
+                metrics = diagnostics.collapse_metrics(model, held_out_images, batch_size, device, pooled)
+                training.log_diagnostics(path, epoch, step, {**metrics, **signals}, pooled=pooled)
 
     return model
 

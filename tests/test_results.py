@@ -77,9 +77,18 @@ def test_runs_with_another_data_dir_are_averaged_only_if_it_holds_the_same_downl
 
 
 @pytest.mark.parametrize("kind, counts", [("knn", [2]), ("linear", [2]), ("plan", [2]), ("bench", [1, 1])])
-@pytest.mark.parametrize("key", ["logging.log_every", "logging.diagnostics_every"])
-def test_only_benchmarks_are_kept_apart_by_how_often_the_run_logs(key: str, kind: str, counts: list[int]) -> None:
-    runs = [trained({key: every}) | {"kind": kind} for every in (10, 50)]
+@pytest.mark.parametrize(
+    ("key", "values"),
+    [
+        ("logging.log_every", (10, 50)),
+        ("logging.diagnostics_every", (10, 50)),
+        ("logging.diagnostics", ("basic", "full")),
+    ],
+)
+def test_only_benchmarks_are_kept_apart_by_how_often_and_how_much_the_run_logs(
+    key: str, values: tuple[Any, Any], kind: str, counts: list[int]
+) -> None:
+    runs = [trained({key: value}) | {"kind": kind} for value in values]
 
     assert [row["n"] for row in results.aggregate(runs)] == counts
 
