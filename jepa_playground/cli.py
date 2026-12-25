@@ -1,4 +1,4 @@
-"""The jepa-playground command: config, collect, convert, train, sweep, eval, bench, bench-env, results and view."""
+"""The command line: config, collect, convert, new, train, sweep, eval, bench, bench-env, results and view."""
 
 import argparse
 import importlib
