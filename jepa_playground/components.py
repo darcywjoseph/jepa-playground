@@ -1,8 +1,9 @@
 """The parts a method is built from, each chosen by name in the config."""
 
 import functools
+import inspect
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 import torch
 from torch import nn
@@ -17,9 +18,23 @@ ENCODERS: dict[str, Callable[..., encoder.VisionTransformer]] = {
 }
 PROJECTORS: dict[str, Callable[..., nn.Module]] = {"none": nn.Identity, "mlp": projector.MLPProjector}
 ACTIVATIONS: dict[str, type[nn.Module]] = {"relu": nn.ReLU, "gelu": nn.GELU}
-PREDICTORS: dict[str, Callable[..., predictor.Predictor]] = {
-    "transformer": predictor.Predictor,
-    "transformer_rope": functools.partial(predictor.Predictor, use_rope=True),
+PREDICTORS: dict[str, type[predictor.Predictor]] = {
+    "none": predictor.NoPredictor,
+    "transformer": predictor.TransformerPredictor,
+    "transformer_rope": predictor.RopeTransformerPredictor,
+    "causal_adaln": predictor.CausalAdaLNPredictor,
+    "block_causal": predictor.BlockCausalPredictor,
+}
+# what a predictor's constructor may ask for that no predictor_ setting gives: `build_predictor` or the method does.
+PREDICTOR_SIZES = {
+    "grid_size",
+    "num_time_steps",
+    "num_mask_tokens",
+    "history_size",
+    "embedding_dimension",
+    "action_dimension",
+    "state_dimension",
+    "conditioning_dimension",
 }
 PREDICTION_LOSSES = {"smooth_l1": losses.smooth_l1, "l1": losses.l1, "mse": losses.mse}
 REGULARIZERS = {"none": None, "sigreg": regularizers.sigreg, "vicreg": regularizers.vicreg}
@@ -93,28 +108,56 @@ def build_projector(model_config: dict[str, Any]) -> nn.Module:
     )
 
 
+def constructor_arguments(part: type) -> dict[str, inspect.Parameter]:
+    """Returns the arguments part is built from, by name, with those of its base if it passes **kwargs on."""
+
+    found: dict[str, inspect.Parameter] = {}
+    for base in part.__mro__:
+        if "__init__" not in vars(base):
+            continue
+        _, *arguments = inspect.signature(vars(base)["__init__"]).parameters.values()  # without self
+        named = [a for a in arguments if a.kind not in (a.VAR_POSITIONAL, a.VAR_KEYWORD)]
+        found = {**{argument.name: argument for argument in named}, **found}
+        if not any(argument.kind is argument.VAR_KEYWORD for argument in arguments):
+            break
+    return found
+
+
 def build_predictor(
-    model_config: dict[str, Any], vit: encoder.VisionTransformer, **options: Any
-) -> predictor.Predictor:
+    model_config: dict[str, Any],
+    vit: encoder.VisionTransformer,
+    action_dimension: int = 0,
+    state_dimension: int = 0,
+    **options: Any,
+) -> nn.Module:
     """Returns the predictor model.predictor names, for the patch grid of the encoder and the width of the projector.
+
+    Its constructor is given those it takes of the predictor_ settings, without that prefix, the sizes and options.
 
     Args:
         model_config: the config's model section.
         vit: the encoder.
-        options: what the method decides for itself, such as zero_init_mask_tokens, as arguments of the
-            predictor's constructor.
+        action_dimension: how many columns of the conditioning are the action.
+        state_dimension: how many columns after them are the state.
+        options: what the method decides for itself, such as zero_init_mask_tokens.
     """
 
+    part = lookup(PREDICTORS, model_config["predictor"], "model.predictor")
     projects = model_config.get("projector", "none") != "none"
-    return lookup(PREDICTORS, model_config["predictor"], "model.predictor")(
-        vit.grid_size,
-        embedding_dimension=model_config["projector_dimension" if projects else "embedding_dimension"],
-        predictor_dimension=model_config["predictor_dimension"],
-        depth=model_config["predictor_depth"],
-        num_heads=model_config["predictor_num_heads"],
-        num_time_steps=vit.num_time_steps,
+    settings = {
+        key.removeprefix("predictor_"): value for key, value in model_config.items() if key.startswith("predictor_")
+    }
+    available = {
+        **settings,
+        "grid_size": vit.grid_size,
+        "num_time_steps": vit.num_time_steps,
+        "embedding_dimension": model_config["projector_dimension" if projects else "embedding_dimension"],
+        "action_dimension": action_dimension,
+        "state_dimension": state_dimension,
+        "conditioning_dimension": action_dimension + state_dimension,
         **options,
-    )
+    }
+    return cast(nn.Module, part(**{name: available[name] for name in constructor_arguments(part) if name in available}))
 
 
 def build_regularizer(loss_config: dict[str, Any]) -> Callable[[torch.Tensor, int], torch.Tensor] | None:
@@ -152,6 +195,34 @@ def check_regularizer_input(loss_config: dict[str, Any]) -> None:
         )
 
 
+def check_predictor(model_config: dict[str, Any], provides: str) -> None:
+    """Raises ValueError for a predictor the method cannot feed.
+
+    Args:
+        provides: what the method gives a predictor besides the context, "positions" or "conditioning".
+    """
+
+    name = model_config["predictor"]
+    part = lookup(PREDICTORS, name, "model.predictor")
+    if part.requires is not None and part.requires != provides:
+        raise ValueError(
+            f"model.predictor is {name!r}, which requires {part.requires}, but this method has {provides}."
+        )
+    if part.requires is None and provides == "positions":
+        raise ValueError(
+            f"model.predictor is {name!r}, which reads no positions, but this method predicts masked positions."
+        )
+    missing = [
+        f"model.predictor_{argument.name}"
+        for argument in constructor_arguments(part).values()
+        if argument.default is argument.empty
+        and argument.name not in PREDICTOR_SIZES
+        and f"predictor_{argument.name}" not in model_config
+    ]
+    if missing:
+        raise ValueError(f"model.predictor is {name!r}, which needs {', '.join(missing)}, not in this method's config.")
+
+
 def check_num_frames(key: str, num_frames: int, tubelet_size: int) -> None:
     """Raises ValueError unless tubelets fill a clip of the num_frames that config key gives, or it is one image."""
 
@@ -163,7 +234,7 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
     """Raises ValueError unless every part the config names is in its registry, the heads of the encoder and of the
     predictor divide their widths, patches fill the input and every override is used.
 
-    A key the config does not have is skipped: V-JEPA 2-AC has no predictor, target or regulariser to choose.
+    A key the config does not have is skipped: V-JEPA 2-AC has no projector, target or regulariser to choose.
 
     Args:
         overrides: the section.key=value settings given on the command line. One that only a part the config
@@ -186,6 +257,10 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
         check_num_frames("model.num_frames", model["num_frames"], model["tubelet_size"])
     for override in overrides:
         key = override.split("=", 1)[0]
+        if key.startswith("model.predictor_") and "predictor" in model:
+            setting = key.removeprefix("model.predictor_")
+            if setting not in constructor_arguments(PREDICTORS[model["predictor"]]):
+                raise ValueError(f"{key} is not used when model.predictor is {model['predictor']!r}.")
         if key not in USED_ONLY_BY:
             continue
         chooser, choices = USED_ONLY_BY[key]

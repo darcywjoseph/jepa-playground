@@ -12,7 +12,6 @@ from collections.abc import Sequence, Sized
 from typing import Any, cast
 
 import torch
-from torch.nn import functional as F
 from torchvision.utils import make_grid
 
 from jepa_playground import components, encoder, losses, run, runtime, targets, training, variants
@@ -22,11 +21,11 @@ from jepa_playground.envs import toy_world
 from jepa_playground.eval import diagnostics, visualize
 from jepa_playground.variants.vjepa2.model_ac import (
     VJEPA2AC,
-    ACPredictor,
     ac_loss,
     check_auto_steps,
     encode_frames,
     frame_tokens,
+    predict_frames,
 )
 
 logger = logging.getLogger(__name__)
@@ -67,13 +66,8 @@ def build(
     data_config, model_config = config["data"], config["model"]
 
     vit = load_frozen_encoder(config["encoder_checkpoint"], model_config).to(device)
-    predictor = ACPredictor(
-        vit.grid_size,
-        embedding_dimension=model_config["embedding_dimension"],
-        predictor_dimension=model_config["predictor_dimension"],
-        depth=model_config["predictor_depth"],
-        num_heads=model_config["predictor_num_heads"],
-    ).to(device)
+    # an action and a state of the toy world are each an x and a y.
+    predictor = components.build_predictor(model_config, vit, action_dimension=2, state_dimension=2).to(device)
 
     seed = config["run"]["seed"]
     dataset = toy_world.Trajectories(
@@ -173,8 +167,7 @@ def log_media(
 
     shown = 2
     z = encode_frames(model.encoder, frames[:shown])
-    prediction = model.predictor(z[:, :-1], actions[:shown], states[:shown, :-1])
-    prediction = F.layer_norm(prediction, (prediction.size(-1),))
+    prediction = predict_frames(model.predictor, z[:, :-1], actions[:shown], states[:shown, :-1])
     error = (prediction - z[:, 1:]).abs().mean(dim=-1).flatten(0, 1).float().cpu()
     pictures = to_pixels(frames[:shown, 1:].flatten(0, 1)).cpu()
     steps = frames.size(1) - 1
@@ -182,7 +175,7 @@ def log_media(
     run.log_image(path, "prediction_error", step, image)
 
 
-def train(config: dict[str, Any]) -> ACPredictor:
+def train(config: dict[str, Any]) -> torch.nn.Module:
     """Train the predictor in a new run directory and save it after each epoch."""
 
     data_config, optimiser_config, logs_config = config["data"], config["optimization"], config["logging"]
@@ -258,8 +251,11 @@ def resolve(config: dict[str, Any]) -> None:
 
 
 def check(config: dict[str, Any]) -> None:
-    """Raises ValueError, in one line, unless the clips hold the rollout and the warmup and the decay fit in the run."""
+    """Raises ValueError, in one line, for a predictor, a rollout length or shares of the run that cannot work."""
 
+    components.check_predictor(config["model"], "conditioning")
+    if config["model"]["predictor"] == "none":
+        raise ValueError("model.predictor is 'none', but the predictor is all that V-JEPA 2-AC trains.")
     check_auto_steps(config["loss"]["auto_steps"], config["data"]["num_frames"])
     warmup, decay = (config["optimization"][key] for key in ("warmup_fraction", "decay_fraction"))
     if min(warmup, decay) < 0 or warmup + decay > 1:

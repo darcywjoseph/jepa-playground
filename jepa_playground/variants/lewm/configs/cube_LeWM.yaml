@@ -32,11 +32,13 @@ model:
   action_dimension: 5 # of one environment action; the model's input is frameskip times this
   history_size: 3 # frames the predictor sees; a training window is one more. official: 3 (1 for TwoRoom)
   projector_hidden: 2048
+  predictor: causal_adaln # causal_adaln | none (no predictor: the next latent is guessed to be the same)
   predictor_depth: 6
-  predictor_heads: 16
+  predictor_num_heads: 16
   predictor_head_dimension: 64
   predictor_mlp_dimension: 2048
   predictor_dropout: 0.1
+  predictor_output_hidden: 2048 # hidden width of the MLP that ends the predictor
 
 loss:
   regularizer: sigreg # sigreg | vicreg | none (a penalty on each time step's latents against collapse)

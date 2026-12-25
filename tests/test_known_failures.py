@@ -9,7 +9,7 @@ import torch
 from PIL import Image
 
 from jepa_playground import components, run
-from jepa_playground.predictor import Predictor
+from jepa_playground.predictor import Positions, TransformerPredictor
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.ijepa.model import IJEPA
 from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, read_jsonl, shipped_config
@@ -75,13 +75,13 @@ def test_the_encoder_being_trained_shows_a_collapse_before_its_ema_copy_does(tmp
     assert end["context_encoder_feature_std"] < 0.5 * end["feature_std"]
 
 
-class Blind(Predictor):
+class Blind(TransformerPredictor):
     """The shipped predictor without its context: all it knows is the position it predicts."""
 
     def forward(
-        self, context_tokens: torch.Tensor, context_idx: torch.Tensor, target_idx: torch.Tensor, mask_index: int = 0
+        self, context: torch.Tensor, positions: Positions | None = None, conditioning: torch.Tensor | None = None
     ) -> torch.Tensor:
-        return super().forward(torch.zeros_like(context_tokens), context_idx, target_idx, mask_index)
+        return super().forward(torch.zeros_like(context), positions, conditioning)
 
 
 def mean_target_loss(model: IJEPA, batch: Sequence[Any]) -> torch.Tensor:

@@ -5,6 +5,7 @@ import torch
 from jepa_playground import losses
 from jepa_playground.encoder import gather_tokens
 from jepa_playground.jepa import JEPA
+from jepa_playground.predictor import Positions
 
 
 class IJEPA(JEPA):
@@ -46,7 +47,7 @@ class IJEPA(JEPA):
         num_blocks = len(target_idxs)
         all_target_idx = torch.cat(target_idxs, dim=0)
         prediction = self.predictor(
-            context_embeddings.repeat(num_blocks, 1, 1), context_idx.repeat(num_blocks, 1), all_target_idx
+            context_embeddings.repeat(num_blocks, 1, 1), Positions(context_idx.repeat(num_blocks, 1), all_target_idx)
         )
         target = torch.cat([gather_tokens(normalized_target, idx) for idx in target_idxs], dim=0)
 

@@ -8,6 +8,7 @@ import numpy as np
 import torch
 from torch import Tensor
 
+from jepa_playground.components import PREDICTORS
 from jepa_playground.config import apply_override
 from jepa_playground.planners import PLANNERS
 from jepa_playground.planners.common import Generators
@@ -49,6 +50,17 @@ def read_settings(defaults: dict[str, Any], overrides: Sequence[str]) -> tuple[d
     if not 1 <= merged["receding_horizon"] <= merged["horizon"]:
         raise ValueError(f"receding_horizon is {merged['receding_horizon']}; use 1 to horizon, {merged['horizon']}.")
     return {key: merged[key] for key in defaults}, {key: merged[key] for key in own}
+
+
+def check_predictor(config: dict[str, Any]) -> None:
+    """Raises ValueError if the predictor of config's run reads no actions, so there is no choosing between plans."""
+
+    name = config.get("model", {}).get("predictor")
+    if name in PREDICTORS and PREDICTORS[name].requires is None:
+        raise ValueError(
+            f"model.predictor is {name!r}, which reads no actions, so every plan costs the same and planning cannot "
+            "choose one. Plan with a run that has a predictor."
+        )
 
 
 class Replanner:
