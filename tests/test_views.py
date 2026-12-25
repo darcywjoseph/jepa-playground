@@ -412,6 +412,8 @@ def test_a_config_with_a_mask_of_ones_own_is_still_checked_against_the_shipped_o
         (IJEPA_CONFIG, {"type": "pathlib.Path"}, [], "is not a view maker. Make it a subclass of"),
         (IJEPA_CONFIG, {"type": "jepa_playground.views.MaskedViews"}, [], "MaskedViews has no sample_masks, which a"),
         (IJEPA_CONFIG, {"visible_share": 0.5}, [], "Unknown config key views.visible_share."),
+        (IJEPA_CONFIG, {"type": ".rows.Rows"}, [], "views.type is '.rows.Rows', which starts with a dot. Set it to"),
+        (IJEPA_CONFIG, None, ["variant=.my.train"], "variant is '.my.train', which starts with a dot. Set it to one"),
         (IJEPA_CONFIG, {"type": "multiblock_3d", "num_target_blocks": 4}, [], "a list with one number per mask."),
         (VJEPA_CONFIG, {"type": "multiblock"}, [], "'multiblock', which masks images, but this method trains on clips"),
     ],

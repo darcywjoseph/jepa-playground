@@ -193,6 +193,8 @@ def import_outside(module: str, key: str, name: str, hint: str) -> types.ModuleT
         ValueError: if there is no such module.
     """
 
+    if module.startswith("."):
+        raise ValueError(f"{key} is {name!r}, which starts with a dot. {hint}")
     try:
         return importlib.import_module(module)
     except ModuleNotFoundError as error:
