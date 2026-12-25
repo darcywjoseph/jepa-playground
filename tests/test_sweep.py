@@ -19,6 +19,7 @@ import torch
 import yaml
 
 from jepa_playground import cli, envs, run
+from jepa_playground import sweep as sweep_module
 from jepa_playground.data.episodes import append_episodes
 from jepa_playground.envs import toy_world
 from tests.conftest import Crash, read_jsonl
@@ -45,6 +46,24 @@ def sweep(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> Sweep:
         cli.main(["sweep", "grid.yaml", *flags])
 
     return command
+
+
+@pytest.fixture
+def in_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Runs the commands of a sweep in this process, which saves the start-up of a new one for each."""
+
+    def run_command(command: list[str]) -> int:
+        assert command[:4] == [sys.executable, "-P", "-m", "jepa_playground.cli"]
+        try:
+            cli.main(command[4:])
+        except SystemExit as error:
+            if isinstance(error.code, str):
+                print(error.code, file=sys.stderr)
+                return 1
+            return error.code or 0
+        return 0
+
+    monkeypatch.setattr(sweep_module, "_run_command", run_command)
 
 
 def run_names() -> list[str]:
@@ -350,13 +369,14 @@ def test_a_sweep_then_results_gives_the_table_of_evaluating_each_run_by_hand(
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Ctrl-C reaches a process group by a POSIX signal")
+@pytest.mark.usefixtures("in_process")
 def test_a_sweep_stopped_during_an_evaluation_goes_on_with_it_and_trains_nothing_again(
     sweep: Sweep, capfd: pytest.CaptureFixture[str]
 ) -> None:
     grid = {"config": TOY, "seeds": [0, 1], "eval": ["probe=knn", "probe=linear epochs=5"]}
     sweep(grid)
     uninterrupted = table(capfd)
-    shutil.rmtree("runs")
+    shutil.rmtree("runs/toy_s1")
 
     pathlib.Path("grid.yaml").write_text(yaml.safe_dump(grid))
     command = [sys.executable, "-m", "jepa_playground.cli", "sweep", "grid.yaml"]
@@ -393,6 +413,7 @@ def test_a_sweep_stopped_during_an_evaluation_goes_on_with_it_and_trains_nothing
     assert table(capfd) == uninterrupted
 
 
+@pytest.mark.usefixtures("in_process")
 def test_an_evaluation_whose_arguments_change_in_the_grid_runs_again_and_replaces_its_old_result(
     sweep: Sweep, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -413,6 +434,7 @@ def test_an_evaluation_whose_arguments_change_in_the_grid_runs_again_and_replace
     assert row.split()[:4] == ["toy", "knn", "accuracy", "2"]
 
 
+@pytest.mark.usefixtures("in_process")
 def test_a_result_from_before_the_run_was_trained_to_its_end_does_not_count(
     sweep: Sweep, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -439,6 +461,7 @@ def test_a_result_from_before_the_run_was_trained_to_its_end_does_not_count(
     assert result("toy_s0", "knn")["data"]["checkpoint_step"] == 16
 
 
+@pytest.mark.usefixtures("in_process")
 @pytest.mark.parametrize("by_hand", [False, True], ids=["sweep", "by-hand"])
 def test_a_run_trained_again_in_place_is_evaluated_again(
     by_hand: bool, sweep: Sweep, capfd: pytest.CaptureFixture[str]
@@ -459,6 +482,7 @@ def test_a_run_trained_again_in_place_is_evaluated_again(
     assert result("toy_s0", "knn")["config"]["optimization"]["lr"] == 0.001
 
 
+@pytest.mark.usefixtures("in_process")
 def test_a_result_copied_from_a_run_of_another_config_does_not_count(
     sweep: Sweep, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -477,6 +501,7 @@ def test_a_result_copied_from_a_run_of_another_config_does_not_count(
     assert result("toy_s0", "knn")["config"]["optimization"]["lr"] == 0.001
 
 
+@pytest.mark.usefixtures("in_process")
 @pytest.mark.parametrize("text", ['{"schema": "jepa.res', "", "{}", "[]", '{"data": null, "meta": null}'])
 def test_a_result_that_cannot_be_read_is_made_again(text: str, sweep: Sweep, capfd: pytest.CaptureFixture[str]) -> None:
     grid = {"config": TOY, "seeds": [0], "eval": ["probe=knn"]}
@@ -491,6 +516,7 @@ def test_a_result_that_cannot_be_read_is_made_again(text: str, sweep: Sweep, cap
     assert result("toy_s0", "knn") == expected
 
 
+@pytest.mark.usefixtures("in_process")
 def test_a_finished_run_without_the_snapshots_asked_for_is_told_how_to_get_them(
     sweep: Sweep, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -509,6 +535,7 @@ def test_a_finished_run_without_the_snapshots_asked_for_is_told_how_to_get_them(
     assert len(list(pathlib.Path("runs/toy_s0").glob("snapshots/*/result-knn.json"))) == 2
 
 
+@pytest.mark.usefixtures("in_process")
 def test_a_failed_evaluation_does_not_stop_the_sweep_but_the_command_ends_in_error(
     sweep: Sweep, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -527,6 +554,7 @@ def test_a_failed_evaluation_does_not_stop_the_sweep_but_the_command_ends_in_err
     assert {path.name for path in pathlib.Path("runs").glob("*/result-*.json")} == {"result-knn.json"}
 
 
+@pytest.mark.usefixtures("in_process")
 def test_a_snapshot_that_cannot_be_read_does_not_stop_the_sweep(
     sweep: Sweep, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -709,6 +737,7 @@ def test_planning_without_its_extra_is_refused_before_any_run_starts(
     assert " plan env=pusht" in capfd.readouterr().out
 
 
+@pytest.mark.usefixtures("in_process")
 def test_a_sweep_of_a_world_model_plans_with_each_run_and_its_snapshots(
     sweep: Sweep, capfd: pytest.CaptureFixture[str]
 ) -> None:
