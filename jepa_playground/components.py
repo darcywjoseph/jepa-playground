@@ -12,7 +12,7 @@ from torch import nn
 from torch.utils.data import Dataset
 
 from jepa_playground import encoder, losses, predictor, projector, regularizers, targets, views
-from jepa_playground.config import import_outside
+from jepa_playground.config import import_outside, outside_code
 
 logger = logging.getLogger(__name__)
 
@@ -155,7 +155,8 @@ def build_views(views_config: dict[str, Any], grid_size: int, num_time_steps: in
     name = views_config["type"]
     part = view_maker(name)
     available = {**views_config, "grid_size": grid_size, "num_time_steps": num_time_steps}
-    maker = part(**{key: available[key] for key in constructor_arguments(part) if key in available})
+    with outside_code("views.type", name):
+        maker = part(**{key: available[key] for key in constructor_arguments(part) if key in available})
     return views.CheckedViews(maker, name, tokens_per_input=grid_size**2 * num_time_steps)
 
 
@@ -346,7 +347,8 @@ def try_batch(maker: views.CheckedViews, input_shape: Sequence[int], batch_size:
     """Makes one batch of noise and leaves torch's generator as it was. Warns of targets the context shows.
 
     Raises:
-        ValueError: if a model cannot train on the batch, or it cannot be made.
+        ValueError: if a model cannot train on the batch, or the package refuses to make it.
+        OutsideError: if the view maker's own code raises an error.
     """
 
     chosen = f"views.type is {maker.name!r}"

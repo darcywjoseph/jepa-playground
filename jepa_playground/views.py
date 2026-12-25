@@ -8,6 +8,8 @@ import torch
 from torch import Tensor
 from torch.utils.data import Dataset, default_collate
 
+from jepa_playground.config import outside_code
+
 
 class Mask(NamedTuple):
     """One split of each input's tokens into those the encoder is given and those to predict.
@@ -82,16 +84,19 @@ class CheckedViews:
     def wrap(self, dataset: Dataset) -> Dataset:
         """Returns the dataset to draw the samples from."""
 
-        return self.maker.wrap(dataset)
+        with outside_code("views.type", self.name):
+            return self.maker.wrap(dataset)
 
     def __call__(self, samples: list) -> Batch:
         """Returns the batch the view maker makes of samples.
 
         Raises:
             ValueError: if it is not a `Batch` or `check_masks` refuses its masks.
+            OutsideError: if a view maker from outside the package raises an error.
         """
 
-        batch = self.maker(samples)
+        with outside_code("views.type", self.name):
+            batch = self.maker(samples)
         try:
             if not isinstance(batch, Batch):
                 raise ValueError(f"it must be a views.Batch, not {type(batch).__name__}.")

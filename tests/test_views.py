@@ -13,7 +13,7 @@ import yaml
 from torch.utils.data import Dataset, Subset, default_collate
 
 from jepa_playground import components, training
-from jepa_playground.config import load_config
+from jepa_playground.config import OutsideError, load_config
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.views import Batch, Mask, MaskedViews, MultiBlock3DViews, MultiBlockViews
@@ -571,6 +571,66 @@ def test_a_wrap_that_needs_the_real_dataset_is_not_refused(
 
     [message] = caplog.messages
     assert "so no batch was tried before the run: " in message and "no attribute 'labels'" in message
+
+
+BUGS = {
+    "at import": "raise RuntimeError('a bug')",
+    "in the constructor": """
+class Mine(MaskedViews):
+    def __init__(self, grid_size):
+        raise ValueError('a bug')""",
+    "in sample_masks": """
+class Mine(MaskedViews):
+    def sample_masks(self, batch_size):
+        torch.zeros(3, 4) + torch.zeros(3, 5)  # a bug""",
+    "in a library it calls": """
+class Mine(MaskedViews):
+    def __call__(self, samples):
+        torch.utils.data.default_collate([torch.zeros(1), torch.zeros(2)])  # a bug""",
+}
+
+
+def assert_raised_with_its_line(
+    file: pathlib.Path, code: str, path: str, overrides: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Writes code to file, trains path with overrides and checks that its error names the line with "a bug"."""
+
+    text = f"import torch\nfrom jepa_playground.views import MaskedViews\n{code}\n"
+    file.write_text(text)
+    runs = file.parent / "runs"
+
+    with pytest.raises(OutsideError) as raised:
+        run_main(monkeypatch, training.main, path, [f"run.dir={runs}", *overrides])
+
+    [line] = [number for number, line in enumerate(text.splitlines(), 1) if "a bug" in line]
+    assert f"{file}:{line}: " in str(raised.value)
+    assert not runs.exists()
+
+
+@pytest.mark.parametrize("code", BUGS.values(), ids=BUGS)
+def test_a_bug_in_a_view_maker_of_ones_own_is_raised_with_its_file_and_line(
+    code: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(tmp_path)
+    monkeypatch.delitem(sys.modules, "buggy", raising=False)
+    path = config_with_views(tmp_path / "mine.yaml", IJEPA_CONFIG, {"type": "buggy.Mine"})
+
+    assert_raised_with_its_line(tmp_path / "buggy.py", code, path, [], monkeypatch)
+
+
+def test_a_bug_in_a_method_of_ones_own_is_raised_with_its_file_and_line_when_it_is_imported(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(tmp_path)
+    (tmp_path / "buggy_method").mkdir()
+
+    assert_raised_with_its_line(
+        tmp_path / "buggy_method/train.py",
+        BUGS["at import"],
+        IJEPA_CONFIG,
+        ["variant=buggy_method.train"],
+        monkeypatch,
+    )
 
 
 class WithDefaults(RandomPatches):
