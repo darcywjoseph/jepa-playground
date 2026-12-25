@@ -160,10 +160,10 @@ def test_a_newly_registered_part_without_a_docstring_is_listed_by_its_name(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setitem(components.REGULARIZERS, "bare", lambda embeddings, step: embeddings.mean())
-    monkeypatch.setitem(components.PREDICTORS, "bare", type("Bare", (components.PREDICTORS["transformer_rope"],), {}))
+    monkeypatch.setitem(components.PREDICTORS, "bare", type("Bare", (components.PREDICTORS["causal_adaln"],), {}))
 
     assert printed(monkeypatch, capsys, "regularizer")["loss.regularizer"][-1] == ["bare"]
-    assert printed(monkeypatch, capsys, "predictor")["model.predictor"][-1] == ["bare", "for ijepa, vjepa, vjepa2"]
+    assert printed(monkeypatch, capsys, "predictor")["model.predictor"][-1] == ["bare", "for lewm"]
 
 
 @pytest.mark.parametrize(
