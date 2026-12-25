@@ -1,21 +1,23 @@
 """Parts chosen by name: the registries, the prediction losses, and I-JEPA built from config names."""
 
 import json
+import math
 import pathlib
 import re
 from typing import Any
 
 import pytest
 import torch
+import yaml
 from torch import nn
 
-from jepa_playground import components, encoder, losses, run, training
+from jepa_playground import components, encoder, example, losses, parts, run, targets, training
 from jepa_playground.predictor import Positions
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from jepa_playground.variants.vjepa2 import train_ac
-from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, shipped_config
+from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, read_jsonl, shipped_config
 from tests.test_bench import tiny_config
 from tests.test_train_smoke import AC_CONFIG, VJEPA2_CONFIG, VJEPA_CONFIG, run_main
 
@@ -286,6 +288,137 @@ def test_the_train_cli_refuses_an_unused_setting_before_starting_a_run(
         in capsys.readouterr().err
     )
     assert not any(tmp_path.iterdir())
+
+
+def spread(embeddings: torch.Tensor, step: int, margin: float = 1.0) -> torch.Tensor:
+    """Penalises a spread over the batch that differs from margin."""
+
+    return (embeddings.float().std(dim=0) - margin).square().mean()
+
+
+class Bottleneck(nn.Sequential):
+    """A linear layer to the hidden width and one from it, each followed by the activation."""
+
+    def __init__(self, embedding_dimension: int, hidden: list[int], activation: type[nn.Module], dimension: int):
+        width = hidden[0] if hidden else 4
+        super().__init__(nn.Linear(embedding_dimension, width), activation(), nn.Linear(width, dimension), activation())
+
+
+@pytest.fixture
+def own_parts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Adds a part to each registry whose parts share settings, as one line in the registry does."""
+
+    monkeypatch.setitem(components.REGULARIZERS, "spread", spread)
+    monkeypatch.setitem(components.PROJECTORS, "bottleneck", Bottleneck)
+    monkeypatch.setitem(targets.TARGETS, "copy", targets.Target("Also an EMA copy.", copies=True, gradient=False))
+    monkeypatch.setitem(targets.TARGETS, "same", targets.Target("Also backprop.", copies=False, gradient=True))
+
+
+def first_steps(monkeypatch: pytest.MonkeyPatch, config: str, overrides: list[str], path: pathlib.Path) -> list[dict]:
+    """Trains config with overrides in the run directory path and returns what each step logs."""
+
+    run_main(monkeypatch, training.main, config, [*overrides, f"run.dir={path.parent}", f"run.name={path.name}"])
+    return [record for record in read_jsonl(path / "metrics.jsonl") if "loss" in record]
+
+
+@pytest.mark.usefixtures("own_parts")
+@pytest.mark.parametrize(
+    ("chosen", "setting", "values"),
+    [
+        (["loss.regularizer=spread"], "loss.regularizer_weight", ("0.5", "2.0")),
+        (["loss.regularizer=spread", "loss.target=same"], "loss.regularizer_input", ("context", "context_and_target")),
+        (["model.projector=bottleneck"], "model.projector_hidden", ("[8]", "[12]")),
+        (["model.projector=bottleneck"], "model.projector_dimension", ("8", "12")),
+        (["model.projector=bottleneck", "model.projector_hidden=[]"], "model.projector_activation", ("relu", "gelu")),
+        (["loss.target=copy"], "optimization.ema", ("[0.1,0.1]", "[0.9,0.9]")),
+    ],
+)
+def test_a_registered_part_of_your_own_trains_with_its_settings_from_the_command_line_or_the_config_file(
+    chosen: list[str], setting: str, values: tuple[str, str], tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    logged = []
+    for value in values:
+        overrides = [*tiny_overrides(tmp_path, "smooth_l1"), *chosen, f"{setting}={value}"]
+        file = tmp_path / "own.yaml"
+        file.write_text(yaml.safe_dump(shipped_config(IJEPA_CONFIG, overrides), sort_keys=False))
+
+        typed = first_steps(monkeypatch, IJEPA_CONFIG, overrides, tmp_path / f"typed-{value}")
+        written = first_steps(monkeypatch, str(file), [], tmp_path / f"written-{value}")
+
+        assert [step["loss"] for step in typed] == [step["loss"] for step in written]
+        logged.append(typed)
+
+    # the first step comes before the EMA copy has moved.
+    assert logged[0][-1]["loss"] != logged[1][-1]["loss"]
+    if setting == "loss.regularizer_weight":
+        for value, steps in zip(values, logged, strict=True):
+            for step in steps:
+                assert step["loss"] == pytest.approx(step["prediction_loss"] + float(value) * step["regularizer_loss"])
+
+
+@pytest.mark.usefixtures("own_parts")
+def test_a_regulariser_of_your_own_takes_its_own_argument_from_the_config(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = yaml.safe_load(pathlib.Path(example.__file__).with_name("config.yaml").read_text())
+    config["loss"].update(regularizer="spread", spread_margin=0.0)
+    file = tmp_path / "own.yaml"
+    file.write_text(yaml.safe_dump(config, sort_keys=False))
+    overrides = as_overrides(
+        {"runtime": {"device": "cpu"}, "model": TINY_IMAGE_MODEL, "optimization": {"max_steps": 1}}
+    )
+
+    [zero] = first_steps(monkeypatch, str(file), overrides, tmp_path / "written")
+    [three] = first_steps(monkeypatch, str(file), [*overrides, "loss.spread_margin=3.0"], tmp_path / "typed")
+
+    # E(s - 3)^2 = E s^2 - 6 E s + 9 with 0 <= E s <= sqrt(E s^2)
+    squares = zero["regularizer_loss"]
+    assert 0 < squares < 1
+    assert squares + 9 - 6 * math.sqrt(squares) - 1e-4 <= three["regularizer_loss"] < squares + 9
+
+
+@pytest.mark.usefixtures("own_parts")
+@pytest.mark.parametrize(
+    ("loss", "override", "error"),
+    [
+        (
+            {"regularizer": "none"},
+            "loss.regularizer_weight=0.1",
+            "loss.regularizer_weight is only used when loss.regularizer is sigreg or vicreg or spread, "
+            "and it is 'none'.",
+        ),
+        (
+            {"regularizer": "vicreg"},
+            "loss.spread_margin=2.0",
+            "loss.spread_margin is only used when loss.regularizer is spread, and it is 'vicreg'.",
+        ),
+        (
+            {"target": "same"},
+            "optimization.ema=[0.9,1.0]",
+            "optimization.ema is only used when loss.target is ema or copy, and it is 'same'.",
+        ),
+    ],
+)
+def test_the_refusal_of_an_unused_setting_names_the_parts_of_your_own_that_use_it(
+    loss: dict[str, str], override: str, error: str
+) -> None:
+    with pytest.raises(ValueError, match=f"^{re.escape(error)}$"):
+        components.check({"loss": loss}, [override])
+
+
+@pytest.mark.usefixtures("own_parts")
+def test_a_setting_of_a_single_built_in_regulariser_is_refused_for_one_of_your_own() -> None:
+    components.check({"loss": {"regularizer": "spread"}}, ["loss.regularizer_weight=0.1"])
+
+    error = "loss.sigreg_num_slices is only used when loss.regularizer is sigreg, and it is 'spread'."
+    with pytest.raises(ValueError, match=f"^{re.escape(error)}$"):
+        components.check({"loss": {"regularizer": "spread"}}, ["loss.sigreg_num_slices=8"])
+
+
+@pytest.mark.usefixtures("own_parts")
+def test_the_parts_command_names_parts_of_your_own_among_those_a_setting_needs() -> None:
+    needed = "loss.regularizer is sigreg or vicreg or spread, and loss.target is backprop or same"
+    assert needed in parts.takers("loss.regularizer_input", "context_and_target")
 
 
 def test_vjepa2_ac_takes_its_encoder_and_prediction_loss_from_the_registries(tmp_path: pathlib.Path) -> None:
