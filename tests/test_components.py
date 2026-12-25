@@ -415,6 +415,31 @@ def test_a_setting_of_a_single_built_in_regulariser_is_refused_for_one_of_your_o
         components.check({"loss": {"regularizer": "spread"}}, ["loss.sigreg_num_slices=8"])
 
 
+def test_a_projector_of_your_own_that_cannot_be_given_its_settings_is_refused_before_a_run(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Narrow(nn.Linear):
+        def __init__(self, embedding_dimension: int, dimension: int) -> None:
+            super().__init__(embedding_dimension, dimension)
+
+    monkeypatch.setitem(components.PROJECTORS, "narrow", Narrow)
+
+    with pytest.raises(SystemExit):
+        run_main(
+            monkeypatch,
+            training.main,
+            IJEPA_CONFIG,
+            [*tiny_overrides(tmp_path, "smooth_l1"), "model.projector=narrow"],
+        )
+
+    error = (
+        "error: model.projector is 'narrow', which must take the width of the embeddings, then hidden, activation and "
+        "dimension by name: got an unexpected keyword argument 'hidden'."
+    )
+    assert capsys.readouterr().err.splitlines()[-1].endswith(error)
+    assert not (tmp_path / "runs").exists()
+
+
 @pytest.mark.usefixtures("own_parts")
 def test_the_parts_command_names_parts_of_your_own_among_those_a_setting_needs() -> None:
     needed = "loss.regularizer is sigreg or vicreg or spread, and loss.target is backprop or same"

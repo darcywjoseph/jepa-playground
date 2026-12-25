@@ -138,6 +138,18 @@ def build_projector(model_config: dict[str, Any]) -> nn.Module:
     )
 
 
+def check_projector(name: str) -> None:
+    """Raises ValueError unless the projector called name can be given what `build_projector` gives it."""
+
+    try:
+        inspect.signature(PROJECTORS[name]).bind(None, hidden=None, activation=None, dimension=None)
+    except TypeError as error:
+        raise ValueError(
+            f"model.projector is {name!r}, which must take the width of the embeddings, then hidden, activation and "
+            f"dimension by name: {error}."
+        ) from None
+
+
 def view_maker(name: str) -> type[views.ViewMaker]:
     """Returns the class views.type names: a shipped one by its name in `VIEWS`, or another as module.Class.
 
@@ -660,6 +672,8 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
     if "regularizer" in config.get("loss", {}):
         check_regularizer_settings(config["loss"])
     model = config.get("model", {})
+    if "projector" in model:
+        check_projector(model["projector"])
     for heads, name in (("num_heads", "embedding_dimension"), ("predictor_num_heads", "predictor_dimension")):
         if heads in model and name in model and model[name] % model[heads]:
             raise ValueError(f"model.{heads} is {model[heads]}, which does not divide model.{name}, {model[name]}.")
