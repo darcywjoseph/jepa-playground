@@ -1,5 +1,6 @@
 """The loss, gradients and target encoder of the example method, against numbers worked out by hand."""
 
+import copy
 import pathlib
 from typing import Any
 
@@ -10,6 +11,7 @@ from torch import nn
 from jepa_playground import losses, run, targets, variants
 from jepa_playground.config import load_config
 from jepa_playground.encoder import VisionTransformer, gather_tokens
+from jepa_playground.eval import diagnostics
 from jepa_playground.example import train as example
 from jepa_playground.jepa import JEPA
 from jepa_playground.predictor import Positions, TransformerPredictor
@@ -83,7 +85,7 @@ def tiny(method: type[JEPA], **parts: Any) -> Any:
 
     torch.manual_seed(0)
     encoder = VisionTransformer(image_size=8, patch_size=2, embedding_dimension=12, depth=1, num_heads=1)
-    predictor = TransformerPredictor(4, embedding_dimension=12, dimension=12, depth=1, num_heads=1)
+    predictor = TransformerPredictor(4, embedding_dimension=12, dimension=12, depth=1, num_heads=1, num_mask_tokens=2)
     # a new encoder's tokens are already normalised.
     randomise(encoder)
     randomise(predictor)
@@ -91,26 +93,75 @@ def tiny(method: type[JEPA], **parts: Any) -> Any:
     return method(encoder, predictor, regularizer_weight=0.5, **options)
 
 
-def test_the_loss_is_the_one_i_jepa_and_v_jepa_train_on() -> None:
-    torch.manual_seed(0)
-    encoder = VisionTransformer(image_size=8, patch_size=2, embedding_dimension=12, depth=1, num_heads=1)
-    predictor = TransformerPredictor(4, embedding_dimension=12, dimension=12, depth=1, num_heads=1, num_mask_tokens=2)
+@pytest.mark.parametrize(
+    "parts",
+    [
+        pytest.param({}, id="as-shipped"),
+        pytest.param({"projector": nn.Linear(12, 12)}, id="projector"),
+        pytest.param({"target": targets.BACKPROP, "regularize_target": True}, id="regularised-target"),
+    ],
+)
+def test_every_option_of_the_model_gives_the_step_i_jepa_and_v_jepa_take(parts: dict[str, Any]) -> None:
     masks = [
         Mask(
             torch.tensor([[0, 1, 4], [10, 11, 14]]), [torch.tensor([[2, 3], [8, 9]]), torch.tensor([[12, 13], [6, 7]])]
         ),
         Mask(torch.tensor([[5, 6], [0, 3]]), [torch.tensor([[9], [2]]), torch.tensor([[15], [1]])]),
     ]
+    written_out, shared = (tiny(method, **copy.deepcopy(parts)) for method in (example.Model, JEPA))
     inputs = torch.randn(2, 3, 8, 8)
 
-    written_out, shared = (
-        method(encoder, predictor, losses.smooth_l1, regularizer=lambda x, step: x.square().mean())(inputs, masks)
-        for method in (example.Model, JEPA)
+    terms, expected = written_out(inputs, masks), shared(inputs, masks)
+    terms["loss"].backward()
+    expected["loss"].backward()
+
+    torch.testing.assert_close(terms, expected)
+    torch.testing.assert_close(
+        {name: weight.grad for name, weight in written_out.named_parameters() if weight.requires_grad},
+        {name: weight.grad for name, weight in shared.named_parameters() if weight.requires_grad},
+    )
+    torch.testing.assert_close(
+        diagnostics.target_metrics(written_out.comparison), diagnostics.target_metrics(shared.comparison)
     )
 
-    assert written_out.keys() == shared.keys()
-    for name, value in shared.items():
-        torch.testing.assert_close(written_out[name], value)
+
+def test_the_same_settings_build_what_i_jepa_trains() -> None:
+    settings = {
+        "runtime": {"device": "cpu"},
+        "data": {"batch_size": 16, "num_workers": 0, "fake_data": True},
+        "model": {**TINY_IMAGE_MODEL, "projector": "mlp", "projector_hidden": [20], "projector_dimension": 24},
+        "loss": {"target": "backprop", "regularizer": "sigreg", "regularizer_input": "context_and_target"},
+    }
+    batches, steps, gradients = [], [], []
+    for path in (CONFIG, "ijepa/cifar10_IJEPA"):
+        config = load_config(path, as_overrides(settings))
+        method = variants.method(config)
+        run.seed_everything(0)
+        model, optimizer, loader, *_ = method.build(config, torch.device("cpu"), None)
+        batches.append(next(iter(loader)))
+        terms = method.training_step(model, batches[-1], 3)
+        terms["loss"].backward()
+        steps.append(terms)
+        gradients.append([weight.grad for group in optimizer.param_groups for weight in group["params"]])
+
+    assert torch.equal(batches[0].inputs, batches[1].inputs), "the images, augmented as the config says"
+    torch.testing.assert_close(*steps)
+    torch.testing.assert_close(*gradients)
+
+
+@pytest.mark.parametrize(
+    ("override", "error"),
+    [
+        ("data.dataset=mnist", "data.dataset is 'mnist'"),
+        ("model.predictor=none", "model.predictor is 'none', which reads no positions"),
+        ("loss.regularizer_input=context_and_target", "which needs loss.target=backprop"),
+    ],
+)
+def test_a_setting_that_cannot_work_is_refused(override: str, error: str) -> None:
+    config = load_config(CONFIG, [override])
+
+    with pytest.raises(ValueError, match=error):
+        variants.method(config).check(config)
 
 
 CALL = "self.predictor(context, positions)"
@@ -147,19 +198,19 @@ def test_the_diagnostics_of_an_edited_copy_measure_what_its_step_computes(
         assert source.count(old) == 1
         source = source.replace(old, new)
     monkeypatch.setattr(variants, "METHODS", {})  # the copy registers itself
-    copy: dict[str, Any] = {"__name__": "copy"}
-    exec(source, copy)
+    edited: dict[str, Any] = {"__name__": "edited"}
+    exec(source, edited)
     images = torch.randn(3, 3, 8, 8)
     context_idx, target_idxs = torch.tensor([[0, 1, 4]] * 3), [torch.tensor([idx] * 3) for idx in ([2, 3], [12, 13])]
     masks = [Mask(context_idx, target_idxs)]
 
-    model, shipped = tiny(copy["Model"]), tiny(example.Model)
+    model, shipped = tiny(edited["Model"]), tiny(example.Model)
     step, shipped_step = model(images, masks), shipped(images, masks)
-    made = model.representations(images, context_idx, target_idxs[0], context_idx, target_idxs[1])["prediction_"]
+    made = [model.representations(images, context_idx, target_idx)["prediction_"] for target_idx in target_idxs]
 
     # the loss reads the predictions at their positions among the image's 16 tokens.
     everywhere = torch.zeros(3, 16, 12)
-    everywhere[:, [2, 3, 12, 13]] = made
+    everywhere[:, [2, 3, 12, 13]] = torch.cat(made, dim=1)
     assert model.comparison.prediction_loss(everywhere).item() == pytest.approx(step["prediction_loss"].item())
     assert (step["loss"].item() == shipped_step["loss"].item()) == (not edits)
 

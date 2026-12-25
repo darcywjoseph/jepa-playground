@@ -39,7 +39,7 @@ class Model(JEPA):
         """Returns the "loss" of a batch of images [B, 3, H, W], and its two parts if there is a regulariser."""
 
         # targets come from the whole image. With loss.target=ema this encoder is a moving average of the context's.
-        target_tokens = self.evaluation_encoder(inputs)  # [B, N, D]
+        target_tokens = self.evaluation_projector(self.evaluation_encoder(inputs))  # [B, N, D]
         if not self.target.gradient:
             target_tokens = target_tokens.detach()
         targets = self.target_normalization(target_tokens)
@@ -47,12 +47,14 @@ class Model(JEPA):
 
         prediction_losses, penalties = [], []
         for mask_index, (context_idx, target_idxs) in enumerate(masks):
-            context = self.context_encoder(inputs, keep_idx=context_idx)  # [B, K, D], from the visible tokens alone
+            context = self.projector(self.context_encoder(inputs, keep_idx=context_idx))  # [B, K, D]
             for target_idx in target_idxs:
                 prediction = self.predict(context, Positions(context_idx, target_idx, mask_index))  # [B, M, D]
                 prediction_losses.append(self.compare(prediction, gather_tokens(targets, target_idx)))
             if self.regularizer is not None:
                 penalties.append(self.regularizer(context.mean(dim=1), step))
+        if self.regularizer is not None and self.regularize_target:
+            penalties.append(self.regularizer(target_tokens.mean(dim=1), step))
         return losses.combine(prediction_losses, penalties, self.regularizer_weight)
 
 
@@ -63,8 +65,9 @@ def build(
 
     encoder = components.build_encoder(config["model"])
     view_maker = components.build_views(config["views"], encoder.grid_size)
+    projector = components.build_projector(config["model"])
     predictor = components.build_predictor(config["model"], encoder, num_mask_tokens=view_maker.num_masks)
-    model = Model(encoder, predictor, **components.build_loss(config["loss"])).to(device)
+    model = Model(encoder, predictor, projector=projector, **components.build_loss(config["loss"])).to(device)
 
     train_set = images.load_augmented(config)
     loader = training.train_loader(view_maker.wrap(train_set.dataset), config["data"], view_maker)
@@ -114,10 +117,11 @@ def train(config: dict[str, Any]) -> Model:
 
 
 def check(config: dict[str, Any]) -> None:
-    """Raises ValueError, in one line, for data settings, views or a predictor that cannot work."""
+    """Raises ValueError, in one line, for data settings, views, a predictor or a regulariser input that cannot work."""
 
     images.check(config)
     components.check_masks(config)
+    components.check_regularizer_input(config["loss"])
 
 
 # the name is this module's import path, which is what `variant` in the config must be.
