@@ -109,7 +109,7 @@ def test_every_target_trains_from_overrides_and_starts_from_the_same_loss(
         )
         run_main(monkeypatch, training.main, IJEPA_CONFIG, overrides)
         path = run.run_dir(shipped_config(IJEPA_CONFIG, overrides))
-        logged[name] = read_jsonl(path / "metrics.jsonl")
+        logged[name] = [record for record in read_jsonl(path / "metrics.jsonl") if "rankme" not in record]
         has_copy = any(key.startswith("target_encoder.") for key in torch.load(path / "ckpt.pt")["model"])
         assert has_copy == (name == "ema")
 

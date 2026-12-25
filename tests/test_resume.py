@@ -50,7 +50,7 @@ def ijepa_overrides(tmp_path: pathlib.Path) -> list[str]:
             "model": TINY_IMAGE_MODEL,
             "optimization": {"epochs": 2, "max_steps": 18},
             "run": {"dir": str(tmp_path / "runs")},
-            "logging": {"log_every": 1},
+            "logging": {"log_every": 1, "diagnostics_every": 2},
         }
     )
 
@@ -71,7 +71,7 @@ def lejepa_overrides(tmp_path: pathlib.Path) -> list[str]:
             "model": TINY_LEJEPA_MODEL,
             "optimization": {"epochs": 2, "max_steps": 18},
             "run": {"dir": str(tmp_path / "runs")},
-            "logging": {"log_every": 1},
+            "logging": {"log_every": 1, "diagnostics_every": 2},
         }
     )
 
@@ -92,7 +92,7 @@ def vjepa_overrides(tmp_path: pathlib.Path) -> list[str]:
             "model": {"num_frames": 4, **TINY_VIDEO_MODEL},
             "optimization": {"epochs": 2},
             "run": {"dir": str(tmp_path / "runs")},
-            "logging": {"log_every": 1},
+            "logging": {"log_every": 1, "diagnostics_every": 2},
         }
     )
 
@@ -114,7 +114,7 @@ def vjepa2_overrides(tmp_path: pathlib.Path) -> list[str]:
             "model": TINY_VIDEO_MODEL,
             "phases": {"pretrain": {"num_frames": 4, **phase}, "cooldown": {"num_frames": 8, **phase}},
             "run": {"dir": str(tmp_path / "runs")},
-            "logging": {"log_every": 1},
+            "logging": {"log_every": 1, "diagnostics_every": 2},
         }
     )
 
@@ -141,7 +141,7 @@ def lewm_overrides(tmp_path: pathlib.Path) -> list[str]:
             "model": TINY_LEWM_MODEL,
             "optimization": {"epochs": 2},
             "run": {"dir": str(tmp_path / "runs")},
-            "logging": {"log_every": 1},
+            "logging": {"log_every": 1, "diagnostics_every": 2},
         }
     )
 
@@ -198,7 +198,7 @@ def records(path: pathlib.Path) -> list[dict[str, Any]]:
 def printed_steps(output: str) -> list[tuple[str | None, int]]:
     """Returns (phase, step) of each step a script printed, phase None for scripts without phases."""
 
-    lines = re.findall(r"^(?:\[(\w+)\] )?epoch \d+ step (\d+) ", output, re.MULTILINE)
+    lines = re.findall(r"^(?:\[(\w+)\] )?epoch \d+ step (\d+) loss ", output, re.MULTILINE)
     return [(phase or None, int(step)) for phase, step in lines]
 
 
@@ -282,7 +282,7 @@ def test_a_run_crashed_mid_epoch_and_resumed_ends_exactly_as_an_uninterrupted_ru
 
     assert training.finished(config)
     assert_same_run(crashed, straight)
-    expected = [(record.get("phase"), record["step"]) for record in records(straight) if "knn_acc" not in record]
+    expected = [(record.get("phase"), record["step"]) for record in records(straight) if "loss" in record]
     assert printed_steps(output) == [(phase, step) for phase, step in expected if step >= saved.get(phase, 0)]
 
 
@@ -306,9 +306,10 @@ def test_the_online_probe_leaves_the_run_unchanged_and_only_adds_its_metrics(
         for key in checkpoint.keys() - {"config"}:
             assert same(probed_checkpoint[key], checkpoint[key]), f"{file.name}: {key} differs"
 
-    step_records = [record for record in records(probed) if "knn_acc" not in record]
-    for record, plain_record in zip(step_records, records(plain), strict=True):
-        assert record == {**plain_record, "probe_loss": record["probe_loss"], "probe_acc": record["probe_acc"]}
+    other_records = [record for record in records(probed) if "knn_acc" not in record]
+    for record, plain_record in zip(other_records, records(plain), strict=True):
+        probe = {} if "rankme" in record else {key: record[key] for key in ("probe_loss", "probe_acc")}
+        assert record == {**plain_record, **probe}
     knn_records = [record for record in records(probed) if "knn_acc" in record]
     assert [(record.get("phase"), record["epoch"], record["step"]) for record in knn_records] == knn_at
     assert all(0 <= record["knn_acc"] <= 1 for record in knn_records)
@@ -371,12 +372,13 @@ def test_resume_refuses_a_changed_key_and_names_it(tmp_path: pathlib.Path) -> No
     assert {child.name: child.read_bytes() for child in path.iterdir()} == before
 
 
-def test_resume_accepts_a_moved_run_with_other_data_dir_and_log_every(tmp_path: pathlib.Path) -> None:
+def test_resume_accepts_a_moved_run_with_other_data_dir_and_logging_intervals(tmp_path: pathlib.Path) -> None:
     with pytest.raises(Crash):
         run_script("vjepa", tmp_path, "first", crash_at=(None, 6))
     shutil.move(tmp_path / "runs", tmp_path / "moved")
 
     changed = [f"run.dir={tmp_path / 'moved'}", f"data.data_dir={tmp_path / 'other'}", "logging.log_every=7"]
+    changed.append("logging.diagnostics_every=3")
     output = run_script("vjepa", tmp_path, "first", *RESUME, *changed)
 
     assert printed_steps(output) == [(None, 7)]

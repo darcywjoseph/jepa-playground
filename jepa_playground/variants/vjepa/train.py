@@ -22,10 +22,6 @@ from jepa_playground.variants.vjepa.model import VJEPA
 
 logger = logging.getLogger(__name__)
 
-# The frames, over all clips, that collapse is measured on. More would make logging cost over 2% of training. It is
-# too few clips for rankme to reach the embedding width, but token_rankme can.
-HELD_OUT_FRAMES = 512
-
 
 def load_clips(
     config: dict[str, Any], split: str, augmentations: Sequence[nn.Module] = (), random_start: bool = False
@@ -208,7 +204,6 @@ def train(config: dict[str, Any]) -> VJEPA:
         load_split,
         schedule,
         functools.partial(log_media, path, config["model"]["tubelet_size"]),
-        held_out_count=HELD_OUT_FRAMES // config["model"]["num_frames"],
     )
     return model
 

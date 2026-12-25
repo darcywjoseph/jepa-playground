@@ -22,11 +22,11 @@ def equal_singular_values(rank: int, rows: int = 12, columns: int = 8) -> torch.
 
 @pytest.mark.parametrize("rank", [1, 2, 5, 8])
 def test_effective_rank_of_a_rank_k_matrix_with_equal_singular_values_is_k(rank: int) -> None:
-    assert effective_rank(equal_singular_values(rank)) == pytest.approx(rank, abs=1e-6)
+    assert effective_rank(equal_singular_values(rank)) == pytest.approx(rank, abs=1e-4)
 
 
 def test_effective_rank_of_identical_rows_is_one() -> None:
-    assert effective_rank(torch.randn(1, 6).repeat(10, 1)) == pytest.approx(1.0, abs=1e-6)
+    assert effective_rank(torch.randn(1, 6).repeat(10, 1)) == pytest.approx(1.0, abs=1e-5)
 
 
 def test_effective_rank_of_an_all_zero_matrix_is_zero_not_nan() -> None:
@@ -66,6 +66,10 @@ class Encodes(nn.Module):
         return tokens
 
 
+def measure(model: Encodes, inputs: torch.Tensor, batch_size: int = 1000) -> dict[str, float]:
+    return collapse_metrics(model, inputs, batch_size, torch.device("cpu"))
+
+
 def basis(size: int) -> torch.Tensor:
     """Returns size orthonormal rows that are not along the axes."""
 
@@ -73,15 +77,30 @@ def basis(size: int) -> torch.Tensor:
 
 
 def naive_rankme(rows: list[list[float]]) -> float:
-    """RankMe as its paper writes it, without the 1e-7 it adds to each share."""
+    """RankMe as its paper writes it."""
 
     singular = np.linalg.svd(np.array(rows), compute_uv=False)
-    shares = [value / sum(singular) for value in singular]
-    return math.exp(-sum(share * math.log(share) for share in shares if share > 0))
+    shares = [value / sum(singular) + 1e-7 for value in singular]
+    return math.exp(-sum(share * math.log(share) for share in shares))
+
+
+@pytest.mark.parametrize("rows", [600, 6000], ids=["singular values", "eigenvalues"])
+def test_rankme_adds_the_papers_epsilon_to_each_share(rows: int) -> None:
+    features = torch.randn(rows, 1, generator=torch.Generator().manual_seed(0)) @ torch.ones(1, 512)
+
+    expected = math.exp(-(1 + 1e-7) * math.log(1 + 1e-7) - 511 * 1e-7 * math.log(1e-7))  # 1.0008
+
+    assert effective_rank(features) == pytest.approx(expected, rel=2e-5)
+
+
+def test_the_collapse_metrics_do_not_depend_on_how_many_inputs_are_encoded_at_once() -> None:
+    inputs = torch.randn(30, 7, 6, generator=torch.Generator().manual_seed(1))
+
+    assert measure(Encodes(), inputs, batch_size=8) == measure(Encodes(), inputs)
 
 
 def test_a_batch_of_identical_embeddings_has_rank_one_and_no_spread() -> None:
-    metrics = collapse_metrics(Encodes(), torch.randn(1, 1, 8).expand(200, 4, 8))
+    metrics = measure(Encodes(), torch.randn(1, 1, 8).expand(200, 4, 8))
 
     assert metrics["rankme"] == pytest.approx(1, abs=1e-4)
     assert metrics["token_rankme"] == pytest.approx(1, abs=1e-4)
@@ -94,8 +113,8 @@ def test_embeddings_spread_equally_over_k_orthogonal_directions_have_rankme_k(k:
     inputs = torch.cat([directions, -directions]).unsqueeze(1)  # each direction holds +3 and -3, the rest 0
     std = math.sqrt(2 * 3**2 / (2 * k - 1))
 
-    metrics = collapse_metrics(Encodes(), inputs)
-    rotated = collapse_metrics(Encodes(), inputs @ basis(8))
+    metrics = measure(Encodes(), inputs)
+    rotated = measure(Encodes(), inputs @ basis(8))
 
     assert metrics["feature_std"] == pytest.approx(k * std / 8)
     assert metrics["feature_std_min"] == pytest.approx(std if k == 8 else 0)
@@ -112,7 +131,7 @@ def test_the_collapse_metrics_match_a_naive_reference_for_every_shape_encode_giv
     pooled = [[sum(column) / len(column) for column in zip(*tokens, strict=True)] for tokens in batch]
     stds = [statistics.stdev(column) for column in zip(*pooled, strict=True)]
 
-    metrics = collapse_metrics(Encodes(), inputs)
+    metrics = measure(Encodes(), inputs)
 
     assert metrics == pytest.approx(
         {
@@ -129,7 +148,7 @@ def test_token_rankme_shows_a_collapse_that_pooling_cancels() -> None:
     varied = basis(8).unsqueeze(1).expand(8, 2, 8)
     along_one = torch.tensor([[1e4], [-1e4]]) * basis(8)[0]  # the same for every input, and 0 on average
 
-    metrics = collapse_metrics(Encodes(), varied + along_one)
+    metrics = measure(Encodes(), varied + along_one)
 
     assert metrics["rankme"] == pytest.approx(8, abs=0.01)
     assert metrics["token_rankme"] < 1.1
@@ -138,7 +157,7 @@ def test_token_rankme_shows_a_collapse_that_pooling_cancels() -> None:
 def test_rankme_shows_a_collapse_across_inputs_that_the_tokens_of_each_input_hide() -> None:
     by_position = basis(8).expand(16, 8, 8)  # token n is the same in every input
 
-    metrics = collapse_metrics(Encodes(), by_position)
+    metrics = measure(Encodes(), by_position)
 
     assert metrics["feature_std"] == pytest.approx(0, abs=1e-6)
     assert metrics["rankme"] == pytest.approx(1, abs=1e-4)
@@ -149,5 +168,5 @@ def test_the_collapse_metrics_encode_in_eval_mode_and_give_the_model_back_in_its
     inputs = torch.randn(8, 5, 4, generator=torch.Generator().manual_seed(0))
     model = Encodes(nn.Dropout(0.5)).train()
 
-    assert collapse_metrics(model, inputs) == collapse_metrics(Encodes(), inputs)
+    assert measure(model, inputs) == measure(Encodes(), inputs)
     assert model.training and model.layer.training

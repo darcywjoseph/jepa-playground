@@ -31,15 +31,15 @@ def feature_std(features: torch.Tensor) -> tuple[float, float]:
 
 
 def effective_rank(features: torch.Tensor) -> float:
-    """Returns exp of the entropy of the normalised singular values of [N, D] features (RankMe), computed on the CPU.
+    """Returns RankMe (arXiv 2210.02885, equations 1 and 2) of [N, D] features, computed on the CPU.
 
     Returns:
-        k for rank k with equal singular values, 1.0 for identical rows, 0.0 for an all-zero matrix.
+        About k for rank k with equal singular values, 1 for identical rows, 0.0 for an all-zero matrix.
     """
 
     if not features.isfinite().all():
         return math.nan  # LAPACK can raise on these
-    # CPU: svdvals is slow or missing on MPS. float64: in float32, identical rows get rank 1 + 5e-7.
+    # CPU: svdvals is slow or missing on MPS. float64: the product below squares the range of the singular values.
     features = features.detach().cpu().double()
     if len(features) > 10 * features.size(1):
         # seven times faster on the tokens of a batch, and only loses values under 1e-8 of the largest.
@@ -49,17 +49,19 @@ def effective_rank(features: torch.Tensor) -> float:
     total = singular_values.sum()
     if total == 0:
         return 0.0
-    return torch.special.entr(singular_values / total).sum().exp().item()
+    return torch.special.entr(singular_values / total + 1e-7).sum().exp().item()
 
 
 @torch.no_grad()
-def collapse_metrics(model: Any, inputs: torch.Tensor) -> dict[str, float]:
+def collapse_metrics(model: Any, inputs: torch.Tensor, batch_size: int, device: torch.device) -> dict[str, float]:
     """Measures collapse of the features evaluation uses: model's `encode` in eval mode, mean-pooled over tokens.
 
     Args:
         model: its `encode` gives tokens [B, N, D], or [B, T, D] or [B, T, N, D] for a world model.
-        inputs: a batch as `encode` takes it. Use the same one at every step, so that only the model moves the
-            numbers, and more than D inputs where that is affordable, as rankme cannot exceed their number.
+        inputs: what `encode` takes, on any device. Use the same ones at every step, so that only the model moves
+            the numbers, and at least 2 * D of them: rankme cannot exceed their number and reads low near it.
+        batch_size: how many inputs to encode at once.
+        device: where the model lives.
 
     Returns:
         "feature_std": standard deviation over the batch, averaged over the D dimensions. VICReg's
@@ -70,7 +72,8 @@ def collapse_metrics(model: Any, inputs: torch.Tensor) -> dict[str, float]:
     """
 
     with eval_mode(model):
-        tokens = model.encode(inputs).float().flatten(1, -2)  # [B, N, D]
+        encoded = [model.encode(batch.to(device)).float().cpu() for batch in inputs.split(batch_size)]
+    tokens = torch.cat(encoded).flatten(1, -2)  # [B, N, D]
     features = tokens.mean(dim=1)
     std, std_min = feature_std(features)
     return {

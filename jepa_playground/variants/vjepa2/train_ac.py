@@ -107,6 +107,23 @@ def held_out_episodes(config: dict[str, Any], num_steps: int, frameskip: int = 1
     return Episodes.from_episodes(episodes, num_steps, frameskip)
 
 
+def held_out_frames(config: dict[str, Any], dataset: toy_world.Trajectories, count: int) -> torch.Tensor:
+    """Returns count frames [count, 1, 3, H, W] of held-out episodes; of training ones, with a warning, if none are.
+
+    Args:
+        dataset: the training episodes.
+    """
+
+    if config["data"]["held_out_episodes"]:
+        frames = held_out_episodes(config, 1)
+    else:
+        logger.warning("data.held_out_episodes is 0, so collapse is measured on training frames.")
+        episodes = toy_world.episodes(min(len(dataset), count), dataset.num_frames, dataset.seed)
+        frames = Episodes.from_episodes(episodes, 1)
+    training.warn_of_repeats(len(frames), count)
+    return visualize.held_out_frames(frames, count)
+
+
 def training_step(model: VJEPA2AC, batch: Sequence[Any], step: int) -> dict[str, torch.Tensor]:
     """Returns the loss to backpropagate and its two terms for one batch already on the model's device.
 
@@ -151,13 +168,14 @@ def log_media(
 def train(config: dict[str, Any]) -> ACPredictor:
     """Train the predictor in a new run directory and save it after each epoch."""
 
-    optimiser_config, logs_config = config["optimization"], config["logging"]
+    data_config, optimiser_config, logs_config = config["data"], config["optimization"], config["logging"]
 
     resolve(config)  # the train command has done this already; a call from Python has not.
     device, settings, path = training.start(config)
     model, optimizer, loader = build(config, device)
     vit, predictor = model.encoder, model.predictor
-    held_out = visualize.held_out_frames(held_out_episodes(config, 1), 2 * config["model"]["embedding_dimension"])
+    dataset = cast(toy_world.Trajectories, loader.dataset)
+    held_out = held_out_frames(config, dataset, 2 * config["model"]["embedding_dimension"])
 
     total_steps = training.total_steps(config, loader)
     warmup_steps = training.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
@@ -183,9 +201,11 @@ def train(config: dict[str, Any]) -> ACPredictor:
         loss, terms = training.optimize(model, optimizer, training_step, batch, step, device, settings)
 
         if step % logs_config["log_every"] == 0:
-            # the encoder is frozen, so what the first log step measures holds for the whole run.
-            collapse = collapse or diagnostics.collapse_metrics(model, held_out.to(device))
-            training.log_step(path, epoch, step, loss, learning_rate, collapse, terms)
+            training.log_step(path, epoch, step, loss, learning_rate, terms)
+        if step % logs_config["diagnostics_every"] == 0:
+            # the encoder is frozen, so one measurement holds for the whole run.
+            collapse = collapse or diagnostics.collapse_metrics(model, held_out, data_config["batch_size"], device)
+            training.log_collapse(path, epoch, step, collapse)
         if logs_config["media_every"] and step % logs_config["media_every"] == 0:
             with runtime.autocast(device, settings):
                 log_media(path, step, model, *batch)

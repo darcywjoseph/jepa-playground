@@ -140,7 +140,8 @@ def train(config: dict[str, Any]) -> LeJEPA:
 
     device, settings, path = training.start(config)
     model, optimizer, loader, num_classes = build(config, device)
-    held_out_images = training.held_out_batch(config, load_split, 2 * config["model"]["head_dimension"], device)
+    batch_size = config["data"]["batch_size"]
+    held_out_images = training.held_out_inputs(config, load_split, 2 * config["model"]["head_dimension"])
 
     with contextlib.ExitStack() as hooks:
         # the probe reads the embeddings of the training forward pass instead of encoding again.
@@ -163,7 +164,7 @@ def train(config: dict[str, Any]) -> LeJEPA:
         parts: dict[str, training.Stateful] = {"model": model, "optimizer": optimizer}
         if probe is not None:
             parts["probe"] = probe
-        knn = functools.partial(training.knn, config, model, load_split, config["data"]["batch_size"], device, path)
+        knn = functools.partial(training.knn, config, model, load_split, batch_size, device, path)
         runtime.compile_modules(settings, *model.children())
         for epoch, step, (views, labels) in training.steps(config, path, loader, parts, device, end_epoch=knn):
             learning_rate, weight_decay = training.set_cosine_schedule(
@@ -179,10 +180,13 @@ def train(config: dict[str, Any]) -> LeJEPA:
                 visualize.log_held_out_features(path, step, model.encoder, held_out, held_out_pictures)
                 visualize.log_spectrum(path, step, head_output["tokens"])
 
-            # after the images, because this forward pass overwrites head_output.
             if step % logs_config["log_every"] == 0:
-                collapse = diagnostics.collapse_metrics(model, held_out_images)
-                training.log_step(path, epoch, step, loss, learning_rate, collapse, terms, weight_decay)
+                training.log_step(path, epoch, step, loss, learning_rate, terms, weight_decay)
+
+            # after the images, because this forward pass overwrites head_output.
+            if step % logs_config["diagnostics_every"] == 0:
+                collapse = diagnostics.collapse_metrics(model, held_out_images, batch_size, device)
+                training.log_collapse(path, epoch, step, collapse)
 
     return model
 

@@ -17,12 +17,14 @@ import torch
 from torch import nn
 
 from jepa_playground import run, training, variants
+from jepa_playground.eval import diagnostics
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.ijepa.model import IJEPA
 from jepa_playground.variants.lejepa import train as lejepa_train
 from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa.model import VJEPA
+from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from jepa_playground.variants.vjepa2 import train_ac
 from jepa_playground.variants.vjepa2.model_ac import ACPredictor
 from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, VARIANTS, Crash, as_overrides, read_jsonl, shipped_config
@@ -65,7 +67,8 @@ LEJEPA_IMAGENETTE_CONFIG = "lejepa/configs/imagenette_LeJEPA.yaml"
 VJEPA_CONFIG = "vjepa/configs/kinetics400_VJEPA.yaml"
 VJEPA2_CONFIG = "vjepa2/configs/kinetics400_VJEPA2.yaml"
 RUN_FILES = {"config.yaml", "meta.json", "metrics.jsonl", "ckpt.pt"}
-COLLAPSE = r"feature_std (\S+) feature_std_min (\S+) rankme (\S+) token_rankme (\S+)"
+COLLAPSE_KEYS = {"feature_std", "feature_std_min", "rankme", "token_rankme"}
+COLLAPSE = r"epoch \d+ step (\d+) feature_std (\S+) feature_std_min (\S+) rankme (\S+) token_rankme (\S+)$"
 
 
 def clone_state(module: nn.Module) -> State:
@@ -120,15 +123,23 @@ def load_checkpoint(path: pathlib.Path, keys: set[str]) -> dict[str, Any]:
     return checkpoint
 
 
-def run_records(config: dict[str, Any], files: set[str] = RUN_FILES) -> list[dict[str, Any]]:
-    """Checks the run directory holds exactly files and returns its metrics, each with step, epoch and loss."""
+def run_records(
+    config: dict[str, Any], files: set[str] = RUN_FILES
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Checks the run directory holds exactly files and returns the metrics of its log steps and its diagnostics."""
 
     path = run.run_dir(config)
     assert {child.name for child in path.iterdir()} == files
     records = read_jsonl(path / "metrics.jsonl")
+    collapse = [record for record in records if "rankme" in record]
+    logs = [record for record in records if "rankme" not in record]
     for record in records:
-        assert {"step", "epoch", "loss"} <= record.keys()
-    return records
+        assert {"step", "epoch"} <= record.keys()
+    for record in logs:
+        assert "loss" in record
+    for record in collapse:
+        assert record.keys() - {"phase", "step", "epoch"} == COLLAPSE_KEYS
+    return logs, collapse
 
 
 def sub_state(state: State, prefix: str) -> State:
@@ -202,7 +213,7 @@ def test_ijepa_trains_max_steps_and_saves_a_checkpoint_that_loads(
                 "model": TINY_IMAGE_MODEL,
                 "optimization": {"max_steps": STEPS},
                 "run": {"dir": str(tmp_path / "runs")},
-                "logging": {"log_every": 1},
+                "logging": {"log_every": 1, "diagnostics_every": 1},
             }
         ),
     )
@@ -220,13 +231,14 @@ def test_ijepa_trains_max_steps_and_saves_a_checkpoint_that_loads(
     assert same_state(checkpoint["model"], model.state_dict())
     ijepa_train.build_model(config).load_state_dict(checkpoint["model"], strict=True)
     assert_trained_with_ema(model, start=built[0][1], end=checkpoint["model"])
-    pattern = r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+) " + COLLAPSE + "$"
-    steps = logged_steps("\n".join(caplog.messages), pattern)
-    assert len(steps) == STEPS
-    records = run_records(config)
+    output = "\n".join(caplog.messages)
+    assert len(logged_steps(output, r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+)$")) == STEPS
+    assert len(logged_steps(output, "^" + COLLAPSE)) == STEPS
+    records, collapse = run_records(config)
+    assert [record["step"] for record in collapse] == list(range(STEPS))
     assert [record["step"] for record in records] == list(range(STEPS))
     assert [record["wd"] for record in records] == pytest.approx(cosine_weight_decay(config, STEPS))
-    assert_collapse_metrics(records, config["model"]["embedding_dimension"])
+    assert_collapse_metrics(collapse, config["model"]["embedding_dimension"])
     assert not no_data.exists()
 
 
@@ -292,17 +304,19 @@ def test_a_run_with_media_every_logs_its_images_at_those_steps(variant: str, tmp
 def test_how_often_a_run_logs_changes_neither_its_weights_nor_its_images(variant: str, tmp_path: pathlib.Path) -> None:
     module, config_path, values, _ = MEDIA_RUNS[variant]
     trained = {}
-    for log_every in (1, 3):
+    for log_every, diagnostics_every in ((1, 2), (3, 1)):
         common = {
             "runtime": {"device": "cpu"},
             "optimization": {"max_steps": 3},
             "run": {"dir": str(tmp_path / str(log_every))},
-            "logging": {"log_every": log_every, "media_every": 2},
+            "logging": {"log_every": log_every, "diagnostics_every": diagnostics_every, "media_every": 2},
         }
         config = shipped_config(config_path, as_overrides({**values, **common}))
         weights = clone_state(module.train(config))
         path = run.run_dir(config)
-        assert len(read_jsonl(path / "metrics.jsonl")) == 3 // log_every
+        logs, collapse = run_records(config, RUN_FILES | {"media", "media.jsonl"})
+        assert [record["step"] for record in logs] == list(range(0, 3, log_every))
+        assert [record["step"] for record in collapse] == list(range(0, 3, diagnostics_every))
         trained[log_every] = weights, {image.relative_to(path): image.read_bytes() for image in path.rglob("*.png")}
 
     (often, often_images), (seldom, seldom_images) = trained.values()
@@ -311,18 +325,22 @@ def test_how_often_a_run_logs_changes_neither_its_weights_nor_its_images(variant
 
 
 @pytest.mark.parametrize(
-    ("variant", "warning"),
-    [("vjepa", "Collapse is measured on training inputs"), ("lewm", "collapse is measured on training frames")],
+    ("variant", "nothing_held_out", "warning"),
+    [
+        ("vjepa", "data.test_fraction=0", "Collapse is measured on training inputs"),
+        ("lewm", "data.test_fraction=0", "collapse is measured on training frames"),
+        ("vjepa2_ac", "data.held_out_episodes=0", "collapse is measured on training frames"),
+    ],
 )
 def test_a_run_that_holds_nothing_out_measures_collapse_on_training_data_and_says_so(
-    variant: str, warning: str, tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+    variant: str, nothing_held_out: str, warning: str, tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     module, config_path, values, _ = MEDIA_RUNS[variant]
     config = shipped_config(
         config_path,
         [
             *as_overrides({**values, "runtime": {"device": "cpu"}, "run": {"dir": str(tmp_path)}}),
-            "data.test_fraction=0",
+            nothing_held_out,
             "optimization.max_steps=1",
         ],
     )
@@ -330,7 +348,80 @@ def test_a_run_that_holds_nothing_out_measures_collapse_on_training_data_and_say
     module.train(config)
 
     assert warning in caplog.text
-    assert_collapse_metrics(run_records(config), config["model"]["embedding_dimension"])
+    _, collapse = run_records(config)
+    assert len(collapse) == 1
+    assert_collapse_metrics(collapse, config["model"]["embedding_dimension"])
+
+
+COLLAPSE_RUNS: dict[str, tuple[Any, str, dict[str, Any]]] = {
+    **{variant: (module, path, values) for variant, (module, path, values, _) in MEDIA_RUNS.items()},
+    "vjepa": (
+        vjepa_train,
+        VJEPA_CONFIG,
+        {"data": FAKE_DATA, "model": {**TINY_VIDEO_MODEL, "num_frames": 4, "embedding_dimension": 192}},
+    ),
+    "vjepa2": (
+        vjepa2_train,
+        VJEPA2_CONFIG,
+        {
+            "data": {"num_workers": 0, "fake_data": True},
+            "model": {**TINY_VIDEO_MODEL, "embedding_dimension": 192},
+            "phases": {
+                "pretrain": {"num_frames": 4, "batch_size": 4, "max_steps": 1},
+                "cooldown": {"num_frames": 8, "batch_size": 4, "max_steps": 1},
+            },
+        },
+    ),
+}
+
+
+@pytest.mark.parametrize("variant", COLLAPSE_RUNS)
+def test_collapse_is_measured_on_at_least_twice_as_many_inputs_as_the_features_are_wide(
+    variant: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module, config_path, values = COLLAPSE_RUNS[variant]
+    config = shipped_config(
+        config_path, as_overrides({**values, "runtime": {"device": "cpu"}, "run": {"dir": str(tmp_path)}})
+    )
+    if variant != "vjepa2":
+        config["optimization"]["max_steps"] = 1
+    measured = []
+    collapse_metrics = diagnostics.collapse_metrics
+
+    def recording(model: Any, inputs: torch.Tensor, *args: Any) -> dict[str, float]:
+        measured.append((len(inputs), model.encode(inputs[:2]).size(-1)))
+        return collapse_metrics(model, inputs, *args)
+
+    monkeypatch.setattr(diagnostics, "collapse_metrics", recording)
+    module.train(config)
+
+    assert len(measured) == (2 if variant == "vjepa2" else 1)
+    assert all(count >= 2 * width for count, width in measured)
+    assert len(set(measured)) == 1, "the phases differ"
+
+
+@pytest.mark.parametrize(
+    ("variant", "override", "counts"),
+    [
+        ("vjepa", "data.test_fraction=0.1", ["48 inputs, but the data has only 3 distinct"]),
+        ("lewm", "model.embedding_dimension=32", ["64 inputs, but the data has only 40 distinct"]),
+        ("lewm", "model.embedding_dimension=20", []),
+        ("vjepa2_ac", "data.held_out_episodes=1", ["48 inputs, but the data has only 32 distinct"]),
+        ("vjepa2_ac", "data.held_out_episodes=2", []),
+    ],
+)
+def test_a_run_warns_once_when_collapse_is_measured_on_repeated_inputs(
+    variant: str, override: str, counts: list[str], tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    module, config_path, values, _ = MEDIA_RUNS[variant]
+    overrides = as_overrides({**values, "runtime": {"device": "cpu"}, "run": {"dir": str(tmp_path)}})
+    often = ["optimization.max_steps=2", "logging.diagnostics_every=1"]
+
+    module.train(shipped_config(config_path, [*overrides, override, *often]))
+
+    warnings = [message for message in caplog.messages if "distinct" in message]
+    assert len(warnings) == len(counts)
+    assert all(count in message for count, message in zip(counts, warnings, strict=True))
 
 
 @pytest.mark.parametrize("variant", MEDIA_RUNS)
@@ -373,7 +464,7 @@ def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loa
                 "model": {"num_frames": 4, **TINY_VIDEO_MODEL},
                 "optimization": {"epochs": 2, "max_steps": STEPS},
                 "run": {"dir": str(tmp_path / "runs")},
-                "logging": {"log_every": 1},
+                "logging": {"log_every": 1, "diagnostics_every": 1},
             }
         ),
     )
@@ -393,14 +484,15 @@ def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loa
     assert_trained_with_ema(model, start=built[0][1], end=checkpoint["model"])
     assert torch.equal(built[0][1]["predictor.mask_token"], torch.zeros_like(built[0][1]["predictor.mask_token"]))
     assert len(checkpoint["model"]["predictor.mask_token"]) == len(config["mask"]["num_blocks"]) == 2
-    pattern = r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+) " + COLLAPSE + "$"
-    steps = logged_steps("\n".join(caplog.messages), pattern)
-    assert len(steps) == STEPS
-    records = run_records(config)
+    output = "\n".join(caplog.messages)
+    assert len(logged_steps(output, r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+)$")) == STEPS
+    assert len(logged_steps(output, "^" + COLLAPSE)) == STEPS
+    records, collapse = run_records(config)
+    assert [record["step"] for record in collapse] == list(range(STEPS))
     assert [record["step"] for record in records] == list(range(STEPS))
     schedule_steps = round(STEPS * config["optimization"]["schedule_scale"])
     assert [record["wd"] for record in records] == pytest.approx(cosine_weight_decay(config, schedule_steps))
-    assert_collapse_metrics(records, config["model"]["embedding_dimension"])
+    assert_collapse_metrics(collapse, config["model"]["embedding_dimension"])
     assert not no_data.exists()
 
 
@@ -423,7 +515,7 @@ def vjepa2_run(tmp_path_factory: pytest.TempPathFactory) -> VJEPA2Run:
             "model": TINY_VIDEO_MODEL,
             "phases": {"pretrain": {"num_frames": 4, **phase}, "cooldown": {"num_frames": 8, **phase}},
             "run": {"dir": str(tmp_path / "runs")},
-            "logging": {"log_every": 1, "media_every": 4},
+            "logging": {"log_every": 1, "diagnostics_every": 1, "media_every": 4},
         }
     )
     with pytest.MonkeyPatch.context() as monkeypatch, logged() as output:
@@ -460,15 +552,17 @@ def test_vjepa2_trains_both_phases_and_the_cooldown_starts_from_the_pretrained_w
         num_frames = config["phases"][phase]["num_frames"]
         phase_config = {**config, "model": {**config["model"], "num_frames": num_frames}}
         vjepa_train.build_model(phase_config).load_state_dict(checkpoint["model"], strict=True)
-        pattern = rf"^\[{phase}\] epoch \d+ step (\d+) loss (\S+) lr (\S+) " + COLLAPSE + "$"
+        pattern = rf"^\[{phase}\] epoch \d+ step (\d+) loss (\S+) lr (\S+)$"
         assert len(logged_steps(vjepa2_run.output, pattern)) == STEPS
+        assert len(logged_steps(vjepa2_run.output, rf"^\[{phase}\] " + COLLAPSE)) == STEPS
         checkpoints[phase] = checkpoint["model"]
 
-    records = run_records(config, RUN_FILES | {"ckpt-pretrain.pt", "media", "media.jsonl"})
-    assert [(record["phase"], record["step"]) for record in records] == [
-        (phase, step) for phase in PHASES for step in range(STEPS)
-    ]
-    assert_collapse_metrics(records, config["model"]["embedding_dimension"])
+    records, collapse = run_records(config, RUN_FILES | {"ckpt-pretrain.pt", "media", "media.jsonl"})
+    for logged_records in (records, collapse):
+        assert [(record["phase"], record["step"]) for record in logged_records] == [
+            (phase, step) for phase in PHASES for step in range(STEPS)
+        ]
+    assert_collapse_metrics(collapse, config["model"]["embedding_dimension"])
 
     (pretrain_model, pretrain_birth), (cooldown_model, cooldown_birth) = vjepa2_run.models
     pretrained, cooled = checkpoints["pretrain"], checkpoints["cooldown"]
@@ -502,7 +596,7 @@ def ac_overrides(tmp_path: pathlib.Path, encoder_checkpoint: str | None) -> list
             "model": TINY_VIDEO_MODEL,
             "optimization": {"epochs": AC_EPOCHS},
             "run": {"dir": str(tmp_path / "runs")},
-            "logging": {"log_every": 1},
+            "logging": {"log_every": 1, "diagnostics_every": 1},
         }
     )
 
@@ -541,12 +635,12 @@ def assert_ac_run_trained_only_the_predictor(ac: ACRun) -> None:
         assert not torch.equal(checkpoint["predictor"][name], ac.predictor_at_birth[name]), f"{name} did not train"
     assert same_state(checkpoint["encoder"], ac.encoder_at_load), "the frozen encoder changed during training"
 
-    pattern = r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) " + COLLAPSE + r" teacher_loss (\S+) rollout_loss (\S+)$"
+    pattern = r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) teacher_loss (\S+) rollout_loss (\S+)$"
     assert len(logged_steps(ac.output, pattern)) == AC_EPOCHS * AC_EPISODES // AC_BATCH
-    records = run_records(ac.config)
-    assert len(records) == AC_EPOCHS * AC_EPISODES // AC_BATCH
-    assert_collapse_metrics(records, ac.config["model"]["embedding_dimension"])
-    assert len({record["token_rankme"] for record in records}) == 1, "the encoder is frozen"
+    records, collapse = run_records(ac.config)
+    assert len(records) == len(collapse) == AC_EPOCHS * AC_EPISODES // AC_BATCH
+    assert_collapse_metrics(collapse, ac.config["model"]["embedding_dimension"])
+    assert len({record["token_rankme"] for record in collapse}) == 1, "the encoder is frozen"
 
 
 @pytest.fixture(scope="module")
@@ -589,7 +683,7 @@ def test_vjepa2_ac_takes_its_encoder_settings_from_the_checkpoint_and_keeps_them
 
 def test_vjepa2_ac_holds_the_peak_rate_between_a_warmup_and_a_decay_that_must_fit_the_run(ac_run: ACRun) -> None:
     # the run is too short for its 5% warmup and decay to last a step, so every step holds the peak.
-    rates = [record["lr"] for record in run_records(ac_run.config)]
+    rates = [record["lr"] for record in run_records(ac_run.config)[0]]
     assert len(rates) > 1 and rates == [ac_run.config["optimization"]["lr"]] * len(rates)
 
     optimization = {**ac_run.config["optimization"], "warmup_fraction": 0.6, "decay_fraction": 0.5}
@@ -600,8 +694,8 @@ def test_vjepa2_ac_holds_the_peak_rate_between_a_warmup_and_a_decay_that_must_fi
 def test_vjepa2_ac_stops_at_max_steps(tmp_path: pathlib.Path) -> None:
     ac = train_ac_recorded([*ac_overrides(tmp_path, None), *as_overrides({"optimization": {"max_steps": 2}})])
 
-    assert re.findall(r"^epoch \d+ step (\d+) ", ac.output, re.MULTILINE) == ["0", "1"]
-    assert [record["step"] for record in run_records(ac.config)] == [0, 1]
+    assert re.findall(r"^epoch \d+ step (\d+) loss ", ac.output, re.MULTILINE) == ["0", "1"]
+    assert [record["step"] for record in run_records(ac.config)[0]] == [0, 1]
 
 
 @pytest.mark.parametrize("auto_steps", [0, 4])

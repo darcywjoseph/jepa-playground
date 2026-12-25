@@ -467,7 +467,6 @@ def log_step(
     step: int,
     loss: torch.Tensor,
     learning_rate: float,
-    collapse: dict[str, float],
     terms: dict[str, torch.Tensor],
     weight_decay: float | None = None,
     phase: str | None = None,
@@ -475,7 +474,6 @@ def log_step(
     """Logs a step's loss, learning rate and terms as a line and as a metrics record.
 
     Args:
-        collapse: what `diagnostics.collapse_metrics` returns.
         terms: every other value to log, such as the loss's parts or the online probe's loss and accuracy.
         weight_decay: logged only if given.
     """
@@ -486,12 +484,23 @@ def log_step(
     decay = "" if weight_decay is None else f" wd {weight_decay:.3f}"
     logger.info(
         f"{prefix}epoch {epoch} step {step} loss {loss_value:.4f} lr {learning_rate:.2e}{decay}"
-        + "".join(f" {name} {value:.4f}" for name, value in {**collapse, **values}.items())
+        + "".join(f" {name} {value:.4f}" for name, value in values.items())
     )
     record = {"step": step, "epoch": epoch, "loss": loss_value, "lr": learning_rate}
     if weight_decay is not None:
         record["wd"] = weight_decay
-    run.log(path, {**({} if phase is None else {"phase": phase}), **record, **collapse, **values})
+    run.log(path, {**({} if phase is None else {"phase": phase}), **record, **values})
+
+
+def log_collapse(
+    path: pathlib.Path, epoch: int, step: int, collapse: dict[str, float], phase: str | None = None
+) -> None:
+    """Logs what `diagnostics.collapse_metrics` returns as a line and as a metrics record of its own."""
+
+    prefix = "" if phase is None else f"[{phase}] "
+    values = "".join(f" {name} {value:.4f}" for name, value in collapse.items())
+    logger.info(f"{prefix}epoch {epoch} step {step}{values}")
+    run.log(path, {**({} if phase is None else {"phase": phase}), "step": step, "epoch": epoch, **collapse})
 
 
 def knn(
@@ -523,11 +532,20 @@ def knn(
     )
 
 
-def held_out_batch(
+def warn_of_repeats(distinct: int, needed: int) -> None:
+    """Logs a warning if collapse is measured on needed inputs but the data has fewer distinct ones."""
+
+    if distinct < needed:
+        logger.warning(
+            f"Collapse is measured on {needed} inputs, but the data has only {distinct} distinct ones, "
+            "so some repeat and rankme reads low."
+        )
+
+
+def held_out_inputs(
     config: dict[str, Any],
     load_split: Callable[[dict[str, Any], str, str | None], Labelled],
     count: int,
-    device: torch.device,
     phase: str | None = None,
 ) -> torch.Tensor:
     """Returns count test inputs for `diagnostics.collapse_metrics`, the same for every run on the data.
@@ -542,7 +560,8 @@ def held_out_batch(
     except ValueError as error:
         logger.warning(f"{error} Collapse is measured on training inputs instead.")
         dataset = load_split(config, "train", phase).dataset
-    return visualize.held_out(dataset, count).to(device)
+    warn_of_repeats(len(cast(Sized, dataset)), count)
+    return visualize.held_out(dataset, count)
 
 
 def train_masked(
@@ -558,7 +577,6 @@ def train_masked(
     load_split: Callable[[dict[str, Any], str, str | None], Labelled],
     schedule: Callable[[int], tuple[float, float | None, float]],
     log_media: Callable[[int, Sequence[Any], torch.Tensor, torch.Tensor], None],
-    held_out_count: int,
     phase: str | None = None,
     probe: online.OnlineProbe | None = None,
 ) -> online.OnlineProbe | None:
@@ -573,7 +591,6 @@ def train_masked(
         schedule: schedule(step) sets the optimiser's learning rate and weight decay and returns
             (learning rate, weight decay to log or None, target encoder momentum).
         log_media: log_media(step, batch, target tokens [B, N, D], the predictor's last output) logs a step's images.
-        held_out_count: how many held-out inputs the collapse metrics are measured on.
         probe: an online probe to keep training; None starts one if eval.online_probe is on.
 
     Returns:
@@ -581,7 +598,8 @@ def train_masked(
     """
 
     logs_config, eval_config = config["logging"], config["eval"]
-    held_out = held_out_batch(config, load_split, held_out_count, device, phase)
+    batch_size = cast(int, loader.batch_size)
+    held_out = held_out_inputs(config, load_split, 2 * config["model"]["embedding_dimension"], phase)
     with contextlib.ExitStack() as hooks:
         target_output, watching = online.watch_target_tokens(model.evaluation_encoder)
         hooks.enter_context(watching)
@@ -599,9 +617,7 @@ def train_masked(
         parts: dict[str, Stateful] = {"model": model, "optimizer": optimizer}
         if probe is not None:
             parts["probe"] = probe
-        end_epoch = functools.partial(
-            knn, config, model, load_split, cast(int, loader.batch_size), device, path, phase=phase
-        )
+        end_epoch = functools.partial(knn, config, model, load_split, batch_size, device, path, phase=phase)
         runtime.compile_modules(settings, *model.children())
         for epoch, step, batch in steps(config, path, loader, parts, device, phase, end_epoch):
             learning_rate, weight_decay, momentum = schedule(step)
@@ -613,8 +629,11 @@ def train_masked(
                 terms["probe_loss"], terms["probe_acc"] = probe.step(tokens.mean(dim=1), batch[1])
 
             if step % logs_config["log_every"] == 0:
-                collapse = diagnostics.collapse_metrics(model, held_out)
-                log_step(path, epoch, step, loss, learning_rate, collapse, terms, weight_decay, phase)
+                log_step(path, epoch, step, loss, learning_rate, terms, weight_decay, phase)
+
+            if step % logs_config["diagnostics_every"] == 0:
+                collapse = diagnostics.collapse_metrics(model, held_out, batch_size, device)
+                log_collapse(path, epoch, step, collapse, phase)
 
             if media_every and step % media_every == 0:
                 log_media(step, batch, tokens, predicted["last"])

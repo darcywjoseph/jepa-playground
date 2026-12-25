@@ -77,6 +77,18 @@ def test_a_run_with_no_metrics_is_listed_with_nothing_to_draw(viewer: server.Vie
     assert get(viewer, "/api/runs/first")["offset"] == 0
 
 
+def test_diagnostics_logged_less_often_than_the_loss_keep_their_own_steps(viewer: server.Viewer) -> None:
+    for step in range(5):
+        log(viewer, json.dumps({"step": step, "epoch": 0, "loss": 1.0}) + "\n")
+        if step % 3 == 0:
+            log(viewer, json.dumps({"step": step, "epoch": 0, "rankme": 8.0 + step}) + "\n")
+
+    (run,) = get(viewer, "/api/runs")["runs"]
+
+    assert run["series"] == {"loss": [[0, 1, 2, 3, 4], [1.0] * 5], "rankme": [[0, 3], [8.0, 11.0]]}
+    assert (run["step"], run["epoch"]) == (4, 1)
+
+
 def test_a_run_with_phases_lists_the_series_of_its_latest_phase_and_its_page_every_phase(
     viewer: server.Viewer,
 ) -> None:
@@ -199,10 +211,11 @@ def test_runs_that_differ_only_by_seed_share_a_group_and_their_results_are_avera
 
 
 def test_runs_that_differ_only_in_settings_that_cannot_change_a_result_share_a_group(viewer: server.Viewer) -> None:
-    for name, data_dir, log_every in (("here", "data", 10), ("there", "/mnt/data", 50)):
+    for name, data_dir, every in (("here", "data", 10), ("there", "/mnt/data", 50)):
         config = {"variant": "lejepa", "run": {"name": name}, "data": {"data_dir": data_dir, "batch_size": 8}}
         (viewer.root / name).mkdir()
-        (viewer.root / name / "config.yaml").write_text(json.dumps(config | {"logging": {"log_every": log_every}}))
+        config["logging"] = {"log_every": every, "diagnostics_every": 10 * every}
+        (viewer.root / name / "config.yaml").write_text(json.dumps(config))
 
     groups = {run["name"]: run["group"] for run in get(viewer, "/api/runs")["runs"]}
 

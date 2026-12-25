@@ -9,7 +9,7 @@ from typing import Any
 import yaml
 
 # settings that cannot change a result, so the seeds of one experiment may differ in them.
-SAME_RESULT = {"run.resume", "run.dir", "data.data_dir", "logging.log_every"}
+SAME_RESULT = {"run.resume", "run.dir", "data.data_dir", "logging.log_every", "logging.diagnostics_every"}
 # what a resume may change. The ones outside SAME_RESULT let a run continue on another machine.
 RESUME_MAY_CHANGE = SAME_RESULT | {
     "runtime.device",

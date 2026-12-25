@@ -175,6 +175,7 @@ def held_out_frames(config: dict[str, Any], count: int) -> torch.Tensor:
     if not len(frames):
         logger.warning("data.test_fraction is 0, so collapse is measured on training frames.")
         frames = training_frames
+    training.warn_of_repeats(len(frames), count)
     return visualize.held_out_frames(frames, count)
 
 
@@ -185,7 +186,7 @@ def train(config: dict[str, Any]) -> LeWM:
 
     device, settings, path = training.start(config)
     model, optimizer, loader = build(config, device)
-    held_out = held_out_frames(config, 2 * config["model"]["embedding_dimension"]).to(device)
+    held_out = held_out_frames(config, 2 * config["model"]["embedding_dimension"])
 
     total_steps = training.total_steps(config, loader)
     warmup_steps = training.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
@@ -216,10 +217,13 @@ def train(config: dict[str, Any]) -> LeWM:
                 visualize.log_patch_features(path, step, pictures, encoder_output["tokens"][:, 1:])
                 visualize.log_spectrum(path, step, latents["tokens"])
 
-            # after the images, because this forward pass overwrites what they are drawn from.
             if step % logs_config["log_every"] == 0:
-                collapse = diagnostics.collapse_metrics(model, held_out)
-                training.log_step(path, epoch, step, loss, learning_rate, collapse, terms)
+                training.log_step(path, epoch, step, loss, learning_rate, terms)
+
+            # after the images, because this forward pass overwrites what they are drawn from.
+            if step % logs_config["diagnostics_every"] == 0:
+                collapse = diagnostics.collapse_metrics(model, held_out, config["data"]["batch_size"], device)
+                training.log_collapse(path, epoch, step, collapse)
 
     return model
 
