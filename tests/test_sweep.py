@@ -629,6 +629,17 @@ def test_a_step_that_a_run_may_reach_is_not_refused(
     assert capfd.readouterr().out.endswith(f" {evaluation}\n")
 
 
+def test_two_spellings_of_a_step_are_one_checkpoint(sweep: Sweep, capfd: pytest.CaptureFixture[str]) -> None:
+    settings = {"logging.snapshot_every": [1]}
+    evaluations = ["probe=knn checkpoint=8", "probe=knn k=5 checkpoint=08"]
+
+    with pytest.raises(SystemExit):
+        sweep({"config": IJEPA, "settings": settings, "seeds": [0], "eval": evaluations}, "--print")
+
+    error = "its knn result would replace the one of 'probe=knn checkpoint=8'."
+    assert error in capfd.readouterr().err.splitlines()[-1]
+
+
 def test_planning_without_its_extra_is_refused_before_any_run_starts(
     sweep: Sweep, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

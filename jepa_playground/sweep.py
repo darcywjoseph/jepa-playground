@@ -309,6 +309,7 @@ def _share_a_checkpoint(one: Evaluation, other: Evaluation) -> bool:
     """Returns whether two evaluations may be of one checkpoint."""
 
     steps, phases = ([each.chosen.get(key) for each in (one, other)] for key in ("checkpoint", "phase"))
+    steps = [step and step.lstrip("0") for step in steps]  # 08 is step 8
     same_step = steps[0] == steps[1] or (None not in steps and "all" in steps)
     return same_step and (phases[0] == phases[1] or None in phases)
 
