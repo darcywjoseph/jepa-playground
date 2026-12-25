@@ -250,7 +250,10 @@ def apply_override(config: dict[str, Any], override: str) -> None:
     for depth, name in enumerate(names):
         if name not in section:
             where = f"under {'.'.join(names[:depth])}" if depth else "at the top level"
-            raise ValueError(f"Unknown config key {key}. Keys {where}: {', '.join(sorted(map(str, section)))}.")
+            message = f"Unknown config key {key}. Keys {where}: {', '.join(sorted(map(str, section)))}."
+            if names[0] == "views":
+                message += " To set one that views.type has a default for, add it to the config file."
+            raise ValueError(message)
         if depth == len(names) - 1:
             break
         if not isinstance(section[name], dict):

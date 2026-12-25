@@ -382,7 +382,14 @@ def test_a_config_with_a_mask_of_ones_own_is_still_checked_against_the_shipped_o
 @pytest.mark.parametrize(
     ("shipped", "views", "overrides", "message"),
     [
-        (IJEPA_CONFIG, None, ["views.visible_share=0.5"], "Unknown config key views.visible_share."),
+        (
+            IJEPA_CONFIG,
+            None,
+            ["views.visible_share=0.5"],
+            "Unknown config key views.visible_share. Keys under views: context_scale, min_keep, num_target_blocks, "
+            "target_aspect_ratio, target_scale, type. To set one that views.type has a default for, add it to the "
+            "config file.",
+        ),
         (
             IJEPA_CONFIG,
             None,
