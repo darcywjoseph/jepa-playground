@@ -42,7 +42,8 @@ VIDEO = f"""{CROP} data.augmentations.random_resized_crop.ratio=[0.8,1.3]
     data.augmentations.random_horizontal_flip.p=0.45 data.test_fraction=0.21 data.frameskip=20
     mask.num_blocks=[15,3] mask.spatial_scales=[0.07,0.4] mask.aspect_ratio=[0.7,1.6] mask.min_keep=12
     model.image_size=65 model.patch_size=13 model.tubelet_size=9 model.embedding_dimension=48 model.depth=2
-    model.num_heads=8 model.predictor_dimension=64 model.predictor_depth=5 eval.knn_every=10"""
+    model.num_heads=8 model.predictor_dimension=128 model.predictor_num_heads=16 model.predictor_depth=5
+    eval.knn_every=10"""
 
 # The odd values are deliberate. No two settings in a run share a number and none has its shipped value, so code that
 # reads the wrong setting or falls back to a default trains differently. `ambiguous` checks this.
@@ -51,7 +52,7 @@ JOBS = {
         mask.num_target_blocks=3 mask.target_scale=[0.12,0.18] mask.target_aspect_ratio=[0.7,1.6]
         mask.context_scale=[0.8,0.95] mask.min_keep=10
         model.image_size=72 model.patch_size=9 model.embedding_dimension=24 model.depth=2 model.num_heads=8
-        model.predictor_dimension=32 model.predictor_depth=5
+        model.predictor_dimension=32 model.predictor_num_heads=16 model.predictor_depth=5
         optimization.epochs=6 optimization.final_weight_decay=0.3 eval.knn_every=4""",
     "vjepa": f"""vjepa/kinetics400_VJEPA {COMMON} {FAKE_DATA} {PROBES} {SCHEDULE} {VIDEO}
         data.batch_size=4 model.num_frames=18
@@ -80,7 +81,7 @@ JOBS = {
     "vjepa2_ac": f"""vjepa2/toy_VJEPA2_AC {COMMON} {SCHEDULE} encoder_checkpoint=null
         data.num_episodes=25 data.num_frames=9 data.batch_size=8 data.held_out_episodes=13 data.held_out_frames=12
         model.patch_size=16 model.tubelet_size=6 model.embedding_dimension=24 model.depth=2 model.num_heads=4
-        model.predictor_dimension=36 model.predictor_depth=5
+        model.predictor_dimension=60 model.predictor_num_heads=10 model.predictor_depth=5
         loss.auto_steps=3 optimization.epochs=11 optimization.decay_fraction=0.41""",
 }
 
@@ -92,7 +93,6 @@ VICREG = "loss.regularizer=vicreg loss.regularizer_weight=0.13"
 PROJECTOR = "model.projector=mlp model.projector_hidden=[44,28] model.projector_dimension=22"
 BOTH_VIEWS = f"""{SIGREG} {SLICES} loss.regularizer_input=context_and_target loss.target=backprop {PROJECTOR}
     model.projector_activation=relu"""
-HEADS = "model.predictor_dimension=128 model.predictor_num_heads=16"
 CLIP = "optimization.grad_clip=0.16"
 REAL_IMAGES = "data.fake_data=false data.data_dir={data}/.. optimization.max_steps=15"
 # Episodes train at the size they were stored at, so the patches are huge to keep this cheap.
@@ -114,18 +114,18 @@ RUNS = {
     },
     "vjepa": {
         "shipped": EMA,
-        "sigreg": f"{SIGREG} loss.target=backprop loss.prediction=mse",
+        "sigreg": f"{SIGREG} {SLICES} loss.target=backprop loss.prediction=mse",
         "vicreg": f"{VICREG} loss.target=stopgrad",
-        "projector": f"{EMA} {PROJECTOR} {HEADS} loss.target_normalization=none",
-        "both_views": f"{BOTH_VIEWS} {HEADS}",
-        "kinetics": f"{EMA} data.fake_data=false data.data_dir={{data}} data.frameskip=6 optimization.max_steps=16",
+        "projector": f"{EMA} {PROJECTOR} loss.target_normalization=none",
+        "both_views": BOTH_VIEWS,
+        "kinetics": f"{EMA} data.fake_data=false data.data_dir={{data}} data.frameskip=6 optimization.max_steps=19",
     },
     "vjepa2": {
         "shipped": "optimization.ema=0.9",
-        "sigreg": f"{SIGREG} loss.target=stopgrad phases.pretrain.max_steps=16",
-        "vicreg": f"{VICREG} loss.target=backprop phases.cooldown.max_steps=16",
-        "projector": f"optimization.ema=0.9 {PROJECTOR} {HEADS} loss.target_normalization=none",
-        "both_views": f"{BOTH_VIEWS} {HEADS}",
+        "sigreg": f"{SIGREG} {SLICES} loss.target=stopgrad phases.pretrain.max_steps=19",
+        "vicreg": f"{VICREG} loss.target=backprop phases.cooldown.max_steps=19",
+        "projector": f"optimization.ema=0.9 {PROJECTOR} loss.target_normalization=none",
+        "both_views": BOTH_VIEWS,
     },
     "lejepa": {
         "shipped": f"{SIGREG} {SLICES} {WORKERS}",
@@ -180,17 +180,12 @@ USED_WITH = {
 # goes under branch, with the value that trains as the base does, until the base has it too, and then in JOBS or RUNS.
 ONLY: dict[str, dict[str, str]] = {
     "base": {},
-    # The base gives its predictors the encoder's number of heads, and SIGReg 256 slices in the video methods.
-    "branch": {
-        **dict.fromkeys(("ijepa", "vjepa", "vjepa2"), "model.predictor_num_heads=8"),
-        "vjepa2_ac": "model.predictor_num_heads=4",
-        **dict.fromkeys(("vjepa sigreg", "vjepa2 sigreg"), "loss.sigreg_num_slices=256"),
-    },
+    "branch": {},
 }
 
 # Runs of settings their branch added. One is skipped while the base lacks a setting it overrides, where any other run
 # fails. Once the base has them its name must go, or the script fails. ONLY does not apply to them.
-NEW = {"vjepa projector", "vjepa both_views", "vjepa2 projector", "vjepa2 both_views"}
+NEW: set[str] = set()
 
 # Augmentations and phases run in the order the config lists them.
 ORDERED = {"data.augmentations", "phases"}
