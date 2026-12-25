@@ -319,7 +319,13 @@ def _evaluated(config: dict[str, Any], evaluation: Evaluation) -> bool:
         at = eval_cli.measured_at(torch.load(path / name, map_location="cpu", mmap=True), name)
         for kind, settings in eval_cli.result_settings(config, evaluation.task).items():
             file = run.evaluation_dir(path, name) / f"result-{kind}.json"
-            if not file.is_file() or not _is_result_of(json.loads(file.read_text()), {**settings, **at}, evaluation):
+            if not file.is_file():
+                return False
+            result = json.loads(file.read_text())
+            # a file copied here from another machine may be of a run with another config.
+            if run.first_difference(config, result["config"]) is not None:
+                return False
+            if not _is_result_of(result, {**settings, **at}, evaluation):
                 return False
     return True
 

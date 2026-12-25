@@ -459,6 +459,24 @@ def test_a_run_trained_again_in_place_is_evaluated_again(
     assert result("toy_s0", "knn")["config"]["optimization"]["lr"] == 0.001
 
 
+def test_a_result_copied_from_a_run_of_another_config_does_not_count(
+    sweep: Sweep, capfd: pytest.CaptureFixture[str]
+) -> None:
+    old, new = ({"config": TOY, "settings": {"optimization.lr": [lr]}, "seeds": [0]} for lr in (0.01, 0.001))
+    file = pathlib.Path("runs/toy_s0/result-knn.json")
+    sweep({**old, "eval": ["probe=knn"]})
+    copied = file.read_text()
+    shutil.rmtree("runs")
+    sweep(new)
+    file.write_text(copied)
+    capfd.readouterr()
+
+    sweep({**new, "eval": ["probe=knn"]})
+
+    assert started(capfd.readouterr().out) == ["toy_s0 eval probe=knn"]
+    assert result("toy_s0", "knn")["config"]["optimization"]["lr"] == 0.001
+
+
 def test_a_failed_evaluation_does_not_stop_the_sweep_but_the_command_ends_in_error(
     sweep: Sweep, capfd: pytest.CaptureFixture[str]
 ) -> None:
