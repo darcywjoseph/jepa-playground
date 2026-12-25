@@ -73,6 +73,7 @@ jobs:
             for package, data in [
                 ("jepa_playground", "py.typed"),
                 ("jepa_playground.viewer", "static/index.html"),
+                ("jepa_playground.example", "config.yaml"),
                 ("jepa_playground.variants.ijepa", "configs/cifar10_IJEPA.yaml"),
                 ("jepa_playground.variants.ijepa", "sweeps/cifar10_lr_regularizer.yaml"),
             ]:

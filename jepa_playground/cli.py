@@ -13,6 +13,7 @@ COMMANDS = {
     "config": ("list the shipped configs and sweep grids, or print one", ""),
     "collect": ("play episodes of an environment into a Lance dataset", "jepa_playground.collect"),
     "convert": ("turn an HDF5 episode file into a Lance dataset", "jepa_playground.data.convert"),
+    "new": ("copy a small JEPA here, to write a method of your own from", "jepa_playground.new"),
     "train": ("train the method the config's variant key names", "jepa_playground.training"),
     "sweep": ("train every combination of a grid of settings and seeds", "jepa_playground.sweep"),
     "eval": ("evaluate a run: probes, planning, rollouts, latent analysis", "jepa_playground.eval.__main__"),
