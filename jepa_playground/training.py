@@ -683,7 +683,7 @@ def train_masked(
     training_step: Callable[[Any, Any, int], dict[str, torch.Tensor]],
     load_split: Callable[[dict[str, Any], str, str | None], Labelled],
     schedule: Callable[[int], tuple[float, float | None, float]],
-    log_media: Callable[[int, views.Batch, torch.Tensor, torch.Tensor, torch.Tensor], None],
+    log_media: Callable[[int, views.Batch, torch.Tensor, torch.Tensor, torch.Tensor], None] | None = None,
     phase: str | None = None,
     probe: online.OnlineProbe | None = None,
 ) -> online.OnlineProbe | None:
@@ -698,7 +698,8 @@ def train_masked(
         schedule: schedule(step) sets the optimiser's learning rate and weight decay and returns
             (learning rate, weight decay to log or None, target encoder momentum).
         log_media: log_media(step, batch, the target encoder's tokens [B, N, D], the targets as the loss compares
-            them [B, N, P], the predictor's last output) logs a step's images.
+            them [B, N, P], the predictor's last output) logs a step's images every logging.media_every steps. None
+            logs none, and the config then needs no such key.
         probe: an online probe to keep training; None starts one if eval.online_probe is on.
 
     Returns:
@@ -719,7 +720,7 @@ def train_masked(
             probe = online.OnlineProbe(
                 config["model"]["embedding_dimension"], num_classes, eval_config["probe_lr"], device
             )
-        media_every = logs_config["media_every"]
+        media_every = None if log_media is None else logs_config["media_every"]
         predicted: dict[str, torch.Tensor] = {}
         if media_every:
             hooks.enter_context(
@@ -746,7 +747,7 @@ def train_masked(
             if step % logs_config["log_every"] == 0:
                 log_step(path, epoch, step, loss, learning_rate, terms, weight_decay, phase)
 
-            if media_every and step % media_every == 0:
+            if log_media is not None and media_every and step % media_every == 0:
                 log_media(step, batch, tokens, model.comparison.compared, predicted["last"])
 
             # after the images, because its forward passes overwrite the prediction they are drawn from.

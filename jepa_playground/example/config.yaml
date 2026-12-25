@@ -1,0 +1,78 @@
+# A small JEPA on random images, to check that it runs. To train on CIFAR-10, set data.fake_data to false and raise epochs.
+
+variant: jepa_playground.example.train # the train module, as a dotted path from the directory you run in
+
+runtime:
+  device: auto # auto | cuda | mps | cpu
+  amp: none # none | bf16 (mixed precision on CUDA and MPS)
+  compile: false # torch.compile the encoders and predictor
+
+run:
+  name: example_fake # the run directory is <dir>/<name>
+  dir: runs
+  seed: 0
+  resume: false # true = continue the run in <dir>/<name> from its last checkpoint
+
+data:
+  dataset: cifar10 # cifar10 | cifar100 | imagenette | folder (<data_dir>/train/<class>/ and test/<class>/)
+  data_dir: data
+  batch_size: 128
+  augmentations: # applied in this order to each training image; keys of AUGMENTATIONS in jepa_playground.data.images
+    random_resized_crop: {scale: [0.3, 1.0]}
+  num_workers: 0
+  fake_data: true # 512 random images in place of the dataset
+
+views:
+  type: multiblock # a key of VIEWS in jepa_playground.views, or a view maker of your own as module.Class
+  num_target_blocks: 4
+  target_scale: [0.15, 0.2]
+  target_aspect_ratio: [0.75, 1.5]
+  context_scale: [0.85, 1.0]
+  min_keep: 4
+
+model:
+  encoder: vit # a key of ENCODERS in jepa_playground.components
+  projector: none # none | mlp (its output is what is predicted, compared and regularised; evaluation reads the encoder)
+  predictor: transformer # a key of PREDICTORS
+  image_size: 32
+  patch_size: 4
+  embedding_dimension: 192
+  depth: 6
+  num_heads: 3
+  projector_hidden: [2048] # width of each hidden layer, any number of them
+  projector_activation: gelu # gelu | relu
+  projector_dimension: 192
+  predictor_dimension: 96
+  predictor_depth: 4
+  predictor_num_heads: 3
+
+loss:
+  prediction: smooth_l1 # smooth_l1 | mse | l1
+  target: ema # ema | stopgrad (same encoder, no gradient) | backprop (same encoder, with gradient)
+  target_normalization: layer_norm # layer_norm (each target token to mean 0 and spread 1) | none
+  regularizer: sigreg # none | sigreg | vicreg (a penalty on the embeddings against collapse)
+  regularizer_input: context # context | context_and_target (also the whole image, which needs target: backprop)
+  regularizer_weight: 0.05
+  sigreg_num_slices: 256 # random directions SIGReg tests along
+
+optimization:
+  epochs: 5 # ijepa/cifar10_IJEPA has 300
+  warmup_fraction: 0.05
+  start_lr: 1.0e-4
+  lr: 1.0e-3
+  final_lr: 1.0e-6
+  weight_decay: 0.04
+  final_weight_decay: 0.4
+  ema: [0.996, 1.0] # momentum at the first and last step; only used by loss.target=ema
+  max_steps: null
+
+logging:
+  log_every: 5
+  diagnostics_every: 100 # log collapse, gradient and target diagnostics every this many steps and at the last, null for never
+  diagnostics: basic # basic | full
+  snapshot_every: null # save the weights under snapshots/ every this many epochs and at the last, null for never
+
+eval: # watch the encoder while it trains
+  online_probe: false
+  probe_lr: 1.0e-3
+  knn_every: null
