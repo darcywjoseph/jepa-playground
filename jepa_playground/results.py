@@ -12,7 +12,7 @@ import statistics
 from typing import Any
 
 from jepa_playground import run
-from jepa_playground.config import OPEN_SECTIONS, RESUME_MAY_CHANGE, experiment_settings
+from jepa_playground.config import LOG_INTERVALS, experiment_settings, flatten
 from jepa_playground.sweep import short_key
 
 # two-sided 95% Student t critical values for 1 to 30 degrees of freedom; 1.96 beyond.
@@ -22,6 +22,14 @@ T_95 = (
     *(2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042),
 )
 METRIC_COLUMNS = ("kind", "metric", "n", "mean", "std", "±95%")
+# the machine and the logging of a run. If they differ, the lines under the table say so.
+WITHOUT_COLUMN = LOG_INTERVALS | {
+    "runtime.device",
+    "runtime.amp",
+    "runtime.compile",
+    "data.num_workers",
+    "logging.media_every",
+}
 
 
 def load_results(paths: list[pathlib.Path]) -> list[dict[str, Any]]:
@@ -58,25 +66,10 @@ def _runs_without_results(paths: list[pathlib.Path]) -> list[pathlib.Path]:
     ]
 
 
-def _flatten(section: dict[str, Any], prefix: str = "") -> dict[str, Any]:
-    """Returns the values nested in section by dotted key."""
-
-    flat: dict[str, Any] = {}
-    for name, value in section.items():
-        key = f"{prefix}{name}"
-        if isinstance(value, dict) and key in OPEN_SECTIONS:
-            flat[key] = list(value)  # augmentations run in the order they are listed
-        if isinstance(value, dict) and value:
-            flat |= _flatten(value, f"{key}.")
-        else:
-            flat.setdefault(key, value)
-    return flat
-
-
 def _settings(result: dict[str, Any]) -> dict[str, Any]:
     """Returns the config settings the seeds of one experiment share, by dotted key."""
 
-    return _flatten(experiment_settings(result["config"]))
+    return flatten(experiment_settings(result["config"]))
 
 
 def _conditions(result: dict[str, Any]) -> dict[str, Any]:
@@ -84,8 +77,13 @@ def _conditions(result: dict[str, Any]) -> dict[str, Any]:
 
     if result["kind"] not in ("bench", "bench-env"):
         return dict(result["data"])
-    meta = result["meta"]
-    return {**result["data"], **{name: meta.get(name) for name in ("phase", "device", "device_name")}}
+    config, meta = flatten(result["config"]), result["meta"]
+    return {
+        **result["data"],
+        **{name: meta.get(name) for name in ("phase", "device", "device_name")},
+        # the share of training that logging takes, and the disk the data was read from.
+        **{key: config.get(key) for key in sorted(LOG_INTERVALS | {"data.data_dir"})},
+    }
 
 
 def _group(results: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
@@ -166,7 +164,7 @@ def _setting_columns(settings: list[dict[str, Any]]) -> list[str]:
     for flat in settings:
         methods.setdefault(flat.get("variant"), []).append(flat)
     within = {key for method in methods.values() for key in _differing(method)}
-    return [*(["variant"] if len(methods) > 1 else []), *sorted(within - RESUME_MAY_CHANGE)]
+    return [*(["variant"] if len(methods) > 1 else []), *sorted(within - WITHOUT_COLUMN)]
 
 
 def _sort_key(value: Any) -> tuple[int, Any]:
@@ -234,7 +232,8 @@ def table(results: list[dict[str, Any]]) -> str:
         alike.setdefault((group[0]["kind"], *(_cell(settings, key) for key in columns)), []).append(group)
     named = not columns or any(len(same) > 1 for same in alike.values())
 
-    header = [short_key(key, [*columns, "run", *METRIC_COLUMNS]) for key in columns]
+    keys = {key for result in results for key in flatten(result["config"])}
+    header = [short_key(key, {*keys, "run", *METRIC_COLUMNS}) for key in columns]
     lines = [[*(["run"] if named else []), *header, *METRIC_COLUMNS]]
     for (_, *cells), same in alike.items():
         for row in (row for group in same for row in _average(group)):
@@ -256,7 +255,8 @@ def _notes(alike: list[list[list[dict[str, Any]]]], columns: list[str]) -> list[
     # a setting that only one method has is part of that method, so it is not worth a mention.
     others = [key for key in _differing(settings) if key not in columns and len(_values(key, settings) - {None}) > 1]
     for kind in dict.fromkeys(group[0]["kind"] for group in groups):
-        others += _differing([_conditions(group[0]) for group in groups if group[0]["kind"] == kind])
+        conditions = [_conditions(group[0]) for group in groups if group[0]["kind"] == kind]
+        others += [key for key in _differing(conditions) if key not in columns]
     notes = [f"Also different between rows: {', '.join(dict.fromkeys(others))}."] if others else []
 
     apart = []

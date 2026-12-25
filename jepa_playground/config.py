@@ -8,13 +8,19 @@ from typing import Any
 
 import yaml
 
-# settings that cannot change a result, so the seeds of one experiment may differ in them.
-SAME_RESULT = {"run.resume", "run.dir", "data.data_dir", "logging.log_every", "logging.diagnostics_every"}
-# what a resume may change. The ones outside SAME_RESULT let a run continue on another machine.
-RESUME_MAY_CHANGE = SAME_RESULT | {
+# how often a run logs: this changes what a benchmark measures, but no other result.
+LOG_INTERVALS = {"logging.log_every", "logging.diagnostics_every"}
+# the datasets whose files are the same in any data.data_dir. The folder of any other decides what is in the dataset:
+# Kinetics-400 is as many of its parts as were put there.
+DOWNLOADED_DATASETS = ("cifar10", "cifar100", "imagenette")
+# what a resume may change, so that a run can move to another folder or machine.
+RESUME_MAY_CHANGE = LOG_INTERVALS | {
+    "run.resume",
+    "run.dir",
     "runtime.device",
     "runtime.amp",
     "runtime.compile",
+    "data.data_dir",
     "data.num_workers",
     "logging.media_every",
 }
@@ -47,20 +53,34 @@ Loader.add_implicit_resolver(
 
 
 def compared(key: str, setting: Any) -> Any:
-    """Returns setting as two runs are compared on it: a dataset by its name, whichever folder and format hold it."""
+    """Returns setting as a resume compares it and a run name shows it: a dataset file by its name alone."""
 
     return pathlib.PurePath(setting).stem if key == "data.path" and isinstance(setting, str) else setting
 
 
-def experiment_settings(config: dict[str, Any]) -> dict[str, Any]:
-    """Returns config without `run` and the rest of SAME_RESULT: what the seeds of one experiment share."""
+def flatten(section: dict[str, Any], prefix: str = "") -> dict[str, Any]:
+    """Returns the values nested in section by dotted key."""
 
+    flat: dict[str, Any] = {}
+    for name, value in section.items():
+        key = f"{prefix}{name}"
+        if isinstance(value, dict) and key in OPEN_SECTIONS:
+            flat[key] = list(value)  # augmentations run in the order they are listed
+        if isinstance(value, dict) and value:
+            flat |= flatten(value, f"{key}.")
+        else:
+            flat.setdefault(key, value)
+    return flat
+
+
+def experiment_settings(config: dict[str, Any]) -> dict[str, Any]:
+    """Returns what the seeds of one experiment share: config without `run`, LOG_INTERVALS and a download's folder."""
+
+    data = config.get("data")
+    downloaded = isinstance(data, dict) and data.get("dataset") in DOWNLOADED_DATASETS
+    ignored = LOG_INTERVALS | ({"data.data_dir"} if downloaded else set())
     return {
-        section: {
-            name: compared(f"{section}.{name}", setting)
-            for name, setting in value.items()
-            if f"{section}.{name}" not in SAME_RESULT
-        }
+        section: {name: setting for name, setting in value.items() if f"{section}.{name}" not in ignored}
         if isinstance(value, dict)
         else value
         for section, value in config.items()

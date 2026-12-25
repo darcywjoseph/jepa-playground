@@ -56,24 +56,50 @@ def test_a_row_is_named_by_the_whole_words_its_run_names_share(names: list[str],
     assert row["name"] == name
 
 
-def test_aggregate_averages_seeds_that_read_their_data_from_elsewhere_or_log_at_another_interval() -> None:
-    first, second = result(0, 0.5), result(1, 0.7)
-    first["config"] |= {"data": {"data_dir": "/data", "path": "/data/pusht.lance"}, "logging": {"log_every": 10}}
-    second["config"] |= {"data": {"data_dir": "/mnt/data", "path": "/mnt/pusht.lance"}, "logging": {"log_every": 50}}
+@pytest.mark.parametrize(
+    ("dataset", "counts"),
+    [
+        ("cifar10", [2]),
+        ("cifar100", [2]),
+        ("imagenette", [2]),
+        ("folder", [1, 1]),
+        ("kinetics400", [1, 1]),
+        ("a dataset added later", [1, 1]),
+    ],
+)
+def test_runs_with_another_data_dir_are_averaged_only_if_it_holds_the_same_download(
+    dataset: str, counts: list[int]
+) -> None:
+    runs = [trained({"data.dataset": dataset, "data.data_dir": folder}) for folder in ("data", "/mnt/data")]
 
-    (row,) = results.aggregate([first, second])
+    assert [row["n"] for row in results.aggregate(runs)] == counts
 
-    assert row["n"] == 2
+
+@pytest.mark.parametrize("kind, counts", [("knn", [2]), ("linear", [2]), ("plan", [2]), ("bench", [1, 1])])
+@pytest.mark.parametrize("key", ["logging.log_every", "logging.diagnostics_every"])
+def test_only_benchmarks_are_kept_apart_by_how_often_the_run_logs(key: str, kind: str, counts: list[int]) -> None:
+    runs = [trained({key: every}) | {"kind": kind} for every in (10, 50)]
+
+    assert [row["n"] for row in results.aggregate(runs)] == counts
+
+
+def test_benchmarks_that_read_a_download_from_another_disk_are_not_averaged() -> None:
+    config = {"data.dataset": "cifar10"}
+    runs = [trained({**config, "data.data_dir": folder}) | {"kind": "bench"} for folder in ("data", "/mnt/data")]
+
+    assert [row["n"] for row in results.aggregate(runs)] == [1, 1]
 
 
 def test_aggregate_keeps_apart_runs_trained_on_different_datasets() -> None:
     first, second = result(0, 0.5), result(1, 0.7)
     first["config"] |= {"data": {"path": "data/pusht.lance"}}
     second["config"] |= {"data": {"path": "data/reacher.lance"}}
-    without = result(2, 0.9)
+    recollected = result(2, 0.8)
+    recollected["config"] |= {"data": {"path": "data/v2/pusht.lance"}}
+    without = result(3, 0.9)
     without["config"] |= {"data": {"path": None}}
 
-    assert [row["n"] for row in results.aggregate([first, second, without])] == [1, 1, 1]
+    assert [row["n"] for row in results.aggregate([first, second, recollected, without])] == [1, 1, 1, 1]
 
 
 @pytest.mark.parametrize("kind, counts", [("bench", [1, 1]), ("bench-env", [1, 1]), ("knn", [2])])
@@ -270,6 +296,31 @@ def test_settings_with_the_same_last_part_or_the_name_of_another_column_keep_mor
 
     assert header[:4] == ["model.kind", "cooldown.epochs", "pretrain.epochs", "kind"]
     assert len(rows) == 2
+
+
+def test_a_setting_keeps_more_of_its_key_when_a_setting_without_a_column_ends_the_same(printed: Printed) -> None:
+    header, *_ = printed([trained({"phases.pretrain.epochs": 5, "phases.cooldown.epochs": n}) for n in (1, 2)])
+
+    assert header[0] == "cooldown.epochs"
+
+
+def test_folders_of_images_get_a_row_each_and_a_column(printed: Printed) -> None:
+    runs = [
+        trained({"data.dataset": "folder", "data.data_dir": folder}, seed, accuracy)
+        for folder, accuracy in (("setA", 1.0), ("setB", 0.5))
+        for seed in (0, 1)
+    ]
+
+    header, *rows = printed(runs)
+
+    assert header[0] == "data_dir"
+    assert [(row[0], row[3], row[4]) for row in rows] == [("setA", "2", "1"), ("setB", "2", "0.5")]
+
+
+def test_benchmarks_that_log_at_another_interval_show_it_below_the_table(printed: Printed) -> None:
+    lines = printed([trained({"logging.log_every": n}, seed=n) | {"kind": "bench", "meta": {}} for n in (1, 50)])
+
+    assert lines[-2:] == [["run_s1", "logging.log_every=1"], ["run_s50", "logging.log_every=50"]]
 
 
 def test_augmentations_in_another_order_are_another_experiment(printed: Printed) -> None:
