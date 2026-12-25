@@ -55,15 +55,7 @@ def build(
     model = build_model(config).to(device)
 
     view_maker = components.build_views(config["views"], cast(int, model.context_encoder.grid_size))
-    image_size = config["model"]["image_size"]
-    train_set = images.load_images(
-        data_config["dataset"],
-        data_config["data_dir"],
-        "train",
-        image_size,
-        images.build_augmentations(data_config["augmentations"], image_size),
-        fake=data_config["fake_data"],
-    )
+    train_set = images.load_augmented(config)
     loader = training.train_loader(view_maker.wrap(train_set.dataset), data_config, view_maker)
 
     # context_encoder, projector and predictor trained via gradients. their EMA copies arent.

@@ -226,3 +226,17 @@ def load_split(config: dict[str, Any], split: str, phase: str | None = None) -> 
         config["model"]["image_size"],
         fake=data_config["fake_data"],
     )
+
+
+def load_augmented(config: dict[str, Any]) -> Labelled:
+    """Returns the training split of data.dataset with data.augmentations."""
+
+    data_config, image_size = config["data"], config["model"]["image_size"]
+    return load_images(
+        data_config["dataset"],
+        data_config["data_dir"],
+        "train",
+        image_size,
+        build_augmentations(data_config["augmentations"], image_size),
+        fake=data_config["fake_data"],
+    )
