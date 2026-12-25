@@ -616,7 +616,13 @@ def test_the_curves_of_a_run_hold_the_value_of_each_step_by_phase(snapshots: Sna
     curves = results.curves(results.load_results([path]))
 
     assert curves == [
-        {"kind": "knn", "data": {"k": 20}, "metric": "accuracy", "phase": phase, "steps": steps, "values": values}
+        {
+            **{"kind": "knn", "data": {"k": 20}, "metric": "accuracy", "phase": phase, "steps": steps},
+            **{
+                "values": [value(step, phase=phase) for step in steps],
+                "std": [None] * len(steps),
+                "n": [1] * len(steps),
+            },
+        }
         for phase, steps in (("pretrain", [100]), ("cooldown", [8, 16, 100]))
-        for values in [[value(step, phase=phase) for step in steps]]
     ]

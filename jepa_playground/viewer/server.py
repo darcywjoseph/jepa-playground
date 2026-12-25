@@ -237,7 +237,7 @@ class Viewer(ThreadingHTTPServer):
         if keys is None:
             summary |= {"meta": meta, "offset": offset, "steps_per_second": None}
             summary["media"] = latest_media(path)
-            summary["snapshots"] = self.snapshots(name)
+            summary["snapshots"] = self.snapshots([name])
             # shortcut: no time is logged per record, so this is the average since the start, pauses included,
             # and a resumed run has none.
             if step and "resumes" not in meta and isinstance(meta.get("time"), str):
@@ -245,12 +245,13 @@ class Viewer(ThreadingHTTPServer):
                 summary["steps_per_second"] = step / seconds if seconds > 0 else None
         return summary
 
-    def snapshots(self, name: str) -> list[dict[str, Any]]:
-        """Returns the metrics of a run's snapshots against step, as `jepa_playground.results.curves` does."""
+    def snapshots(self, names: list[str]) -> list[dict[str, Any]]:
+        """Returns what `jepa_playground.results.curves` does of the snapshots of the runs in names, taken together."""
 
         from jepa_playground import results, run
 
-        found = [_read(file, json.loads) for file in sorted((self.root / name).glob("snapshots/*/result-*.json"))]
+        files = [file for name in names for file in sorted((self.root / name).glob("snapshots/*/result-*.json"))]
+        found = [_read(file, json.loads) for file in files]
         return results.curves([one for one in found if isinstance(one, dict) and one.get("schema") == run.SCHEMA])
 
     def results(self) -> list[dict[str, Any]]:
@@ -309,7 +310,8 @@ class Handler(BaseHTTPRequestHandler):
         elif parts == ["api", "results"]:
             self.send_json(self.server.results())
         elif parts == ["api", "snapshots"]:
-            self.send_json({name: self.server.snapshots(name) for name in self.server.names()})
+            asked = urllib.parse.parse_qs(url.query).get("run", [])
+            self.send_json(self.server.snapshots([name for name in self.server.names() if name in asked]))
         elif parts[:2] == ["api", "runs"] and len(parts) >= 3 and parts[2] in self.server.names():
             if len(parts) == 3:
                 self.send_json(self.server.summary(parts[2], keys=None, points=1000))

@@ -50,15 +50,14 @@ function domain(ys, log) {
 
 const reach = (xs, x) => x == null ? xs.length - 1 : x > last(xs) + (xs.length > 1 ? xs[1] - xs[0] : 0) / 2 ? -1 : nearest(xs, x);
 const union = xs => [...new Set(xs.flat())].sort((a, b) => a - b);
-// with exact, a line counts only at the steps it has a point at, and not at the ones near them.
-function meanBand(lines, exact) {
-  const x = exact ? union(lines.map(l => l[0])) : lines.reduce((a, l) => (last(l[0]) ?? -1) > (last(a) ?? -1) ? l[0] : a, []), y = [], lo = [], hi = [], n = [];
+function meanBand(lines) {
+  const x = lines.reduce((a, l) => (last(l[0]) ?? -1) > (last(a) ?? -1) ? l[0] : a, []), y = [], lo = [], hi = [];
   for (const step of x) {
-    const v = lines.map(l => l[1][exact ? l[0].indexOf(step) : l[0].length ? reach(l[0], step) : -1]).filter(n => n != null), mu = v.reduce((a, n) => a + n, 0) / v.length;
+    const v = lines.map(l => l[1][l[0].length ? reach(l[0], step) : -1]).filter(n => n != null), mu = v.reduce((a, n) => a + n, 0) / v.length;
     const sd = v.length > 1 ? Math.sqrt(v.reduce((a, n) => a + (n - mu) ** 2, 0) / (v.length - 1)) : 0;
-    y.push(mu); lo.push(mu - sd); hi.push(mu + sd); n.push(v.length);
+    y.push(mu); lo.push(mu - sd); hi.push(mu + sd);
   }
-  return { x, y, lo, hi, n };
+  return { x, y, lo, hi };
 }
 
 // with o.points, each point is marked and the cursor reads the values of the nearest step that has any.
@@ -130,7 +129,8 @@ function link(box, onset, word = 'step') {
 
 const progress = r => r.status === 'finished' || !r.epoch || !r.epochs ? '' : `<div class="prog"><b aria-hidden="true"><i style="width:${r.epoch / r.epochs * 100}%"></i></b><span class="num">epoch ${int(r.epoch)} of ${int(r.epochs)}</span></div>`;
 
-const S = { kind: 'image', metric: { image: 'probe_acc', world: 'loss' }, avg: true, off: new Set(), fold: false };
+const get = async url => { const res = await fetch(url); return res.ok ? res.text() : null; };
+const S = { snapshots: null, kind: 'image', metric: { image: 'probe_acc', world: 'loss' }, avg: true, off: new Set(), fold: false };
 const COLORS = 6;
 const prefix = names => { let p = names[0]; for (const n of names) while (!n.startsWith(p)) p = p.slice(0, -1); return p.replace(/[_.-]+$/, '') || names[0]; };
 const mean = v => v.length ? v.reduce((a, b) => a + b) / v.length : null;
@@ -173,6 +173,7 @@ function renderWall(el, data, cmp) {
         <span class="caps">Runs</span>${runs.filter(r => r.kind === kind && live(r)).map(r => `<label><input type="checkbox" data-sel="${esc(r.name)}" ${S.off.has(r.name) ? '' : 'checked'}>${esc(r.name)}</label>`).join('')}</div>`;
     return `<div class="wall${cmp ? ' compact' : ''}" style="grid-template-columns:24px var(--label-w) ${K.cols.map(c => !cmp ? 'minmax(0,1fr)' : c === C ? 'minmax(0,4.6fr)' : 'minmax(0,.72fr)').join(' ')}">${h}</div>`;
   };
+  const drawn = $('#snaps', el);
   el.innerHTML = `<div class="title"><h1>${cmp ? 'Compare' : 'Runs'}</h1>
       ${cmp && kinds.length > 1 ? `<div class="seg" role="group" aria-label="Kind of model">${kinds.map(k => `<button data-kind="${k}" aria-pressed="${k === S.kind}">${KINDS[k].name}</button>`).join('')}</div>` : ''}
       ${!cmp && folded ? `<button class="textbtn" id="fold" aria-pressed="${S.fold}">${S.fold ? 'Show seeds' : 'Average seeds'}</button>` : ''}
@@ -201,7 +202,10 @@ function renderWall(el, data, cmp) {
     const C = KINDS[S.kind].cols.find(c => c.k === S.metric[S.kind]), series = rows.map(it => ({ name: it.name, color: color(it.runs[0]), ...line(it, C.k) }));
     if (rows.length) chart($('.ov', el), { series, log: canLog(C, series.flatMap(s => s.y)), xmax: L.xmax, h: Math.max(300, rows.length * 80), axes: true, f: C.f, link: L, label: `${C.full || C.name}, ${series.map(s => `${s.name} ${s.y.length ? C.f(last(s.y)) : 'none'}`).join(', ')}` });
     else $('.ov', el).innerHTML = '<p class="muted">No runs selected</p>';
-    renderSnapshots($('#snaps', el), rows, data.snapshots, color);
+    // the charts there were stay until the new ones are here, so that the page does not jump.
+    if (drawn?.shown) $('#snaps', el).replaceWith(drawn);
+    S.snapshots = () => loadSnapshots($('#snaps', el), rows, color);
+    S.snapshots();
     renderDiff($('#diff', el), rows);
     renderResults($('#res', el), results.filter(r => r.model === S.kind));
   }
@@ -219,7 +223,7 @@ function renderWall(el, data, cmp) {
   };
 }
 function keepFocus(fn) {
-  const a = document.activeElement, sel = a?.dataset.sel ? `[data-sel="${CSS.escape(a.dataset.sel)}"]` : a?.dataset.kind ? `.seg [data-kind="${a.dataset.kind}"]` : a?.dataset.ep ? `[data-ep="${a.dataset.ep}"]` : a?.id ? '#' + a.id : a?.classList.contains('walls') ? '.walls' : null;
+  const a = document.activeElement, sel = a?.dataset.sel ? `[data-sel="${CSS.escape(a.dataset.sel)}"]` : a?.dataset.kind ? `.seg [data-kind="${a.dataset.kind}"]` : a?.dataset.ep ? `[data-ep="${a.dataset.ep}"]` : a?.id ? '#' + a.id : a?.classList.contains('walls') ? '.walls' : a?.closest('#snaps') ? '#snaps .sheet' : null;
   fn(); if (sel) $(sel)?.focus();
 }
 
@@ -244,28 +248,38 @@ function renderResults(host, all) {
   }).join('')}</tbody></table>`;
 }
 
-// a chart for each metric of the runs' snapshots, and for each phase, since steps restart in each. A row of `rows` is a run or the seeds to average, and results of other evaluation settings are lines of their own.
-function renderSnapshots(host, rows, curves, color) {
+// draws the snapshots of the rows of Compare, if they changed. The server averages the seeds of a row, as it does for `results`.
+async function loadSnapshots(host, rows, color) {
+  const urls = rows.map(it => '/api/snapshots?' + new URLSearchParams(it.runs.map(r => ['run', r.name]))), asked = host.asked = urls.join();
+  const found = await Promise.all(urls.map(get)).catch(() => [null]);
+  if (found.includes(null) || host.asked !== asked) return;
+  const key = JSON.stringify([found, rows.map(it => [it.name, color(it.runs[0])])]);
+  if (key === host.shown) return;
+  host.shown = key;
+  keepFocus(() => renderSnapshots(host, rows.map((it, i) => ({ ...it, curves: JSON.parse(found[i]) })), color));
+}
+
+// a chart for each metric of the rows' snapshots, and for each phase, since steps restart in each. Results of other evaluation settings are lines of their own.
+function renderSnapshots(host, rows, color) {
   const charts = new Map();
-  for (const it of rows) for (const r of it.runs) for (const c of curves[r.name] ?? []) {
+  for (const it of rows) for (const c of it.curves) {
     const known = shown(c), key = JSON.stringify([c.kind, c.metric, c.phase]);
-    if (!c.steps.length || known && known[1] !== c.metric) continue;
-    if (!charts.has(key)) charts.set(key, { title: (known?.[0] ?? words(`${c.kind} ${c.metric}`)) + (c.phase ? `, ${c.phase}` : ''), f: known?.[2] ?? fmt, lines: new Map() });
-    const lines = charts.get(key).lines, line = JSON.stringify([rows.indexOf(it), c.data]);
-    if (!lines.has(line)) lines.set(line, { it, data: c.data, found: [] });
-    lines.get(line).found.push([c.steps, c.values]);
+    if (known && known[1] !== c.metric) continue;
+    if (!charts.has(key)) charts.set(key, { title: (known?.[0] ?? words(`${c.kind} ${c.metric}`)) + (c.phase ? `, ${c.phase}` : ''), f: known?.[2] ?? fmt, lines: [] });
+    charts.get(key).lines.push({ it, c });
   }
+  host.innerHTML = '';
   if (!charts.size) return;
   host.innerHTML = `<div class="sec"><span class="caps">Snapshots</span><div class="sheet${color ? ' wide' : ''}" tabindex="0" aria-label="Results of snapshots by training step. Arrow keys move one step cursor through every chart."></div></div>`;
   const sheet = $('.sheet', host), L = link(sheet);
-  L.xmax = Math.max(...[...charts.values()].flatMap(c => [...c.lines.values()].flatMap(l => l.found.flatMap(([x]) => x))));
+  L.xmax = Math.max(...[...charts.values()].flatMap(({ lines }) => lines.flatMap(({ c }) => c.steps)));
   for (const { title, f, lines } of charts.values()) {
-    const all = [...lines.values()], differ = Object.keys(Object.assign({}, ...all.map(l => l.data))).filter(k => new Set(all.map(l => JSON.stringify(l.data[k]))).size > 1);
-    const series = all.map(({ it, data, found }) => {
-      const settings = differ.map(k => `, ${k} ${JSON.stringify(data[k]) ?? 'not set'}`).join(''), s = it.mean ? meanBand(found, true) : { x: found[0][0], y: found[0][1] };
-      return { ...s, name: it.name + settings, names: s.n?.map(n => `${prefix(it.runs.map(r => r.name))}, mean of ${n < it.runs.length ? `${n} of ` : ''}${it.runs.length} seeds${settings}`), color: color?.(it.runs[0]) };
+    const differ = Object.keys(Object.assign({}, ...lines.map(({ c }) => c.data))).filter(k => new Set(lines.map(({ c }) => JSON.stringify(c.data[k]))).size > 1);
+    const series = lines.map(({ it, c }) => {
+      const settings = differ.map(k => `, ${k} ${JSON.stringify(c.data[k]) ?? 'not set'}`).join(''), band = it.mean && { lo: c.values.map((v, i) => v - (c.std[i] ?? 0)), hi: c.values.map((v, i) => v + (c.std[i] ?? 0)) };
+      return { x: c.steps, y: c.values, ...band, name: it.name + settings, names: it.mean && c.n.map(n => `${prefix(it.runs.map(r => r.name))}, mean of ${n < it.runs.length ? `${n} of ` : ''}${it.runs.length} seeds${settings}`), color: color?.(it.runs[0]) };
     });
-    chart(sheet.appendChild(document.createElement('div')), { title, series, points: true, tip: !!color, xmax: L.xmax, h: color ? 220 : 150, axes: true, f, link: L, label: `${title}, ${series.map(s => `${s.name} ${f(last(s.y))} at step ${int(last(s.x))}`).join(', ')}` });
+    chart(sheet.appendChild(document.createElement('div')), { title, series, points: true, tip: !!color, xmax: L.xmax, h: color ? 220 : 150, axes: true, f, link: L, label: `${title}, ${series.map(s => `${s.names ? last(s.names) : s.name} ${f(last(s.y))} at step ${int(last(s.x))}`).join(', ')}` });
   }
 }
 
@@ -392,7 +406,7 @@ function renderRun(el, r) {
     <div class="sec" id="media" hidden><span class="caps">Latest media</span><div class="media"></div></div>
     <div class="sec"><span class="caps">Config</span><dl class="cfg">${flatten(cfg).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></div>`;
   const sheet = $('#sheet', el), L = link(sheet);
-  renderSnapshots($('#snaps', el), [{ name: r.name, runs: [r] }], { [r.name]: r.snapshots });
+  renderSnapshots($('#snaps', el), [{ name: r.name, runs: [r], curves: r.snapshots }]);
   const head = () => {
     $('#status', el).textContent = statusText(r) + (r.seed == null ? '' : `, seed ${r.seed}`);
     $('#step', el).textContent = r.step == null ? '' : int(r.step);
@@ -677,7 +691,6 @@ async function route() {
   leave?.(); leave = null;
   const [page, arg] = (location.hash.slice(1) || 'runs').split('/'), el = $('#main'), here = location.hash;
   for (const a of document.querySelectorAll('nav a')) a.toggleAttribute('aria-current', a.hash === (['compare', 'rollouts', 'analysis'].includes(page) ? '#' + page : '#runs'));
-  const get = async url => { const res = await fetch(url); return res.ok ? res.text() : null; };
   if (page === 'run' && arg) {
     const name = decodeURIComponent(arg), text = await get(`/api/runs/${encodeURIComponent(name)}`);
     if (location.hash !== here) return;
@@ -738,10 +751,10 @@ async function route() {
   document.title = `${cmp ? 'Compare' : 'Runs'}, jepa-playground`;
   let shown = null;
   const load = async () => {
-    const [text, results, snapshots] = await Promise.all([get('/api/runs'), cmp ? get('/api/results') : '[]', cmp ? get('/api/snapshots') : '{}']).catch(() => []);
-    if (location.hash !== here || !text || !results || !snapshots) return;
-    const data = { ...JSON.parse(text), results: JSON.parse(results), snapshots: JSON.parse(snapshots) }, key = JSON.stringify([data.results, data.snapshots, data.runs.map(r => ({ ...r, age: statusText(r) }))]);
-    if (key === shown) return;
+    const [text, results] = await Promise.all([get('/api/runs'), cmp ? get('/api/results') : '[]']).catch(() => []);
+    if (location.hash !== here || !text || !results) return;
+    const data = { ...JSON.parse(text), results: JSON.parse(results) }, key = JSON.stringify([data.results, data.runs.map(r => ({ ...r, age: statusText(r) }))]);
+    if (key === shown) return cmp && S.snapshots?.();
     shown = key;
     keepFocus(() => renderWall(el, data, cmp));
   };

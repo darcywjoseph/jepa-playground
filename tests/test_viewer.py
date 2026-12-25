@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from jepa_playground import results
 from jepa_playground.viewer import server
 
 
@@ -241,15 +242,48 @@ def test_the_results_of_snapshots_are_served_against_their_steps_and_apart_from_
     write(".", 0.25, {"checkpoint_step": 100})
     (path / "snapshots" / "cooldown-100" / "result-linear.json").write_text('{"schema": "jepa.result/v1", "kind": "lin')
 
-    curve = {"kind": "knn", "data": {"k": 20}, "metric": "accuracy"}
+    curve = {"kind": "knn", "data": {"k": 20}, "metric": "accuracy", "std": [None, None], "n": [1, 1]}
     curves = [
         {**curve, "phase": "pretrain", "steps": [16, 100], "values": [16.0, 100.0]},
         {**curve, "phase": "cooldown", "steps": [8, 100], "values": [8.5, 100.5]},
     ]
-    assert get(viewer, "/api/snapshots") == {"first": curves}
+    assert get(viewer, "/api/snapshots?run=first") == curves
     assert get(viewer, "/api/runs/first")["snapshots"] == curves
     assert get(viewer, "/api/runs/first")["results"] == {"knn": {"accuracy": 0.25}}
     assert [(row["n"], row["mean"]) for row in get(viewer, "/api/results")] == [(1, 0.25)]
+
+
+def test_the_seeds_compare_averages_are_averaged_at_each_step_as_the_results_command_does(
+    viewer: server.Viewer,
+) -> None:
+    # the second seed also has a step close to 1000, whose value is not one of step 1000.
+    seeds = ((4, {500: 0.1, 1000: 0.25}), (3, {500: 0.3, 990: 0.9, 1000: 0.5}), (4, {1000: 0.9}))
+    for seed, (epoch, accuracies) in enumerate(seeds):
+        config = {"variant": "lewm", "run": {"name": f"lewm_s{seed}", "seed": seed}}
+        (viewer.root / f"lewm_s{seed}").mkdir()
+        (viewer.root / f"lewm_s{seed}" / "config.yaml").write_text(json.dumps(config))
+        for step, accuracy in accuracies.items():
+            result = {"schema": "jepa.result/v1", "kind": "knn", "metrics": {"accuracy": accuracy}, "config": config}
+            result["data"] = {"checkpoint_step": step, "checkpoint_epoch": epoch, "snapshot": True}
+            file = viewer.root / f"lewm_s{seed}" / "snapshots" / str(step) / "result-knn.json"
+            file.parent.mkdir(parents=True)
+            file.write_text(json.dumps(result))
+
+    (curve,) = get(viewer, "/api/snapshots?run=lewm_s0&run=lewm_s1&run=lewm_s2")
+    (without_last,) = get(viewer, "/api/snapshots?run=lewm_s0&run=lewm_s1")
+
+    assert (curve["steps"], curve["n"]) == ([500, 990, 1000], [2, 1, 3])
+    assert curve["values"] == pytest.approx([0.2, 0.9, 0.55])
+    assert curve["std"] == [pytest.approx(0.02**0.5), None, pytest.approx(0.1075**0.5)]
+    assert (without_last["steps"], without_last["n"]) == ([500, 990, 1000], [2, 1, 2])
+    assert without_last["values"] == pytest.approx([0.2, 0.9, 0.375])
+    # step, n and mean of each row of the table.
+    table = results.table(results.load_results(sorted(viewer.root.glob("lewm_s*/snapshots"))))
+    assert [line.split()[3:6] for line in table.splitlines()[1:]] == [
+        [str(step), str(n), f"{mean:.4g}"]
+        for step, n, mean in zip(curve["steps"], curve["n"], curve["values"], strict=True)
+    ]
+    assert get(viewer, "/api/snapshots?run=../runs/lewm_s0&run=gone") == get(viewer, "/api/snapshots") == []
 
 
 def test_a_metric_that_cannot_be_drawn_is_left_out_of_the_curves_and_the_rest_is_served(viewer: server.Viewer) -> None:
@@ -267,7 +301,7 @@ def test_a_metric_that_cannot_be_drawn_is_left_out_of_the_curves_and_the_rest_is
         "accuracy": ([0, 1, 2, 3, 4], [0, 0.125, 0.25, 0.375, 0.5]),
         "lr": ([0], [0.1]),
     }
-    assert get(viewer, "/api/snapshots") == {"first": curves}
+    assert get(viewer, "/api/snapshots?run=first") == curves
     # of the finished runs, a file with a metric that is no number at all is skipped.
     accuracies = [row["mean"] for row in get(viewer, "/api/results") if row["metric"] == "accuracy"]
     assert accuracies == [0, 0.375, 0.5]

@@ -214,11 +214,12 @@ def by_step(group: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def curves(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Returns each metric of one run's snapshots against step, for the viewer.
+    """Returns each metric of snapshots against step, averaged over the seeds that have the step, for the viewer.
 
     Returns:
-        One dict per kind of result, evaluation settings, metric and phase: {"kind", "data", "metric", "phase",
-        "steps", "values"}. "data" holds the settings, and a metric that is not a finite number is left out.
+        One dict per experiment, kind of result, evaluation settings, metric and phase: {"kind", "data", "metric",
+        "phase", "steps", "values", "std", "n"}. "data" holds the settings, "std" and "n" are those of `aggregate` at
+        each step, and a metric that is not a finite number is left out.
     """
 
     def drawn(metrics: dict[str, Any]) -> dict[str, float]:
@@ -231,7 +232,8 @@ def curves(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for (metric, phase), rows in itertools.groupby(by_step(group), lambda row: (row["metric"], row["phase"])):
             points = list(rows)
             curve = {"kind": group[0]["kind"], "data": data, "metric": metric, "phase": phase}
-            found.append({**curve, "steps": [row["step"] for row in points], "values": [row["mean"] for row in points]})
+            columns = {"steps": "step", "values": "mean", "std": "std", "n": "n"}
+            found.append(curve | {name: [row[key] for row in points] for name, key in columns.items()})
     return found
 
 
