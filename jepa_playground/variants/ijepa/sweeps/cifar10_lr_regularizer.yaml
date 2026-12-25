@@ -8,3 +8,6 @@ settings:
   optimization.epochs: [100] # the same in every run, so not in the run names
 
 seeds: [0, 1, 2]
+
+eval: # what to write after `jepa-playground eval <run>`
+  - probe=knn,linear
