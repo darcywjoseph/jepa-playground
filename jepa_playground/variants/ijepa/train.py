@@ -17,7 +17,7 @@ from typing import Any, cast
 
 import torch
 
-from jepa_playground import components, targets, training, variants
+from jepa_playground import components, training, variants
 from jepa_playground.data import images
 from jepa_playground.eval import visualize
 from jepa_playground.masking import block
@@ -33,26 +33,7 @@ def build_model(config: dict[str, Any]) -> IJEPA:
     encoder = components.build_encoder(model_config)
     projector = components.build_projector(model_config)
     predictor = components.build_predictor(model_config, encoder)
-    loss_config = config["loss"]
-    prediction_loss = components.lookup(components.PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction")
-    target = components.lookup(targets.TARGETS, loss_config["target"], "loss.target")
-    target_normalization = components.lookup(
-        targets.TARGET_NORMALIZATIONS, loss_config["target_normalization"], "loss.target_normalization"
-    )
-    regularize_target = components.lookup(
-        components.REGULARIZER_INPUTS, loss_config["regularizer_input"], "loss.regularizer_input"
-    )
-    return IJEPA(
-        encoder,
-        predictor,
-        prediction_loss,
-        target,
-        components.build_regularizer(loss_config),
-        loss_config["regularizer_weight"],
-        target_normalization,
-        regularize_target,
-        projector,
-    )
+    return IJEPA(encoder, predictor, projector=projector, **components.build_loss(config["loss"]))
 
 
 def build(
@@ -174,13 +155,7 @@ def check(config: dict[str, Any]) -> None:
     """Raises ValueError, in one line, for unknown data settings or a regulariser on targets that get no gradient."""
 
     images.check(config)
-    loss_config = config["loss"]
-    sees_target = loss_config["regularizer"] != "none" and loss_config["regularizer_input"] == "context_and_target"
-    if sees_target and loss_config["target"] != "backprop":
-        raise ValueError(
-            "loss.regularizer_input is 'context_and_target', which needs loss.target=backprop: with "
-            f"{loss_config['target']!r} no gradient reaches the target's embeddings."
-        )
+    components.check_regularizer_input(config["loss"])
 
 
 variants.register("ijepa", variants.Method(build, training_step, images.load_split, check=check, train=train))

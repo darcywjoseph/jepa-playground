@@ -126,6 +126,32 @@ def build_regularizer(loss_config: dict[str, Any]) -> Callable[[torch.Tensor, in
     return regularizer
 
 
+def build_loss(loss_config: dict[str, Any]) -> dict[str, Any]:
+    """Returns the parts the config's loss section names, as arguments of the JEPA constructor."""
+
+    return {
+        "prediction_loss": lookup(PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction"),
+        "target": lookup(targets.TARGETS, loss_config["target"], "loss.target"),
+        "regularizer": build_regularizer(loss_config),
+        "regularizer_weight": loss_config["regularizer_weight"],
+        "target_normalization": lookup(
+            targets.TARGET_NORMALIZATIONS, loss_config["target_normalization"], "loss.target_normalization"
+        ),
+        "regularize_target": lookup(REGULARIZER_INPUTS, loss_config["regularizer_input"], "loss.regularizer_input"),
+    }
+
+
+def check_regularizer_input(loss_config: dict[str, Any]) -> None:
+    """Raises ValueError for a regulariser on targets that get no gradient."""
+
+    sees_target = loss_config["regularizer"] != "none" and loss_config["regularizer_input"] == "context_and_target"
+    if sees_target and loss_config["target"] != "backprop":
+        raise ValueError(
+            "loss.regularizer_input is 'context_and_target', which needs loss.target=backprop: with "
+            f"{loss_config['target']!r} no gradient reaches the target's embeddings."
+        )
+
+
 def check_num_frames(key: str, num_frames: int, tubelet_size: int) -> None:
     """Raises ValueError unless tubelets fill a clip of the num_frames that config key gives, or it is one image."""
 

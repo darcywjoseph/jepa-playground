@@ -35,6 +35,7 @@ mask:
 
 model:
   encoder: vit_rope # a key of ENCODERS in jepa_playground.components
+  projector: none # none | mlp (its output is what is predicted, compared and regularised; evaluation reads the encoder)
   predictor: transformer_rope # a key of PREDICTORS
   image_size: 64
   patch_size: 8
@@ -42,6 +43,9 @@ model:
   embedding_dimension: 192
   depth: 6
   num_heads: 3
+  projector_hidden: [2048] # width of each hidden layer, any number of them
+  projector_activation: gelu # gelu | relu
+  projector_dimension: 192
   predictor_dimension: 96
   predictor_depth: 4
   predictor_num_heads: 3
@@ -49,8 +53,11 @@ model:
 loss:
   prediction: l1 # l1 | smooth_l1 | mse
   target: ema # ema | stopgrad (same encoder, no gradient) | backprop (same encoder, with gradient)
-  regularizer: none # none | sigreg | vicreg (a penalty on the context embeddings against collapse)
+  target_normalization: layer_norm # layer_norm (each target token to mean 0 and spread 1) | none
+  regularizer: none # none | sigreg | vicreg (a penalty on the embeddings against collapse)
+  regularizer_input: context # context | context_and_target (also the whole video, which needs target: backprop)
   regularizer_weight: 0.05
+  sigreg_num_slices: 256 # random directions SIGReg tests along
 
 optimization:
   start_lr: 1.0e-4 # official: 1e-4

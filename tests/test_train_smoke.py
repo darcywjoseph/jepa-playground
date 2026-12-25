@@ -899,6 +899,21 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
             ["loss.regularizer=vicreg", "loss.regularizer_input=context_and_target", "loss.target=stopgrad"],
             "with 'stopgrad' no gradient reaches the target's embeddings",
         ),
+        *(
+            (config, ["loss.regularizer=sigreg", "loss.regularizer_input=context_and_target"], "needs loss.target=")
+            for config in (VJEPA_CONFIG, VJEPA2_CONFIG)
+        ),
+        *(
+            (config, [f"{key}={value}"], f"{key} is only used when")
+            for config in (VJEPA_CONFIG, VJEPA2_CONFIG)
+            for key, value in (
+                ("model.projector_hidden", "[64]"),
+                ("model.projector_activation", "relu"),
+                ("model.projector_dimension", "64"),
+                ("loss.regularizer_input", "context"),
+                ("loss.sigreg_num_slices", "8"),
+            )
+        ),
         (IJEPA_CONFIG, ["loss.regularizer_input=target"], "is 'target'; use one of: context, context_and_target."),
         (IJEPA_CONFIG, ["loss.target_normalization=l2"], "loss.target_normalization is 'l2'; use one of: layer_norm"),
         ("ijepa/configs/missing.yaml", [], "is neither a file nor the name of a shipped config"),

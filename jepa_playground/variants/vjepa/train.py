@@ -14,7 +14,7 @@ import torch
 from torch import nn
 from torchvision.transforms import v2
 
-from jepa_playground import components, targets, training, variants
+from jepa_playground import components, training, variants
 from jepa_playground.data import Labelled, images, to_pixels, video
 from jepa_playground.eval import visualize
 from jepa_playground.masking import tube
@@ -50,19 +50,17 @@ def load_split(config: dict[str, Any], split: str, phase: str | None = None) -> 
 
 
 def build_model(config: dict[str, Any]) -> VJEPA:
-    """Builds V-JEPA from the parts the config names in model.encoder, model.predictor and the loss section."""
+    """Builds V-JEPA from the parts the config names in the model and loss sections."""
 
-    model_config, loss_config = config["model"], config["loss"]
+    model_config = config["model"]
     encoder = components.build_encoder(
         model_config, num_frames=model_config["num_frames"], tubelet_size=model_config["tubelet_size"]
     )
+    projector = components.build_projector(model_config)
     predictor = components.build_predictor(
         model_config, encoder, num_mask_tokens=len(config["mask"]["num_blocks"]), zero_init_mask_tokens=True
     )
-    prediction_loss = components.lookup(components.PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction")
-    target = components.lookup(targets.TARGETS, loss_config["target"], "loss.target")
-    regularizer = components.lookup(components.REGULARIZERS, loss_config["regularizer"], "loss.regularizer")
-    return VJEPA(encoder, predictor, prediction_loss, target, regularizer, loss_config["regularizer_weight"])
+    return VJEPA(encoder, predictor, projector=projector, **components.build_loss(config["loss"]))
 
 
 def build(
@@ -99,8 +97,8 @@ def build(
     train_set = load_clips(config, "train", augmentations, random_start=True)
     loader = training.train_loader(train_set.dataset, data_config, collator)
 
-    # context encoder and predictor are trained by gradients; an EMA target encoder isnt.
-    optimizer = training.build_optimizer(device, model.context_encoder, model.predictor)
+    # context encoder, projector and predictor are trained by gradients; their EMA copies arent.
+    optimizer = training.build_optimizer(device, model.context_encoder, model.projector, model.predictor)
 
     return model, optimizer, loader, train_set.num_classes
 
@@ -134,8 +132,8 @@ def log_media(
     Args:
         batch: (videos [B, 3, T, H, W], labels, context_idxs, target_idxs); the last mask type is the one drawn.
         tokens: the target encoder's tokens of the batch, [B, N, D].
-        target: the same tokens as the loss compares them, normalised, [B, N, D].
-        prediction: the predictor's output for the last mask type, [B, M, D].
+        target: what the loss compares the prediction with at every token, [B, N, P].
+        prediction: the predictor's output for the last mask type, [B, M, P].
         prefix: goes before each kind of image; V-JEPA 2 gives its phase, whose steps start again.
     """
 
@@ -196,12 +194,16 @@ def train(config: dict[str, Any]) -> VJEPA:
 
 
 def check(config: dict[str, Any]) -> None:
-    """Raises ValueError, in one line, unless the data settings can work: dataset, augmentations and held-out videos."""
+    """Raises ValueError, in one line, for data settings that cannot work or a regulariser on targets without gradient.
+
+    The data settings are the dataset, the augmentations and the held-out videos.
+    """
 
     video.check_dataset(config["data"]["dataset"])
     images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"], v2)
     if config["eval"]["knn_every"] is not None and not config["data"]["test_fraction"]:
         raise ValueError("eval.knn_every tests on held-out videos, but data.test_fraction is 0.")
+    components.check_regularizer_input(config["loss"])
 
 
 variants.register("vjepa", variants.Method(build, training_step, load_split, check=check, train=train))

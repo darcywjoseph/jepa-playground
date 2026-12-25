@@ -89,7 +89,10 @@ EMA = "optimization.ema=[0.9,0.97]"
 SIGREG = "loss.regularizer=sigreg loss.regularizer_weight=0.13"
 SLICES = "loss.sigreg_num_slices=70"
 VICREG = "loss.regularizer=vicreg loss.regularizer_weight=0.13"
-PROJECTOR = "model.projector=mlp model.projector_hidden=[44,28] model.projector_dimension=20"
+PROJECTOR = "model.projector=mlp model.projector_hidden=[44,28] model.projector_dimension=22"
+BOTH_VIEWS = f"""{SIGREG} {SLICES} loss.regularizer_input=context_and_target loss.target=backprop {PROJECTOR}
+    model.projector_activation=relu"""
+HEADS = "model.predictor_dimension=128 model.predictor_num_heads=16"
 CLIP = "optimization.grad_clip=0.16"
 REAL_IMAGES = "data.fake_data=false data.data_dir={data}/.. optimization.max_steps=15"
 # Episodes train at the size they were stored at, so the patches are huge to keep this cheap.
@@ -105,8 +108,7 @@ RUNS = {
         # Small enough that the context often has to be redrawn.
         "masks": f"{EMA} mask.min_keep=20 mask.context_scale=[0.42,0.62]",
         "projector": f"{EMA} {PROJECTOR} loss.target_normalization=none",
-        "both_views": f"""{SIGREG} {SLICES} loss.regularizer_input=context_and_target
-            loss.target=backprop {PROJECTOR} model.projector_activation=relu""",
+        "both_views": BOTH_VIEWS,
         "cifar10": f"{EMA} {REAL_IMAGES} model.image_size=45 eval.knn_every=1",
         "cifar100": f"{EMA} {REAL_IMAGES} model.image_size=45 data.dataset=cifar100",
     },
@@ -114,12 +116,16 @@ RUNS = {
         "shipped": EMA,
         "sigreg": f"{SIGREG} loss.target=backprop loss.prediction=mse",
         "vicreg": f"{VICREG} loss.target=stopgrad",
+        "projector": f"{EMA} {PROJECTOR} {HEADS} loss.target_normalization=none",
+        "both_views": f"{BOTH_VIEWS} {HEADS}",
         "kinetics": f"{EMA} data.fake_data=false data.data_dir={{data}} data.frameskip=6 optimization.max_steps=16",
     },
     "vjepa2": {
         "shipped": "optimization.ema=0.9",
         "sigreg": f"{SIGREG} loss.target=stopgrad phases.pretrain.max_steps=16",
         "vicreg": f"{VICREG} loss.target=backprop phases.cooldown.max_steps=16",
+        "projector": f"optimization.ema=0.9 {PROJECTOR} {HEADS} loss.target_normalization=none",
+        "both_views": f"{BOTH_VIEWS} {HEADS}",
     },
     "lejepa": {
         "shipped": f"{SIGREG} {SLICES} {WORKERS}",
@@ -174,16 +180,17 @@ USED_WITH = {
 # goes under branch, with the value that trains as the base does, until the base has it too, and then in JOBS or RUNS.
 ONLY: dict[str, dict[str, str]] = {
     "base": {},
-    # The base gives its predictors the encoder's number of heads.
+    # The base gives its predictors the encoder's number of heads, and SIGReg 256 slices in the video methods.
     "branch": {
         **dict.fromkeys(("ijepa", "vjepa", "vjepa2"), "model.predictor_num_heads=8"),
         "vjepa2_ac": "model.predictor_num_heads=4",
+        **dict.fromkeys(("vjepa sigreg", "vjepa2 sigreg"), "loss.sigreg_num_slices=256"),
     },
 }
 
 # Runs of settings their branch added. One is skipped while the base lacks a setting it overrides, where any other run
 # fails. Once the base has them its name must go, or the script fails. ONLY does not apply to them.
-NEW: set[str] = set()
+NEW = {"vjepa projector", "vjepa both_views", "vjepa2 projector", "vjepa2 both_views"}
 
 # Augmentations and phases run in the order the config lists them.
 ORDERED = {"data.augmentations", "phases"}

@@ -48,19 +48,19 @@ def test_lookup_returns_the_part_and_refuses_an_unknown_name_with_the_key_and_th
         components.lookup(components.PREDICTION_LOSSES, "huber", "loss.prediction")
 
 
-@pytest.mark.parametrize(
-    "key",
-    [
-        "model.encoder",
-        "model.projector",
-        "model.predictor",
-        "loss.prediction",
-        "loss.target",
-        "loss.target_normalization",
-        "loss.regularizer",
-        "loss.regularizer_input",
-    ],
-)
+CHOICES = [
+    "model.encoder",
+    "model.projector",
+    "model.predictor",
+    "loss.prediction",
+    "loss.target",
+    "loss.target_normalization",
+    "loss.regularizer",
+    "loss.regularizer_input",
+]
+
+
+@pytest.mark.parametrize("key", CHOICES)
 def test_ijepa_is_not_built_from_a_part_that_is_not_registered(key: str) -> None:
     config = shipped_config(IJEPA_CONFIG, [f"{key}=mystery"])
 
@@ -68,7 +68,7 @@ def test_ijepa_is_not_built_from_a_part_that_is_not_registered(key: str) -> None
         ijepa_train.build_model(config)
 
 
-@pytest.mark.parametrize("key", ["model.encoder", "model.predictor", "loss.prediction", "loss.target"])
+@pytest.mark.parametrize("key", CHOICES)
 def test_vjepa_is_not_built_from_a_part_that_is_not_registered(key: str) -> None:
     config = shipped_config(VJEPA_CONFIG, [f"{key}=mystery"])
 
