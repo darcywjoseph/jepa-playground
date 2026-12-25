@@ -168,6 +168,28 @@ def test_the_stream_says_to_start_again_when_the_metrics_file_is_replaced(viewer
     assert get(viewer, "/api/runs/first")["series"]["loss"] == [[0], [9.0]]
 
 
+def test_the_result_of_a_new_snapshot_arrives_on_the_stream(viewer: server.Viewer) -> None:
+    def write(step: int, accuracy: float) -> None:
+        file = viewer.root / "first" / "snapshots" / str(step) / "result-knn.json"
+        file.parent.mkdir(parents=True)
+        result = {"schema": "jepa.result/v1", "kind": "knn", "metrics": {"accuracy": accuracy}, "config": {}}
+        # renamed into place, as eval writes it, since a half written file has no curve.
+        file.with_suffix(".partial").write_text(
+            json.dumps(result | {"data": {"checkpoint_step": step, "snapshot": True}})
+        )
+        file.with_suffix(".partial").rename(file)
+
+    stream = events(viewer, "/api/runs/first/stream")
+    assert next(stream)[0] == "status"
+    for step, steps, values in ((8, [8], [0.25]), (16, [8, 16], [0.25, 0.5])):
+        write(step, values[-1])
+
+        name, (curve,) = next(stream)
+
+        assert (name, curve["steps"], curve["values"]) == ("snapshots", steps, values)
+    assert get(viewer, "/api/runs/first")["snapshots"] == [curve]
+
+
 def test_the_latest_media_of_each_kind_is_listed_streamed_and_served_and_nothing_else_is(viewer: server.Viewer) -> None:
     run = viewer.root / "first"
     (run / "media" / "masks").mkdir(parents=True)

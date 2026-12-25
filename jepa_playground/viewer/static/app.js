@@ -405,7 +405,6 @@ function renderRun(el, r) {
     <div class="sec" id="media" hidden><span class="caps">Latest media</span><div class="media"></div></div>
     <div class="sec"><span class="caps">Config</span><dl class="cfg">${flatten(cfg).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></div>`;
   const sheet = $('#sheet', el), L = link(sheet);
-  renderSnapshots($('#snaps', el), [{ name: r.name, runs: [r], curves: r.snapshots }]);
   const head = () => {
     $('#status', el).textContent = statusText(r) + (r.seed == null ? '' : `, seed ${r.seed}`);
     $('#step', el).textContent = r.step == null ? '' : int(r.step);
@@ -433,6 +432,12 @@ function renderRun(el, r) {
     $('#media .media', el).innerHTML = list.map(m => `<figure><figcaption><span class="caps">${esc(m.kind.replaceAll('_', ' '))}</span><span class="num">${int(m.step)}</span></figcaption><img src="${src(m)}" alt="${esc(m.kind)}"></figure>`).join('');
   };
   media(r.media);
+  let curves = '[]';
+  const snapshots = list => {
+    const key = JSON.stringify(list); if (key === curves) return; curves = key;
+    keepFocus(() => renderSnapshots($('#snaps', el), [{ name: r.name, runs: [r], curves: list }]));
+  };
+  snapshots(r.snapshots);
 
   const es = new EventSource(`/api/runs/${encodeURIComponent(r.name)}/stream?offset=${r.offset}`);
   es.onmessage = e => {
@@ -445,6 +450,7 @@ function renderRun(el, r) {
   };
   es.addEventListener('status', e => { const s = JSON.parse(e.data); if (s.status !== r.status) r.age = 0; Object.assign(r, s); head(); });
   es.addEventListener('media', e => media(JSON.parse(e.data)));
+  es.addEventListener('snapshots', e => snapshots(JSON.parse(e.data)));
   es.addEventListener('reset', () => { es.close(); route(); });
   return () => es.close();
 }

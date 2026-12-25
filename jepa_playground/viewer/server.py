@@ -290,6 +290,12 @@ def _read(file: pathlib.Path, load: Any) -> Any:
         return None
 
 
+def finite_json(value: Any) -> bytes:
+    """Returns value as JSON with null for NaN and Infinity, which a config or a result can hold and browsers refuse."""
+
+    return json.dumps(json.loads(json.dumps(value), parse_constant=lambda _: None)).encode()
+
+
 class Handler(BaseHTTPRequestHandler):
     server: Viewer
     protocol_version = "HTTP/1.1"
@@ -353,16 +359,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, file.read_bytes(), MEDIA_TYPES[file.suffix])
 
     def send_json(self, value: Any) -> None:
-        # a browser refuses NaN and Infinity, which a config or a result file can hold, so they go as null.
-        finite = json.loads(json.dumps(value), parse_constant=lambda _: None)
-        self.send(200, json.dumps(finite).encode(), "application/json")
+        self.send(200, finite_json(value), "application/json")
 
     def stream(self, name: str, offset: int) -> None:
         """Sends server-sent events until the reader leaves: the records after byte `offset`, then each new batch.
 
         Events: the default one carries a JSON list of records and has the next offset as its id; "status" carries
-        the run's status and "media" its latest media of each kind, both whenever they change; "reset" says the file
-        was replaced or cut, so the reader should start again.
+        the run's status, "media" its latest media of each kind and "snapshots" what `Viewer.snapshots` returns of it,
+        each whenever it changes; "reset" says the file was replaced or cut, so the reader should start again.
         """
 
         self.send_response(200)
@@ -373,6 +377,7 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
         file, status = self.server.root / name / "metrics.jsonl", None
         media: list[dict[str, Any]] = []
+        snapshots = b"[]"
         try:
             while not self.server.closing.is_set():
                 size = file.stat().st_size if file.exists() else 0
@@ -392,6 +397,10 @@ class Handler(BaseHTTPRequestHandler):
                 if shown != media:
                     media = shown
                     self.wfile.write(f"event: media\ndata: {json.dumps(shown)}\n\n".encode())
+                curves = finite_json(self.server.snapshots([name]))
+                if curves != snapshots:
+                    snapshots = curves
+                    self.wfile.write(b"event: snapshots\ndata: " + curves + b"\n\n")
                 self.wfile.write(b": waiting\n\n")  # a write is the only way to notice that the reader has left
                 self.wfile.flush()
                 self.server.closing.wait(self.server.poll)
