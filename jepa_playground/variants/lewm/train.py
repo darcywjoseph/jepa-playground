@@ -15,7 +15,6 @@ The learning rate moves every step, as in the official code.
 """
 
 import contextlib
-import functools
 import logging
 import pathlib
 from collections.abc import Sequence
@@ -24,7 +23,7 @@ from typing import Any
 import torch
 from torch.utils.data import DataLoader, default_collate
 
-from jepa_playground import components, envs, regularizers, runtime, training, variants
+from jepa_playground import components, envs, runtime, training, variants
 from jepa_playground.data import to_pixels
 from jepa_playground.data.episodes import (
     WORKER_START_METHOD,
@@ -91,9 +90,7 @@ def build_model(config: dict[str, Any]) -> LeWM:
         learned_positions=True,
         rescale=False,
     )
-    regularizer = components.lookup(components.REGULARIZERS, loss_config["regularizer"], "loss.regularizer")
-    if regularizer is regularizers.sigreg:
-        regularizer = functools.partial(regularizers.sigreg, num_slices=loss_config["sigreg_num_slices"])
+    regularizer = components.build_regularizer(loss_config)
     return LeWM(
         encoder,
         model_config["embedding_dimension"],

@@ -13,10 +13,9 @@ from typing import Any
 import torch
 from torch.utils.data import DataLoader, Dataset, default_collate
 
-from jepa_playground import components, regularizers, runtime, training, variants
+from jepa_playground import components, runtime, training, variants
 from jepa_playground.data import images
 from jepa_playground.eval import diagnostics, online, visualize
-from jepa_playground.variants.ijepa.train import check
 from jepa_playground.variants.lejepa.model import LeJEPA
 
 logger = logging.getLogger(__name__)
@@ -55,9 +54,7 @@ def build_model(config: dict[str, Any]) -> LeJEPA:
         drop_path=model_config["drop_path"],
         rescale=False,
     )
-    regularizer = components.lookup(components.REGULARIZERS, loss_config["regularizer"], "loss.regularizer")
-    if regularizer is regularizers.sigreg:
-        regularizer = functools.partial(regularizers.sigreg, num_slices=loss_config["sigreg_num_slices"])
+    regularizer = components.build_regularizer(loss_config)
     return LeJEPA(
         encoder,
         model_config["embedding_dimension"],
@@ -186,7 +183,7 @@ def train(config: dict[str, Any]) -> LeJEPA:
     return model
 
 
-variants.register("lejepa", variants.Method(build, training_step, images.load_split, check=check, train=train))
+variants.register("lejepa", variants.Method(build, training_step, images.load_split, check=images.check, train=train))
 
 if __name__ == "__main__":
     training.main(__doc__)

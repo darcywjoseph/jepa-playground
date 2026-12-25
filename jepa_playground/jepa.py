@@ -21,6 +21,7 @@ class JEPA(nn.Module):
         regularizer: Callable[[torch.Tensor, int], torch.Tensor] | None = None,
         regularizer_weight: float = 0.0,
         target_normalization: Callable[[torch.Tensor], torch.Tensor] = targets.layer_norm,
+        regularize_target: bool = False,
     ) -> None:
         """
         Args:
@@ -28,9 +29,11 @@ class JEPA(nn.Module):
             predictor: predicts target tokens from context tokens.
             prediction_loss: scalar loss between predictions and targets; see jepa_playground.losses.
             target: how targets are made; see jepa_playground.targets. The default is the paper's EMA copy.
-            regularizer: scalar penalty on the context embeddings; see jepa_playground.regularizers.
+            regularizer: scalar penalty on the embeddings; see jepa_playground.regularizers.
             regularizer_weight: what the penalty is multiplied by before it is added to the loss.
             target_normalization: applied to the targets [B, N, D] before the loss. Only I-JEPA reads it.
+            regularize_target: penalise the target embeddings [B, N, D] of the whole input too, before they are
+                normalised, and average the two penalties. Only I-JEPA reads it.
 
         Raises:
             ValueError: if the encoder has a class token.
@@ -49,6 +52,7 @@ class JEPA(nn.Module):
         self.regularizer = regularizer
         self.regularizer_weight = regularizer_weight
         self.target_normalization = target_normalization
+        self.regularize_target = regularize_target
         self.context_encoder = encoder
 
         if target.copies:

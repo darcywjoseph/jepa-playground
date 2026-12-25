@@ -144,8 +144,10 @@ DATA = {
 KINETICS_VIDEOS = 24
 
 # Exempt from `ambiguous`. The data fixes image_size and action_dimension, TwoRoom ships with a history of 1, and the
-# CIFAR-10 run is too short for a second epoch, so kNN has to run on the first.
+# CIFAR-10 run is too short for a second epoch, so kNN has to run on the first. main cannot set I-JEPA's number of
+# slices, so until it can the branch has to use the 256 it does.
 NEEDED = {
+    "ijepa sigreg": {"loss.sigreg_num_slices"},
     "ijepa cifar10": {"eval.knn_every"},
     "lewm vicreg": {"model.history_size"},
     "lewm pusht": {"model.image_size", "model.action_dimension"},
@@ -157,6 +159,7 @@ NEEDED = {
 # `train` refuses to change these unless the other key has one of the values listed.
 USED_WITH = {
     "optimization.ema": ("loss.target", ("ema",)),
+    "loss.regularizer_input": ("loss.regularizer", ("sigreg", "vicreg")),
     "loss.regularizer_weight": ("loss.regularizer", ("sigreg", "vicreg")),
     "loss.sigreg_num_slices": ("loss.regularizer", ("sigreg",)),
 }

@@ -2,6 +2,7 @@
 
 import torch
 
+from jepa_playground import losses
 from jepa_playground.encoder import gather_tokens
 from jepa_playground.jepa import JEPA
 
@@ -34,7 +35,7 @@ class IJEPA(JEPA):
         with torch.set_grad_enabled(self.target.gradient and torch.is_grad_enabled()):
             # target embeddings – target encoder is given the whole image
             target_embeddings = self.evaluation_encoder(images)  # [B, N, D]
-            target_embeddings = self.target_normalization(target_embeddings)
+            normalized_target = self.target_normalization(target_embeddings)
 
         # context encoder sees only the visible patches
         context_embeddings = self.context_encoder(images, keep_idx=context_idx)  # [B, no.patches, D]
@@ -46,16 +47,11 @@ class IJEPA(JEPA):
         prediction = self.predictor(
             context_embeddings.repeat(num_blocks, 1, 1), context_idx.repeat(num_blocks, 1), all_target_idx
         )
-        target = torch.cat([gather_tokens(target_embeddings, idx) for idx in target_idxs], dim=0)
+        target = torch.cat([gather_tokens(normalized_target, idx) for idx in target_idxs], dim=0)
 
-        prediction_loss = self.prediction_loss(prediction, target)
-        if self.regularizer is None:
-            return {"loss": prediction_loss}
-
-        # one mean-pooled embedding per image, so the penalty is about spread across the batch.
-        regularizer_loss = self.regularizer(context_embeddings.mean(dim=1), step)
-        return {
-            "loss": prediction_loss + self.regularizer_weight * regularizer_loss,
-            "prediction_loss": prediction_loss,
-            "regularizer_loss": regularizer_loss,
-        }
+        penalties = []
+        if self.regularizer is not None:
+            penalized = [context_embeddings, target_embeddings] if self.regularize_target else [context_embeddings]
+            # one mean-pooled embedding per image, so the penalty is about spread across the batch.
+            penalties = [self.regularizer(embeddings.mean(dim=1), step) for embeddings in penalized]
+        return losses.combine([self.prediction_loss(prediction, target)], penalties, self.regularizer_weight)

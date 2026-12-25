@@ -844,6 +844,24 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
         (IJEPA_CONFIG, ["model.num_heads=5"], "model.num_heads is 5, which does not divide"),
         (IJEPA_CONFIG, ["runtime.amp=fp8"], "runtime.amp is 'fp8'. Set it to none or bf16."),
         (IJEPA_CONFIG, ["logging.diagnostics_every=0"], "logging.diagnostics_every is 0. Set it to 1 or more, or to"),
+        (IJEPA_CONFIG, ["loss.regularizer_input=context"], "loss.regularizer_input is only used when loss.regularizer"),
+        (
+            IJEPA_CONFIG,
+            ["loss.regularizer=vicreg", "loss.sigreg_num_slices=8"],
+            "loss.sigreg_num_slices is only used when loss.regularizer is sigreg",
+        ),
+        (
+            IJEPA_CONFIG,
+            ["loss.regularizer=sigreg", "loss.regularizer_input=context_and_target"],
+            "loss.regularizer_input is 'context_and_target', which needs loss.target=backprop",
+        ),
+        (
+            IJEPA_CONFIG,
+            ["loss.regularizer=vicreg", "loss.regularizer_input=context_and_target", "loss.target=stopgrad"],
+            "with 'stopgrad' no gradient reaches the target's embeddings",
+        ),
+        (IJEPA_CONFIG, ["loss.regularizer_input=target"], "is 'target'; use one of: context, context_and_target."),
+        (IJEPA_CONFIG, ["loss.target_normalization=l2"], "loss.target_normalization is 'l2'; use one of: layer_norm"),
         ("ijepa/configs/missing.yaml", [], "is neither a file nor the name of a shipped config"),
     ],
 )

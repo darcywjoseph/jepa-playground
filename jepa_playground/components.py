@@ -4,6 +4,8 @@ import functools
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, TypeVar
 
+import torch
+
 from jepa_playground import encoder, losses, predictor, regularizers, targets
 
 Part = TypeVar("Part")
@@ -18,6 +20,8 @@ PREDICTORS: dict[str, Callable[..., predictor.Predictor]] = {
 }
 PREDICTION_LOSSES = {"smooth_l1": losses.smooth_l1, "l1": losses.l1, "mse": losses.mse}
 REGULARIZERS = {"none": None, "sigreg": regularizers.sigreg, "vicreg": regularizers.vicreg}
+# whether the regulariser also sees the target's embeddings.
+REGULARIZER_INPUTS = {"context": False, "context_and_target": True}
 
 # map config key to the registry its value is looked up in.
 REGISTRIES: dict[str, Mapping[str, Any]] = {
@@ -27,9 +31,11 @@ REGISTRIES: dict[str, Mapping[str, Any]] = {
     "loss.target": targets.TARGETS,
     "loss.target_normalization": targets.TARGET_NORMALIZATIONS,
     "loss.regularizer": REGULARIZERS,
+    "loss.regularizer_input": REGULARIZER_INPUTS,
 }
 USED_ONLY_BY: dict[str, tuple[str, tuple[str, ...]]] = {
     "optimization.ema": ("loss.target", ("ema",)),
+    "loss.regularizer_input": ("loss.regularizer", ("sigreg", "vicreg")),
     "loss.regularizer_weight": ("loss.regularizer", ("sigreg", "vicreg")),
     "loss.sigreg_num_slices": ("loss.regularizer", ("sigreg",)),
 }
@@ -89,6 +95,15 @@ def build_predictor(
         num_time_steps=vit.num_time_steps,
         **options,
     )
+
+
+def build_regularizer(loss_config: dict[str, Any]) -> Callable[[torch.Tensor, int], torch.Tensor] | None:
+    """Returns the regulariser loss.regularizer names, SIGReg with the config's number of slices, or None for none."""
+
+    regularizer = lookup(REGULARIZERS, loss_config["regularizer"], "loss.regularizer")
+    if regularizer is regularizers.sigreg:
+        return functools.partial(regularizers.sigreg, num_slices=loss_config["sigreg_num_slices"])
+    return regularizer
 
 
 def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:

@@ -1,17 +1,19 @@
 """Tests for the regularisers against collapse, SIGReg and VICReg, and for I-JEPA trained with one."""
 
+import functools
 import pathlib
 from typing import Any
 
 import pytest
 import torch
+from torch import nn
 
 from jepa_playground import regularizers, run, targets, training
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, read_jsonl, shipped_config
-from tests.test_losses import tiny_ijepa
+from tests.test_losses import OffsetPredictor, tiny_ijepa
 from tests.test_resume import vjepa2_probe_overrides, vjepa_probe_overrides
 from tests.test_train_smoke import VJEPA2_CONFIG, VJEPA_CONFIG, run_main
 
@@ -102,6 +104,51 @@ def test_ijepa_adds_the_weighted_penalty_to_the_prediction_loss_and_returns_both
     context = model.context_encoder(torch.ones(2, 3, 8, 8), keep_idx=BATCH[0]).mean(dim=1)
     assert torch.equal(terms["regularizer_loss"], regularizers.sigreg(context, 1))
     assert torch.equal(terms["loss"], terms["prediction_loss"] + 0.5 * terms["regularizer_loss"])
+
+
+class NumberedEncoder(nn.Module):
+    """Encoder stand-in: every number of token n is n."""
+
+    def forward(self, x: torch.Tensor, keep_idx: torch.Tensor | None = None) -> torch.Tensor:
+        idx = torch.arange(4).expand(x.size(0), -1) if keep_idx is None else keep_idx
+        return idx[..., None].expand(-1, -1, 4).float()
+
+
+@pytest.mark.parametrize(
+    ("regularize_target", "penalty"),
+    # tokens 3 and 1 are visible, whose mean is 2. The whole image is tokens 0 to 3, whose mean is 1.5.
+    [(False, 2.0), (True, (2.0 + 1.5) / 2)],
+    ids=["context", "context_and_target"],
+)
+def test_the_regulariser_sees_one_mean_per_image_of_the_context_and_if_asked_the_target_before_it_is_normalised(
+    regularize_target: bool, penalty: float
+) -> None:
+    seen = []
+
+    def mean(embeddings: torch.Tensor, step: int) -> torch.Tensor:
+        seen.append((embeddings.shape, step))
+        return embeddings.mean()
+
+    model = tiny_ijepa(target=targets.BACKPROP, regularizer=mean, regularize_target=regularize_target)
+    model.add_module("context_encoder", NumberedEncoder())
+    model.add_module("predictor", OffsetPredictor(torch.zeros(4)))
+
+    terms = model(torch.zeros(2, 3, 8, 8), torch.tensor([[3], [1]]), [torch.tensor([[0], [2]])], step=7)
+
+    assert terms["regularizer_loss"].item() == penalty
+    assert seen == [((2, 4), 7)] * (2 if regularize_target else 1)
+
+
+@pytest.mark.parametrize(("name", "regularize_target"), [("context", False), ("context_and_target", True)])
+def test_ijepa_takes_what_its_regulariser_sees_and_sigregs_number_of_slices_from_the_config(
+    name: str, regularize_target: bool
+) -> None:
+    chosen = ["loss.regularizer=sigreg", "loss.sigreg_num_slices=7", f"loss.regularizer_input={name}"]
+
+    model = ijepa_train.build_model(shipped_config(IJEPA_CONFIG, chosen))
+
+    assert model.regularize_target is regularize_target
+    assert isinstance(model.regularizer, functools.partial) and model.regularizer.keywords == {"num_slices": 7}
 
 
 @pytest.mark.parametrize("regularizer", ["sigreg", "vicreg"])

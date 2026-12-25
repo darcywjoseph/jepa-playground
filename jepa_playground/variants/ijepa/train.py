@@ -35,18 +35,21 @@ def build_model(config: dict[str, Any]) -> IJEPA:
     loss_config = config["loss"]
     prediction_loss = components.lookup(components.PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction")
     target = components.lookup(targets.TARGETS, loss_config["target"], "loss.target")
-    regularizer = components.lookup(components.REGULARIZERS, loss_config["regularizer"], "loss.regularizer")
     target_normalization = components.lookup(
         targets.TARGET_NORMALIZATIONS, loss_config["target_normalization"], "loss.target_normalization"
+    )
+    regularize_target = components.lookup(
+        components.REGULARIZER_INPUTS, loss_config["regularizer_input"], "loss.regularizer_input"
     )
     return IJEPA(
         encoder,
         predictor,
         prediction_loss,
         target,
-        regularizer,
+        components.build_regularizer(loss_config),
         loss_config["regularizer_weight"],
         target_normalization,
+        regularize_target,
     )
 
 
@@ -166,10 +169,16 @@ def train(config: dict[str, Any]) -> IJEPA:
 
 
 def check(config: dict[str, Any]) -> None:
-    """Raises ValueError, in one line, unless data.dataset and data.augmentations are known."""
+    """Raises ValueError, in one line, for unknown data settings or a regulariser on targets that get no gradient."""
 
-    images.check_dataset(config["data"]["dataset"])
-    images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"])
+    images.check(config)
+    loss_config = config["loss"]
+    sees_target = loss_config["regularizer"] != "none" and loss_config["regularizer_input"] == "context_and_target"
+    if sees_target and loss_config["target"] != "backprop":
+        raise ValueError(
+            "loss.regularizer_input is 'context_and_target', which needs loss.target=backprop: with "
+            f"{loss_config['target']!r} no gradient reaches the target's embeddings."
+        )
 
 
 variants.register("ijepa", variants.Method(build, training_step, images.load_split, check=check, train=train))

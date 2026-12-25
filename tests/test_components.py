@@ -26,6 +26,19 @@ def test_a_prediction_loss_averages_its_error_over_every_element(name: str, expe
     assert components.PREDICTION_LOSSES[name](PREDICTION, TARGET).item() == pytest.approx(expected)
 
 
+def test_combine_averages_the_losses_and_the_penalties_and_weights_only_the_penalties() -> None:
+    one, two, three, six = torch.tensor([1.0, 2.0, 3.0, 6.0])
+
+    terms = losses.combine([one, three], [two, six], 0.25)
+
+    assert {name: term.item() for name, term in terms.items()} == {
+        "loss": 3.0,
+        "prediction_loss": 2.0,
+        "regularizer_loss": 4.0,
+    }
+    assert losses.combine([one, three], [], 0.25) == {"loss": torch.tensor(2.0)}
+
+
 def test_lookup_returns_the_part_and_refuses_an_unknown_name_with_the_key_and_the_known_names() -> None:
     assert components.lookup(components.PREDICTION_LOSSES, "mse", "loss.prediction") is losses.mse
 
@@ -42,6 +55,7 @@ def test_lookup_returns_the_part_and_refuses_an_unknown_name_with_the_key_and_th
         "loss.target",
         "loss.target_normalization",
         "loss.regularizer",
+        "loss.regularizer_input",
     ],
 )
 def test_ijepa_is_not_built_from_a_part_that_is_not_registered(key: str) -> None:
@@ -182,6 +196,10 @@ def test_the_train_cli_refuses_an_unknown_part_before_starting_a_run(
         (
             ["loss.regularizer_weight=0.1"],
             "loss.regularizer_weight is only used when loss.regularizer is sigreg or vicreg",
+        ),
+        (
+            ["loss.regularizer_input=context_and_target"],
+            "loss.regularizer_input is only used when loss.regularizer is sigreg or vicreg",
         ),
         (["loss.regularizer=vicreg", "loss.sigreg_num_slices=64"], "loss.sigreg_num_slices is only used when"),
     ],
