@@ -126,9 +126,16 @@ def build_regularizer(loss_config: dict[str, Any]) -> Callable[[torch.Tensor, in
     return regularizer
 
 
+def check_num_frames(key: str, num_frames: int, tubelet_size: int) -> None:
+    """Raises ValueError unless tubelets fill a clip of the num_frames that config key gives, or it is one image."""
+
+    if num_frames > 1 and num_frames % tubelet_size:
+        raise ValueError(f"{key} is {num_frames}, not a multiple of model.tubelet_size, {tubelet_size}.")
+
+
 def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
     """Raises ValueError unless every part the config names is in its registry, the heads of the encoder and of the
-    predictor divide their widths and every override is used.
+    predictor divide their widths, patches fill the input and every override is used.
 
     A key the config does not have is skipped: V-JEPA 2-AC has no predictor, target or regulariser to choose.
 
@@ -145,6 +152,12 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
     for heads, name in (("num_heads", "embedding_dimension"), ("predictor_num_heads", "predictor_dimension")):
         if heads in model and name in model and model[name] % model[heads]:
             raise ValueError(f"model.{heads} is {model[heads]}, which does not divide model.{name}, {model[name]}.")
+    if "image_size" in model and model["image_size"] % model["patch_size"]:
+        raise ValueError(
+            f"model.image_size is {model['image_size']}, not a multiple of model.patch_size, {model['patch_size']}."
+        )
+    if "num_frames" in model:
+        check_num_frames("model.num_frames", model["num_frames"], model["tubelet_size"])
     for override in overrides:
         key = override.split("=", 1)[0]
         if key not in USED_ONLY_BY:

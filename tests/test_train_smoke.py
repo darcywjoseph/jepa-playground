@@ -848,6 +848,13 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
             ["encoder_checkpoint=null", "model.predictor_num_heads=5"],
             "model.predictor_num_heads is 5, which does not divide model.predictor_dimension, 192.",
         ),
+        (IJEPA_CONFIG, ["model.image_size=33"], "model.image_size is 33, not a multiple of model.patch_size, 4."),
+        (VJEPA_CONFIG, ["model.num_frames=15"], "model.num_frames is 15, not a multiple of model.tubelet_size, 2."),
+        (
+            VJEPA2_CONFIG,
+            ["phases.cooldown.num_frames=31"],
+            "phases.cooldown.num_frames is 31, not a multiple of model.tubelet_size, 2.",
+        ),
         (IJEPA_CONFIG, ["runtime.amp=fp8"], "runtime.amp is 'fp8'. Set it to none or bf16."),
         (IJEPA_CONFIG, ["logging.diagnostics_every=0"], "logging.diagnostics_every is 0. Set it to 1 or more, or to"),
         (
