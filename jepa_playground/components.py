@@ -154,3 +154,5 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
         chosen = config.get(section, {}).get(name)
         if chosen is not None and chosen not in choices:
             raise ValueError(f"{key} is only used when {chooser} is {' or '.join(choices)}, and it is {chosen!r}.")
+        if key == "model.projector_activation" and not model["projector_hidden"]:
+            raise ValueError(f"{key} is only used between layers, and model.projector_hidden is [], which leaves one.")

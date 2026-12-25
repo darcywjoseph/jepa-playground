@@ -871,6 +871,11 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
             ["model.projector=mlp", "model.projector_activation=tanh"],
             "model.projector_activation is 'tanh'; use one of: relu, gelu.",
         ),
+        (
+            IJEPA_CONFIG,
+            ["model.projector=mlp", "model.projector_hidden=[]", "model.projector_activation=relu"],
+            "model.projector_activation is only used between layers, and model.projector_hidden is []",
+        ),
         (IJEPA_CONFIG, ["loss.regularizer_input=context"], "loss.regularizer_input is only used when loss.regularizer"),
         (
             IJEPA_CONFIG,
