@@ -4,9 +4,7 @@ Usage:
     jepa-playground parts
     jepa-playground parts views
 
-A key is followed by the methods whose config has it. If one of them refuses a part, each part has beside it the methods
-it is for: those whose checks before a run accept it with every other setting as shipped, then those that accept it once
-another setting changes, if the refusal says which.
+A key is followed by the methods whose config has it.
 """
 
 import argparse
@@ -24,6 +22,10 @@ from jepa_playground.planners import PLANNERS
 # a setting of an evaluation, not a key of a config.
 PLANNER = "planner"
 WIDTH = 100
+NOTE = (
+    'A part is "for" the methods that take it with their other settings as shipped, and may work for more once those '
+    'change. One without a "for" works for every method its key names.'
+)
 REGISTRIES: dict[str, Mapping[str, Any]] = {**components.REGISTRIES, PLANNER: PLANNERS}
 
 
@@ -119,6 +121,7 @@ def describe(key: str) -> list[str]:
             lines += wrap(f"for {some}", initial_indent=" " * column)
     if key in components.TAKES_OUTSIDE:
         lines.append("  or a class of your own, as module.Class from the directory you run in")
+        lines.append("  Each has settings of its own, so change it in a config file, not on the command line.")
     return lines
 
 
@@ -131,7 +134,7 @@ def main() -> None:
     keys = [key for key in REGISTRIES if name in (None, key, *key.split("."))]
     if not keys:
         parser.error(f"no config key named {name!r} picks a part. Choose one of: {', '.join(REGISTRIES)}.")
-    print("\n\n".join("\n".join(describe(key)) for key in keys))
+    print("\n\n".join([textwrap.fill(NOTE, WIDTH), *("\n".join(describe(key)) for key in keys)]))
 
 
 if __name__ == "__main__":

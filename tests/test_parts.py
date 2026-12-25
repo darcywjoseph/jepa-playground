@@ -32,7 +32,7 @@ def printed(
     out = capsys.readouterr().out
     assert max(map(len, out.splitlines())) <= parts.WIDTH
     sections = {}
-    for heading, *lines in (section.splitlines() for section in out.split("\n\n")):
+    for heading, *lines in (section.splitlines() for section in out.split("\n\n")[1:]):
         rows: list[list[str]] = []
         for line in lines:
             if line[2] != " ":
@@ -147,7 +147,7 @@ def test_a_newly_registered_part_is_listed_with_its_docstring(
 
     monkeypatch.setitem(views.VIEWS, "small_blocks", SmallBlocks)
 
-    *_, last, own = printed(monkeypatch, capsys, "views")["views.type"]
+    *_, last, own, _ = printed(monkeypatch, capsys, "views")["views.type"]
 
     assert last == ["small_blocks", "Hides small blocks.", "for ijepa"]
     assert own == ["or", "a class of your own, as module.Class from the directory you run in"]
