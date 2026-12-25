@@ -1,5 +1,6 @@
 """The parts a method is built from, each chosen by name in the config."""
 
+import contextlib
 import functools
 import inspect
 import logging
@@ -258,11 +259,44 @@ def build_predictor(
     return cast(nn.Module, part(**{name: available[name] for name in constructor_arguments(part) if name in available}))
 
 
-def regularizer_arguments(name: str) -> dict[str, str]:
-    """Returns the arguments of the regulariser called name by the loss setting that gives each, <name>_<argument>."""
+def regularizer_arguments(name: str) -> dict[str, inspect.Parameter]:
+    """Returns what the regulariser called name takes after (embeddings, step), by config key."""
 
-    part = REGULARIZERS[name]
-    return {} if part is None else {f"{name}_{argument}": argument for argument in inspect.signature(part).parameters}
+    part = REGULARIZERS.get(name)
+    try:
+        arguments = [] if part is None else list(inspect.signature(part).parameters.values())
+    except (TypeError, ValueError):  # some callables, such as those written in C, have no signature
+        arguments = []
+    by_position = [a for a in arguments if a.kind in (a.POSITIONAL_ONLY, a.POSITIONAL_OR_KEYWORD)]
+    by_name = [a for a in arguments if a.kind in (a.POSITIONAL_OR_KEYWORD, a.KEYWORD_ONLY)]
+    return {f"loss.{name}_{a.name}": a for a in by_name if a not in by_position[:2]}
+
+
+def setting_defaults(arguments: Mapping[str, inspect.Parameter]) -> dict[str, Any]:
+    """Returns the default of each argument as a saved config gives it back, a tuple as a list, or None without one.
+
+    An argument whose default a YAML file cannot hold, such as a function, is left out: it is not a setting.
+    """
+
+    defaults = {}
+    for key, argument in arguments.items():
+        default = None if argument.default is argument.empty else argument.default
+        with contextlib.suppress(yaml.YAMLError):
+            defaults[key] = yaml.safe_load(yaml.safe_dump(default))
+    return defaults
+
+
+def own_settings(config: dict[str, Any]) -> dict[str, Any]:
+    """Returns the default of each setting that some regulariser alone takes, by key, if config picks a regulariser.
+
+    They are those of every regulariser, because the override that picks one may come after those that set it up.
+    """
+
+    if "regularizer" not in (config.get("loss") or {}):
+        return {}
+    return {
+        key: default for name in REGULARIZERS for key, default in setting_defaults(regularizer_arguments(name)).items()
+    }
 
 
 def build_regularizer(loss_config: dict[str, Any]) -> Callable[[torch.Tensor, int], torch.Tensor] | None:
@@ -270,7 +304,8 @@ def build_regularizer(loss_config: dict[str, Any]) -> Callable[[torch.Tensor, in
 
     name = loss_config["regularizer"]
     regularizer = lookup(REGULARIZERS, name, "loss.regularizer")
-    given = {arg: loss_config[key] for key, arg in regularizer_arguments(name).items() if key in loss_config}
+    settings = {f"loss.{key}": value for key, value in loss_config.items()}
+    given = {a.name: settings[key] for key, a in regularizer_arguments(name).items() if key in settings}
     return functools.partial(regularizer, **given) if regularizer and given else regularizer
 
 
@@ -372,14 +407,20 @@ def check_views(views_config: dict[str, Any]) -> None:
         raise ValueError(f"views.type is {name!r}, which needs {', '.join(missing)} in the config file.")
 
 
-def record_view_defaults(config: dict[str, Any]) -> None:
-    """Sets, in place, the views settings the config leaves out to the defaults of its view maker.
+def record_defaults(config: dict[str, Any]) -> None:
+    """Sets, in place, the settings of its view maker and regulariser that the config leaves out to their defaults.
 
     A run's saved config then holds the values it trained with, and a changed default is a changed setting.
 
     Raises:
         ValueError: if there is no such view maker or a YAML file cannot hold one of its defaults.
     """
+
+    loss = config.get("loss") or {}
+    arguments = regularizer_arguments(loss.get("regularizer", "none"))
+    optional = {key: argument for key, argument in arguments.items() if argument.default is not argument.empty}
+    for key, default in setting_defaults(optional).items():
+        loss.setdefault(key.removeprefix("loss."), default)
 
     if "views" not in config:
         return
@@ -547,7 +588,7 @@ def used_only_by(key: str) -> tuple[str, list[str]] | None:
     if key in USED_ONLY_BY:
         chooser, uses = USED_ONLY_BY[key]
         return chooser, [name for name, part in REGISTRIES[chooser].items() if uses(part)]
-    names = [name for name in REGULARIZERS if key.removeprefix("loss.") in regularizer_arguments(name)]
+    names = [name for name in REGULARIZERS if key in regularizer_arguments(name)]
     return ("loss.regularizer", names) if names else None
 
 

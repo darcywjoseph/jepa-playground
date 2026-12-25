@@ -209,7 +209,7 @@ def expand(config: str, settings: dict[str, list[Any]], seeds: list[Any]) -> dic
     base = load_config(config)
     labels = {key: _labels(base, key, values, key) for key, values in settings.items()}
     seed_labels = _labels(base, "run.seed", seeds, "seeds")
-    keys = flatten(base)
+    keys = {**flatten(base), **settings}
     varying = sorted(key for key, values in settings.items() if len(values) > 1)
 
     runs = {}

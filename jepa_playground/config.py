@@ -9,7 +9,7 @@ import re
 import sysconfig
 import traceback
 import types
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from typing import Any
 
 import yaml
@@ -108,14 +108,15 @@ def experiment_settings(config: dict[str, Any]) -> dict[str, Any]:
 def load_config(path: str, overrides: Sequence[str] = (), check_shipped: bool = True) -> dict[str, Any]:
     """Reads a YAML config into nested dicts, then applies each override in order.
 
-    An override is `dotted.key=value`. The key must already be in the config and name a value, not a
-    section. The value is read as YAML, as the file is, and must have the existing value's type, except:
-    an existing null takes a value of the type NULL_TYPES gives its last name, or any value if it gives
-    none; null is accepted for a key that is null or whose last name is in NULL_TYPES; an int is
-    accepted for a float; a float with no fractional part is accepted for an int. A bool never stands in
-    for a number, or a number for a bool. A list keeps its length, unless its last name is in
-    ANY_LENGTH, and each item is checked the same way. A tuple, which only a setting given in code has,
-    takes one value, a list or values separated by commas, each checked against its first item.
+    An override is `dotted.key=value`. The key must already be in the config, or be one that
+    `components.own_settings` lists, and name a value, not a section. The value is read as YAML, as the
+    file is, and must have the existing value's type, except: an existing null takes a value of the type
+    NULL_TYPES gives its last name, or any value if it gives none; null is accepted for a key that is
+    null or whose last name is in NULL_TYPES; an int is accepted for a float; a float with no fractional
+    part is accepted for an int. A bool never stands in for a number, or a number for a bool. A list
+    keeps its length, unless its last name is in ANY_LENGTH, and each item is checked the same way. A
+    tuple, which only a setting given in code has, takes one value, a list or values separated by commas,
+    each checked against its first item.
 
     For example, the override `optimization.lr=3e-4` sets the learning rate to the float 0.0003.
 
@@ -152,7 +153,7 @@ def load_config(path: str, overrides: Sequence[str] = (), check_shipped: bool = 
     shipped = shipped_configs().get(str(config.get("variant")))
     if check_shipped and shipped is not None:
         try:
-            _fit(config, shipped[1])
+            _fit(config, shipped[1], _own_settings(config))
         except ValueError as error:
             raise ValueError(f"{path} does not fit {shipped[0]}, the config it is checked against: {error}") from None
 
@@ -254,20 +255,40 @@ def shipped_configs() -> dict[str, tuple[str, dict[str, Any]]]:
     return shipped
 
 
-def _fit(config: dict[str, Any], shipped: dict[str, Any], prefix: str = "") -> None:
-    """Converts each value of config, in place, to the type it has in shipped, as an override of it would be."""
+def _own_settings(config: dict[str, Any]) -> dict[str, Any]:
+    """Returns the default of each setting that config may have because one of the parts it can pick takes it."""
+
+    from jepa_playground import components, variants  # they import this module
+
+    if "." in str(config.get("variant")):
+        variants.method(config)  # the train module of a method of your own may register parts
+    return components.own_settings(config)
+
+
+def _known(section: Iterable[Any], parent: str, own: Iterable[str]) -> str:
+    """Returns the names a key under parent can have: those in section and those of the own settings, for an error."""
+
+    names = {name for start, _, name in (key.rpartition(".") for key in own) if start == parent}
+    return ", ".join(sorted(names.union(map(str, section))))
+
+
+def _fit(config: dict[str, Any], shipped: dict[str, Any], own: dict[str, Any], prefix: str = "") -> None:
+    """Converts each value of config, in place, to the type it has in shipped or own, as an override of it would be."""
 
     for name, value in config.items():
         key = f"{prefix}{name}"
         if key in OPEN_SECTIONS:
             continue
+        if name not in shipped and key in own:
+            config[name] = _convert(key, own[key], value, None)
+            continue
         if name not in shipped:
             where = f"under {prefix[:-1]}" if prefix else "at the top level"
-            raise ValueError(f"Unknown config key {key}. Keys {where}: {', '.join(sorted(map(str, shipped)))}.")
+            raise ValueError(f"Unknown config key {key}. Keys {where}: {_known(shipped, prefix[:-1], own)}.")
         if key == "views" and isinstance(value, dict) and value.get("type") not in (None, shipped[name]["type"]):
             continue
         if isinstance(value, dict) and isinstance(shipped[name], dict):
-            _fit(value, shipped[name], f"{key}.")
+            _fit(value, shipped[name], own, f"{key}.")
         else:
             config[name] = _convert(key, shipped[name], value, None)
     missing = [f"{prefix}{name}" for name in shipped if name not in config]
@@ -286,8 +307,13 @@ def apply_override(config: dict[str, Any], override: str) -> None:
     section = config
     for depth, name in enumerate(names):
         if name not in section:
-            where = f"under {'.'.join(names[:depth])}" if depth else "at the top level"
-            message = f"Unknown config key {key}. Keys {where}: {', '.join(sorted(map(str, section)))}."
+            own = _own_settings(config)
+            if key in own:
+                section[name] = own[key]
+                break
+            parent = ".".join(names[:depth])
+            where = f"under {parent}" if depth else "at the top level"
+            message = f"Unknown config key {key}. Keys {where}: {_known(section, parent, own)}."
             if names[0] == "views":
                 message += " To set one that views.type has a default for, add it to the config file."
             raise ValueError(message)
