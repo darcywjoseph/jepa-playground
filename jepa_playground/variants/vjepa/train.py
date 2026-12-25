@@ -14,7 +14,7 @@ import torch
 from torch import nn
 from torchvision.transforms import v2
 
-from jepa_playground import components, runtime, targets, training, variants
+from jepa_playground import components, targets, training, variants
 from jepa_playground.data import Labelled, images, to_pixels, video
 from jepa_playground.eval import visualize
 from jepa_playground.masking import tube
@@ -53,24 +53,11 @@ def build_model(config: dict[str, Any]) -> VJEPA:
     """Builds V-JEPA from the parts the config names in model.encoder, model.predictor and the loss section."""
 
     model_config, loss_config = config["model"], config["loss"]
-    encoder = components.lookup(components.ENCODERS, model_config["encoder"], "model.encoder")(
-        image_size=model_config["image_size"],
-        patch_size=model_config["patch_size"],
-        embedding_dimension=model_config["embedding_dimension"],
-        depth=model_config["depth"],
-        num_heads=model_config["num_heads"],
-        num_frames=model_config["num_frames"],
-        tubelet_size=model_config["tubelet_size"],
+    encoder = components.build_encoder(
+        model_config, num_frames=model_config["num_frames"], tubelet_size=model_config["tubelet_size"]
     )
-    predictor = components.lookup(components.PREDICTORS, model_config["predictor"], "model.predictor")(
-        encoder.grid_size,
-        embedding_dimension=model_config["embedding_dimension"],
-        predictor_dimension=model_config["predictor_dimension"],
-        depth=model_config["predictor_depth"],
-        num_heads=model_config["num_heads"],
-        num_time_steps=encoder.num_time_steps,
-        num_mask_tokens=len(config["mask"]["num_blocks"]),
-        zero_init_mask_tokens=True,
+    predictor = components.build_predictor(
+        model_config, encoder, num_mask_tokens=len(config["mask"]["num_blocks"]), zero_init_mask_tokens=True
     )
     prediction_loss = components.lookup(components.PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction")
     target = components.lookup(targets.TARGETS, loss_config["target"], "loss.target")
@@ -113,9 +100,7 @@ def build(
     loader = training.train_loader(train_set.dataset, data_config, collator)
 
     # context encoder and predictor are trained by gradients; an EMA target encoder isnt.
-    optimizer = torch.optim.AdamW(
-        training.sort_parameter_groups(model.context_encoder, model.predictor), **runtime.adamw_options(device)
-    )
+    optimizer = training.build_optimizer(device, model.context_encoder, model.predictor)
 
     return model, optimizer, loader, train_set.num_classes
 

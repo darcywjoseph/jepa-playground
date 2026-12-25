@@ -73,6 +73,17 @@ def test_real_images_have_the_named_datasets_size_and_class_count(name: str, spl
     assert len(cast(Sized, labelled.dataset)) == SIZES[split]
 
 
+def test_load_split_reads_the_configs_dataset_at_its_size_without_augmentation(tmp_path: pathlib.Path) -> None:
+    overrides = ["data.dataset=cifar100", "data.fake_data=true", "model.image_size=48", f"data.data_dir={tmp_path}"]
+    config = shipped_config(IJEPA_CONFIG, overrides)
+
+    labelled = images.load_split(config, "test")
+
+    expected = images.load_images("cifar100", str(tmp_path), "test", 48, fake=True)
+    assert labelled.num_classes == 100
+    assert torch.equal(labelled.dataset[3][0], expected.dataset[3][0])
+
+
 @pytest.mark.parametrize(("name", "split"), [("imagenet", "train"), ("cifar10", "val")])
 def test_an_unknown_dataset_or_split_is_refused_in_one_line(name: str, split: str, tmp_path: pathlib.Path) -> None:
     with pytest.raises(ValueError) as error:

@@ -206,3 +206,16 @@ def load_images(
         return Labelled(FakeImages((3, side, side), num_classes, transform), num_classes)
     dataset = source.load(data_dir, split == "train", transform)
     return Labelled(dataset, source.num_classes or len(dataset.classes))  # type: ignore[attr-defined]
+
+
+def load_split(config: dict[str, Any], split: str, phase: str | None = None) -> Labelled:
+    """Returns split of data.dataset without augmentation, for evaluation; phase is unused."""
+
+    data_config = config["data"]
+    return load_images(
+        data_config["dataset"],
+        data_config["data_dir"],
+        split,
+        config["model"]["image_size"],
+        fake=data_config["fake_data"],
+    )

@@ -307,6 +307,24 @@ def sort_parameter_groups(*modules: nn.Module) -> list[dict]:
     ]
 
 
+def build_optimizer(
+    device: torch.device, *modules: nn.Module, decay_biases_and_norms: bool = False
+) -> torch.optim.AdamW:
+    """Returns AdamW over the modules' parameters; its learning rate and weight decay are set by the training loop.
+
+    Args:
+        device: where the modules live.
+        *modules: The modules to train.
+        decay_biases_and_norms: apply weight decay to every parameter, not only to the weight matrices.
+    """
+
+    if decay_biases_and_norms:
+        groups = [{"params": [param for module in modules for param in module.parameters()], "decay": True}]
+    else:
+        groups = sort_parameter_groups(*modules)
+    return torch.optim.AdamW(groups, **runtime.adamw_options(device))
+
+
 def warmup_steps(total_steps: int, warmup_fraction: float) -> int:
     """Returns the steps a schedule spends on warmup: the nearest whole number to that share of the run.
 

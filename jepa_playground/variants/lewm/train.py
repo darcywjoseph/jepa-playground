@@ -84,12 +84,8 @@ def build_model(config: dict[str, Any]) -> LeWM:
     """Builds LeWM from the encoder the config names in model.encoder and the regulariser in the loss section."""
 
     model_config, loss_config = config["model"], config["loss"]
-    encoder = components.lookup(components.ENCODERS, model_config["encoder"], "model.encoder")(
-        image_size=model_config["image_size"],
-        patch_size=model_config["patch_size"],
-        embedding_dimension=model_config["embedding_dimension"],
-        depth=model_config["depth"],
-        num_heads=model_config["num_heads"],
+    encoder = components.build_encoder(
+        model_config,
         norm_eps=model_config["norm_eps"],
         class_token=True,
         learned_positions=True,
@@ -141,9 +137,7 @@ def build(
     loader = training.train_loader(split(config, episodes)[0], data_config, collate, WORKER_START_METHOD)
 
     # every parameter decays, biases and norms too, as in the official code.
-    optimizer = torch.optim.AdamW(
-        [{"params": list(model.parameters()), "decay": True}], **runtime.adamw_options(device)
-    )
+    optimizer = training.build_optimizer(device, model, decay_biases_and_norms=True)
     return model, optimizer, loader
 
 

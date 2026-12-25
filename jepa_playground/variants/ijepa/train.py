@@ -17,8 +17,8 @@ from typing import Any, cast
 
 import torch
 
-from jepa_playground import components, runtime, targets, training, variants
-from jepa_playground.data import Labelled, images
+from jepa_playground import components, targets, training, variants
+from jepa_playground.data import images
 from jepa_playground.eval import visualize
 from jepa_playground.masking import block
 from jepa_playground.variants.ijepa.model import IJEPA
@@ -26,37 +26,12 @@ from jepa_playground.variants.ijepa.model import IJEPA
 logger = logging.getLogger(__name__)
 
 
-def load_split(config: dict[str, Any], split: str, phase: str | None = None) -> Labelled:
-    """Returns split of data.dataset without augmentation, for evaluation; phase is unused."""
-
-    data_config = config["data"]
-    return images.load_images(
-        data_config["dataset"],
-        data_config["data_dir"],
-        split,
-        config["model"]["image_size"],
-        fake=data_config["fake_data"],
-    )
-
-
 def build_model(config: dict[str, Any]) -> IJEPA:
     """Builds I-JEPA from the parts the config names in model.encoder, model.predictor and the loss section."""
 
     model_config = config["model"]
-    encoder = components.lookup(components.ENCODERS, model_config["encoder"], "model.encoder")(
-        image_size=model_config["image_size"],
-        patch_size=model_config["patch_size"],
-        embedding_dimension=model_config["embedding_dimension"],
-        depth=model_config["depth"],
-        num_heads=model_config["num_heads"],
-    )
-    predictor = components.lookup(components.PREDICTORS, model_config["predictor"], "model.predictor")(
-        encoder.grid_size,
-        embedding_dimension=model_config["embedding_dimension"],
-        predictor_dimension=model_config["predictor_dimension"],
-        depth=model_config["predictor_depth"],
-        num_heads=model_config["num_heads"],
-    )
+    encoder = components.build_encoder(model_config)
+    predictor = components.build_predictor(model_config, encoder)
     loss_config = config["loss"]
     prediction_loss = components.lookup(components.PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction")
     target = components.lookup(targets.TARGETS, loss_config["target"], "loss.target")
@@ -104,9 +79,7 @@ def build(
     loader = training.train_loader(train_set.dataset, data_config, collator)
 
     # context_encoder and predictor trained via gradients. an EMA target encoder isnt.
-    optimizer = torch.optim.AdamW(
-        training.sort_parameter_groups(model.context_encoder, model.predictor), **runtime.adamw_options(device)
-    )
+    optimizer = training.build_optimizer(device, model.context_encoder, model.predictor)
 
     return model, optimizer, loader, train_set.num_classes
 
@@ -151,7 +124,7 @@ def train(config: dict[str, Any]) -> IJEPA:
 
     dataset = config["data"]["dataset"]
     if config["logging"]["media_every"]:
-        held_out = visualize.held_out(load_split(config, "test").dataset).to(device)
+        held_out = visualize.held_out(images.load_split(config, "test").dataset).to(device)
         held_out_pictures = images.unnormalize(held_out, dataset)
 
     def log_media(step: int, batch: Sequence[Any], tokens: torch.Tensor, prediction: torch.Tensor) -> None:
@@ -170,7 +143,7 @@ def train(config: dict[str, Any]) -> IJEPA:
         loader,
         num_classes,
         training_step,
-        load_split,
+        images.load_split,
         schedule,
         log_media,
     )
@@ -184,7 +157,7 @@ def check(config: dict[str, Any]) -> None:
     images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"])
 
 
-variants.register("ijepa", variants.Method(build, training_step, load_split, check=check, train=train))
+variants.register("ijepa", variants.Method(build, training_step, images.load_split, check=check, train=train))
 
 if __name__ == "__main__":
     training.main(__doc__)

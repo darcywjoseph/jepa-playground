@@ -49,6 +49,47 @@ def lookup(registry: Mapping[str, Part], name: str, key: str) -> Part:
     return registry[name]
 
 
+def build_encoder(model_config: dict[str, Any], **options: Any) -> encoder.VisionTransformer:
+    """Returns the encoder model.encoder names, with the size the model section gives it.
+
+    Args:
+        model_config: the config's model section.
+        options: what the method decides for itself, such as rescale, as arguments of the encoder's constructor.
+    """
+
+    return lookup(ENCODERS, model_config["encoder"], "model.encoder")(
+        image_size=model_config["image_size"],
+        patch_size=model_config["patch_size"],
+        embedding_dimension=model_config["embedding_dimension"],
+        depth=model_config["depth"],
+        num_heads=model_config["num_heads"],
+        **options,
+    )
+
+
+def build_predictor(
+    model_config: dict[str, Any], vit: encoder.VisionTransformer, **options: Any
+) -> predictor.Predictor:
+    """Returns the predictor model.predictor names, for the patch grid of the encoder it reads.
+
+    Args:
+        model_config: the config's model section.
+        vit: the encoder.
+        options: what the method decides for itself, such as zero_init_mask_tokens, as arguments of the
+            predictor's constructor.
+    """
+
+    return lookup(PREDICTORS, model_config["predictor"], "model.predictor")(
+        vit.grid_size,
+        embedding_dimension=model_config["embedding_dimension"],
+        predictor_dimension=model_config["predictor_dimension"],
+        depth=model_config["predictor_depth"],
+        num_heads=model_config["num_heads"],
+        num_time_steps=vit.num_time_steps,
+        **options,
+    )
+
+
 def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
     """Raises ValueError unless every part the config names is in its registry, model.num_heads divides the model's
     dimensions and every override is used.
