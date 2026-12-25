@@ -1,7 +1,9 @@
 """Tests for token gathering, patch embedding, the Vision Transformer encoder and the predictor."""
 
+import functools
 import math
 import re
+from collections.abc import Callable
 from typing import Any, cast
 
 import pytest
@@ -198,10 +200,16 @@ def test_image_model_with_a_dimension_not_divisible_by_four_is_refused_at_constr
 
 
 def test_rope_model_with_heads_too_small_to_hold_three_axes_is_refused_at_construction() -> None:
-    with pytest.raises(ValueError, match="RoPE needs at least 6"):
+    with pytest.raises(ValueError, match=r"RoPE needs at least 6 .* or lower num_heads\.$"):
         VisionTransformer(
             image_size=8, patch_size=4, embedding_dimension=12, depth=1, num_heads=3, num_frames=4, use_rope=True
         )
+
+
+@pytest.mark.parametrize("build", [functools.partial(Predictor, use_rope=True), ACPredictor])
+def test_rope_predictor_with_heads_too_small_names_its_own_number_of_heads(build: Callable[..., nn.Module]) -> None:
+    with pytest.raises(ValueError, match=r"RoPE needs at least 6 .* or lower predictor_num_heads\.$"):
+        build(grid_size=2, predictor_dimension=12, depth=1, num_heads=3)
 
 
 def test_rope_model_with_six_numbers_per_head_is_accepted() -> None:

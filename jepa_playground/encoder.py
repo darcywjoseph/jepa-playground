@@ -188,14 +188,25 @@ class PatchEmbedding(nn.Module):
 class Attention(nn.Module):
     """Multi-head self-attention module."""
 
-    def __init__(self, embedding_dimension: int, num_heads: int, rope_grid_size: int | None = None) -> None:
+    def __init__(
+        self,
+        embedding_dimension: int,
+        num_heads: int,
+        rope_grid_size: int | None = None,
+        heads_key: str = "num_heads",
+    ) -> None:
+        """
+        Args:
+            heads_key: the config key that sets num_heads, for the error.
+        """
+
         super().__init__()
 
         # rotate_3d gives each of the three axes an even share of a head, so smaller heads would get no position.
         if rope_grid_size is not None and embedding_dimension // num_heads < 6:
             raise ValueError(
                 f"RoPE needs at least 6 numbers per head, got {embedding_dimension} // {num_heads} = "
-                f"{embedding_dimension // num_heads}. Raise the embedding dimension or lower num_heads."
+                f"{embedding_dimension // num_heads}. Raise the dimension or lower {heads_key}."
             )
 
         self.num_heads = num_heads
@@ -249,11 +260,12 @@ class Block(nn.Module):
         rope_grid_size: int | None = None,
         drop_path: float = 0.0,
         norm_eps: float = 1e-5,
+        heads_key: str = "num_heads",
     ) -> None:
         super().__init__()
 
         self.norm1 = nn.LayerNorm(embedding_dimension, eps=norm_eps)
-        self.attention = Attention(embedding_dimension, num_heads, rope_grid_size)
+        self.attention = Attention(embedding_dimension, num_heads, rope_grid_size, heads_key)
         self.norm2 = nn.LayerNorm(embedding_dimension, eps=norm_eps)
         hidden = 4 * embedding_dimension
         self.mlp = nn.Sequential(
