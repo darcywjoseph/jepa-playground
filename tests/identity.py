@@ -171,14 +171,18 @@ USED_WITH = {
 
 # Overrides for one side, keyed by method or by run ("ijepa sigreg"). If you rename a config key, move its override here
 # from JOBS or RUNS, old name under base and new name under branch. Move the new name back after the merge. A new key
-# goes under branch until the base has it too, and then in COMMON.
+# goes under branch, with the value that trains as the base does, until the base has it too, and then in JOBS or RUNS.
 ONLY: dict[str, dict[str, str]] = {
     "base": {},
-    "branch": {},
+    # The base gives its predictors the encoder's number of heads.
+    "branch": {
+        **dict.fromkeys(("ijepa", "vjepa", "vjepa2"), "model.predictor_num_heads=8"),
+        "vjepa2_ac": "model.predictor_num_heads=4",
+    },
 }
 
 # Runs of settings their branch added. One is skipped while the base lacks a setting it overrides, where any other run
-# fails. Once the base has them its name must go, or the script fails.
+# fails. Once the base has them its name must go, or the script fails. ONLY does not apply to them.
 NEW: set[str] = set()
 
 # Augmentations and phases run in the order the config lists them.
@@ -189,12 +193,25 @@ def cases(methods: Iterable[str] = JOBS) -> list[tuple[str, str]]:
     return [(method, name) for method in methods for name in RUNS[method]]
 
 
+def only(run: str, side: str) -> list[str]:
+    """Returns what ONLY overrides for one side of a run."""
+
+    return [] if run in NEW else " ".join(ONLY[side].get(key, "") for key in (run.split()[0], run)).split()
+
+
+def matched(run: str) -> set[str]:
+    """Returns the keys ONLY gives the branch a value for that the base has no key for, renamed ones left out."""
+
+    old, new = ([override.partition("=") for override in only(run, side)] for side in ("base", "branch"))
+    renamed = {value for _, _, value in old}
+    return {key for key, _, value in new if value not in renamed}
+
+
 def arguments(method: str, name: str, side: str, data: object = None) -> list[str]:
-    only = (ONLY[side].get(key, "") for key in (method, f"{method} {name}"))
     seed = f"run.seed={101 + cases().index((method, name))}"
     return [
         argument.replace("{data}", str(data))
-        for argument in " ".join([JOBS[method], RUNS[method][name], seed, *only]).split()
+        for argument in " ".join([JOBS[method], RUNS[method][name], seed, *only(f"{method} {name}", side)]).split()
     ]
 
 
@@ -210,7 +227,8 @@ def stale(names: Iterable[str], configs: dict[str, dict[str, Any]]) -> list[str]
 
     found = []
     for run in sorted(names):
-        shipped, *overrides = arguments(*run.split(), "base")
+        method, name = run.split()
+        shipped, *overrides = arguments(method, name, "base")
         if not lacking(configs[shipped], overrides):
             found.append(run)
     return found
@@ -269,11 +287,22 @@ def numbers(config: dict[str, Any]) -> dict[str, float]:
     return found
 
 
-def ambiguous(config: dict[str, Any], shipped: Iterable[dict[str, Any]], needed: Collection[str] = ()) -> list[str]:
-    """Returns a line for each number in config that code could misread and still train the same, bar keys in needed."""
+def ambiguous(
+    config: dict[str, Any],
+    shipped: Iterable[dict[str, Any]],
+    needed: Collection[str] = (),
+    matched: Collection[str] = (),
+) -> list[str]:
+    """Returns a line for each number in config that code could misread and still train the same.
+
+    Args:
+        needed: keys whose value may ship.
+        matched: keys left out, as only one value trains as the base does.
+    """
 
     # Results don't depend on the number of workers.
-    found = {key: value for key, value in numbers(config).items() if key != "data.num_workers"}
+    skipped = {"data.num_workers", *matched}
+    found = {key: value for key, value in numbers(config).items() if key.partition("[")[0] not in skipped}
     lines = [
         f"{key} and {other} are both {value}"
         for (key, value), (other, same) in itertools.combinations(found.items(), 2)
@@ -519,7 +548,10 @@ def main() -> None:
                     same, line = compare_runs(base, branch, args.ignore)
                     [trained] = branch.rglob("config.yaml")
                     unclear = ambiguous(
-                        yaml.safe_load(trained.read_text()), configs["branch"].values(), NEEDED.get(run, ())
+                        yaml.safe_load(trained.read_text()),
+                        configs["branch"].values(),
+                        NEEDED.get(run, ()),
+                        matched(run),
                     )
                     if unclear:
                         same, line = False, f"{line}, but could have missed a change: {'; '.join(unclear)}"

@@ -3,6 +3,7 @@
 import json
 import pathlib
 import re
+from typing import Any
 
 import pytest
 import torch
@@ -11,10 +12,11 @@ from torch import nn
 from jepa_playground import components, encoder, losses, run, training
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
+from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from jepa_playground.variants.vjepa2 import train_ac
 from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, shipped_config
 from tests.test_bench import tiny_config
-from tests.test_train_smoke import AC_CONFIG, VJEPA_CONFIG, run_main
+from tests.test_train_smoke import AC_CONFIG, VJEPA2_CONFIG, VJEPA_CONFIG, run_main
 
 CPU = torch.device("cpu")
 # differences of 0.5 and 2.0
@@ -85,6 +87,7 @@ MODEL = {
     "num_heads": 8,
     "predictor_dimension": 64,
     "predictor_depth": 3,
+    "predictor_num_heads": 4,
 }
 
 
@@ -134,7 +137,7 @@ def test_build_predictor_builds_the_named_predictor_at_the_size_the_config_gives
 
     context_idx, target_idx = torch.arange(10)[None], torch.arange(46, 49)[None]
     assert predictor(torch.zeros(1, 10, 48), context_idx, target_idx).shape == (1, 3, 48)
-    assert block_settings(predictor) == [(64, 8, rope_grid_size)] * 3
+    assert block_settings(predictor) == [(64, 4, rope_grid_size)] * 3
     assert predictor.mask_token.shape == (1, 1, 64) and predictor.mask_token.any()
 
 
@@ -229,13 +232,16 @@ def test_check_refuses_an_override_that_only_a_part_not_chosen_uses(overrides: l
         components.check(config, overrides)
 
 
-@pytest.mark.parametrize("name", ["embedding_dimension", "predictor_dimension"])
-def test_check_refuses_heads_that_do_not_divide_a_dimension_of_the_model(name: str) -> None:
-    model = {"embedding_dimension": 192, "predictor_dimension": 96, "num_heads": 3}
+@pytest.mark.parametrize(
+    ("heads", "count", "name"),
+    [("num_heads", 3, "embedding_dimension"), ("predictor_num_heads", 5, "predictor_dimension")],
+)
+def test_check_refuses_heads_that_do_not_divide_their_own_width(heads: str, count: int, name: str) -> None:
+    model = {"embedding_dimension": 192, "num_heads": 3, "predictor_dimension": 95, "predictor_num_heads": 5}
     components.check({"model": model})
 
-    with pytest.raises(ValueError, match=f"model.num_heads is 3, which does not divide model.{name}, 100."):
-        components.check({"model": {**model, name: 100}})
+    with pytest.raises(ValueError, match=f"model.{heads} is {count}, which does not divide model.{name}, 98."):
+        components.check({"model": {**model, name: 98}})
 
 
 def test_check_takes_an_override_the_chosen_part_uses_or_a_config_without_the_choice() -> None:
@@ -272,6 +278,22 @@ def test_vjepa2_ac_takes_its_encoder_and_prediction_loss_from_the_registries(tmp
 
     with pytest.raises(ValueError, match=r"^model\.encoder is 'mystery'; use one of: vit, vit_rope\.$"):
         train_ac.load_frozen_encoder(None, {**config["model"], "encoder": "mystery"})
+
+
+@pytest.mark.parametrize(
+    ("train", "config_path"),
+    [(ijepa_train, IJEPA_CONFIG), (vjepa_train, VJEPA_CONFIG), (vjepa2_train, VJEPA2_CONFIG), (train_ac, AC_CONFIG)],
+    ids=["ijepa", "vjepa", "vjepa2", "vjepa2_ac"],
+)
+def test_the_predictor_takes_its_own_number_of_heads(train: Any, config_path: str) -> None:
+    config = shipped_config(config_path, ["model.predictor_num_heads=8", "model.predictor_depth=1", "model.depth=1"])
+    data = {**config["data"], "fake_data": True, "num_episodes": 32}
+
+    model = train.build({**config, "data": data, "encoder_checkpoint": None}, CPU, "pretrain")[0]
+
+    heads = {name: [block.attention.num_heads for block in blocks(part)] for name, part in model.named_children()}
+    assert heads.pop("predictor") == [8]
+    assert {count for counts in heads.values() for count in counts} == {3}
 
 
 def test_the_ac_cli_refuses_an_unknown_prediction_loss_before_starting_a_run(

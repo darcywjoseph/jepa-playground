@@ -40,6 +40,7 @@ TINY_VIDEO_MODEL = {
     "num_heads": 2,
     "predictor_dimension": 24,
     "predictor_depth": 1,
+    "predictor_num_heads": 2,
 }
 TINY_LEJEPA_MODEL = {
     "embedding_dimension": 16,
@@ -700,7 +701,7 @@ def assert_ac_run_trained_only_the_predictor(ac: ACRun) -> None:
         embedding_dimension=model_config["embedding_dimension"],
         predictor_dimension=model_config["predictor_dimension"],
         depth=model_config["predictor_depth"],
-        num_heads=model_config["num_heads"],
+        num_heads=model_config["predictor_num_heads"],
     )
     fresh.load_state_dict(checkpoint["predictor"], strict=True)
     train_ac.load_frozen_encoder(None, model_config).load_state_dict(checkpoint["encoder"], strict=True)
@@ -842,6 +843,11 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
         (IJEPA_CONFIG, ["runtime.device=cuda"], "runtime.device is 'cuda', which is not available here"),
         (IJEPA_CONFIG, ["variant=my.methd.train"], "there is no module named 'my'"),
         (IJEPA_CONFIG, ["model.num_heads=5"], "model.num_heads is 5, which does not divide"),
+        (
+            AC_CONFIG,
+            ["encoder_checkpoint=null", "model.predictor_num_heads=5"],
+            "model.predictor_num_heads is 5, which does not divide model.predictor_dimension, 192.",
+        ),
         (IJEPA_CONFIG, ["runtime.amp=fp8"], "runtime.amp is 'fp8'. Set it to none or bf16."),
         (IJEPA_CONFIG, ["logging.diagnostics_every=0"], "logging.diagnostics_every is 0. Set it to 1 or more, or to"),
         (

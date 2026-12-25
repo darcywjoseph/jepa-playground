@@ -111,7 +111,7 @@ def build_predictor(
         embedding_dimension=model_config["projector_dimension" if projects else "embedding_dimension"],
         predictor_dimension=model_config["predictor_dimension"],
         depth=model_config["predictor_depth"],
-        num_heads=model_config["num_heads"],
+        num_heads=model_config["predictor_num_heads"],
         num_time_steps=vit.num_time_steps,
         **options,
     )
@@ -127,8 +127,8 @@ def build_regularizer(loss_config: dict[str, Any]) -> Callable[[torch.Tensor, in
 
 
 def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
-    """Raises ValueError unless every part the config names is in its registry, model.num_heads divides the model's
-    dimensions and every override is used.
+    """Raises ValueError unless every part the config names is in its registry, the heads of the encoder and of the
+    predictor divide their widths and every override is used.
 
     A key the config does not have is skipped: V-JEPA 2-AC has no predictor, target or regulariser to choose.
 
@@ -142,11 +142,9 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
         if name in config.get(section, {}):
             lookup(registry, config[section][name], key)
     model = config.get("model", {})
-    for name in ("embedding_dimension", "predictor_dimension"):
-        if name in model and "num_heads" in model and model[name] % model["num_heads"]:
-            raise ValueError(
-                f"model.num_heads is {model['num_heads']}, which does not divide model.{name}, {model[name]}."
-            )
+    for heads, name in (("num_heads", "embedding_dimension"), ("predictor_num_heads", "predictor_dimension")):
+        if heads in model and name in model and model[name] % model[heads]:
+            raise ValueError(f"model.{heads} is {model[heads]}, which does not divide model.{name}, {model[name]}.")
     for override in overrides:
         key = override.split("=", 1)[0]
         if key not in USED_ONLY_BY:

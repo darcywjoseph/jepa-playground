@@ -44,6 +44,7 @@ model:
   num_heads: 3
   predictor_dimension: 96
   predictor_depth: 4
+  predictor_num_heads: 3
 
 loss:
   prediction: l1 # l1 | smooth_l1 | mse
