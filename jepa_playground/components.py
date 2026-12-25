@@ -367,7 +367,10 @@ def try_batch(maker: views.CheckedViews, input_shape: Sequence[int], batch_size:
             raise ValueError(f"{chosen}, which cannot make a batch: {error}") from error
     shown = views.visible_share(batch.masks)
     if shown:
-        logger.warning(f"{chosen}, whose context shows {shown:.1%} of the tokens to predict.")
+        logger.warning(
+            f"{chosen}, whose context shows {shown:.1%} of the tokens to predict in the one batch tried before the "
+            "run. Later batches are not checked for this."
+        )
 
 
 def check_num_frames(key: str, num_frames: int, tubelet_size: int) -> None:

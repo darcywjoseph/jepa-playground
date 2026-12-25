@@ -620,7 +620,10 @@ def test_a_target_may_share_tokens_with_the_context_and_the_check_says_how_many(
 
     monkeypatch.setattr(Fixed, "masks", [Mask(CONTEXT, [TARGET - 4])])
     ijepa_train.check(config)
-    assert caplog.messages == [f"views.type is {FIXED!r}, whose context shows 25.0% of the tokens to predict."]
+    assert caplog.messages == [
+        f"views.type is {FIXED!r}, whose context shows 25.0% of the tokens to predict in the one batch tried before "
+        "the run. Later batches are not checked for this."
+    ]
 
 
 @pytest.mark.parametrize("train", [ijepa_train, vjepa_train])
