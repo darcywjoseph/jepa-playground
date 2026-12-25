@@ -12,7 +12,7 @@ class NoProjector(nn.Identity):
 
 
 class MLPProjector(nn.Module):
-    """Linear layers with batch norm and an activation between them, applied to each token on its own."""
+    """Linear layers with batch norm and an activation between them, applied to each token."""
 
     def __init__(
         self, embedding_dimension: int, hidden: Sequence[int], activation: type[nn.Module], dimension: int

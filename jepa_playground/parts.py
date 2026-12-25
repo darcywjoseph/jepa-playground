@@ -13,6 +13,7 @@ import argparse
 import copy
 import functools
 import inspect
+import textwrap
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -22,6 +23,7 @@ from jepa_playground.planners import PLANNERS
 
 # a setting of an evaluation, not a key of a config.
 PLANNER = "planner"
+WIDTH = 100
 REGISTRIES: dict[str, Mapping[str, Any]] = {**components.REGISTRIES, PLANNER: PLANNERS}
 
 
@@ -103,19 +105,18 @@ def takers(key: str, name: str) -> str:
 
 
 def describe(key: str) -> list[str]:
-    """Returns the lines of one registry: its key and methods, then a line for each part."""
+    """Returns the lines of one registry: its key and methods, then what each part does and who takes it."""
 
     having = methods(key)
     taking = {name: takers(key, name) for name in REGISTRIES[key]}
     where = "a setting of jepa-playground eval <run> plan, for" if key == PLANNER else "in the config of"
     lines = [f"{key}, {where} {', '.join(having)}"]
-    columns = [list(taking)]
-    if any(some != "all" for some in taking.values()):
-        columns.append([f"for {some}" for some in taking.values()])
-    widths = [max(map(len, column)) for column in columns]
-    for name, *rest in zip(*columns, strict=True):
-        cells = [cell.ljust(width) for cell, width in zip([name, *rest], widths, strict=True)]
-        lines.append("  " + "  ".join([*cells, contract(key, name)]))
+    column = max(map(len, taking)) + 4
+    wrap = functools.partial(textwrap.wrap, width=WIDTH, subsequent_indent=" " * column, break_on_hyphens=False)
+    for name, some in taking.items():
+        lines += wrap(contract(key, name), initial_indent=f"  {name}".ljust(column))
+        if set(taking.values()) != {"all"}:
+            lines += wrap(f"for {some}", initial_indent=" " * column)
     if key in components.TAKES_OUTSIDE:
         lines.append("  or a class of your own, as module.Class from the directory you run in")
     return lines

@@ -23,13 +23,11 @@ class RegularizerInput:
 
 
 CONTEXT = RegularizerInput("Penalises the embeddings the predictor is given.", includes_target=False)
-CONTEXT_AND_TARGET = RegularizerInput(
-    "Penalises the target's embeddings too. With masks it needs loss.target=backprop.", includes_target=True
-)
+CONTEXT_AND_TARGET = RegularizerInput("Penalises the target's embeddings too.", includes_target=True)
 
 
 def sigreg(embeddings: torch.Tensor, step: int, num_slices: int = 256) -> torch.Tensor:
-    """SIGReg (LeJEPA): how far the embeddings are from a standard normal along random directions.
+    """SIGReg: how far the embeddings are from a standard normal along random directions.
 
     Projects onto random unit directions and averages the Epps-Pulley statistic of each slice:
     N times the integral of |empirical characteristic function - exp(-t^2 / 2)|^2 * exp(-t^2 / 2), by the trapezoid
@@ -75,7 +73,7 @@ def covariance_term(embeddings: torch.Tensor) -> torch.Tensor:
 
 
 def vicreg(embeddings: torch.Tensor, step: int) -> torch.Tensor:
-    """VICReg's variance and covariance terms with the official weights of 25 and 1; step is unused."""
+    """VICReg's variance and covariance terms, with the official weights of 25 and 1."""
 
     if embeddings.size(0) < 2:
         raise ValueError(

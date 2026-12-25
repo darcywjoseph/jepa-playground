@@ -6,7 +6,6 @@ import importlib
 import itertools
 import pathlib
 import pkgutil
-import re
 
 import pytest
 import yaml
@@ -23,12 +22,27 @@ NOT_PARTS = {"collect.IMAGE_ENCODERS", "config.NULL_TYPES", "policies.POLICIES",
 def printed(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], *args: str
 ) -> dict[str, list[list[str]]]:
-    """Returns the cells of each line `jepa-playground parts <args>` prints under a key, by key."""
+    """Returns the cells of each part `jepa-playground parts <args>` prints under a key, by key.
+
+    They are its name, what it does and, if a method refuses a part of the key, whom it is for.
+    """
 
     monkeypatch.setattr("sys.argv", ["jepa-playground"])
     cli.main(["parts", *args])
-    sections = [section.splitlines() for section in capsys.readouterr().out.split("\n\n")]
-    return {lines[0].split(",")[0]: [re.split(" {2,}", line.strip()) for line in lines[1:]] for lines in sections}
+    out = capsys.readouterr().out
+    assert max(map(len, out.splitlines())) <= parts.WIDTH
+    sections = {}
+    for heading, *lines in (section.splitlines() for section in out.split("\n\n")):
+        rows: list[list[str]] = []
+        for line in lines:
+            if line[2] != " ":
+                rows.append(line.split(maxsplit=1))
+            elif line.strip().startswith("for "):
+                rows[-1].append(line.strip())
+            else:
+                rows[-1][-1] += f" {line.strip()}"
+        sections[heading.split(",")[0]] = rows
+    return sections
 
 
 def test_every_registry_of_the_package_is_printed_with_all_its_parts(
@@ -107,14 +121,14 @@ def test_a_part_is_listed_with_the_methods_that_do_not_refuse_it(
 ) -> None:
     sections = printed(monkeypatch, capsys)
 
-    assert [line[:2] for line in sections["model.predictor"]] == [
+    assert [line[::2] for line in sections["model.predictor"]] == [
         ["none", "for lejepa, lewm"],
         ["transformer", "for ijepa, vjepa; vjepa2 once phases.cooldown.num_frames is 16"],
         ["transformer_rope", "for ijepa, vjepa, vjepa2"],
         ["causal_adaln", "for lewm"],
         ["block_causal", "for vjepa2_ac"],
     ]
-    assert [line[:2] for line in sections["loss.target"]] == [
+    assert [line[::2] for line in sections["loss.target"]] == [
         ["ema", "for ijepa, vjepa, vjepa2"],
         ["stopgrad", "for all"],
         ["backprop", "for all"],
@@ -135,8 +149,8 @@ def test_a_newly_registered_part_is_listed_with_its_docstring(
 
     *_, last, own = printed(monkeypatch, capsys, "views")["views.type"]
 
-    assert last == ["small_blocks", "for ijepa", "Hides small blocks."]
-    assert own == ["or a class of your own, as module.Class from the directory you run in"]
+    assert last == ["small_blocks", "Hides small blocks.", "for ijepa"]
+    assert own == ["or", "a class of your own, as module.Class from the directory you run in"]
 
 
 @pytest.mark.parametrize(

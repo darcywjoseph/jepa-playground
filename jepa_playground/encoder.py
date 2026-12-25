@@ -348,7 +348,7 @@ MEAN = Pool("Averages the patch tokens.", lambda tokens: tokens.mean(dim=1, keep
 
 
 class VisionTransformer(nn.Module):
-    """A vision transformer over the patches of an image or clip, with sin-cos positions unless they are learned."""
+    """A vision transformer over image or clip patches, with sin-cos or learned positions."""
 
     position_embedding: torch.Tensor  # absent with RoPE unless positions are learned
     class_token: nn.Parameter | None
@@ -462,6 +462,6 @@ class VisionTransformer(nn.Module):
 
 
 def rope_vision_transformer(**options: Any) -> VisionTransformer:
-    """The vision transformer with 3D RoPE in place of sin-cos positions. Learned ones are kept."""
+    """The vision transformer with 3D RoPE in place of sin-cos but not of learned positions."""
 
     return VisionTransformer(use_rope=True, **options)

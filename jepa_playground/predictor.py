@@ -49,7 +49,7 @@ class Predictor(Protocol):
 
 
 class NoPredictor(nn.Module):
-    """Gives the context back, so the prediction for a frame is the frame before it."""
+    """Gives the context back as the prediction."""
 
     requires: str | None = None
 
@@ -154,7 +154,7 @@ class TransformerPredictor(nn.Module):
 
 
 class RopeTransformerPredictor(TransformerPredictor):
-    """The transformer with 3D RoPE instead of sin-cos positions, so it carries over to another clip length."""
+    """The transformer with 3D RoPE, whose weights carry over to another clip length."""
 
     use_rope = True
 
@@ -245,7 +245,7 @@ class CausalTransformer(nn.Module):
 
 
 class CausalAdaLNPredictor(nn.Module):
-    """LeWM's predictor: one vector per frame, and a conditioning that shifts and scales the layer norms.
+    """LeWM's causal transformer over one vector per frame, conditioned by AdaLN.
 
     A frame sees itself and earlier frames.
     """
@@ -294,7 +294,7 @@ class CausalAdaLNPredictor(nn.Module):
 
 
 class BlockCausalPredictor(nn.Module):
-    """V-JEPA 2-AC's predictor: many tokens per frame, and the action and the state as two more.
+    """V-JEPA 2-AC's transformer over the patch, action and state tokens of a window.
 
     A token sees its own frame and earlier ones.
     """

@@ -28,13 +28,13 @@ TARGETS = {"ema": EMA, "stopgrad": STOPGRAD, "backprop": BACKPROP}
 
 
 def layer_norm(target: torch.Tensor) -> torch.Tensor:
-    """Moves each token of target [..., P] to mean 0 and spread 1, with no learned scale or shift."""
+    """Layer norm of each token of the target, without a learned scale or shift."""
 
     return F.layer_norm(target, target.shape[-1:])
 
 
 def unchanged(target: torch.Tensor) -> torch.Tensor:
-    """Returns target as it is."""
+    """Leaves the target as it is."""
 
     return target
 

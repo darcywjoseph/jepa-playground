@@ -28,19 +28,19 @@ class Comparison(NamedTuple):
 
 
 def smooth_l1(prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-    """Squared error below a difference of 1 and absolute error above it."""
+    """Smooth L1: quadratic in the difference below 1 and linear above it."""
 
     return F.smooth_l1_loss(prediction, target)
 
 
 def l1(prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-    """Absolute error."""
+    """L1: the absolute difference."""
 
     return F.l1_loss(prediction, target)
 
 
 def mse(prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-    """Squared error."""
+    """MSE: the squared difference."""
 
     return F.mse_loss(prediction, target)
 
