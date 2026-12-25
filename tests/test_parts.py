@@ -128,24 +128,15 @@ def test_the_listing_agrees_with_what_a_run_of_the_shipped_config_accepts(varian
             assert all(accepted(key, name, changes) for changes in says), (key, name, says)
 
 
-def test_a_part_is_listed_with_the_methods_that_do_not_refuse_it(
+def test_the_printed_lines_say_who_takes_each_part_of_a_key_that_some_method_refuses_one_of(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     sections = printed(monkeypatch, capsys)
 
-    assert [line[::2] for line in sections["model.predictor"]] == [
-        ["none", "for lejepa, lewm"],
-        ["transformer", "for ijepa, vjepa; vjepa2 once phases.cooldown.num_frames is 16"],
-        ["transformer_rope", "for ijepa, vjepa, vjepa2"],
-        ["causal_adaln", "for lewm"],
-        ["block_causal", "for vjepa2_ac"],
-    ]
-    assert [line[::2] for line in sections["loss.target"]] == [
-        ["ema", "for ijepa, vjepa, vjepa2"],
-        ["stopgrad", "for all"],
-        ["backprop", "for all"],
-    ]
-    assert [len(line) for line in sections["model.pool"]] == [2, 2]  # no method refuses one
+    for key, registry in REGISTRIES.items():
+        takers = [f"for {parts.takers(key, name)}" for name in registry]
+        refused = set(takers) != {"for all"}
+        assert [row[2:] for row in sections[key][: len(registry)]] == [[each] if refused else [] for each in takers]
 
 
 def test_a_newly_registered_part_is_listed_with_its_docstring(
