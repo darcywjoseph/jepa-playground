@@ -352,5 +352,5 @@ def test_commands_are_printed_for_a_device_this_machine_does_not_have(
     assert "runtime.device is 'cuda', which is not available here" in capfd.readouterr().err
 
     with pytest.raises(SystemExit):
-        sweep({**cuda, "settings": {"loss.sigreg_projections": [8]}}, "--print")
+        sweep({**cuda, "settings": {"loss.sigreg_num_slices": [8]}}, "--print")
     assert capfd.readouterr().out == ""

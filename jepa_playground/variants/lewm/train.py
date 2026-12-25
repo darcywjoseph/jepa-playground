@@ -93,7 +93,7 @@ def build_model(config: dict[str, Any]) -> LeWM:
     )
     regularizer = components.lookup(components.REGULARIZERS, loss_config["regularizer"], "loss.regularizer")
     if regularizer is regularizers.sigreg:
-        regularizer = functools.partial(regularizers.sigreg, projections=loss_config["sigreg_projections"])
+        regularizer = functools.partial(regularizers.sigreg, num_slices=loss_config["sigreg_num_slices"])
     return LeWM(
         encoder,
         model_config["embedding_dimension"],

@@ -175,7 +175,7 @@ def test_the_train_cli_refuses_an_unknown_part_before_starting_a_run(
             ["loss.regularizer_weight=0.1"],
             "loss.regularizer_weight is only used when loss.regularizer is sigreg or vicreg",
         ),
-        (["loss.regularizer=vicreg", "loss.sigreg_projections=64"], "loss.sigreg_projections is only used when"),
+        (["loss.regularizer=vicreg", "loss.sigreg_num_slices=64"], "loss.sigreg_num_slices is only used when"),
     ],
 )
 def test_check_refuses_an_override_that_only_a_part_not_chosen_uses(overrides: list[str], error: str) -> None:

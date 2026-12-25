@@ -88,12 +88,11 @@ WORKERS = "data.num_workers=2"
 EMA = "optimization.ema=[0.9,0.97]"
 SIGREG = "loss.regularizer=sigreg loss.regularizer_weight=0.13"
 VICREG = "loss.regularizer=vicreg loss.regularizer_weight=0.13"
-PROJECTIONS = "loss.sigreg_projections=70"
 CLIP = "optimization.grad_clip=0.16"
 REAL_IMAGES = "data.fake_data=false data.data_dir={data}/.. optimization.max_steps=15"
 # Episodes train at the size they were stored at, so the patches are huge to keep this cheap.
 REAL_EPISODES = f"""data.fake_data=false data.path={{data}} model.image_size=224 model.patch_size=56
-    model.action_dimension=2 optimization.max_steps=15 {SIGREG} {PROJECTIONS} {CLIP}"""
+    model.action_dimension=2 optimization.max_steps=15 {SIGREG} {CLIP}"""
 
 # At most one run per method uses workers, because macOS takes five seconds to stop each one.
 RUNS = {
@@ -118,13 +117,13 @@ RUNS = {
         "vicreg": f"{VICREG} phases.cooldown.max_steps=16",
     },
     "lejepa": {
-        "shipped": f"{SIGREG} {PROJECTIONS} {WORKERS}",
+        "shipped": f"{SIGREG} {WORKERS}",
         "vicreg": f"{VICREG} model.class_token=false model.learned_positions=false",
         "none": "loss.regularizer=none optimization.max_steps=25",
-        "imagenette": f"{SIGREG} {PROJECTIONS} {REAL_IMAGES} data.dataset=imagenette",
+        "imagenette": f"{SIGREG} {REAL_IMAGES} data.dataset=imagenette",
     },
     "lewm": {
-        "shipped": f"{SIGREG} {PROJECTIONS} {CLIP} {WORKERS}",
+        "shipped": f"{SIGREG} {CLIP} {WORKERS}",
         "vicreg": f"{VICREG} {CLIP} model.history_size=1",
         "none": "loss.regularizer=none optimization.grad_clip=null",
         "pusht": f"{REAL_EPISODES} model.history_size=4",
@@ -159,15 +158,21 @@ NEEDED = {
 USED_WITH = {
     "optimization.ema": ("loss.target", ("ema",)),
     "loss.regularizer_weight": ("loss.regularizer", ("sigreg", "vicreg")),
-    "loss.sigreg_projections": ("loss.regularizer", ("sigreg",)),
+    "loss.sigreg_num_slices": ("loss.regularizer", ("sigreg",)),
 }
+
+BACKPROP = ("ijepa vicreg", "vjepa sigreg", "vjepa2 vicreg")
+SLICES = ("lejepa shipped", "lejepa imagenette", "lewm shipped", "lewm pusht", "lewm tworoom")
 
 # Overrides for one side, keyed by method or by run ("ijepa sigreg"). If you rename a config key, move its override here
 # from JOBS or RUNS, old name under base and new name under branch. Move the new name back after the merge. A new key
 # goes under branch until the base has it too, and then in COMMON.
 ONLY: dict[str, dict[str, str]] = {
-    "base": dict.fromkeys(("ijepa vicreg", "vjepa sigreg", "vjepa2 vicreg"), "loss.target=none"),
-    "branch": dict.fromkeys(("ijepa vicreg", "vjepa sigreg", "vjepa2 vicreg"), "loss.target=backprop"),
+    "base": {**dict.fromkeys(BACKPROP, "loss.target=none"), **dict.fromkeys(SLICES, "loss.sigreg_projections=70")},
+    "branch": {
+        **dict.fromkeys(BACKPROP, "loss.target=backprop"),
+        **dict.fromkeys(SLICES, "loss.sigreg_num_slices=70"),
+    },
 }
 
 # Augmentations and phases run in the order the config lists them.

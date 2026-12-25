@@ -30,7 +30,7 @@ REGISTRIES: dict[str, Mapping[str, Any]] = {
 USED_ONLY_BY: dict[str, tuple[str, tuple[str, ...]]] = {
     "optimization.ema": ("loss.target", ("ema",)),
     "loss.regularizer_weight": ("loss.regularizer", ("sigreg", "vicreg")),
-    "loss.sigreg_projections": ("loss.regularizer", ("sigreg",)),
+    "loss.sigreg_num_slices": ("loss.regularizer", ("sigreg",)),
 }
 
 
