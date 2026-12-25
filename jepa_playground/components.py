@@ -5,8 +5,9 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any, TypeVar
 
 import torch
+from torch import nn
 
-from jepa_playground import encoder, losses, predictor, regularizers, targets
+from jepa_playground import encoder, losses, predictor, projector, regularizers, targets
 
 Part = TypeVar("Part")
 
@@ -14,6 +15,8 @@ ENCODERS: dict[str, Callable[..., encoder.VisionTransformer]] = {
     "vit": encoder.VisionTransformer,
     "vit_rope": functools.partial(encoder.VisionTransformer, use_rope=True),
 }
+PROJECTORS: dict[str, Callable[..., nn.Module]] = {"none": nn.Identity, "mlp": projector.MLPProjector}
+ACTIVATIONS: dict[str, type[nn.Module]] = {"relu": nn.ReLU, "gelu": nn.GELU}
 PREDICTORS: dict[str, Callable[..., predictor.Predictor]] = {
     "transformer": predictor.Predictor,
     "transformer_rope": functools.partial(predictor.Predictor, use_rope=True),
@@ -26,6 +29,8 @@ REGULARIZER_INPUTS = {"context": False, "context_and_target": True}
 # map config key to the registry its value is looked up in.
 REGISTRIES: dict[str, Mapping[str, Any]] = {
     "model.encoder": ENCODERS,
+    "model.projector": PROJECTORS,
+    "model.projector_activation": ACTIVATIONS,
     "model.predictor": PREDICTORS,
     "loss.prediction": PREDICTION_LOSSES,
     "loss.target": targets.TARGETS,
@@ -34,6 +39,9 @@ REGISTRIES: dict[str, Mapping[str, Any]] = {
     "loss.regularizer_input": REGULARIZER_INPUTS,
 }
 USED_ONLY_BY: dict[str, tuple[str, tuple[str, ...]]] = {
+    "model.projector_hidden": ("model.projector", ("mlp",)),
+    "model.projector_activation": ("model.projector", ("mlp",)),
+    "model.projector_dimension": ("model.projector", ("mlp",)),
     "optimization.ema": ("loss.target", ("ema",)),
     "loss.regularizer_input": ("loss.regularizer", ("sigreg", "vicreg")),
     "loss.regularizer_weight": ("loss.regularizer", ("sigreg", "vicreg")),
@@ -74,10 +82,21 @@ def build_encoder(model_config: dict[str, Any], **options: Any) -> encoder.Visio
     )
 
 
+def build_projector(model_config: dict[str, Any]) -> nn.Module:
+    """Returns the projector model.projector names, which for none gives back what it is given."""
+
+    return lookup(PROJECTORS, model_config["projector"], "model.projector")(
+        model_config["embedding_dimension"],
+        hidden=model_config["projector_hidden"],
+        activation=lookup(ACTIVATIONS, model_config["projector_activation"], "model.projector_activation"),
+        dimension=model_config["projector_dimension"],
+    )
+
+
 def build_predictor(
     model_config: dict[str, Any], vit: encoder.VisionTransformer, **options: Any
 ) -> predictor.Predictor:
-    """Returns the predictor model.predictor names, for the patch grid of the encoder it reads.
+    """Returns the predictor model.predictor names, for the patch grid of the encoder and the width of the projector.
 
     Args:
         model_config: the config's model section.
@@ -86,9 +105,10 @@ def build_predictor(
             predictor's constructor.
     """
 
+    projects = model_config.get("projector", "none") != "none"
     return lookup(PREDICTORS, model_config["predictor"], "model.predictor")(
         vit.grid_size,
-        embedding_dimension=model_config["embedding_dimension"],
+        embedding_dimension=model_config["projector_dimension" if projects else "embedding_dimension"],
         predictor_dimension=model_config["predictor_dimension"],
         depth=model_config["predictor_depth"],
         num_heads=model_config["num_heads"],

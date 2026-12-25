@@ -31,12 +31,16 @@ mask:
 
 model:
   encoder: vit # a key of ENCODERS in jepa_playground.components
+  projector: none # none | mlp (its output is what is predicted, compared and regularised; evaluation reads the encoder)
   predictor: transformer # a key of PREDICTORS
   image_size: 32
   patch_size: 4
   embedding_dimension: 192
   depth: 6
   num_heads: 3
+  projector_hidden: [2048] # width of each hidden layer, any number of them
+  projector_activation: gelu # gelu | relu
+  projector_dimension: 192
   predictor_dimension: 96
   predictor_depth: 4
 

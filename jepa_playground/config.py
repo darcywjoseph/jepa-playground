@@ -31,7 +31,7 @@ NULL_TYPES: dict[str, type] = {
 
 OPEN_SECTIONS = {"data.augmentations"}
 
-ANY_LENGTH = {"num_blocks", "spatial_scales"}
+ANY_LENGTH = {"num_blocks", "spatial_scales", "projector_hidden"}
 
 
 class Loader(yaml.SafeLoader):

@@ -33,15 +33,15 @@ class VJEPA(JEPA):
         """
 
         with torch.set_grad_enabled(self.target.gradient and torch.is_grad_enabled()):
-            target_embeddings = self.evaluation_encoder(videos)  # [B, N, D]
+            target_embeddings = self.evaluation_projector(self.evaluation_encoder(videos))  # [B, N, P]
             target_embeddings = F.layer_norm(target_embeddings, (target_embeddings.size(-1),))
 
         prediction_losses, penalties = [], []
         # masks may be different sizes so each gets its own context + predictor pass.
         for mask_index, (context_idx, target_idx) in enumerate(zip(context_idxs, target_idxs, strict=True)):
-            context_embeddings = self.context_encoder(videos, keep_idx=context_idx)  # [B, K, D]
+            context_embeddings = self.projector(self.context_encoder(videos, keep_idx=context_idx))  # [B, K, P]
             prediction = self.predictor(context_embeddings, context_idx, target_idx, mask_index)
-            target = gather_tokens(target_embeddings, target_idx)  # [B, M, D]
+            target = gather_tokens(target_embeddings, target_idx)  # [B, M, P]
 
             prediction_losses.append(self.prediction_loss(prediction, target))
             if self.regularizer is not None:

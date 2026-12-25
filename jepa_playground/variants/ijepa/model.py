@@ -34,11 +34,11 @@ class IJEPA(JEPA):
 
         with torch.set_grad_enabled(self.target.gradient and torch.is_grad_enabled()):
             # target embeddings – target encoder is given the whole image
-            target_embeddings = self.evaluation_encoder(images)  # [B, N, D]
+            target_embeddings = self.evaluation_projector(self.evaluation_encoder(images))  # [B, N, P]
             normalized_target = self.target_normalization(target_embeddings)
 
         # context encoder sees only the visible patches
-        context_embeddings = self.context_encoder(images, keep_idx=context_idx)  # [B, no.patches, D]
+        context_embeddings = self.projector(self.context_encoder(images, keep_idx=context_idx))  # [B, K, P]
 
         # predictor predicts every target block in a single predictor call. (stacked them along B dim)
         # parallelised version of applying predictor every time

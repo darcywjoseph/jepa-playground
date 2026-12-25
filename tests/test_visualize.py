@@ -179,26 +179,33 @@ def test_the_prediction_error_is_the_distance_to_the_target_it_is_given(tmp_path
     assert right == pytest.approx([0.2 * value for value in visualize.ERROR], abs=0.01)
 
 
-@pytest.mark.parametrize("overrides", [[], ["loss.target_normalization=none"]], ids=["shipped", "no-norm"])
+@pytest.mark.parametrize("target", ["ema", "stopgrad", "backprop"])
+@pytest.mark.parametrize("projector", ["none", "mlp"])
+@pytest.mark.parametrize("normalization", ["layer_norm", "none"])
 def test_the_prediction_error_is_drawn_against_the_target_the_loss_used(
-    overrides: list[str], tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    normalization: str, projector: str, target: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     compared: list[torch.Tensor] = []
     drawn: list[tuple[Any, ...]] = []
 
-    def prediction_loss(prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-        compared.append(target.detach().clone())
-        return nn.functional.mse_loss(prediction, target)
+    def prediction_loss(prediction: torch.Tensor, wanted: torch.Tensor) -> torch.Tensor:
+        compared.append(wanted.detach().clone())
+        return nn.functional.mse_loss(prediction, wanted)
 
     monkeypatch.setitem(components.PREDICTION_LOSSES, "mse", prediction_loss)
     monkeypatch.setattr(visualize, "log_masked", lambda *args, **kwargs: drawn.append(args))
-    ijepa_train.train(
-        shipped_config(IJEPA_CONFIG, [*tiny_overrides(tmp_path, "mse"), "logging.media_every=1", *overrides])
-    )
+    chosen = [
+        "logging.media_every=1",
+        f"loss.target={target}",
+        f"loss.target_normalization={normalization}",
+        f"model.projector={projector}",
+        "model.projector_dimension=20",
+    ]
+    ijepa_train.train(shipped_config(IJEPA_CONFIG, [*tiny_overrides(tmp_path, "mse"), *chosen]))
 
     assert len(drawn) == len(compared) == 2
-    for (*_, target_idxs, _, target, _), used in zip(drawn, compared, strict=True):
-        torch.testing.assert_close(torch.cat([gather_tokens(target, idx) for idx in target_idxs]), used)
+    for (*_, target_idxs, _, wanted, _), used in zip(drawn, compared, strict=True):
+        torch.testing.assert_close(torch.cat([gather_tokens(wanted, idx) for idx in target_idxs]), used)
 
 
 class Patches(nn.Module):

@@ -88,6 +88,7 @@ WORKERS = "data.num_workers=2"
 EMA = "optimization.ema=[0.9,0.97]"
 SIGREG = "loss.regularizer=sigreg loss.regularizer_weight=0.13"
 VICREG = "loss.regularizer=vicreg loss.regularizer_weight=0.13"
+PROJECTOR = "model.projector=mlp model.projector_hidden=[44,28] model.projector_dimension=20"
 CLIP = "optimization.grad_clip=0.16"
 REAL_IMAGES = "data.fake_data=false data.data_dir={data}/.. optimization.max_steps=15"
 # Episodes train at the size they were stored at, so the patches are huge to keep this cheap.
@@ -102,6 +103,9 @@ RUNS = {
         "vicreg": f"{VICREG} data.dataset=imagenette",
         # Small enough that the context often has to be redrawn.
         "masks": f"{EMA} mask.min_keep=20 mask.context_scale=[0.42,0.62]",
+        "projector": f"{EMA} {PROJECTOR} loss.target_normalization=none",
+        "both_views": f"""{SIGREG} loss.sigreg_num_slices=70 loss.regularizer_input=context_and_target
+            loss.target=backprop {PROJECTOR} model.projector_activation=relu""",
         "cifar10": f"{EMA} {REAL_IMAGES} model.image_size=45 eval.knn_every=1",
         "cifar100": f"{EMA} {REAL_IMAGES} model.image_size=45 data.dataset=cifar100",
     },
@@ -158,6 +162,8 @@ NEEDED = {
 
 # `train` refuses to change these unless the other key has one of the values listed.
 USED_WITH = {
+    "model.projector_hidden": ("model.projector", ("mlp",)),
+    "model.projector_dimension": ("model.projector", ("mlp",)),
     "optimization.ema": ("loss.target", ("ema",)),
     "loss.regularizer_input": ("loss.regularizer", ("sigreg", "vicreg")),
     "loss.regularizer_weight": ("loss.regularizer", ("sigreg", "vicreg")),
@@ -178,6 +184,10 @@ ONLY: dict[str, dict[str, str]] = {
     },
 }
 
+# Runs of settings their branch added. One is skipped while the base lacks a setting it overrides, where any other run
+# fails. Once the base has them it is compared like the rest, and its name can go.
+NEW = {"ijepa projector", "ijepa both_views"}
+
 # Augmentations and phases run in the order the config lists them.
 ORDERED = {"data.augmentations", "phases"}
 
@@ -193,6 +203,13 @@ def arguments(method: str, name: str, side: str, data: object = None) -> list[st
         argument.replace("{data}", str(data))
         for argument in " ".join([JOBS[method], RUNS[method][name], seed, *only]).split()
     ]
+
+
+def lacking(config: dict[str, Any], overrides: Iterable[str]) -> list[str]:
+    """Returns the keys that overrides set and config does not have."""
+
+    has = dict(settings(config))
+    return [key for key in (override.partition("=")[0] for override in overrides) if key not in has]
 
 
 def git(*args: str) -> str:
@@ -259,7 +276,7 @@ def ambiguous(config: dict[str, Any], shipped: Iterable[dict[str, Any]], needed:
         if value == same
     ]
     chosen = dict(settings(config))
-    unused = {key for key, (chooser, choices) in USED_WITH.items() if chosen.get(chooser) not in choices}
+    unused = {key for key, (chooser, choices) in USED_WITH.items() if chosen.get(chooser, choices[0]) not in choices}
     # A shipped value may also be a default in the code, and 0 or 1 often does nothing.
     ships = {pair for other in shipped for pair in numbers(other).items()}
     return lines + [
@@ -421,6 +438,7 @@ def main() -> None:
     folder = args.data.resolve()
     failed: list[str] = []
     skipped: list[str] = []
+    untrained: list[str] = []
     with tempfile.TemporaryDirectory(prefix="identity-") as directory:
         temporary = pathlib.Path(directory).resolve()
         trees = {"base": temporary / "tree", "branch": ROOT}
@@ -454,6 +472,12 @@ def main() -> None:
             runs = {}
             for method, name in cases(args.methods):
                 run = f"{method} {name}"
+                shipped, *overrides = arguments(method, name, "base")
+                new = lacking(configs["base"][shipped], overrides) if run in NEW else []
+                if new:
+                    untrained.append(run)
+                    print(f"{run:<20} SKIPPED, the base has no {', '.join(new)}", flush=True)
+                    continue
                 found = {pattern: min(folder.glob(pattern), default=None) for pattern in DATA.get(run, ())}
                 missing = [pattern for pattern, match in found.items() if match is None]
                 if missing:
@@ -474,7 +498,7 @@ def main() -> None:
 
             for method, name in cases(args.methods):
                 run = f"{method} {name}"
-                if run in skipped:
+                if run in (*skipped, *untrained):
                     continue
                 results = {side: runs[run, side].result() for side in trees}
                 errors = {side: result.stderr for side, result in results.items() if result.returncode}
@@ -498,6 +522,8 @@ def main() -> None:
     print(f"FAILED: {', '.join(failed)}." if failed else f"All {len(runs) // 2} runs are the same.")
     if skipped:
         print(f"SKIPPED {len(skipped)} runs, so nothing checked the code that reads their data: {', '.join(skipped)}.")
+    if untrained:
+        print(f"SKIPPED {len(untrained)} runs the base cannot train, so nothing checked them: {', '.join(untrained)}.")
     if alone:
         print("NOT COMPARED, as one side lacks them. Check that its code does what the value on the other side says:")
         print(*(f"    {name}" for name in alone), sep="\n")

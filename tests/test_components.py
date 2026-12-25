@@ -50,6 +50,7 @@ def test_lookup_returns_the_part_and_refuses_an_unknown_name_with_the_key_and_th
     "key",
     [
         "model.encoder",
+        "model.projector",
         "model.predictor",
         "loss.prediction",
         "loss.target",
@@ -135,6 +136,19 @@ def test_build_predictor_builds_the_named_predictor_at_the_size_the_config_gives
     assert predictor(torch.zeros(1, 10, 48), context_idx, target_idx).shape == (1, 3, 48)
     assert block_settings(predictor) == [(64, 8, rope_grid_size)] * 3
     assert predictor.mask_token.shape == (1, 1, 64) and predictor.mask_token.any()
+
+
+def test_build_projector_and_predictor_take_the_projected_width_only_from_a_projector() -> None:
+    sizes = {"projector_hidden": [40], "projector_activation": "gelu", "projector_dimension": 56}
+    vit = components.build_encoder(MODEL)
+    context, context_idx, target_idx = torch.zeros(2, 10, 48), torch.zeros(2, 10).long(), torch.zeros(2, 3).long()
+    for name, width in (("mlp", 56), ("none", 48)):
+        model_config = {**MODEL, **sizes, "projector": name}
+
+        projected = components.build_projector(model_config)(context)
+        prediction = components.build_predictor(model_config, vit)(projected, context_idx, target_idx)
+
+        assert projected.shape == (2, 10, width) and prediction.shape == (2, 3, width)
 
 
 def test_build_predictor_covers_a_clip_and_takes_what_the_method_decides() -> None:

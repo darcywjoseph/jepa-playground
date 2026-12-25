@@ -13,12 +13,14 @@ from tests.identity import (
     DATA,
     JOBS,
     NEEDED,
+    NEW,
     RUNS,
     ambiguous,
     arguments,
     cases,
     compare_configs,
     compare_runs,
+    lacking,
     settings,
 )
 
@@ -201,5 +203,15 @@ def test_a_setting_the_run_does_not_use_may_ship() -> None:
     assert ambiguous(config, [SHIPS]) == []
 
 
+def test_a_setting_of_a_part_the_method_cannot_choose_is_always_used() -> None:
+    config = {"model": {"projector_hidden": 36}}
+
+    assert ambiguous(config, [config]) == ["model.projector_hidden is 36, which is 0, 1 or a value that ships"]
+
+
+def test_lacking_names_the_overridden_settings_a_config_does_not_have() -> None:
+    assert lacking(RUN, ["model.depth=3", "model.projector=mlp", "loss.target=ema"]) == ["model.projector"]
+
+
 def test_every_run_named_beside_the_runs_exists() -> None:
-    assert {*DATA, *NEEDED} <= {f"{method} {name}" for method, names in RUNS.items() for name in names}
+    assert {*DATA, *NEEDED, *NEW} <= {f"{method} {name}" for method, names in RUNS.items() for name in names}

@@ -27,10 +27,11 @@ logger = logging.getLogger(__name__)
 
 
 def build_model(config: dict[str, Any]) -> IJEPA:
-    """Builds I-JEPA from the parts the config names in model.encoder, model.predictor and the loss section."""
+    """Builds I-JEPA from the parts the config names in the model and loss sections."""
 
     model_config = config["model"]
     encoder = components.build_encoder(model_config)
+    projector = components.build_projector(model_config)
     predictor = components.build_predictor(model_config, encoder)
     loss_config = config["loss"]
     prediction_loss = components.lookup(components.PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction")
@@ -50,6 +51,7 @@ def build_model(config: dict[str, Any]) -> IJEPA:
         loss_config["regularizer_weight"],
         target_normalization,
         regularize_target,
+        projector,
     )
 
 
@@ -92,8 +94,8 @@ def build(
     )
     loader = training.train_loader(train_set.dataset, data_config, collator)
 
-    # context_encoder and predictor trained via gradients. an EMA target encoder isnt.
-    optimizer = training.build_optimizer(device, model.context_encoder, model.predictor)
+    # context_encoder, projector and predictor trained via gradients. their EMA copies arent.
+    optimizer = training.build_optimizer(device, model.context_encoder, model.projector, model.predictor)
 
     return model, optimizer, loader, train_set.num_classes
 
