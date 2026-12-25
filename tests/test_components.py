@@ -415,6 +415,24 @@ def test_a_setting_of_a_single_built_in_regulariser_is_refused_for_one_of_your_o
         components.check({"loss": {"regularizer": "spread"}}, ["loss.sigreg_num_slices=8"])
 
 
+@pytest.mark.usefixtures("own_parts")
+def test_regularising_the_embeddings_of_an_ema_copy_of_your_own_is_refused_whatever_gradient_it_declares(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setitem(targets.TARGETS, "trained_copy", targets.Target("A copy.", copies=True, gradient=True))
+    overrides = [*tiny_overrides(tmp_path, "smooth_l1"), "loss.regularizer=vicreg", "loss.target=trained_copy"]
+
+    with pytest.raises(SystemExit):
+        run_main(monkeypatch, training.main, IJEPA_CONFIG, [*overrides, "loss.regularizer_input=context_and_target"])
+
+    error = (
+        "error: loss.regularizer_input is 'context_and_target', which needs loss.target=backprop or same: with "
+        "'trained_copy' no gradient reaches the target's embeddings."
+    )
+    assert capsys.readouterr().err.splitlines()[-1].endswith(error)
+    assert not (tmp_path / "runs").exists()
+
+
 def test_a_projector_of_your_own_that_cannot_be_given_its_settings_is_refused_before_a_run(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
