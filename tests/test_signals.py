@@ -196,8 +196,9 @@ def test_the_mean_target_loss_of_the_action_conditioned_vjepa2_worked_out_by_han
     model = VJEPA2AC(Raw(), nn.Module(), toy_world.step, 1, losses.l1)  # type: ignore[arg-type]
     model.predictor.forward = lambda frames, actions, states: frames  # type: ignore[method-assign]
     up, down = [1.0, -1.0], [-1.0, 1.0]  # layer norm keeps both
+    first = [3.0, -3.0]  # is never predicted, so its norm must not count
     # frame 1 differs between the two episodes and frame 2 does not.
-    frames = torch.tensor([[up, up, up], [up, down, up]]).view(2, 3, 1, 1, 2)
+    frames = torch.tensor([[first, up, up], [first, down, up]]).view(2, 3, 1, 1, 2)
 
     train_ac.training_step(model, (frames, torch.zeros(2, 3, 2), torch.zeros(2, 2, 2)), 0)
     signals = diagnostics.target_metrics(model.comparison)
@@ -365,3 +366,74 @@ def test_vjepa2_ac_encodes_its_held_out_frames_once_in_a_run(
     assert len(readings) == 3 and sum(encoded) == 2 * config["model"]["embedding_dimension"]
     assert len({reading["rankme"] for reading in readings}) == 1
     assert len({reading["prediction_rankme"] for reading in readings}) == 3  # the predictor trains
+
+
+@pytest.mark.parametrize("variant", ["ijepa", "vjepa"])
+def test_a_run_logs_how_far_its_target_encoder_is_once_the_step_has_moved_it(
+    variant: str, tmp_path: pathlib.Path
+) -> None:
+    config = tiny_config(variant, tmp_path / "no-data")
+    config["optimization"].update(max_steps=3, start_lr=1e-2, lr=1e-2, ema=[0.5, 0.5])
+
+    model: Any = variants.METHODS[variant].train(config)  # type: ignore[misc]
+
+    trained, copied = (
+        torch.cat([weight.detach().flatten() for weight in encoder.parameters()])
+        for encoder in (model.context_encoder, model.target_encoder)
+    )
+    expected = ((trained - copied).square().sum() / trained.square().sum()).sqrt().item()
+    assert records(config)[-1]["target_encoder_distance"] == pytest.approx(expected, rel=1e-5)
+
+
+@pytest.mark.parametrize(("variant", "phase"), [run for run in RUNS if run[0] != "lejepa"])
+def test_the_predictions_the_diagnostics_measure_are_the_ones_the_loss_is_taken_of(
+    variant: str, phase: str | None, tmp_path: pathlib.Path
+) -> None:
+    model, _, batch = build(variant, phase, tmp_path)
+    model.eval()
+    with torch.no_grad():
+        # at the start the mask tokens are 0 and an action changes nothing in LeWM.
+        for parameter in model.parameters():
+            parameter.add_(0.1 * torch.randn_like(parameter))
+        terms = variants.METHODS[variant].training_step(model, batch, 0)
+        inputs = batch[0]
+        tokens = model.encode(inputs)
+
+        if variant == "lewm":
+            history = model.history_size
+            made = model.representations(inputs[:, :history], batch[1][:, :history])["prediction_"]
+            loss, wanted = (made - tokens[:, 1:]).square().mean(), terms["prediction_loss"]
+        elif variant == "vjepa2_ac":
+            _, states, actions = batch
+            made = model.representations(tokens[:, :-1], actions, states[:, :-1])["prediction_"]
+            loss, wanted = (made - tokens[:, 1:]).abs().mean(), terms["teacher_loss"]
+        else:
+            *_, contexts, target_idxs = batch
+            contexts = contexts if isinstance(contexts, list) else [contexts] * len(target_idxs)
+            masks = [idx for mask in zip(contexts, target_idxs, strict=True) for idx in mask]
+            made = model.representations(inputs, *masks)["prediction_"].split([idx.size(1) for idx in target_idxs], 1)
+            target = nn.functional.layer_norm(tokens, tokens.shape[-1:])
+            errors = [
+                model.prediction_loss(prediction, gather_tokens(target, idx))
+                for prediction, idx in zip(made, target_idxs, strict=True)
+            ]
+            loss, wanted = torch.stack(errors).mean(), terms["loss"]
+
+    assert loss.item() == pytest.approx(wanted.item(), rel=1e-5)
+
+
+def test_vjepa2_ac_measures_its_predictions_with_the_actions_that_lead_from_each_held_out_frame_to_the_next(
+    tmp_path: pathlib.Path,
+) -> None:
+    config = tiny_config("vjepa2_ac", tmp_path / "no-data")
+    config["data"].update(held_out_episodes=2, held_out_frames=5)
+    dataset = train_ac.build(config, CPU)[2].dataset
+
+    frames, actions, states = train_ac.held_out_frames(config, dataset, 10)  # type: ignore[arg-type]
+
+    assert len(frames) == len(actions) == len(states) == 10
+    for episode in (slice(0, 5), slice(5, 10)):
+        moves, places = actions[episode], states[episode]
+        assert torch.allclose(toy_world.step(places[:-1], moves[:-1]), places[1:])
+        assert not torch.allclose(places[:-1], places[1:])
+        assert (moves[-1] == 0).all()
