@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 import torch
 import yaml
-from torch.utils.data import Dataset, Subset
+from torch.utils.data import Dataset, Subset, default_collate
 
 from jepa_playground import components, training
 from jepa_playground.config import load_config
@@ -462,10 +462,10 @@ class Fixed(MaskedViews):
 
 FIXED = f"{__name__}.{Fixed.__name__}"
 WRONG_MASKS = {
-    "no list": (Mask(CONTEXT, [TARGET]), "it must return a list of views.Mask."),
-    "plain tuple": ([(CONTEXT, [TARGET])], "it must return a list of views.Mask."),
-    "none": ([], "num_masks is 1, but the number of masks it returned is 0."),
-    "one too many": ([Mask(CONTEXT, [TARGET])] * 2, "num_masks is 1, but the number of masks it returned is 2."),
+    "no list": (Mask(CONTEXT, [TARGET]), "its masks must be a list of views.Mask."),
+    "plain tuple": ([(CONTEXT, [TARGET])], "its masks must be a list of views.Mask."),
+    "none": ([], "num_masks is 1, but its number of masks is 0."),
+    "one too many": ([Mask(CONTEXT, [TARGET])] * 2, "num_masks is 1, but its number of masks is 2."),
     "targets not in a list": ([Mask(CONTEXT, TARGET)], "target_idxs of mask 0 must be a list"),  # type: ignore[arg-type]
     "no targets": ([Mask(CONTEXT, [])], "target_idxs of mask 0 must be a list"),
     "one row for the batch": (
@@ -499,9 +499,78 @@ def test_masks_a_model_cannot_train_on_are_refused_before_the_run_and_in_each_ba
 
     with pytest.raises(ValueError, match=re.escape(message)) as refused:
         ijepa_train.check(config)
-    assert str(refused.value).startswith(f"views.type is {FIXED!r}, which cannot mask a batch: Fixed.sample_masks: ")
-    with pytest.raises(ValueError, match=f"^Fixed.sample_masks: .*{re.escape(message)}"):
+    assert str(refused.value).startswith(f"views.type is {FIXED!r}, which made a batch that cannot be used: ")
+    with pytest.raises(ValueError, match=re.escape(str(refused.value))):
         components.build_views(config["views"], GRID)(image_batch())
+
+
+class BatchesItself(Fixed):
+    def __call__(self, samples: list) -> Batch:
+        inputs, labels = default_collate(samples)
+        return Batch(inputs, labels, self.masks)
+
+
+class CallsTheBase(Fixed):
+    def __call__(self, samples: list) -> Batch:
+        return super().__call__(samples)
+
+
+class OnItsOwn:
+    """A view maker that is no `MaskedViews`."""
+
+    provides = "positions"
+    num_masks = 1
+    masks: Any = None
+
+    def wrap(self, dataset: Dataset) -> Dataset:
+        return dataset
+
+    def __call__(self, samples: list) -> Batch:
+        inputs, labels = default_collate(samples)
+        return Batch(inputs, labels, self.masks)
+
+
+@pytest.mark.parametrize("maker", [BatchesItself, CallsTheBase, OnItsOwn])
+@pytest.mark.parametrize("wrong", ["one row for the batch", "twice", "target is the context", "too high"])
+def test_wrong_masks_are_refused_whatever_class_batches_them(
+    maker: Any, wrong: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    masks, message = WRONG_MASKS[wrong]
+    monkeypatch.setattr(maker, "masks", masks)
+    views = {"type": f"{__name__}.{maker.__name__}"}
+    config = load_config(config_with_views(tmp_path / "mine.yaml", IJEPA_CONFIG, views))
+    config["data"]["batch_size"] = BATCH
+
+    with pytest.raises(ValueError, match=re.escape(message)):
+        ijepa_train.check(config)
+    with pytest.raises(ValueError, match=re.escape(message)):
+        components.build_views(views, GRID)(image_batch())
+
+
+class NoBatch(Fixed):
+    def __call__(self, samples: list) -> Any:
+        return default_collate(samples)
+
+
+def test_a_view_maker_must_return_a_batch() -> None:
+    with pytest.raises(ValueError, match="NoBatch', which made a batch that cannot be used: it must be a views.Batch"):
+        components.build_views({"type": f"{__name__}.NoBatch"}, GRID)(image_batch())
+
+
+class NeedsLabels(Fixed):
+    def wrap(self, dataset: Any) -> Dataset:
+        return Subset(dataset, dataset.labels)
+
+
+def test_a_wrap_that_needs_the_real_dataset_is_not_refused(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = config_with_views(tmp_path / "mine.yaml", IJEPA_CONFIG, {"type": f"{__name__}.NeedsLabels"})
+
+    ijepa_train.check(load_config(path))
+
+    [message] = caplog.messages
+    assert "so no batch was tried before the run: " in message and "no attribute 'labels'" in message
 
 
 class WithDefaults(RandomPatches):

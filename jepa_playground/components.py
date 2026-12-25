@@ -9,6 +9,7 @@ from typing import Any, TypeVar, cast
 import torch
 import yaml
 from torch import nn
+from torch.utils.data import Dataset
 
 from jepa_playground import encoder, losses, predictor, projector, regularizers, targets, views
 from jepa_playground.config import import_outside
@@ -134,7 +135,7 @@ def view_maker(name: str) -> type[views.ViewMaker]:
     part = getattr(import_outside(module, "views.type", name, hint), class_name, None)
     if not isinstance(part, type):
         raise ValueError(f"views.type is {name!r}, and {module} has no class {class_name!r}. {hint}")
-    if not hasattr(part, "provides"):
+    if not (hasattr(part, "provides") and hasattr(part, "wrap")):
         raise ValueError(
             f"views.type is {name!r}, which is not a view maker. Make it a subclass of "
             "jepa_playground.views.MaskedViews."
@@ -142,7 +143,7 @@ def view_maker(name: str) -> type[views.ViewMaker]:
     return cast(type[views.ViewMaker], part)
 
 
-def build_views(views_config: dict[str, Any], grid_size: int, num_time_steps: int = 1) -> views.ViewMaker:
+def build_views(views_config: dict[str, Any], grid_size: int, num_time_steps: int = 1) -> views.CheckedViews:
     """Returns the view maker views.type names, given the other settings of the section and the sizes it takes.
 
     Args:
@@ -151,12 +152,11 @@ def build_views(views_config: dict[str, Any], grid_size: int, num_time_steps: in
         num_time_steps: tubelets along time of a clip, 1 for an image.
     """
 
-    part = view_maker(views_config["type"])
+    name = views_config["type"]
+    part = view_maker(name)
     available = {**views_config, "grid_size": grid_size, "num_time_steps": num_time_steps}
-    maker = part(**{name: available[name] for name in constructor_arguments(part) if name in available})
-    if isinstance(maker, views.MaskedViews):
-        maker.tokens_per_input = grid_size**2 * num_time_steps
-    return maker
+    maker = part(**{key: available[key] for key in constructor_arguments(part) if key in available})
+    return views.CheckedViews(maker, name, tokens_per_input=grid_size**2 * num_time_steps)
 
 
 def constructor_arguments(part: type) -> dict[str, inspect.Parameter]:
@@ -338,29 +338,36 @@ def check_masks(config: dict[str, Any], num_time_steps: int = 1) -> None:
         raise ValueError(f"views.type is {name!r}, which masks images, but this method trains on clips.")
     maker = build_views(config["views"], model["image_size"] // model["patch_size"], num_time_steps)
     check_predictor(model, part.provides)
-    # one with a __call__ of its own may draw its masks in another way.
-    if isinstance(maker, views.MaskedViews) and type(maker).__call__ is views.MaskedViews.__call__:
-        try_masks(name, maker, config["data"]["batch_size"])
+    frames = [model["num_frames"]] if "num_frames" in model else []
+    try_batch(maker, (3, *frames, model["image_size"], model["image_size"]), config["data"]["batch_size"])
 
 
-def try_masks(name: str, maker: views.MaskedViews, batch_size: int) -> None:
-    """Draws the masks of one batch and leaves torch's generator as it was. Warns of targets the context shows.
-
-    Args:
-        name: the config's views.type, for the messages.
+def try_batch(maker: views.CheckedViews, input_shape: Sequence[int], batch_size: int) -> None:
+    """Makes one batch of noise and leaves torch's generator as it was. Warns of targets the context shows.
 
     Raises:
-        ValueError: if they cannot be drawn or a model cannot train on them.
+        ValueError: if a model cannot train on the batch, or it cannot be made.
     """
 
+    chosen = f"views.type is {maker.name!r}"
     with torch.random.fork_rng(devices=[]):
+        noise = cast(Dataset, [(torch.randn(*input_shape), 0)] * batch_size)
         try:
-            masks = maker.draw_masks(batch_size)
-        except (RuntimeError, ValueError) as error:
-            raise ValueError(f"views.type is {name!r}, which cannot mask a batch: {error}") from error
-    shown = views.visible_share(masks)
+            data: Any = maker.wrap(noise)
+            samples = [data[index % len(data)] for index in range(batch_size)]
+        except Exception as error:  # its wrap may need what only the real dataset has.
+            logger.warning(
+                f"{chosen}, whose wrap does not take a list of (input, label) pairs, so no batch was tried before "
+                f"the run: {error}"
+            )
+            return
+        try:
+            batch = maker(samples)
+        except RuntimeError as error:
+            raise ValueError(f"{chosen}, which cannot make a batch: {error}") from error
+    shown = views.visible_share(batch.masks)
     if shown:
-        logger.warning(f"views.type is {name!r}, whose context shows {shown:.1%} of the tokens to predict.")
+        logger.warning(f"{chosen}, whose context shows {shown:.1%} of the tokens to predict.")
 
 
 def check_num_frames(key: str, num_frames: int, tubelet_size: int) -> None:

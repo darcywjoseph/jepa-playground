@@ -38,7 +38,7 @@ class Batch(NamedTuple):
 
 
 class ViewMaker(Protocol):
-    """What every entry of `VIEWS` is: a class whose instances are the training loader's collate_fn.
+    """What every entry of `VIEWS` is: a class whose instances make the batches of the training loader.
 
     Its constructor is given the settings of the config's views section, and grid_size (patches along a side) and
     num_time_steps (tubelets along a clip, 1 for an image) if it takes them. One without num_time_steps is for images
@@ -61,16 +61,51 @@ class ViewMaker(Protocol):
         """Makes a batch of samples of the dataset, such as (input, label) pairs."""
 
 
-class MaskedViews:
-    """The base of a masking scheme, which only has to write `sample_masks`.
+class CheckedViews:
+    """A view maker whose batches a model can train on: one that `check_masks` refuses is never returned.
 
-    Attributes:
-        tokens_per_input: how many tokens the encoder makes of an input, which `components.build_views` sets.
+    `components.build_views` puts every view maker in one, and this is the training loader's collate_fn.
     """
+
+    def __init__(self, maker: ViewMaker, name: str, tokens_per_input: int) -> None:
+        """
+        Args:
+            name: the config's views.type, for the errors.
+            tokens_per_input: how many tokens the encoder makes of an input.
+        """
+
+        self.maker = maker
+        self.name = name
+        self.tokens_per_input = tokens_per_input
+        self.num_masks = maker.num_masks
+
+    def wrap(self, dataset: Dataset) -> Dataset:
+        """Returns the dataset to draw the samples from."""
+
+        return self.maker.wrap(dataset)
+
+    def __call__(self, samples: list) -> Batch:
+        """Returns the batch the view maker makes of samples.
+
+        Raises:
+            ValueError: if it is not a `Batch` or `check_masks` refuses its masks.
+        """
+
+        batch = self.maker(samples)
+        try:
+            if not isinstance(batch, Batch):
+                raise ValueError(f"it must be a views.Batch, not {type(batch).__name__}.")
+            check_masks(batch.masks, self.num_masks, len(batch.inputs), self.tokens_per_input)
+        except ValueError as error:
+            raise ValueError(f"views.type is {self.name!r}, which made a batch that cannot be used: {error}") from None
+        return batch
+
+
+class MaskedViews:
+    """The base of a masking scheme, which only has to write `sample_masks`."""
 
     provides: str | None = "positions"
     num_masks = 1
-    tokens_per_input: int | None = None
 
     def wrap(self, dataset: Dataset) -> Dataset:
         """Returns dataset as it is."""
@@ -85,25 +120,11 @@ class MaskedViews:
 
         raise NotImplementedError(f"{type(self).__name__} has no sample_masks, which a masking scheme needs")
 
-    def draw_masks(self, batch_size: int) -> list[Mask]:
-        """Returns the masks `sample_masks` draws.
-
-        Raises:
-            ValueError: if `check_masks` refuses them.
-        """
-
-        masks = self.sample_masks(batch_size)
-        try:
-            check_masks(masks, self.num_masks, batch_size, self.tokens_per_input)
-        except ValueError as error:
-            raise ValueError(f"{type(self).__name__}.sample_masks: {error}") from None
-        return masks
-
     def __call__(self, samples: list) -> Batch:
         """Batches (input, label) pairs and masks them."""
 
         inputs, labels = default_collate(samples)
-        return Batch(inputs, labels, self.draw_masks(len(inputs)))
+        return Batch(inputs, labels, self.sample_masks(len(inputs)))
 
 
 class MultiBlockViews(MaskedViews):
@@ -262,20 +283,20 @@ class MultiBlock3DViews(MaskedViews):
 VIEWS: dict[str, type[ViewMaker]] = {"multiblock": MultiBlockViews, "multiblock_3d": MultiBlock3DViews}
 
 
-def check_masks(masks: Sequence[Mask], num_masks: int, batch_size: int, tokens_per_input: int | None = None) -> None:
+def check_masks(masks: Sequence[Mask], num_masks: int, batch_size: int, tokens_per_input: int) -> None:
     """Raises ValueError unless there are num_masks masks a model can train on, each for batch_size inputs.
 
     Every index tensor has a row per input, of at least one token and none twice. The targets of a mask have one size.
     A target may share tokens with the context, but an input must have one to predict that is not in its context.
 
     Args:
-        tokens_per_input: what every index must be below; None leaves that unchecked.
+        tokens_per_input: what every index must be below.
     """
 
     if not isinstance(masks, list | tuple) or not all(isinstance(mask, Mask) for mask in masks):
-        raise ValueError("it must return a list of views.Mask.")
+        raise ValueError("its masks must be a list of views.Mask.")
     if len(masks) != num_masks:
-        raise ValueError(f"num_masks is {num_masks}, but the number of masks it returned is {len(masks)}.")
+        raise ValueError(f"num_masks is {num_masks}, but its number of masks is {len(masks)}.")
 
     for number, (context_idx, target_idxs) in enumerate(masks):
         if not isinstance(target_idxs, list | tuple) or len(target_idxs) == 0:
@@ -290,7 +311,7 @@ def check_masks(masks: Sequence[Mask], num_masks: int, batch_size: int, tokens_p
             raise ValueError(f"mask {number} has an input whose targets are all in its context, so it hides nothing.")
 
 
-def _check_indices(name: str, idx: Tensor, batch_size: int, tokens_per_input: int | None) -> None:
+def _check_indices(name: str, idx: Tensor, batch_size: int, tokens_per_input: int) -> None:
     """Raises ValueError, starting with name, unless idx is a [batch_size, n] tensor of different tokens in each row."""
 
     if not isinstance(idx, Tensor) or idx.dtype != torch.long:
@@ -303,11 +324,11 @@ def _check_indices(name: str, idx: Tensor, batch_size: int, tokens_per_input: in
         )
     ordered = idx.sort(dim=1).values
     lowest, highest = int(ordered[:, 0].min()), int(ordered[:, -1].max())
-    if lowest < 0 or (tokens_per_input is not None and highest >= tokens_per_input):
-        allowed = (
-            "below 0" if tokens_per_input is None else f"outside 0 to {tokens_per_input - 1}, the tokens of an input"
+    if lowest < 0 or highest >= tokens_per_input:
+        raise ValueError(
+            f"{name} has the index {lowest if lowest < 0 else highest}, outside 0 to {tokens_per_input - 1}, "
+            "the tokens of an input."
         )
-        raise ValueError(f"{name} has the index {lowest if lowest < 0 else highest}, {allowed}.")
     if (ordered[:, 1:] == ordered[:, :-1]).any():
         raise ValueError(f"{name} has a token twice for one input.")
 
