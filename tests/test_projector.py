@@ -176,6 +176,32 @@ def test_a_video_method_trains_its_projector_and_not_the_ema_copy(name: str, tmp
     assert model.encode(batch[0]).size(-1) == 24
 
 
+def test_the_vjepa2_cooldown_starts_from_the_pretrained_projector_and_its_ema_copy(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def projectors(model: nn.Module) -> dict[str, torch.Tensor]:
+        parts = ("projector.", "target_projector.")
+        return {key: value.clone() for key, value in model.state_dict().items() if key.startswith(parts)}
+
+    starts, ends = [], []
+    train_masked = training.train_masked
+
+    def recorded(*args: Any) -> Any:
+        model = args[4]
+        starts.append(projectors(model))
+        probe = train_masked(*args)
+        ends.append(projectors(model))
+        return probe
+
+    monkeypatch.setattr(training, "train_masked", recorded)
+    run_main(monkeypatch, training.main, VJEPA2_CONFIG, [*vjepa2_overrides(tmp_path), *PROJECTOR])
+
+    pretrained, cooldown = ends[0], starts[1]
+    assert {key.split(".")[0] for key in pretrained} == {"projector", "target_projector"}
+    assert cooldown.keys() == pretrained.keys()
+    assert all(torch.equal(cooldown[key], value) for key, value in pretrained.items())
+
+
 def test_the_ema_copy_of_the_projector_starts_equal_and_moves_by_the_momentum(tmp_path: pathlib.Path) -> None:
     config = shipped_config(IJEPA_CONFIG, [*tiny_overrides(tmp_path, "mse"), *PROJECTOR])
     model = ijepa_train.build_model(config)
