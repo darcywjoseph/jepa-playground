@@ -1,7 +1,6 @@
 """The parts command: every registry is in it, and what it says of each part is read from the code."""
 
 import copy
-import dataclasses
 import importlib
 import itertools
 import pathlib
@@ -11,12 +10,24 @@ import pytest
 import yaml
 
 import jepa_playground
-from jepa_playground import cli, components, parts, training, views
+from jepa_playground import cli, collect, components, config, envs, parts, policies, training, variants, views
 from jepa_playground.config import shipped_configs
+from jepa_playground.data import episodes, images, video
 from jepa_playground.parts import REGISTRIES
 
-# what a run or a command line picks by name that is not a part of a method.
-NOT_PARTS = {"collect.IMAGE_ENCODERS", "config.NULL_TYPES", "policies.POLICIES", "variants.METHODS"}
+# what is picked by name and is not a part of a method: the data, the environments and their policies, and the methods.
+NOT_PARTS: list[dict] = [
+    images.IMAGE_DATASETS,
+    images.AUGMENTATIONS,
+    video.VIDEO_DATASETS,
+    episodes.IMAGE_ENCODERS,
+    envs.ENVS,
+    policies.POLICIES,
+    policies.expert.EXPERTS,
+    collect.SETTINGS,
+    config.NULL_TYPES,
+    variants.METHODS,
+]
 
 
 def printed(
@@ -50,13 +61,14 @@ def test_every_registry_of_the_package_is_printed_with_all_its_parts(
 ) -> None:
     sections = printed(monkeypatch, capsys)
 
-    unlisted = set()
-    for module in pkgutil.iter_modules(jepa_playground.__path__):
-        for name, value in vars(importlib.import_module(f"jepa_playground.{module.name}")).items():
-            if name.isupper() and isinstance(value, dict) and all(value is not each for each in REGISTRIES.values()):
-                if any(callable(part) or dataclasses.is_dataclass(part) for part in value.values()):
-                    unlisted.add(f"{module.name}.{name}")
-    assert unlisted == NOT_PARTS
+    known = [*REGISTRIES.values(), *NOT_PARTS]
+    for module in pkgutil.walk_packages(jepa_playground.__path__, "jepa_playground."):
+        if module.name.endswith("__main__"):
+            continue
+        for name, value in vars(importlib.import_module(module.name)).items():
+            if name.isupper() and isinstance(value, dict) and all(value is not each for each in known):
+                code = [part for part in value.values() if callable(part) or "jepa_playground" in type(part).__module__]
+                assert not code, f"{module.name}.{name} is neither listed nor in NOT_PARTS"
     assert list(sections) == list(REGISTRIES)
     for key, lines in sections.items():
         assert [name for name, *_ in lines[: len(REGISTRIES[key])]] == list(REGISTRIES[key])

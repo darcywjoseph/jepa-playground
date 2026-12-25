@@ -4,7 +4,8 @@ Usage:
     jepa-playground parts
     jepa-playground parts views
 
-A key is followed by the methods whose config has it.
+A key is followed by the methods whose config has it. Datasets and augmentations are not here: an unknown name of one
+is refused with the names there are.
 """
 
 import argparse
