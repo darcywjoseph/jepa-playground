@@ -285,6 +285,27 @@ class Unmasked(RandomPatches):
     provides = None
 
 
+class NoMasks(MaskedViews):
+    num_masks = 0
+
+    def sample_masks(self, batch_size: int) -> list[Mask]:
+        return []
+
+
+class SaysNoCount:
+    """A view maker with neither num_masks nor num_views."""
+
+    provides: str | None = "positions"
+
+    def wrap(self, dataset: Dataset) -> Dataset:
+        return dataset
+
+
+class SaysNoViews(SaysNoCount):
+    provides = None
+    num_masks = 0
+
+
 RANDOM_PATCHES, HALF_THE_DATA, UNMASKED = (
     f"{__name__}.{part.__name__}" for part in (RandomPatches, HalfTheData, Unmasked)
 )
@@ -489,6 +510,9 @@ def test_a_config_with_a_mask_of_ones_own_is_still_checked_against_the_shipped_o
         (IJEPA_CONFIG, {"type": "tests.test_views.Rows"}, [], "tests.test_views has no class 'Rows'. Set it to one of"),
         (IJEPA_CONFIG, {"type": "pathlib.Path"}, [], "is not a view maker. Make it a subclass of"),
         (IJEPA_CONFIG, {"type": "jepa_playground.views.MaskedViews"}, [], "MaskedViews has no sample_masks, which a"),
+        (IJEPA_CONFIG, {"type": f"{__name__}.NoMasks"}, [], "NoMasks', whose num_masks is 0, but this method needs"),
+        (IJEPA_CONFIG, {"type": f"{__name__}.SaysNoCount"}, [], "SaysNoCount', a class without num_masks, which it"),
+        (LEJEPA_CONFIG, {"type": f"{__name__}.SaysNoViews"}, [], "SaysNoViews', a class without num_views, which it"),
         (IJEPA_CONFIG, {"visible_share": 0.5}, [], "Unknown config key views.visible_share."),
         (IJEPA_CONFIG, {"type": ".rows.Rows"}, [], "views.type is '.rows.Rows', which starts with a dot. Set it to"),
         (IJEPA_CONFIG, None, ["variant=.my.train"], "variant is '.my.train', which starts with a dot. Set it to one"),

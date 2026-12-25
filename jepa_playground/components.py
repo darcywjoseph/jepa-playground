@@ -152,6 +152,9 @@ def build_views(views_config: dict[str, Any], grid_size: int, num_time_steps: in
         views_config: the config's views section.
         grid_size: patches along a side of the encoder's input.
         num_time_steps: tubelets along time of a clip, 1 for an image.
+
+    Raises:
+        ValueError: if the view maker does not say how many masks, or whole views, it makes of an input.
     """
 
     name = views_config["type"]
@@ -159,6 +162,10 @@ def build_views(views_config: dict[str, Any], grid_size: int, num_time_steps: in
     available = {**views_config, "grid_size": grid_size, "num_time_steps": num_time_steps}
     with outside_code("views.type", name):
         maker = part(**{key: available[key] for key in constructor_arguments(part) if key in available})
+    needed = ["num_masks", "num_views"] if maker.provides is None else ["num_masks"]
+    missing = [attribute for attribute in needed if not hasattr(maker, attribute)]
+    if missing:
+        raise ValueError(f"views.type is {name!r}, a class without {' or '.join(missing)}, which it must have.")
     return views.CheckedViews(maker, name, tokens_per_input=grid_size**2 * num_time_steps)
 
 
@@ -347,6 +354,10 @@ def check_masks(config: dict[str, Any], num_time_steps: int = 1) -> None:
     if num_time_steps > 1 and "num_time_steps" not in constructor_arguments(part):
         raise ValueError(f"views.type is {name!r}, which masks images, but this method trains on clips.")
     maker = build_views(config["views"], model["image_size"] // model["patch_size"], num_time_steps)
+    if not maker.num_masks:
+        raise ValueError(
+            f"views.type is {name!r}, whose num_masks is {maker.num_masks}, but this method needs at least one mask."
+        )
     check_predictor(model, part.provides)
     frames = [model["num_frames"]] if "num_frames" in model else []
     try_batch(maker, (3, *frames, model["image_size"], model["image_size"]), config["data"]["batch_size"])
