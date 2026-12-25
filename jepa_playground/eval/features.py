@@ -32,10 +32,10 @@ def extract_features(model: nn.Module, loader: DataLoader, device: torch.device)
     return torch.cat(features), torch.cat(labels)
 
 
-def cache_path(run_dir: pathlib.Path, split: str) -> pathlib.Path:
-    """Returns where `run_features` caches the features of split."""
+def cache_path(run_dir: pathlib.Path, split: str, name: str = "ckpt.pt") -> pathlib.Path:
+    """Returns where `run_features` caches the features the checkpoint name gives split."""
 
-    return run_dir / f"features-{split}.pt"
+    return run.evaluation_dir(run_dir, name) / f"features-{split}.pt"
 
 
 def checkpoint_stamp(checkpoint_file: pathlib.Path, checkpoint: dict[str, Any]) -> dict[str, int]:
@@ -66,11 +66,11 @@ def checkpoint_features(
 
     Args:
         config: the config the checkpoint was trained with.
-        checkpoint: holds the model's weights under "model".
+        checkpoint: holds the model's weights under "model". One with a "phase" reads the data as that phase does.
         device: where the encoder runs.
     """
 
-    method, phase = variants.method(config), variants.final_phase(config)
+    method, phase = variants.method(config), checkpoint.get("phase", variants.final_phase(config))
     assert method.load_split is not None
     model, _, train_loader, *_ = method.build(config, device, phase)
     model.load_state_dict(checkpoint["model"])
@@ -84,24 +84,26 @@ def run_features(
     split: str = "train",
     device: torch.device | None = None,
     trained: tuple[dict[str, Any], dict[str, Any]] | None = None,
+    name: str = "ckpt.pt",
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Returns (features [N, D], labels [N]) of a run's target encoder on split, cached in the run directory.
+    """Returns (features [N, D], labels [N]) of a run's target encoder on split, cached in `run.evaluation_dir`.
 
-    The cache is reused until `ckpt.pt` is written again.
+    The cache is reused until the checkpoint is written again.
 
     Args:
         device: where the encoder runs; None picks as runtime.device=auto does.
         trained: the run's config and checkpoint, if `run.load_trained` has already read them.
+        name: the checkpoint in run_dir, as `run.load_trained` takes it.
 
     Raises:
-        FileNotFoundError: if run_dir has no config.yaml or no ckpt.pt.
+        FileNotFoundError: if run_dir has no config.yaml or no such checkpoint.
         ValueError: if split is not train or test, the run's variant has no feature extraction or split is empty.
     """
 
-    config, checkpoint = trained or run.load_trained(run_dir)
+    config, checkpoint = trained or run.load_trained(run_dir, name)
     _check_source(config, split)
-    stamp = checkpoint_stamp(run_dir / "ckpt.pt", checkpoint)
-    cache = cache_path(run_dir, split)
+    stamp = checkpoint_stamp(run_dir / name, checkpoint)
+    cache = cache_path(run_dir, split, name)
     if cache.is_file():
         cached = torch.load(cache)
         if cached["checkpoint"] == stamp and "num_classes" in cached:
@@ -109,11 +111,12 @@ def run_features(
 
     device = device or runtime.pick_device("auto")
     features, labels, num_classes = checkpoint_features(config, checkpoint, split, device)
+    cache.parent.mkdir(exist_ok=True)
     run.save(cache, {"features": features, "labels": labels, "num_classes": num_classes, "checkpoint": stamp})
     return features, labels
 
 
-def run_num_classes(run_dir: pathlib.Path) -> int:
-    """Returns the class count of the data `run_features` last read the run's train features from."""
+def run_num_classes(run_dir: pathlib.Path, name: str = "ckpt.pt") -> int:
+    """Returns the class count of the data `run_features` last read the checkpoint's train features from."""
 
-    return torch.load(cache_path(run_dir, "train"))["num_classes"]
+    return torch.load(cache_path(run_dir, "train", name))["num_classes"]

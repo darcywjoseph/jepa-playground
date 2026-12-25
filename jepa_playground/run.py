@@ -235,20 +235,58 @@ def load_checkpoint(path: pathlib.Path, name: str = "ckpt.pt") -> dict[str, Any]
     return state
 
 
-def load_trained(path: pathlib.Path) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Returns the config and the last checkpoint of the run directory path, for evaluating the run.
+def load_trained(path: pathlib.Path, name: str = "ckpt.pt") -> tuple[dict[str, Any], dict[str, Any]]:
+    """Returns the config and the checkpoint `path / name` of the run directory path, for evaluating the run.
 
     The checkpoint's tensors are mapped from the file and read only when used.
 
+    Args:
+        name: the last checkpoint, or a snapshot as `snapshots` names it.
+
     Raises:
-        FileNotFoundError: if path has no config.yaml or no ckpt.pt.
+        FileNotFoundError: if path has no config.yaml or no such checkpoint.
     """
 
-    for file in ("config.yaml", "ckpt.pt"):
-        if not (path / file).is_file():
-            raise FileNotFoundError(f"{path / file} does not exist; give a run directory that has been trained.")
-    config = load_config(str(path / "config.yaml"), check_shipped=False)
-    return config, torch.load(path / "ckpt.pt", map_location="cpu", mmap=True)
+    config_file, checkpoint_file = [_trained_file(path, file) for file in ("config.yaml", name)]
+    config = load_config(str(config_file), check_shipped=False)
+    return config, torch.load(checkpoint_file, map_location="cpu", mmap=True)
+
+
+def _trained_file(path: pathlib.Path, name: str) -> pathlib.Path:
+    """Returns `path / name`, or raises FileNotFoundError if the run directory path does not hold it."""
+
+    file = path / name
+    if not file.is_file():
+        raise FileNotFoundError(f"{file} does not exist; give a run directory that has been trained.")
+    return file
+
+
+def snapshots(path: pathlib.Path) -> dict[tuple[str | None, int], str]:
+    """Returns the name of each snapshot in the run directory path, by its phase and step, in the order of training.
+
+    The phase is None for a run without phases. Any other file in the folder is left out.
+
+    Raises:
+        FileNotFoundError: if path has no config.yaml.
+    """
+
+    phases = list(yaml.safe_load(_trained_file(path, "config.yaml").read_text()).get("phases") or [""])
+    found = {}
+    for file in (path / "snapshots").glob("*.pt"):
+        phase, _, step = file.stem.rpartition("-")
+        if phase in phases and step.isdecimal():
+            found[phases.index(phase), int(step)] = f"snapshots/{file.name}"
+    return {(phases[index] or None, step): name for (index, step), name in sorted(found.items())}
+
+
+def evaluation_dir(path: pathlib.Path, name: str = "ckpt.pt") -> pathlib.Path:
+    """Returns where the results and caches of the checkpoint `path / name` go.
+
+    That is the run directory for `ckpt.pt`. A snapshot has a directory of its own, `snapshots/<step>`, so nothing
+    measured on it is taken for another step's or for the finished run's.
+    """
+
+    return path if name == "ckpt.pt" else (path / name).with_suffix("")
 
 
 def save_checkpoint(path: pathlib.Path, state: dict[str, Any], name: str = "ckpt.pt") -> None:

@@ -168,9 +168,9 @@ def test_the_eval_command_writes_the_analysis_and_a_result(
     monkeypatch.setattr(sys, "argv", ["eval", str(path), *task.split(), "--device", "cpu"])
     opened, load_trained = [], run.load_trained
 
-    def counted(run_dir: pathlib.Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    def counted(run_dir: pathlib.Path, *args: Any) -> tuple[dict[str, Any], dict[str, Any]]:
         opened.append(run_dir)
-        return load_trained(run_dir)
+        return load_trained(run_dir, *args)
 
     monkeypatch.setattr(run, "load_trained", counted)
     eval_cli.main()
