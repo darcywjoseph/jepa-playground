@@ -30,7 +30,7 @@ model: # the first seven are the encoder's, and are replaced by those of the run
   embedding_dimension: 192
   depth: 6
   num_heads: 3
-  predictor: block_causal # a key of PREDICTORS that reads actions
+  predictor: block_causal # the only one of PREDICTORS that takes the tokens of a frame and actions
   predictor_dimension: 192 # official: 1024 wide, 24 deep (300M parameters)
   predictor_depth: 6
   predictor_num_heads: 3
