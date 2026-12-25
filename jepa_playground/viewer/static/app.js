@@ -44,11 +44,13 @@ function logTicks(lo, hi) {
 const tickFmt = (v, f) => f === pct ? Math.round(v * 100) + '%' : v && Math.abs(v) < .01 ? v.toExponential(1).replace('.0e', 'e') : String(+v.toPrecision(3));
 const canLog = (c, ys) => !!c.log && ys.every(v => v > 0);
 function domain(ys, log) {
-  const lo = Math.min(...ys), hi = Math.max(...ys), pad = (hi - lo || Math.abs(hi) || 1) * .05;
+  // means of the same value can differ in their last digit, a range too small to put ticks in.
+  const lo = Math.min(...ys), hi = Math.max(...ys), pad = (hi - lo > Math.abs(hi) * 1e-9 ? hi - lo : Math.abs(hi) || 1) * .05;
   return log ? [lo / 1.08, hi * 1.08] : [lo - pad, hi + pad];
 }
 
 const reach = (xs, x) => x == null ? xs.length - 1 : x > last(xs) + (xs.length > 1 ? xs[1] - xs[0] : 0) / 2 ? -1 : nearest(xs, x);
+const union = xs => [...new Set(xs.flat())].sort((a, b) => a - b);
 function meanBand(lines) {
   const x = lines.reduce((a, l) => (last(l[0]) ?? -1) > (last(a) ?? -1) ? l[0] : a, []), y = [], lo = [], hi = [];
   for (const step of x) {
@@ -59,23 +61,25 @@ function meanBand(lines) {
   return { x, y, lo, hi };
 }
 
+// with o.points, each point is marked and the cursor reads the values of the nearest step that has any.
 function chart(host, o) {
-  const series = o.series.filter(s => s.x.length), has = series.length > 0, multi = o.series.length > 1;
+  const series = o.series.filter(s => s.x.length), steps = o.points && union(series.map(s => s.x)), has = series.length > 0, multi = o.tip || o.series.length > 1;
   const [d0, d1] = o.dom || (has ? domain(series.flatMap(s => [...s.y, ...s.lo || [], ...s.hi || []]).filter(v => !o.log || v > 0), o.log) : [0, 1]);
   const F = o.log ? v => Math.log10(Math.max(v, d0)) : v => v;
   const X = v => v / o.xmax * 1000, Y = v => 96 - (F(v) - F(d0)) / (F(d1) - F(d0) || 1) * 92;
   const path = (x, y) => x.map((v, i) => (i ? 'L' : 'M') + X(v).toFixed(1) + ',' + Y(y[i]).toFixed(2)).join('');
   const yt = o.axes && has ? (o.log ? logTicks(d0, d1) : ticks(d0, d1)) : [], xt = o.axes ? ticks(0, o.xmax, 4) : [];
   const xl = v => o.xmax >= 1e4 && v ? +(v / 1e3).toPrecision(3) + 'k' : String(v);
-  host.classList.add('chart'); host.classList.toggle('axes', !!o.axes);
+  host.classList.add('chart'); host.classList.toggle('axes', !!o.axes); host.classList.toggle('points', !!o.points);
   host.innerHTML = `<div class="ch-head">${o.title ? `<span class="caps">${esc(o.title)}</span>` : ''}<span class="val"></span></div>
     <div class="plot" data-xmax="${o.xmax}" style="height:${o.h}px" role="img" aria-label="${esc(o.label)}">
-      ${yt.map(v => `<span class="yt num">${tickFmt(v, o.f)}</span>`).join('')}
+      ${yt.map(v => `<span class="yt num">${o.points && o.f === pct ? +(v * 100).toFixed(1) + '%' : tickFmt(v, o.f)}</span>`).join('')}
       <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
         ${yt.map(v => `<line class="gl" x1="0" x2="1000" y1="${Y(v)}" y2="${Y(v)}"/>`).join('')}
         ${o.axes ? `<line class="gl base" x1="0" x2="1000" y1="100" y2="100"/>` : ''}
         ${series.map(s => s.lo ? `<path class="band" style="fill:${s.color || 'var(--spark)'}" d="${path(s.x, s.hi)}L${path(s.x.toReversed(), s.lo.toReversed()).slice(1)}Z"/>` : '').join('')}
         ${series.map(s => `<path class="ln"${s.color ? ` style="stroke:${s.color}"` : ''} d="${path(s.x, s.y)}"/>`).join('')}
+        ${o.points ? series.map(s => `<path class="ln pt"${s.color ? ` style="stroke:${s.color}"` : ''} d="${s.x.map((v, i) => `M${X(v).toFixed(1)},${Y(s.y[i]).toFixed(2)}h0`).join('')}"/>`).join('') : ''}
       </svg>
       <i class="xh" hidden></i>${series.map(s => `<i class="dot" hidden${s.color ? ` style="background:${s.color}"` : ''}></i>`).join('')}
       ${multi ? '<div class="tip" hidden></div>' : ''}
@@ -84,7 +88,7 @@ function chart(host, o) {
   host.querySelectorAll('.yt').forEach((e, i) => e.style.top = Y(yt[i]) + '%');
   const val = $('.val', host), xh = $('.xh', host), dots = host.querySelectorAll('.dot'), tip = $('.tip', host);
   const set = at => {
-    const x = at == null ? null : at * o.xmax, at_ = series.map(s => reach(s.x, x));
+    const x = at == null ? null : steps?.length ? steps[nearest(steps, at * o.xmax)] : at * o.xmax, at_ = series.map(s => steps && x != null ? s.x.indexOf(x) : reach(s.x, x));
     const read = series.flatMap((s, n) => at_[n] < 0 ? [] : [s.x[at_[n]]]).sort((a, b) => Math.abs(a - x) - Math.abs(b - x))[0];
     xh.hidden = x == null; if (x != null) xh.style.left = (read == null ? at * 100 : X(read) / 10) + '%';
     series.forEach((s, n) => {
@@ -95,10 +99,10 @@ function chart(host, o) {
       val.textContent = x == null ? '' : `step ${int(x)}`;
       tip.hidden = x == null || !has;
       if (tip.hidden) return;
-      tip.innerHTML = series.map((s, n) => `<div><i class="key" style="background:${s.color}"></i><b>${at_[n] < 0 ? 'not reached' : o.f(s.y[at_[n]])}</b><span>${esc(s.name)}</span></div>`).join('');
+      tip.innerHTML = series.map((s, n) => `<div><i class="key" style="background:${s.color}"></i><b>${at_[n] < 0 ? steps ? 'none' : 'not reached' : o.f(s.y[at_[n]])}</b><span>${esc(s.names?.[at_[n]] ?? s.name)}</span></div>`).join('');
       tip.style.left = at > .56 ? '' : `calc(${at * 100}% + 12px)`; tip.style.right = at > .56 ? `calc(${100 - at * 100}% + 12px)` : '';
     } else if (!has) { val.textContent = 'none'; val.classList.add('miss'); }
-    else { val.classList.toggle('miss', at_[0] < 0); val.textContent = at_[0] < 0 ? 'not reached' : o.f(series[0].y[at_[0]]); }
+    else { val.classList.toggle('miss', at_[0] < 0); val.textContent = at_[0] < 0 ? 'not reached' : o.f(series[0].y[at_[0]]) + (steps ? ` at step ${int(series[0].x[at_[0]])}` : ''); }
   };
   o.link.charts.push(set); set(o.link.x ?? o.link.rest);
 }
@@ -126,7 +130,8 @@ function link(box, onset, word = 'step') {
 
 const progress = r => r.status === 'finished' || !r.epoch || !r.epochs ? '' : `<div class="prog"><b aria-hidden="true"><i style="width:${r.epoch / r.epochs * 100}%"></i></b><span class="num">epoch ${int(r.epoch)} of ${int(r.epochs)}</span></div>`;
 
-const S = { kind: 'image', metric: { image: 'probe_acc', world: 'loss' }, avg: true, off: new Set(), fold: false };
+const get = async url => { const res = await fetch(url); return res.ok ? res.text() : null; };
+const S = { snapshots: null, kind: 'image', metric: { image: 'probe_acc', world: 'loss' }, avg: true, off: new Set(), fold: false };
 const COLORS = 6;
 const prefix = names => { let p = names[0]; for (const n of names) while (!n.startsWith(p)) p = p.slice(0, -1); return p.replace(/[_.-]+$/, '') || names[0]; };
 const mean = v => v.length ? v.reduce((a, b) => a + b) / v.length : null;
@@ -169,12 +174,13 @@ function renderWall(el, data, cmp) {
         <span class="caps">Runs</span>${runs.filter(r => r.kind === kind && live(r)).map(r => `<label><input type="checkbox" data-sel="${esc(r.name)}" ${S.off.has(r.name) ? '' : 'checked'}>${esc(r.name)}</label>`).join('')}</div>`;
     return `<div class="wall${cmp ? ' compact' : ''}" style="grid-template-columns:24px var(--label-w) ${K.cols.map(c => !cmp ? 'minmax(0,1fr)' : c === C ? 'minmax(0,4.6fr)' : 'minmax(0,.72fr)').join(' ')}">${h}</div>`;
   };
+  const drawn = $('#snaps', el);
   el.innerHTML = `<div class="title"><h1>${cmp ? 'Compare' : 'Runs'}</h1>
       ${cmp && kinds.length > 1 ? `<div class="seg" role="group" aria-label="Kind of model">${kinds.map(k => `<button data-kind="${k}" aria-pressed="${k === S.kind}">${KINDS[k].name}</button>`).join('')}</div>` : ''}
       ${!cmp && folded ? `<button class="textbtn" id="fold" aria-pressed="${S.fold}">${S.fold ? 'Show seeds' : 'Average seeds'}</button>` : ''}
       <span class="grow"></span><span class="hstep"><span class="caps">Step</span><span class="val num" id="stepv">latest</span></span></div>
     <div class="walls" tabindex="0" aria-label="Run matrix. Left and right arrow keys move one step cursor through every chart; Escape clears it.">${(cmp ? [S.kind] : kinds).map(section).join('')}</div>
-    ${cmp ? `<div class="sec cols2"><div><span class="caps">Config differences</span><div id="diff"></div></div><div><span class="caps">Results</span><div id="res"></div></div></div>` : ''}`;
+    ${cmp ? `<div id="snaps"></div><div class="sec cols2"><div><span class="caps">Config differences</span><div id="diff"></div></div><div><span class="caps">Results</span><div id="res"></div></div></div>` : ''}`;
 
   const L = link($('.walls', el), x => $('#stepv', el).textContent = x == null ? 'latest' : int(x));
   L.xmax = Math.max(...rows.map(it => xmax(it.runs[0].variant)), 1);
@@ -197,6 +203,10 @@ function renderWall(el, data, cmp) {
     const C = KINDS[S.kind].cols.find(c => c.k === S.metric[S.kind]), series = rows.map(it => ({ name: it.name, color: color(it.runs[0]), ...line(it, C.k) }));
     if (rows.length) chart($('.ov', el), { series, log: canLog(C, series.flatMap(s => s.y)), xmax: L.xmax, h: Math.max(300, rows.length * 80), axes: true, f: C.f, link: L, label: `${C.full || C.name}, ${series.map(s => `${s.name} ${s.y.length ? C.f(last(s.y)) : 'none'}`).join(', ')}` });
     else $('.ov', el).innerHTML = '<p class="muted">No runs selected</p>';
+    // the charts there were stay until the new ones are here, so that the page does not jump.
+    if (drawn?.shown) $('#snaps', el).replaceWith(drawn);
+    S.snapshots = () => loadSnapshots($('#snaps', el), rows, color);
+    S.snapshots();
     renderDiff($('#diff', el), rows);
     renderResults($('#res', el), results.filter(r => r.model === S.kind));
   }
@@ -214,7 +224,7 @@ function renderWall(el, data, cmp) {
   };
 }
 function keepFocus(fn) {
-  const a = document.activeElement, sel = a?.dataset.sel ? `[data-sel="${CSS.escape(a.dataset.sel)}"]` : a?.dataset.kind ? `.seg [data-kind="${a.dataset.kind}"]` : a?.dataset.ep ? `[data-ep="${a.dataset.ep}"]` : a?.id ? '#' + a.id : a?.classList.contains('walls') ? '.walls' : null;
+  const a = document.activeElement, sel = a?.dataset.sel ? `[data-sel="${CSS.escape(a.dataset.sel)}"]` : a?.dataset.kind ? `.seg [data-kind="${a.dataset.kind}"]` : a?.dataset.ep ? `[data-ep="${a.dataset.ep}"]` : a?.id ? '#' + a.id : a?.classList.contains('walls') ? '.walls' : a?.closest('#snaps') ? '#snaps .sheet' : null;
   fn(); if (sel) $(sel)?.focus();
 }
 
@@ -237,6 +247,40 @@ function renderResults(host, all) {
     return `<tr><td>${esc(r.name)}</td><td>${name}</td><td class="n">${r.n}</td><td class="n">${f(r.mean)}</td><td class="n">${range}</td>
       <td><svg width="${W}" height="14" role="img" aria-label="${f(r.mean)}, ${r.n > 1 ? '95% interval ' + range : 'one seed'}"><line class="ci-axis" x1="6" x2="${W - 6}" y1="7" y2="7"/><line class="ci" x1="${px(r.mean - ci)}" x2="${px(r.mean + ci)}" y1="7" y2="7"/><circle class="ci-dot" cx="${px(r.mean)}" cy="7" r="4"/></svg></td></tr>`;
   }).join('')}</tbody></table>`;
+}
+
+// draws the snapshots of the rows of Compare, if they changed. The server averages the seeds of a row, as it does for `results`.
+async function loadSnapshots(host, rows, color) {
+  const urls = rows.map(it => '/api/snapshots?' + new URLSearchParams(it.runs.map(r => ['run', r.name]))), asked = host.asked = urls.join();
+  const found = await Promise.all(urls.map(get)).catch(() => [null]);
+  if (found.includes(null) || host.asked !== asked) return;
+  const key = JSON.stringify([found, rows.map(it => [it.name, color(it.runs[0])])]);
+  if (key === host.shown) return;
+  host.shown = key;
+  keepFocus(() => renderSnapshots(host, rows.map((it, i) => ({ ...it, curves: JSON.parse(found[i]) })), color));
+}
+
+// a chart for each metric of the rows' snapshots, and for each phase, since steps restart in each. Results of other evaluation settings are lines of their own.
+function renderSnapshots(host, rows, color) {
+  const charts = new Map();
+  for (const it of rows) for (const c of it.curves) {
+    const known = shown(c)?.[1] === c.metric ? shown(c) : null, key = JSON.stringify([c.kind, c.metric, c.phase]);
+    if (!charts.has(key)) charts.set(key, { title: (known?.[0] ?? words(`${c.kind} ${c.metric}`)) + (c.phase ? `, ${c.phase}` : ''), f: known?.[2] ?? fmt, lines: [] });
+    charts.get(key).lines.push({ it, c });
+  }
+  host.innerHTML = '';
+  if (!charts.size) return;
+  host.innerHTML = `<div class="sec"><span class="caps">Snapshots</span><div class="sheet${color ? ' wide' : ''}" tabindex="0" aria-label="Results of snapshots by training step. Arrow keys move one step cursor through every chart."></div></div>`;
+  const sheet = $('.sheet', host), L = link(sheet);
+  L.xmax = Math.max(...[...charts.values()].flatMap(({ lines }) => lines.flatMap(({ c }) => c.steps)));
+  for (const { title, f, lines } of charts.values()) {
+    const differ = Object.keys(Object.assign({}, ...lines.map(({ c }) => c.data))).filter(k => new Set(lines.map(({ c }) => JSON.stringify(c.data[k]))).size > 1);
+    const series = lines.map(({ it, c }) => {
+      const settings = differ.map(k => `, ${k} ${JSON.stringify(c.data[k]) ?? 'not set'}`).join(''), band = it.mean && { lo: c.values.map((v, i) => v - (c.std[i] ?? 0)), hi: c.values.map((v, i) => v + (c.std[i] ?? 0)) };
+      return { x: c.steps, y: c.values, ...band, name: it.name + settings, names: it.mean && c.n.map(n => `${prefix(it.runs.map(r => r.name))}, mean of ${n < it.runs.length ? `${n} of ` : ''}${it.runs.length} seeds${settings}`), color: color?.(it.runs[0]) };
+    });
+    chart(sheet.appendChild(document.createElement('div')), { title, series, points: true, tip: !!color, xmax: L.xmax, h: color ? 220 : 150, axes: true, f, link: L, label: `${title}, ${series.map(s => `${s.names ? last(s.names) : s.name} ${f(last(s.y))} at step ${int(last(s.x))}`).join(', ')}` });
+  }
 }
 
 const R = { timer: null, etimer: null };
@@ -357,6 +401,7 @@ function renderRun(el, r) {
   el.innerHTML = `<a class="back" href="#runs">All runs</a>
     <div class="runhead"><div><h1>${esc(r.name)}</h1><p id="status"></p>${r.rollouts ? `<a class="act" href="#rollouts/${encodeURIComponent(r.name)}">Rollouts</a>` : ''}</div><div><div class="big num" id="step"></div><div class="of" id="of"></div></div></div>
     <div class="sheet" tabindex="0" aria-label="Charts for ${esc(r.name)}. Arrow keys move one step cursor through every chart." id="sheet"></div>
+    <div id="snaps"></div>
     <div class="sec"><span class="caps">Run</span><dl class="facts">${facts.filter(([, v]) => v != null && v !== '').map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></div>
     <div class="sec" id="media" hidden><span class="caps">Latest media</span><div class="media"></div></div>
     <div class="sec"><span class="caps">Config</span><dl class="cfg">${flatten(cfg).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></div>`;
@@ -388,6 +433,12 @@ function renderRun(el, r) {
     $('#media .media', el).innerHTML = list.map(m => `<figure><figcaption><span class="caps">${esc(m.kind.replaceAll('_', ' '))}</span><span class="num">${int(m.step)}</span></figcaption><img src="${src(m)}" alt="${esc(m.kind)}"></figure>`).join('');
   };
   media(r.media);
+  let curves = '[]';
+  const snapshots = list => {
+    const key = JSON.stringify(list); if (key === curves) return; curves = key;
+    keepFocus(() => renderSnapshots($('#snaps', el), [{ name: r.name, runs: [r], curves: list }]));
+  };
+  snapshots(r.snapshots);
 
   const es = new EventSource(`/api/runs/${encodeURIComponent(r.name)}/stream?offset=${r.offset}`);
   es.onmessage = e => {
@@ -400,6 +451,7 @@ function renderRun(el, r) {
   };
   es.addEventListener('status', e => { const s = JSON.parse(e.data); if (s.status !== r.status) r.age = 0; Object.assign(r, s); head(); });
   es.addEventListener('media', e => media(JSON.parse(e.data)));
+  es.addEventListener('snapshots', e => snapshots(JSON.parse(e.data)));
   es.addEventListener('reset', () => { es.close(); route(); });
   return () => es.close();
 }
@@ -645,7 +697,6 @@ async function route() {
   leave?.(); leave = null;
   const [page, arg] = (location.hash.slice(1) || 'runs').split('/'), el = $('#main'), here = location.hash;
   for (const a of document.querySelectorAll('nav a')) a.toggleAttribute('aria-current', a.hash === (['compare', 'rollouts', 'analysis'].includes(page) ? '#' + page : '#runs'));
-  const get = async url => { const res = await fetch(url); return res.ok ? res.text() : null; };
   if (page === 'run' && arg) {
     const name = decodeURIComponent(arg), text = await get(`/api/runs/${encodeURIComponent(name)}`);
     if (location.hash !== here) return;
@@ -709,7 +760,7 @@ async function route() {
     const [text, results] = await Promise.all([get('/api/runs'), cmp ? get('/api/results') : '[]']).catch(() => []);
     if (location.hash !== here || !text || !results) return;
     const data = { ...JSON.parse(text), results: JSON.parse(results) }, key = JSON.stringify([data.results, data.runs.map(r => ({ ...r, age: statusText(r) }))]);
-    if (key === shown) return;
+    if (key === shown) return cmp && S.snapshots?.();
     shown = key;
     keepFocus(() => renderWall(el, data, cmp));
   };
