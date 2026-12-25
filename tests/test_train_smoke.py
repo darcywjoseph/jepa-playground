@@ -75,6 +75,7 @@ MASKED_SIGNALS = {
     *("target_encoder_distance", "encoder_grad_norm", "predictor_grad_norm"),
     *("target_norm", "normalized_target_norm", "mean_target_loss"),
 }
+ACTION_SIGNALS = {"true_action_loss", "shuffled_action_loss", "rollout_mse_h1", "rollout_mse_h3", "rollout_mse_h5"}
 # what each method logs as shipped. The masked ones have a projector only if the config names one.
 SIGNALS = {
     "ijepa": MASKED_SIGNALS,
@@ -87,10 +88,12 @@ SIGNALS = {
     "lewm": {
         *(prefix + name for prefix in ("", "prediction_") for name in STATISTICS),
         *("encoder_grad_norm", "projector_grad_norm", "predictor_grad_norm", "target_norm", "mean_target_loss"),
+        *ACTION_SIGNALS,
     },
     "vjepa2_ac": {
         *(prefix + name for prefix in ("", "prediction_") for name in STATISTICS),
         *("predictor_grad_norm", "target_norm", "normalized_target_norm", "mean_target_loss"),
+        *ACTION_SIGNALS,
     },
 }
 
@@ -288,7 +291,7 @@ MEDIA_RUNS: dict[str, tuple[Any, str, dict[str, Any], list[str]]] = {
         AC_CONFIG,
         {
             "encoder_checkpoint": None,
-            "data": {"num_episodes": 6, "num_frames": 4, "batch_size": 2},
+            "data": {"num_episodes": 6, "num_frames": 6, "batch_size": 2},
             "model": TINY_VIDEO_MODEL,
         },
         ["prediction_error"],
@@ -444,7 +447,7 @@ def test_collapse_is_measured_on_at_least_twice_as_many_inputs_as_the_features_a
         ("vjepa", "data.test_fraction=0.1", 3, 384),
         ("vjepa2", "data.test_fraction=0.1", 3, 384),
         ("lejepa", "model.head_dimension=300", 512, 600),
-        ("lewm", "model.embedding_dimension=32", 40, 64),
+        ("lewm", "data.test_fraction=0 model.embedding_dimension=128", 240, 256),
         ("vjepa2_ac", "data.held_out_episodes=1", 32, 48),
     ],
 )
@@ -459,7 +462,7 @@ def test_collapse_is_measured_once_on_each_held_out_input_when_there_are_too_few
 ) -> None:
     measured = record_collapse_inputs(monkeypatch)
 
-    collapse_run(variant, tmp_path, 2, override, "logging.diagnostics_every=1")
+    collapse_run(variant, tmp_path, 2, *override.split(), "logging.diagnostics_every=1")
 
     assert measured
     for inputs, width in measured:

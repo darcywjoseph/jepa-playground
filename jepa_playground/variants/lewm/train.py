@@ -15,7 +15,9 @@ The learning rate moves every step, as in the official code.
 """
 
 import contextlib
+import functools
 import logging
+import math
 import pathlib
 from collections.abc import Sequence
 from typing import Any
@@ -34,38 +36,60 @@ from jepa_playground.data.episodes import (
     load_episodes,
     split_episodes,
 )
-from jepa_playground.eval import diagnostics, online, visualize
+from jepa_playground.eval import diagnostics, online, visualize, world
 from jepa_playground.projector import MLPProjector
 from jepa_playground.variants.lewm.model import LeWM
 
 logger = logging.getLogger(__name__)
 
 FAKE_EPISODES, FAKE_LENGTH = 6, 40
+ACTION_WINDOWS = 24  # held-out windows the action signals are measured on; 64 would cost TwoRoom over 2% of training
 
 
-def all_episodes(config: dict[str, Any], num_steps: int, frameskip: int, keys: Sequence[str] | None) -> Episodes:
-    """Returns the windows of every episode of data.path, or of a few episodes of noise for data.fake_data."""
+def fake_episodes(config: dict[str, Any], count: int, seed: int) -> list[dict[str, torch.Tensor]]:
+    """Returns count episodes of noise, FAKE_LENGTH steps each, with the image size and actions of the config."""
 
-    data_config, model_config = config["data"], config["model"]
-    if not data_config["fake_data"]:
-        return load_episodes(data_config["path"], num_steps, frameskip, keys)
-    generator = torch.Generator().manual_seed(0)
-    size, action_dimension = model_config["image_size"], model_config["action_dimension"]
-    fake = [
+    size, action_dimension = config["model"]["image_size"], config["model"]["action_dimension"]
+    generator = torch.Generator().manual_seed(seed)
+    return [
         {
             "pixels": torch.randint(0, 256, (FAKE_LENGTH, size, size, 3), generator=generator, dtype=torch.uint8),
             "action": torch.randn(FAKE_LENGTH, action_dimension, generator=generator),
             "state": torch.randn(FAKE_LENGTH, 4, generator=generator),
         }
-        for _ in range(FAKE_EPISODES)
+        for _ in range(count)
     ]
-    return Episodes.from_episodes(fake, num_steps, frameskip)
+
+
+def all_episodes(config: dict[str, Any], num_steps: int, frameskip: int, keys: Sequence[str] | None) -> Episodes:
+    """Returns the windows of every episode of data.path, or of a few episodes of noise for data.fake_data."""
+
+    if not config["data"]["fake_data"]:
+        return load_episodes(config["data"]["path"], num_steps, frameskip, keys)
+    return Episodes.from_episodes(fake_episodes(config, FAKE_EPISODES, seed=0), num_steps, frameskip)
 
 
 def split(config: dict[str, Any], episodes: Episodes) -> tuple[EpisodeSubset, EpisodeSubset]:
-    """Returns the training windows and the held-out ones, split by episode with the run's seed."""
+    """Returns the training windows and the held-out ones, split by episode with the run's seed.
 
-    return split_episodes(episodes, config["data"]["test_fraction"], config["run"]["seed"])
+    Of fake data, whose few episodes hold out too little for the diagnostics of a large model, the held-out windows
+    may be of more episodes, made for the purpose. The training windows are the same either way.
+    """
+
+    training_windows, held_out = split_episodes(episodes, config["data"]["test_fraction"], config["run"]["seed"])
+    if config["data"]["fake_data"] and len(held_out.episodes):
+        needed = max(2, math.ceil(collapse_frames(config) / FAKE_LENGTH))
+        if len(held_out.episodes) < needed:
+            fake = fake_episodes(config, needed, seed=1)
+            more = Episodes.from_episodes(fake, episodes.num_steps, episodes.frameskip)
+            held_out = EpisodeSubset(more, more.episodes)
+    return training_windows, held_out
+
+
+def collapse_frames(config: dict[str, Any]) -> int:
+    """Returns how many held-out frames a run measures collapse on, if the data has as many."""
+
+    return 2 * int(config["model"]["embedding_dimension"])
 
 
 def held_out_episodes(config: dict[str, Any], num_steps: int, frameskip: int = 1) -> EpisodeSubset:
@@ -162,6 +186,14 @@ def training_step(model: LeWM, batch: Sequence[Any], step: int) -> dict[str, tor
     return terms
 
 
+def diagnosed_episodes(config: dict[str, Any], num_steps: int) -> EpisodeSubset:
+    """Returns windows over the held-out episodes, or over the training ones if none are held out."""
+
+    episodes = all_episodes(config, num_steps, config["data"]["frameskip"], ["pixels", "action"])
+    training_windows, held_out = split(config, episodes)
+    return held_out if len(held_out.episodes) else training_windows
+
+
 def held_out_frames(config: dict[str, Any], count: int) -> tuple[torch.Tensor, torch.Tensor]:
     """Returns count frames [count, 1, 3, H, W] of held-out episodes and the action [count, 1, A] taken at each.
 
@@ -169,10 +201,11 @@ def held_out_frames(config: dict[str, Any], count: int) -> tuple[torch.Tensor, t
     once, with a warning.
     """
 
-    training_frames, frames = split(config, all_episodes(config, 1, config["data"]["frameskip"], ["pixels", "action"]))
-    if not len(frames):
-        logger.warning("data.test_fraction is 0, so collapse is measured on training frames.")
-        frames = training_frames
+    frames = diagnosed_episodes(config, 1)
+    if not config["data"]["test_fraction"]:
+        logger.warning(
+            "data.test_fraction is 0, so collapse is measured on training frames, as are the action signals."
+        )
     steps = visualize.held_out_steps(frames, training.collapse_count(len(frames), count))
     return steps["pixels"], steps["action"]
 
@@ -185,7 +218,16 @@ def train(config: dict[str, Any]) -> LeWM:
     device, settings, path = training.start(config)
     model, optimizer, loader = build(config, device)
     if logs_config["diagnostics_every"]:
-        held_out = held_out_frames(config, 2 * config["model"]["embedding_dimension"])
+        held_out = held_out_frames(config, collapse_frames(config))
+        windows = None
+        predictor = config["model"]["predictor"]
+        if components.PREDICTORS[predictor].requires is None:
+            logger.warning(
+                f"model.predictor is {predictor!r}, which reads no actions, so the action signals are not logged."
+            )
+        else:
+            episodes = functools.partial(diagnosed_episodes, config)
+            windows = world.logged_windows(episodes, model.history_size + 1, ACTION_WINDOWS)
 
     total_steps = training.total_steps(config, loader)
     warmup_steps = training.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
@@ -223,6 +265,8 @@ def train(config: dict[str, Any]) -> LeWM:
             # after the images, because this forward pass overwrites what they are drawn from.
             if signals is not None:
                 metrics = diagnostics.collapse_metrics(model, held_out, config["data"]["batch_size"], device)
+                if windows is not None:
+                    metrics |= world.action_metrics(model, windows, model.history_size + 1, device)
                 training.log_diagnostics(path, epoch, step, {**metrics, **signals})
 
     return model
