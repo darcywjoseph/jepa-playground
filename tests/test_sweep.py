@@ -527,6 +527,34 @@ def test_a_failed_evaluation_does_not_stop_the_sweep_but_the_command_ends_in_err
     assert {path.name for path in pathlib.Path("runs").glob("*/result-*.json")} == {"result-knn.json"}
 
 
+def test_a_snapshot_that_cannot_be_read_does_not_stop_the_sweep(
+    sweep: Sweep, capfd: pytest.CaptureFixture[str]
+) -> None:
+    config = {**yaml.safe_load(pathlib.Path(TOY).read_text()), "logging": {"snapshot_every": 1}}
+    pathlib.Path("base.yaml").write_text(yaml.safe_dump(config))
+    evaluation = "probe=knn checkpoint=all"
+    grid = {"config": "base.yaml", "seeds": [0, 1], "eval": [evaluation]}
+    sweep({**grid, "seeds": [0]})
+    snapshot = pathlib.Path("runs/toy_s0/snapshots/00000008.pt")
+    whole = snapshot.read_bytes()
+    snapshot.write_bytes(whole[: len(whole) // 2])
+
+    for others in (
+        "1 trained and evaluated, 0 evaluated, 0 skipped",
+        "0 trained and evaluated, 0 evaluated, 1 skipped",
+    ):
+        with pytest.raises(SystemExit) as exit_info:
+            sweep(grid)
+        assert exit_info.value.code == f"jepa-playground sweep: these runs failed: toy_s0 eval {evaluation}"
+        captured = capfd.readouterr()
+        assert "these snapshots failed:\n  step 8: " in captured.err
+        assert captured.out.splitlines()[-1] == f"2 runs: {others}, 1 failed"
+
+    snapshot.write_bytes(whole)
+    sweep(grid)
+    assert started(capfd.readouterr().out) == [f"toy_s0 eval {evaluation}", "toy_s1 has finished, skipped"]
+
+
 def test_the_evaluations_of_a_run_are_printed_on_its_line(sweep: Sweep, capfd: pytest.CaptureFixture[str]) -> None:
     grid = {"config": IJEPA, "settings": {"logging.snapshot_every": [10], "run.dir": ["my runs"]}, "seeds": [0, 1]}
     sweep(grid, "--print")

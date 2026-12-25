@@ -323,8 +323,11 @@ def _evaluated(config: dict[str, Any], evaluation: Evaluation) -> bool:
     except (OSError, ValueError):
         return False  # the eval command says why
     for name in names:
-        # so a result from before the run trained on does not count.
-        at = eval_cli.measured_at(torch.load(path / name, map_location="cpu", mmap=True), name)
+        try:
+            # so a result from before the run trained on does not count.
+            at = eval_cli.measured_at(torch.load(path / name, map_location="cpu", mmap=True), name)
+        except Exception:  # torch.load raises many kinds for a damaged file
+            return False  # the eval command says why
         for kind, settings in eval_cli.result_settings(config, evaluation.task).items():
             file = run.evaluation_dir(path, name) / f"result-{kind}.json"
             try:
