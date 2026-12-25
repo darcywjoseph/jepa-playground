@@ -558,6 +558,8 @@ def test_windows_in_a_file_of_ones_own_train_lewm_and_are_evaluated_and_benchmar
     assert status == 0, output
     saved = yaml.safe_load((tmp_path / "runs/dimmed/config.yaml").read_text())
     assert saved["views"] == {"type": "dim.Dimmed", "num_frames": 3, "noise": 0.3, "darkest": 0.5}
+    # 3 training episodes of 30 windows, of which its wrap keeps half, in batches of 8.
+    assert " 5 steps per epoch" in output
     weights = torch.load(tmp_path / "runs/dimmed/ckpt.pt")["model"]
     assert weights["predictor.transformer.pos_embedding"].shape == (1, 2, 16)
     drawn = [line.split(" ", 1) for line in (tmp_path / "drawn.txt").read_text().splitlines()]

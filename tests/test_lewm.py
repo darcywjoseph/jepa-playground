@@ -11,9 +11,10 @@ import torch
 
 from jepa_playground import results, training
 from jepa_playground.config import load_config
+from jepa_playground.data import normalised
 from jepa_playground.data.episodes import append_episodes, split_episodes
 from jepa_playground.eval import __main__ as eval_cli
-from jepa_playground.eval import world
+from jepa_playground.eval import visualize, world
 from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.lewm.model import from_official
 from jepa_playground.world_model import WorldModel
@@ -174,6 +175,20 @@ def test_the_patches_drawn_of_an_encoder_without_a_class_token_are_all_of_them(t
 
     media = tmp_path / "runs/lewm_pusht/media"
     assert {path.name for path in media.iterdir()} >= {"patch_features", "spectrum"}
+
+
+def test_the_patches_drawn_leave_out_the_class_token(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    drawn: list[tuple[torch.Tensor, torch.Tensor]] = []
+    monkeypatch.setattr(visualize, "log_patch_features", lambda path, step, *images: drawn.append(images))
+    settings = ["logging.media_every=1", "optimization.max_steps=1", "optimization.lr=0"]
+
+    model = lewm_train.train(shipped_config(LEWM_CONFIG, [*lewm_overrides(tmp_path), *settings]))
+
+    [(pictures, patches)] = drawn
+    with torch.no_grad():
+        tokens = model.encoder(normalised((pictures * 255).round().byte()))
+    assert tokens.size(1) == patches.size(1) + 1
+    torch.testing.assert_close(patches[: len(tokens)], tokens[:, 1:])
 
 
 def test_the_shipped_schedule_moves_the_learning_rate_every_step_as_the_official_code_does(
