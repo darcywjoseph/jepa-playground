@@ -15,6 +15,7 @@ The learning rate moves every step, as in the official code.
 """
 
 import contextlib
+import functools
 import logging
 import pathlib
 from collections.abc import Sequence
@@ -33,12 +34,13 @@ from jepa_playground.data.episodes import (
     load_episodes,
     split_episodes,
 )
-from jepa_playground.eval import diagnostics, online, visualize
+from jepa_playground.eval import diagnostics, online, visualize, world
 from jepa_playground.variants.lewm.model import LeWM
 
 logger = logging.getLogger(__name__)
 
 FAKE_EPISODES, FAKE_LENGTH = 6, 40
+ACTION_WINDOWS = 64  # held-out windows the action signals are measured on
 
 
 def all_episodes(config: dict[str, Any], num_steps: int, frameskip: int, keys: Sequence[str] | None) -> Episodes:
@@ -159,6 +161,14 @@ def training_step(model: LeWM, batch: Sequence[Any], step: int) -> dict[str, tor
     return terms
 
 
+def diagnosed_episodes(config: dict[str, Any], num_steps: int) -> EpisodeSubset:
+    """Returns windows over the held-out episodes, or over the training ones if none are held out."""
+
+    episodes = all_episodes(config, num_steps, config["data"]["frameskip"], ["pixels", "action"])
+    training_windows, held_out = split(config, episodes)
+    return held_out if len(held_out.episodes) else training_windows
+
+
 def held_out_frames(config: dict[str, Any], count: int) -> tuple[torch.Tensor, torch.Tensor]:
     """Returns count frames [count, 1, 3, H, W] of held-out episodes and the action [count, 1, A] taken at each.
 
@@ -166,10 +176,11 @@ def held_out_frames(config: dict[str, Any], count: int) -> tuple[torch.Tensor, t
     once, with a warning.
     """
 
-    training_frames, frames = split(config, all_episodes(config, 1, config["data"]["frameskip"], ["pixels", "action"]))
-    if not len(frames):
-        logger.warning("data.test_fraction is 0, so collapse is measured on training frames.")
-        frames = training_frames
+    frames = diagnosed_episodes(config, 1)
+    if not config["data"]["test_fraction"]:
+        logger.warning(
+            "data.test_fraction is 0, so collapse is measured on training frames, as are the action signals."
+        )
     steps = visualize.held_out_steps(frames, training.collapse_count(len(frames), count))
     return steps["pixels"], steps["action"]
 
@@ -183,6 +194,8 @@ def train(config: dict[str, Any]) -> LeWM:
     model, optimizer, loader = build(config, device)
     if logs_config["diagnostics_every"]:
         held_out = held_out_frames(config, 2 * config["model"]["embedding_dimension"])
+        episodes = functools.partial(diagnosed_episodes, config)
+        windows = world.logged_windows(episodes, model.history_size + 1, ACTION_WINDOWS)
 
     total_steps = training.total_steps(config, loader)
     warmup_steps = training.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
@@ -220,6 +233,8 @@ def train(config: dict[str, Any]) -> LeWM:
             # after the images, because this forward pass overwrites what they are drawn from.
             if signals is not None:
                 metrics = diagnostics.collapse_metrics(model, held_out, config["data"]["batch_size"], device)
+                if windows is not None:
+                    metrics |= world.action_metrics(model, windows, model.history_size + 1, device)
                 training.log_diagnostics(path, epoch, step, {**metrics, **signals})
 
     return model

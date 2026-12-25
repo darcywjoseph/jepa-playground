@@ -1,7 +1,8 @@
-"""World-model evaluation: planning success in an environment, rollout error and a probe of the state."""
+"""World-model evaluation: planning success, rollout error, a probe of the state, and what a run logs as it trains."""
 
+import logging
 import pathlib
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import numpy as np
@@ -11,8 +12,10 @@ from torchvision.utils import make_grid
 
 from jepa_playground import envs, planning, run
 from jepa_playground.data.episodes import EpisodeDataset, split_episodes
-from jepa_playground.eval import dynamics
+from jepa_playground.eval import diagnostics, dynamics
 from jepa_playground.world_model import BATCH_SIZE, WorldModel, channels_first, encode
+
+logger = logging.getLogger(__name__)
 
 SHEET_COLUMNS = 10
 
@@ -185,6 +188,53 @@ def rollout_error(
     copy = (latents[:, :1] - true).square().mean(dim=dimensions)
     metrics = {f"mse_h{h + 1}": float(value) for h, value in enumerate(error)}
     return {**metrics, **{f"copy_mse_h{h + 1}": float(value) for h, value in enumerate(copy)}}
+
+
+def logged_windows(episodes: Callable[[int], EpisodeDataset], num_steps: int, count: int) -> dict[str, Tensor] | None:
+    """Returns the windows a run measures `action_metrics` on, or None, with a warning, if there are fewer than two.
+
+    Args:
+        episodes: episodes(T) returns the windows of T steps to draw from, model.action_block rows apart.
+        num_steps: how many steps the method trains on.
+        count: how many windows to use, or all of them if there are fewer.
+    """
+
+    dataset = episodes(num_steps)
+    if len(dataset) >= 2:
+        return _windows(dataset, count, seed=0)
+    logger.warning(f"No two windows of {num_steps} steps are held out, so the action signals are not logged.")
+    return None
+
+
+@torch.no_grad()
+def action_metrics(
+    model: Any, data: dict[str, Tensor], num_steps: int, device: torch.device, latents: Tensor | None = None
+) -> dict[str, float]:
+    """Measures in eval mode whether the model's predictions depend on the actions.
+
+    Args:
+        model: a world model whose `latent_loss(latents, actions, states)` is the prediction loss it trains with.
+        data: windows from `logged_windows`. Use the same ones at every step, so that only the model moves the numbers.
+        num_steps: how many steps the method trains on.
+        latents: those of the windows' frames, from an encoder that does not train; None encodes them.
+
+    Returns:
+        "true_action_loss": the prediction loss on the windows.
+        "shuffled_action_loss": the same with every window given the actions of another, and its own frames and states.
+            A predictor that ignores the actions scores the same on both.
+    """
+
+    with diagnostics.eval_mode(model):
+        if latents is None:
+            latents = encode(model, data["pixels"], device)
+        states = data["proprio"][:, :num_steps].to(device) if "proprio" in data else None
+        actions = data["action"][:, : num_steps - 1].to(device)
+        # the windows are in random order, so the next one is as good as any other, and none keeps its own actions.
+        given = {"true": actions, "shuffled": actions.roll(1, dims=0)}
+        return {
+            f"{name}_action_loss": model.latent_loss(latents[:, :num_steps], taken, states).item()
+            for name, taken in given.items()
+        }
 
 
 def state_probe(

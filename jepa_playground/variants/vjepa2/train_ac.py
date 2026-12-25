@@ -6,6 +6,7 @@ Usage:
 as per official implementation, the encoder is frozen and the predictor is trained.
 """
 
+import functools
 import logging
 import pathlib
 from collections.abc import Sequence, Sized
@@ -15,11 +16,11 @@ import torch
 from torch.nn import functional as F
 from torchvision.utils import make_grid
 
-from jepa_playground import components, encoder, losses, run, runtime, targets, training, variants
+from jepa_playground import components, encoder, losses, run, runtime, targets, training, variants, world_model
 from jepa_playground.data import to_pixels
 from jepa_playground.data.episodes import Episodes
 from jepa_playground.envs import toy_world
-from jepa_playground.eval import diagnostics, visualize
+from jepa_playground.eval import diagnostics, visualize, world
 from jepa_playground.variants.vjepa2.model_ac import (
     VJEPA2AC,
     ACPredictor,
@@ -32,6 +33,7 @@ from jepa_playground.variants.vjepa2.model_ac import (
 logger = logging.getLogger(__name__)
 
 HELD_OUT_SEED = 1
+ACTION_WINDOWS = 16  # held-out windows the action signals are measured on; 64 would cost over two training steps
 ENCODER_KEYS = ("encoder", "image_size", "patch_size", "tubelet_size", "embedding_dimension", "depth", "num_heads")
 
 
@@ -107,6 +109,15 @@ def held_out_episodes(config: dict[str, Any], num_steps: int, frameskip: int = 1
     return Episodes.from_episodes(episodes, num_steps, frameskip)
 
 
+def diagnosed_episodes(config: dict[str, Any], dataset: toy_world.Trajectories, count: int, num_steps: int) -> Episodes:
+    """Returns windows over the held-out episodes, or over at most count of the training ones if none are held out."""
+
+    if config["data"]["held_out_episodes"]:
+        return held_out_episodes(config, num_steps)
+    episodes = toy_world.episodes(min(len(dataset), count), dataset.num_frames, dataset.seed)
+    return Episodes.from_episodes(episodes, num_steps)
+
+
 def held_out_frames(
     config: dict[str, Any], dataset: toy_world.Trajectories, count: int
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -119,12 +130,11 @@ def held_out_frames(
         dataset: the training episodes.
     """
 
-    if config["data"]["held_out_episodes"]:
-        frames = held_out_episodes(config, 1)
-    else:
-        logger.warning("data.held_out_episodes is 0, so collapse is measured on training frames.")
-        episodes = toy_world.episodes(min(len(dataset), count), dataset.num_frames, dataset.seed)
-        frames = Episodes.from_episodes(episodes, 1)
+    frames = diagnosed_episodes(config, dataset, count, 1)
+    if not config["data"]["held_out_episodes"]:
+        logger.warning(
+            "data.held_out_episodes is 0, so collapse is measured on training frames, as are the action signals."
+        )
     steps = visualize.held_out_steps(frames, training.collapse_count(len(frames), count))
     return steps["pixels"], steps["action"].nan_to_num(0.0), steps["state"]
 
@@ -194,6 +204,8 @@ def train(config: dict[str, Any]) -> ACPredictor:
     dataset = cast(toy_world.Trajectories, loader.dataset)
     if logs_config["diagnostics_every"]:
         held_out = held_out_frames(config, dataset, 2 * config["model"]["embedding_dimension"])
+        episodes = functools.partial(diagnosed_episodes, config, dataset, ACTION_WINDOWS)
+        windows = world.logged_windows(episodes, dataset.num_frames, ACTION_WINDOWS)
 
     total_steps = training.total_steps(config, loader)
     warmup_steps = training.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
@@ -204,6 +216,7 @@ def train(config: dict[str, Any]) -> ACPredictor:
     runtime.compile_modules(settings, vit, predictor)
     parts: dict[str, training.Stateful] = {"predictor": predictor, "encoder": vit, "optimizer": optimizer}
     encoded: list[torch.Tensor] = []
+    clips: torch.Tensor | None = None
     for epoch, step, batch in training.steps(config, path, loader, parts, device):
         learning_rate = training.warmup_hold_decay_schedule(
             step,
@@ -226,7 +239,11 @@ def train(config: dict[str, Any]) -> ACPredictor:
                 frames, *taken = held_out
                 batches = frames.split(data_config["batch_size"])
                 encoded = [torch.cat([model.encode(batch.to(device)).cpu() for batch in batches]), *taken]
+                if windows is not None:
+                    clips = world_model.encode(model, windows["pixels"], device)
             metrics = diagnostics.collapse_metrics(model, encoded, data_config["batch_size"], device)
+            if windows is not None:
+                metrics |= world.action_metrics(model, windows, dataset.num_frames, device, clips)
             training.log_diagnostics(path, epoch, step, {**metrics, **signals})
         if logs_config["media_every"] and step % logs_config["media_every"] == 0:
             with runtime.autocast(device, settings):

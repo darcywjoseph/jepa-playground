@@ -75,6 +75,7 @@ MASKED_SIGNALS = {
     *("target_encoder_distance", "encoder_grad_norm", "predictor_grad_norm"),
     *("target_norm", "normalized_target_norm", "mean_target_loss"),
 }
+ACTION_SIGNALS = {"true_action_loss", "shuffled_action_loss"}
 # what each method logs as shipped. The masked ones have a projector only if the config names one.
 SIGNALS = {
     "ijepa": MASKED_SIGNALS,
@@ -87,10 +88,12 @@ SIGNALS = {
     "lewm": {
         *(prefix + name for prefix in ("", "prediction_") for name in STATISTICS),
         *("encoder_grad_norm", "projector_grad_norm", "predictor_grad_norm", "target_norm", "mean_target_loss"),
+        *ACTION_SIGNALS,
     },
     "vjepa2_ac": {
         *(prefix + name for prefix in ("", "prediction_") for name in STATISTICS),
         *("predictor_grad_norm", "target_norm", "normalized_target_norm", "mean_target_loss"),
+        *ACTION_SIGNALS,
     },
 }
 

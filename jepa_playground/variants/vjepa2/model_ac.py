@@ -182,6 +182,20 @@ class VJEPA2AC(nn.Module):
 
         return encode_frames(self.encoder, normalised(frames))
 
+    def latent_loss(self, tokens: torch.Tensor, actions: torch.Tensor, states: torch.Tensor) -> torch.Tensor:
+        """The training loss of clips whose frames are encoded already.
+
+        Args:
+            tokens: [B, T, N, D], what `encode` gives.
+            actions: the action taken at each step but the last, [B, T - 1, A].
+            states: [B, T, A].
+        """
+
+        teacher_loss, rollout_loss = ac_loss(
+            self.predictor, tokens, actions, states, self.auto_steps, self.prediction_loss
+        )
+        return teacher_loss + rollout_loss
+
     def representations(
         self, tokens: torch.Tensor, actions: torch.Tensor, states: torch.Tensor
     ) -> dict[str, torch.Tensor]:
