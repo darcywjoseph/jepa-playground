@@ -99,10 +99,10 @@ class JEPA(nn.Module):
             # one predictor call for all of the mask's targets, stacked along the batch.
             num_targets = len(target_idxs)
             positions = Positions(context_idx.repeat(num_targets, 1), torch.cat(target_idxs), mask_index)
-            prediction = self.predictor(context_embeddings.repeat(num_targets, 1, 1), positions)
+            prediction = self.predict(context_embeddings.repeat(num_targets, 1, 1), positions)
             target = torch.cat([gather_tokens(normalized_target, idx) for idx in target_idxs])
 
-            prediction_losses.append(self.prediction_loss(prediction, target))
+            prediction_losses.append(self.compare(prediction, target))
             penalized.append(context_embeddings)
 
         penalties = []
@@ -112,6 +112,16 @@ class JEPA(nn.Module):
             # one mean-pooled embedding per input, so the penalty is about spread across the batch.
             penalties = [self.regularizer(embeddings.mean(dim=1), step) for embeddings in penalized]
         return losses.combine(prediction_losses, penalties, self.regularizer_weight)
+
+    def predict(self, context: torch.Tensor, positions: Positions) -> torch.Tensor:
+        """Returns the predictions [B, M, P], of a training step and of the diagnostics alike."""
+
+        return self.predictor(context, positions)
+
+    def compare(self, prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        """Returns the scalar loss of predictions, of a training step and of the diagnostics alike."""
+
+        return self.prediction_loss(prediction, target)
 
     @property
     def evaluation_encoder(self) -> nn.Module:
@@ -145,7 +155,7 @@ class JEPA(nn.Module):
         predictions = []
         for mask_index, (context_idx, target_idx) in enumerate(zip(masks[::2], masks[1::2], strict=True)):
             context = self.projector(self.context_encoder(inputs, keep_idx=context_idx))
-            predictions.append(self.predictor(context, Positions(context_idx, target_idx, mask_index)))
+            predictions.append(self.predict(context, Positions(context_idx, target_idx, mask_index)))
         return {**made, "prediction_": torch.cat(predictions, dim=1)}
 
     def trained_parts(self) -> dict[str, nn.Module]:
@@ -164,7 +174,7 @@ class JEPA(nn.Module):
             errors = [
                 torch.stack(
                     [
-                        self.prediction_loss(gather_tokens(prediction, idx), gather_tokens(compared, idx))
+                        self.compare(gather_tokens(prediction, idx), gather_tokens(compared, idx))
                         for idx in mask.target_idxs
                     ]
                 ).mean()

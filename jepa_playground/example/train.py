@@ -19,7 +19,21 @@ from jepa_playground.views import Batch, Mask
 
 
 class Model(JEPA):
-    """The loss is written out here. JEPA holds the parts, moves the target encoder and encodes for evaluation."""
+    """The loss is written out here. JEPA holds the parts, moves the target encoder and measures the diagnostics.
+
+    The diagnostics call predict and compare too. Change there, not in forward, what the predictor is given and how a
+    prediction is scored, or they go on measuring the old way.
+    """
+
+    def predict(self, context: torch.Tensor, positions: Positions) -> torch.Tensor:
+        """Returns the predictions [B, M, D] at positions.target_idx from the context [B, K, D]."""
+
+        return self.predictor(context, positions)
+
+    def compare(self, prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        """Returns the loss of a prediction, a scalar."""
+
+        return self.prediction_loss(prediction, target)
 
     def forward(self, inputs: torch.Tensor, masks: Sequence[Mask], step: int = 0) -> dict[str, torch.Tensor]:
         """Returns the "loss" of a batch of images [B, 3, H, W], and its two parts if there is a regulariser."""
@@ -35,8 +49,8 @@ class Model(JEPA):
         for mask_index, (context_idx, target_idxs) in enumerate(masks):
             context = self.context_encoder(inputs, keep_idx=context_idx)  # [B, K, D], from the visible tokens alone
             for target_idx in target_idxs:
-                prediction = self.predictor(context, Positions(context_idx, target_idx, mask_index))  # [B, M, D]
-                prediction_losses.append(self.prediction_loss(prediction, gather_tokens(targets, target_idx)))
+                prediction = self.predict(context, Positions(context_idx, target_idx, mask_index))  # [B, M, D]
+                prediction_losses.append(self.compare(prediction, gather_tokens(targets, target_idx)))
             if self.regularizer is not None:
                 penalties.append(self.regularizer(context.mean(dim=1), step))
         return losses.combine(prediction_losses, penalties, self.regularizer_weight)

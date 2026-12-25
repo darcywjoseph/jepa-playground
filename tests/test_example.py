@@ -1,19 +1,20 @@
 """The loss, gradients and target encoder of the example method, against numbers worked out by hand."""
 
 import pathlib
+from typing import Any
 
 import pytest
 import torch
 from torch import nn
 
-from jepa_playground import losses, run, targets
+from jepa_playground import losses, run, targets, variants
 from jepa_playground.config import load_config
 from jepa_playground.encoder import VisionTransformer, gather_tokens
 from jepa_playground.example import train as example
 from jepa_playground.jepa import JEPA
 from jepa_playground.predictor import Positions, TransformerPredictor
 from jepa_playground.views import Mask
-from tests.conftest import TINY_IMAGE_MODEL, as_overrides
+from tests.conftest import TINY_IMAGE_MODEL, as_overrides, randomise
 
 CONFIG = str(pathlib.Path(example.__file__).with_name("config.yaml"))
 
@@ -77,6 +78,19 @@ def test_the_loss_and_its_gradient_are_those_worked_out_by_hand(
     assert not target.copies or model.target_encoder.weight.grad is None  # type: ignore[union-attr]
 
 
+def tiny(method: type[JEPA], **parts: Any) -> Any:
+    """Returns a model of 4 x 4 tokens, with the same weights at every call and away from where they start."""
+
+    torch.manual_seed(0)
+    encoder = VisionTransformer(image_size=8, patch_size=2, embedding_dimension=12, depth=1, num_heads=1)
+    predictor = TransformerPredictor(4, embedding_dimension=12, dimension=12, depth=1, num_heads=1)
+    # a new encoder's tokens are already normalised.
+    randomise(encoder)
+    randomise(predictor)
+    options = {"prediction_loss": losses.smooth_l1, "regularizer": lambda x, step: x.square().mean(), **parts}
+    return method(encoder, predictor, regularizer_weight=0.5, **options)
+
+
 def test_the_loss_is_the_one_i_jepa_and_v_jepa_train_on() -> None:
     torch.manual_seed(0)
     encoder = VisionTransformer(image_size=8, patch_size=2, embedding_dimension=12, depth=1, num_heads=1)
@@ -97,6 +111,57 @@ def test_the_loss_is_the_one_i_jepa_and_v_jepa_train_on() -> None:
     assert written_out.keys() == shared.keys()
     for name, value in shared.items():
         torch.testing.assert_close(written_out[name], value)
+
+
+CALL = "self.predictor(context, positions)"
+SCORE = "self.prediction_loss(prediction, target)"
+COSINE = "1 - torch.cosine_similarity(prediction, target, dim=-1).mean()"
+POOLED = "self.predictor(context.mean(1, keepdim=True), Positions(positions.context_idx[:, :1], *positions[1:]))"
+APPEND = "                prediction_losses.append("
+RETURN = "return losses.combine(prediction_losses, penalties, self.regularizer_weight)"
+SPREAD = f"""terms = {RETURN.removeprefix("return ")}
+        return {{**terms, "loss": terms["loss"] + torch.stack(spreads).mean()}}"""
+
+
+@pytest.mark.parametrize(
+    "edits",
+    [
+        pytest.param({}, id="as-shipped"),
+        pytest.param({SCORE: COSINE}, id="cosine-loss"),
+        pytest.param({CALL: POOLED}, id="mean-pooled-context"),
+        pytest.param(
+            {
+                "prediction_losses, penalties = [], []": "prediction_losses, penalties, spreads = [], [], []",
+                APPEND: f"                spreads.append(torch.relu(1 - prediction.std(dim=0)).mean())\n{APPEND}",
+                RETURN: SPREAD,
+            },
+            id="variance-term-on-the-predictions",
+        ),
+    ],
+)
+def test_the_diagnostics_of_an_edited_copy_measure_what_its_step_computes(
+    edits: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = pathlib.Path(example.__file__).read_text()
+    for old, new in edits.items():
+        assert source.count(old) == 1
+        source = source.replace(old, new)
+    monkeypatch.setattr(variants, "METHODS", {})  # the copy registers itself
+    copy: dict[str, Any] = {"__name__": "copy"}
+    exec(source, copy)
+    images = torch.randn(3, 3, 8, 8)
+    context_idx, target_idxs = torch.tensor([[0, 1, 4]] * 3), [torch.tensor([idx] * 3) for idx in ([2, 3], [12, 13])]
+    masks = [Mask(context_idx, target_idxs)]
+
+    model, shipped = tiny(copy["Model"]), tiny(example.Model)
+    step, shipped_step = model(images, masks), shipped(images, masks)
+    made = model.representations(images, context_idx, target_idxs[0], context_idx, target_idxs[1])["prediction_"]
+
+    # the loss reads the predictions at their positions among the image's 16 tokens.
+    everywhere = torch.zeros(3, 16, 12)
+    everywhere[:, [2, 3, 12, 13]] = made
+    assert model.comparison.prediction_loss(everywhere).item() == pytest.approx(step["prediction_loss"].item())
+    assert (step["loss"].item() == shipped_step["loss"].item()) == (not edits)
 
 
 def test_training_moves_the_target_encoder_by_the_momentum_after_every_step(tmp_path: pathlib.Path) -> None:
