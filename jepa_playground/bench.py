@@ -463,7 +463,7 @@ def main() -> None:
 
     try:
         config = load_config(args.config, args.overrides)
-        variants.method(config).resolve(config)
+        training.resolve(config)
         resolve_variant(config, args.phase)
         training.check(config, args.overrides)
     except (OSError, ValueError, RuntimeError) as error:

@@ -20,6 +20,7 @@ from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train_ac
 from jepa_playground.variants.vjepa2.model_ac import VJEPA2AC
+from jepa_playground.views import Mask
 from tests.conftest import assert_each_action_matters
 from tests.test_bench import RUNS, tiny_config
 from tests.test_losses import tiny_ijepa
@@ -107,7 +108,7 @@ def test_the_mean_target_of_a_masked_method_is_scored_only_where_the_loss_looks(
     embeddings = torch.tensor([[[0.0], [5.0], [0.0]], [[2.0], [11.0], [200.0]]])
 
     def loss_at(*target_idxs: list[list[int]]) -> float:
-        model.keep_comparison(embeddings, embeddings, [torch.tensor(idx) for idx in target_idxs])
+        model.keep_comparison(embeddings, embeddings, [Mask(torch.empty(0), list(map(torch.tensor, target_idxs)))])
         return diagnostics.target_metrics(model.comparison)["mean_target_loss"]
 
     assert loss_at([[0], [0]]) == 1
@@ -404,9 +405,9 @@ def test_a_method_with_one_encoder_measures_it_once(target: targets.Target) -> N
     assert made.keys() == {"", "prediction_"}
 
 
-@pytest.mark.parametrize(("variant", "mask_types"), [("ijepa", 1), ("vjepa", 2)])
+@pytest.mark.parametrize(("variant", "num_masks"), [("ijepa", 1), ("vjepa", 2)])
 def test_every_held_out_input_gets_the_same_masks_and_drawing_them_leaves_the_random_stream_alone(
-    variant: str, mask_types: int, tmp_path: pathlib.Path
+    variant: str, num_masks: int, tmp_path: pathlib.Path
 ) -> None:
     config = tiny_config(variant, tmp_path / "no-data")
     loader = variants.method(config).build(config, CPU, None)[2]
@@ -416,14 +417,14 @@ def test_every_held_out_input_gets_the_same_masks_and_drawing_them_leaves_the_ra
     masks = training.held_out_masks(loader, inputs)
 
     assert torch.equal(torch.get_rng_state(), before)
-    assert len(masks) == 2 * mask_types
+    assert len(masks) == 2 * num_masks
     assert all(len(idx) == 3 and len(idx.unique(dim=0)) == 1 for idx in masks)
     for context_idx, target_idx in zip(masks[::2], masks[1::2], strict=True):
         assert not set(context_idx[0].tolist()) & set(target_idx[0].tolist())
     assert all(map(torch.equal, training.held_out_masks(loader, inputs), masks))
 
 
-def test_a_vjepa_run_logs_the_collapse_of_its_predictions_for_all_mask_types_together(tmp_path: pathlib.Path) -> None:
+def test_a_vjepa_run_logs_the_collapse_of_its_predictions_for_all_masks_together(tmp_path: pathlib.Path) -> None:
     config = tiny_config("vjepa", tmp_path / "no-data")
     config["optimization"].update(max_steps=2, start_lr=1e-2, lr=1e-2)
     model = vjepa_train.train(config)
@@ -537,9 +538,10 @@ def test_the_predictions_the_diagnostics_measure_are_the_ones_the_loss_is_taken_
             made = model.representations(tokens[:, :-1], actions, states[:, :-1])["prediction_"]
             loss, wanted = (made - tokens[:, 1:]).abs().mean(), terms["teacher_loss"]
         else:
-            *_, contexts, target_idxs = batch
-            contexts = contexts if isinstance(contexts, list) else [contexts] * len(target_idxs)
-            masks = [idx for mask in zip(contexts, target_idxs, strict=True) for idx in mask]
+            target_idxs = [idx for mask in batch.masks for idx in mask.target_idxs]
+            masks = [
+                idx for mask in batch.masks for target_idx in mask.target_idxs for idx in (mask.context_idx, target_idx)
+            ]
             made = model.representations(inputs, *masks)["prediction_"].split([idx.size(1) for idx in target_idxs], 1)
             target = nn.functional.layer_norm(tokens, tokens.shape[-1:])
             errors = [

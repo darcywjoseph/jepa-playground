@@ -1,4 +1,4 @@
-"""The base of the masked-prediction JEPAs: a context encoder, a target encoder copied from it and a predictor."""
+"""The model of I-JEPA, V-JEPA and V-JEPA 2: a context encoder, a target encoder copied from it and a predictor."""
 
 import copy
 from collections.abc import Callable, Sequence
@@ -9,10 +9,11 @@ from torch import nn
 from jepa_playground import ema, losses, targets
 from jepa_playground.encoder import gather_tokens
 from jepa_playground.predictor import Positions
+from jepa_playground.views import Batch, Mask
 
 
 class JEPA(nn.Module):
-    """A context encoder, an optional target encoder copied from it and a predictor; I-JEPA and V-JEPA add a forward."""
+    """Predicts the tokens each mask hides from those it shows. The methods differ in their parts and their masks."""
 
     comparison: losses.Comparison
 
@@ -71,6 +72,47 @@ class JEPA(nn.Module):
 
         self.predictor = predictor
 
+    def forward(self, inputs: torch.Tensor, masks: Sequence[Mask], step: int = 0) -> dict[str, torch.Tensor]:
+        """Computes the loss of a batch.
+
+        Args:
+            inputs: images [B, C, H, W] or videos [B, C, T, H, W].
+            masks: the masks of every input. Each gets a pass of the context encoder and one of the predictor.
+            step: the optimiser step, passed to the regulariser.
+
+        Returns:
+            {"loss": scalar to backpropagate}: the prediction loss between predictions and normalised targets,
+            averaged over every element of a mask's targets, then over masks. With a regulariser, "loss" also holds
+            its weighted penalty, and "prediction_loss" and "regularizer_loss" (unweighted, averaged over what is
+            penalised: each mask's context and, if asked, the whole input) hold the two parts.
+        """
+
+        with torch.set_grad_enabled(self.target.gradient and torch.is_grad_enabled()):
+            target_embeddings = self.evaluation_projector(self.evaluation_encoder(inputs))  # [B, N, P]
+            normalized_target = self.target_normalization(target_embeddings)
+        self.keep_comparison(target_embeddings, normalized_target, masks)
+
+        prediction_losses, penalized = [], []
+        for mask_index, (context_idx, target_idxs) in enumerate(masks):
+            context_embeddings = self.projector(self.context_encoder(inputs, keep_idx=context_idx))  # [B, K, P]
+
+            # one predictor call for all of the mask's targets, stacked along the batch.
+            num_targets = len(target_idxs)
+            positions = Positions(context_idx.repeat(num_targets, 1), torch.cat(target_idxs), mask_index)
+            prediction = self.predictor(context_embeddings.repeat(num_targets, 1, 1), positions)
+            target = torch.cat([gather_tokens(normalized_target, idx) for idx in target_idxs])
+
+            prediction_losses.append(self.prediction_loss(prediction, target))
+            penalized.append(context_embeddings)
+
+        penalties = []
+        if self.regularizer is not None:
+            if self.regularize_target:
+                penalized.append(target_embeddings)
+            # one mean-pooled embedding per input, so the penalty is about spread across the batch.
+            penalties = [self.regularizer(embeddings.mean(dim=1), step) for embeddings in penalized]
+        return losses.combine(prediction_losses, penalties, self.regularizer_weight)
+
     @property
     def evaluation_encoder(self) -> nn.Module:
         """The encoder that makes targets and evaluation features: the EMA copy if there is one, else the encoder."""
@@ -93,7 +135,7 @@ class JEPA(nn.Module):
 
         Args:
             inputs: unmasked inputs, as `encode` takes them.
-            masks: for each mask type, the [B, K] tokens the predictor is given the embeddings of and then the [B, M]
+            masks: for each mask, the [B, K] tokens the predictor is given the embeddings of and then the [B, M]
                 it predicts. Give every input the same ones, or their positions alone make the predictions differ.
         """
 
@@ -112,16 +154,21 @@ class JEPA(nn.Module):
         return {"encoder": self.context_encoder, "projector": self.projector, "predictor": self.predictor}
 
     def keep_comparison(
-        self, target_embeddings: torch.Tensor, normalized_target: torch.Tensor, target_idxs: Sequence[torch.Tensor]
+        self, target_embeddings: torch.Tensor, normalized_target: torch.Tensor, masks: Sequence[Mask]
     ) -> None:
-        """Keeps a step's targets [B, N, P], of which the loss sees those at target_idxs, for the diagnostics."""
+        """Keeps a step's targets [B, N, P], of which the loss sees those the masks ask for, for the diagnostics."""
 
         compared = normalized_target.detach().float()
 
         def prediction_loss(prediction: torch.Tensor) -> torch.Tensor:
             errors = [
-                self.prediction_loss(gather_tokens(prediction, idx), gather_tokens(compared, idx))
-                for idx in target_idxs
+                torch.stack(
+                    [
+                        self.prediction_loss(gather_tokens(prediction, idx), gather_tokens(compared, idx))
+                        for idx in mask.target_idxs
+                    ]
+                ).mean()
+                for mask in masks
             ]
             return torch.stack(errors).mean()
 
@@ -136,3 +183,14 @@ class JEPA(nn.Module):
         if self.target.copies:
             copies = nn.ModuleList([self.target_encoder, self.target_projector])
             ema.ema_update(copies, nn.ModuleList([self.context_encoder, self.projector]), momentum)
+
+
+def training_step(model: JEPA, batch: Batch, step: int) -> dict[str, torch.Tensor]:
+    """Returns {"loss": the loss to backpropagate, and its parts if regularised} for a batch on the model's device.
+
+    Args:
+        step: the optimiser step, which seeds the regulariser.
+    """
+
+    terms: dict[str, torch.Tensor] = model(batch.inputs, batch.masks, step)
+    return terms

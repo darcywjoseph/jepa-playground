@@ -14,11 +14,10 @@ import torch
 from torch import nn
 from torchvision.transforms import v2
 
-from jepa_playground import components, training, variants
+from jepa_playground import components, training, variants, views
 from jepa_playground.data import Labelled, images, to_pixels, video
 from jepa_playground.eval import visualize
-from jepa_playground.masking import tube
-from jepa_playground.variants.vjepa.model import VJEPA
+from jepa_playground.jepa import JEPA, training_step
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +48,7 @@ def load_split(config: dict[str, Any], split: str, phase: str | None = None) -> 
     return load_clips(config, split)
 
 
-def build_model(config: dict[str, Any]) -> VJEPA:
+def build_model(config: dict[str, Any]) -> JEPA:
     """Builds V-JEPA from the parts the config names in the model and loss sections."""
 
     model_config = config["model"]
@@ -57,16 +56,15 @@ def build_model(config: dict[str, Any]) -> VJEPA:
         model_config, num_frames=model_config["num_frames"], tubelet_size=model_config["tubelet_size"]
     )
     projector = components.build_projector(model_config)
-    predictor = components.build_predictor(
-        model_config, encoder, num_mask_tokens=len(config["mask"]["num_blocks"]), zero_init_mask_tokens=True
-    )
-    return VJEPA(encoder, predictor, projector=projector, **components.build_loss(config["loss"]))
+    num_masks = components.build_views(config["views"], encoder.grid_size, encoder.num_time_steps).num_masks
+    predictor = components.build_predictor(model_config, encoder, num_mask_tokens=num_masks, zero_init_mask_tokens=True)
+    return JEPA(encoder, predictor, projector=projector, **components.build_loss(config["loss"]))
 
 
 def build(
     config: dict[str, Any], device: torch.device, phase: str | None = None
-) -> tuple[VJEPA, torch.optim.Optimizer, torch.utils.data.DataLoader, int]:
-    """Builds the model, its optimiser and the training loader of data.dataset with the tube-mask collator.
+) -> tuple[JEPA, torch.optim.Optimizer, torch.utils.data.DataLoader, int]:
+    """Builds the model, its optimiser and the training loader of data.dataset, masked as views.type says.
 
     Args:
         config: config dict loaded from a yaml file.
@@ -75,27 +73,22 @@ def build(
 
     Returns:
         (model, optimizer, loader, num_classes). The optimiser's param groups have no learning rate or weight decay
-        set yet; the training loop sets both every step. The loader yields
-        (videos [B, 3, T, H, W], labels [B], context_idxs list of [B, N_context], target_idxs list of [B, N_target]).
+        set yet; the training loop sets both every step. The loader yields a `views.Batch` of clips.
     """
 
-    data_config, mask_config, model_config = config["data"], config["mask"], config["model"]
+    data_config, model_config = config["data"], config["model"]
 
     model = build_model(config).to(device)
 
-    collator = tube.TubeMaskCollator(
-        cast(int, model.context_encoder.grid_size),
-        cast(int, model.context_encoder.num_time_steps),
-        num_blocks=tuple(mask_config["num_blocks"]),
-        spatial_scales=tuple(mask_config["spatial_scales"]),
-        aspect_ratio=tuple(mask_config["aspect_ratio"]),
-        min_keep=mask_config["min_keep"],
+    encoder = model.context_encoder
+    view_maker = components.build_views(
+        config["views"], cast(int, encoder.grid_size), cast(int, encoder.num_time_steps)
     )
 
     augmentations = images.build_augmentations(data_config["augmentations"], model_config["image_size"], v2)
 
     train_set = load_clips(config, "train", augmentations, random_start=True)
-    loader = training.train_loader(train_set.dataset, data_config, collator)
+    loader = training.train_loader(view_maker.wrap(train_set.dataset), data_config, view_maker)
 
     # context encoder, projector and predictor are trained by gradients; their EMA copies arent.
     optimizer = training.build_optimizer(device, model.context_encoder, model.projector, model.predictor)
@@ -103,25 +96,11 @@ def build(
     return model, optimizer, loader, train_set.num_classes
 
 
-def training_step(model: VJEPA, batch: Sequence[Any], step: int) -> dict[str, torch.Tensor]:
-    """Returns {"loss": the loss to backpropagate, and its parts if regularised} for a batch on the model's device.
-
-    Args:
-        batch: (videos [B, 3, T, H, W], labels [B], context_idxs list of [B, N_context], target_idxs list of
-            [B, N_target]).
-        step: the optimiser step, which seeds the regulariser.
-    """
-
-    videos, _, context_idxs, target_idxs = batch
-    terms: dict[str, torch.Tensor] = model(videos, context_idxs, target_idxs, step)
-    return terms
-
-
 def log_media(
     path: pathlib.Path,
     tubelet_size: int,
     step: int,
-    batch: Sequence[Any],
+    batch: views.Batch,
     tokens: torch.Tensor,
     target: torch.Tensor,
     prediction: torch.Tensor,
@@ -130,22 +109,22 @@ def log_media(
     """Logs images of a training step for the viewer, drawn on the first frame of each tubelet of the first two clips.
 
     Args:
-        batch: (videos [B, 3, T, H, W], labels, context_idxs, target_idxs); the last mask type is the one drawn.
+        batch: clips, whose last mask is the one drawn.
         tokens: the target encoder's tokens of the batch, [B, N, D].
         target: what the loss compares the prediction with at every token, [B, N, P].
-        prediction: the predictor's output for the last mask type, [B, M, P].
+        prediction: the predictor's output for the last mask, every target stacked, [targets * B, M, P].
         prefix: goes before each kind of image; V-JEPA 2 gives its phase, whose steps start again.
     """
 
-    videos, _, context_idxs, target_idxs = batch
-    frames = videos[:2, :, ::tubelet_size].transpose(1, 2)
+    context_idx, target_idxs = batch.masks[-1]
+    frames = batch.inputs[:2, :, ::tubelet_size].transpose(1, 2)
     pictures = to_pixels(frames.flatten(0, 1))
     visualize.log_masked(
-        path, step, pictures, context_idxs[-1], [target_idxs[-1]], tokens, target, prediction, frames.size(1), prefix
+        path, step, pictures, context_idx, target_idxs, tokens, target, prediction, frames.size(1), prefix
     )
 
 
-def train(config: dict[str, Any]) -> VJEPA:
+def train(config: dict[str, Any]) -> JEPA:
     """Train V-JEPA in a new run directory and save a checkpoint after each epoch.
 
     Args:
@@ -194,7 +173,7 @@ def train(config: dict[str, Any]) -> VJEPA:
 
 
 def check(config: dict[str, Any]) -> None:
-    """Raises ValueError, in one line, for data settings, a predictor or a regulariser input that cannot work.
+    """Raises ValueError, in one line, for data settings, views, a predictor or a regulariser input that cannot work.
 
     The data settings are the dataset, the augmentations and the held-out videos.
     """
@@ -203,7 +182,7 @@ def check(config: dict[str, Any]) -> None:
     images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"], v2)
     if config["eval"]["knn_every"] is not None and not config["data"]["test_fraction"]:
         raise ValueError("eval.knn_every tests on held-out videos, but data.test_fraction is 0.")
-    components.check_predictor(config["model"], "positions")
+    components.check_masks(config, config["model"]["num_frames"] // config["model"]["tubelet_size"])
     components.check_regularizer_input(config["loss"])
 
 

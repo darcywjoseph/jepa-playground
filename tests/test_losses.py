@@ -9,11 +9,9 @@ from torch import nn
 
 from jepa_playground import components, losses, targets
 from jepa_playground.encoder import VisionTransformer
-from jepa_playground.masking.block import MultiBlockMaskCollator
-from jepa_playground.masking.tube import TubeMaskCollator
+from jepa_playground.jepa import JEPA
 from jepa_playground.predictor import Positions, RopeTransformerPredictor, TransformerPredictor
-from jepa_playground.variants.ijepa.model import IJEPA
-from jepa_playground.variants.vjepa.model import VJEPA
+from jepa_playground.views import Mask, MultiBlock3DViews, MultiBlockViews
 
 Loss = Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
 # Mean 0 and spread 1, so layer norm leaves it unchanged (up to its eps of 1e-5).
@@ -48,7 +46,7 @@ def tiny_ijepa(
     prediction_loss: Loss = losses.smooth_l1,
     target: targets.Target = targets.EMA,
     **parts: Any,
-) -> IJEPA:
+) -> JEPA:
     torch.manual_seed(0)
     vit = VisionTransformer(
         image_size=8, patch_size=patch_size, embedding_dimension=embedding_dimension, depth=1, num_heads=1
@@ -60,7 +58,7 @@ def tiny_ijepa(
         depth=1,
         num_heads=1,
     )
-    return IJEPA(vit, predictor, prediction_loss, target, **parts)
+    return JEPA(vit, predictor, prediction_loss, target, **parts)
 
 
 def tiny_vjepa(
@@ -68,7 +66,7 @@ def tiny_vjepa(
     embedding_dimension: int = 4,
     patch_size: int = 4,
     target: targets.Target = targets.EMA,
-) -> VJEPA:
+) -> JEPA:
     """V-JEPA, or with use_rope V-JEPA 2: the same model built from the 3D-RoPE parts."""
 
     torch.manual_seed(0)
@@ -90,7 +88,7 @@ def tiny_vjepa(
         num_heads=num_heads,
         num_time_steps=vit.num_time_steps,
     )
-    return VJEPA(vit, predictor, losses.l1, target)
+    return JEPA(vit, predictor, losses.l1, target)
 
 
 def test_ijepa_loss_is_smooth_l1_averaged_over_every_element() -> None:
@@ -102,7 +100,7 @@ def test_ijepa_loss_is_smooth_l1_averaged_over_every_element() -> None:
     context_idx = torch.tensor([[2], [1]])
     target_idxs = [torch.tensor([[0, 1], [2, 3]]), torch.tensor([[1, 3], [0, 2]])]
 
-    loss = model(torch.randn(2, 3, 8, 8), context_idx, target_idxs)["loss"]
+    loss = model(torch.randn(2, 3, 8, 8), [Mask(context_idx, target_idxs)])["loss"]
     assert loss.item() == pytest.approx(0.78125, rel=1e-4)
 
 
@@ -114,7 +112,7 @@ def test_ijepa_loss_without_target_normalization_compares_with_the_encoders_own_
     model.add_module("predictor", OffsetPredictor(torch.tensor([0.5, 1.0, 1.5, 2.0])))
     target_idxs = [torch.tensor([[0, 1], [2, 3]]), torch.tensor([[1, 3], [0, 2]])]
 
-    loss = model(torch.randn(2, 3, 8, 8), torch.tensor([[2], [1]]), target_idxs)["loss"]
+    loss = model(torch.randn(2, 3, 8, 8), [Mask(torch.tensor([[2], [1]]), target_idxs)])["loss"]
     assert loss.item() == pytest.approx(1.578125)
 
 
@@ -122,7 +120,8 @@ def test_ijepa_loss_is_zero_when_the_prediction_is_the_normalised_target() -> No
     model = tiny_ijepa()
     model.add_module("target_encoder", ConstantEncoder(num_tokens=4))
     model.add_module("predictor", OffsetPredictor(torch.zeros(4)))
-    loss = model(torch.randn(2, 3, 8, 8), torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])["loss"]
+    mask = Mask(torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])
+    loss = model(torch.randn(2, 3, 8, 8), [mask])["loss"]
     assert loss.item() == pytest.approx(0.0, abs=1e-8)
 
 
@@ -134,22 +133,24 @@ def test_ijepa_loss_over_several_blocks_is_the_mean_of_single_block_losses() -> 
     context_idx = torch.tensor([[0, 1, 4, 5], [10, 11, 14, 15]])
     blocks = [torch.tensor([[2, 3], [8, 9]]), torch.tensor([[12, 13], [6, 7]])]
 
-    single = [model(images, context_idx, [block])["loss"] for block in blocks]
-    torch.testing.assert_close(model(images, context_idx, blocks)["loss"], (single[0] + single[1]) / 2)
+    single = [model(images, [Mask(context_idx, [block])])["loss"] for block in blocks]
+    torch.testing.assert_close(model(images, [Mask(context_idx, blocks)])["loss"], (single[0] + single[1]) / 2)
 
 
-def test_vjepa_loss_averages_l1_over_every_element_then_over_mask_types() -> None:
+def test_vjepa_loss_averages_l1_over_every_element_then_over_masks() -> None:
     # Every number of token k is off by (k + 1) / 4, so tokens 0..7 give 0.25, 0.5, ..., 2.0.
-    # Mask type 1 (2 tokens a row): tokens 0..3 average 0.625.
-    # Mask type 2 (4 tokens a row): tokens 4..7 average 1.625. Plain mean of the two: 1.125.
+    # Mask 1 (2 tokens a row): tokens 0..3 average 0.625.
+    # Mask 2 (4 tokens a row): tokens 4..7 average 1.625. Plain mean of the two: 1.125.
     # Pooling all tokens before averaging would give 1.29, and summing over the 4 numbers would give 4.5.
     model = tiny_vjepa()
     model.add_module("target_encoder", ConstantEncoder(num_tokens=8))
     model.add_module("predictor", OffsetPredictor(torch.arange(1, 9) / 4))
-    context_idxs = [torch.tensor([[4], [5]]), torch.tensor([[0], [1]])]
-    target_idxs = [torch.tensor([[0, 1], [2, 3]]), torch.tensor([[4, 5, 6, 7], [4, 5, 6, 7]])]
+    masks = [
+        Mask(torch.tensor([[4], [5]]), [torch.tensor([[0, 1], [2, 3]])]),
+        Mask(torch.tensor([[0], [1]]), [torch.tensor([[4, 5, 6, 7], [4, 5, 6, 7]])]),
+    ]
 
-    loss = model(torch.randn(2, 3, 4, 8, 8), context_idxs, target_idxs)["loss"]
+    loss = model(torch.randn(2, 3, 4, 8, 8), masks)["loss"]
     assert loss.item() == pytest.approx(1.125, rel=1e-4)
 
 
@@ -158,7 +159,8 @@ def test_vjepa_loss_is_zero_when_the_prediction_is_the_normalised_target() -> No
     model = tiny_vjepa()
     model.add_module("target_encoder", ConstantEncoder(num_tokens=8))
     model.add_module("predictor", OffsetPredictor(torch.zeros(8)))
-    loss = model(torch.randn(2, 3, 4, 8, 8), [torch.tensor([[4], [5]])], [torch.tensor([[0, 1], [2, 3]])])["loss"]
+    mask = Mask(torch.tensor([[4], [5]]), [torch.tensor([[0, 1], [2, 3]])])
+    loss = model(torch.randn(2, 3, 4, 8, 8), [mask])["loss"]
     assert loss.item() == pytest.approx(0.0, abs=1e-4)
 
 
@@ -176,18 +178,17 @@ def test_a_prediction_loss_is_float32_under_bf16_and_its_gradient_reaches_the_pr
     assert prediction.grad is not None and prediction.grad.abs().sum() > 0
 
 
-def build(name: str) -> IJEPA | VJEPA:
+def build(name: str) -> JEPA:
     if name == "ijepa":
         return tiny_ijepa()
     return tiny_vjepa(use_rope=name == "vjepa2", embedding_dimension=24 if name == "vjepa2" else 4)
 
 
-def loss_on_fixed_batch(model: IJEPA | VJEPA) -> torch.Tensor:
+def loss_on_fixed_batch(model: JEPA, name: str) -> torch.Tensor:
     torch.manual_seed(1)
-    if isinstance(model, IJEPA):
-        return model(torch.randn(2, 3, 8, 8), torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])["loss"]
-    videos = torch.randn(2, 3, 4, 8, 8)
-    return model(videos, [torch.tensor([[4, 7], [5, 6]])], [torch.tensor([[0, 1], [2, 3]])])["loss"]
+    inputs = torch.randn(2, 3, 8, 8) if name == "ijepa" else torch.randn(2, 3, 4, 8, 8)
+    context_idx = torch.tensor([[2], [1]] if name == "ijepa" else [[4, 7], [5, 6]])
+    return model(inputs, [Mask(context_idx, [torch.tensor([[0, 1], [2, 3]])])])["loss"]
 
 
 MODELS = ["ijepa", "vjepa", "vjepa2"]
@@ -198,7 +199,7 @@ def test_gradients_reach_context_encoder_and_predictor_but_not_the_target_encode
     model = build(name)
     assert not any(param.requires_grad for param in model.target_encoder.parameters())
     model.target_encoder.requires_grad_(True)
-    loss_on_fixed_batch(model).backward()
+    loss_on_fixed_batch(model, name).backward()
 
     for param in [*model.context_encoder.parameters(), *model.predictor.parameters()]:
         assert param.grad is not None
@@ -244,14 +245,14 @@ def test_update_target_encoder_moves_toward_the_context_encoder_by_momentum(
 
 def test_ijepa_loss_with_real_masks_is_finite_and_drops_after_one_step() -> None:
     model = tiny_ijepa(embedding_dimension=12, patch_size=2)
-    collator = MultiBlockMaskCollator(4, num_target_blocks=2, target_scale=(0.15, 0.2))
+    view_maker = MultiBlockViews(4, num_target_blocks=2, target_scale=(0.15, 0.2))
     torch.manual_seed(1)
-    images, _, context_idx, target_idxs = collator([(torch.randn(3, 8, 8), label) for label in range(2)])
+    batch = view_maker([(torch.randn(3, 8, 8), label) for label in range(2)])
     optimizer = torch.optim.AdamW([*model.context_encoder.parameters(), *model.predictor.parameters()], lr=1e-3)
 
     losses = []
     for _ in range(2):
-        loss = model(images, context_idx, target_idxs)["loss"]
+        loss = model(batch.inputs, batch.masks)["loss"]
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
@@ -265,14 +266,14 @@ def test_ijepa_loss_with_real_masks_is_finite_and_drops_after_one_step() -> None
 @pytest.mark.parametrize("use_rope", [False, True], ids=["vjepa", "vjepa2"])
 def test_vjepa_loss_with_real_masks_is_finite_and_drops_after_one_step(use_rope: bool) -> None:
     model = tiny_vjepa(use_rope=use_rope, embedding_dimension=24, patch_size=2)
-    collator = TubeMaskCollator(4, 2, num_blocks=(2, 1), spatial_scales=(0.15, 0.5))
+    view_maker = MultiBlock3DViews(4, 2, num_target_blocks=(2, 1), spatial_scales=(0.15, 0.5))
     torch.manual_seed(1)
-    videos, _, context_idxs, target_idxs = collator([(torch.randn(3, 4, 8, 8), label) for label in range(2)])
+    batch = view_maker([(torch.randn(3, 4, 8, 8), label) for label in range(2)])
     optimizer = torch.optim.AdamW([*model.context_encoder.parameters(), *model.predictor.parameters()], lr=1e-3)
 
     losses = []
     for _ in range(2):
-        loss = model(videos, context_idxs, target_idxs)["loss"]
+        loss = model(batch.inputs, batch.masks)["loss"]
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
@@ -283,9 +284,8 @@ def test_vjepa_loss_with_real_masks_is_finite_and_drops_after_one_step(use_rope:
     assert losses[1] < losses[0]
 
 
-@pytest.mark.parametrize("model", [IJEPA, VJEPA])
 @pytest.mark.parametrize("use_rope", [False, True], ids=["sincos", "rope"])
-def test_an_encoder_with_a_class_token_is_refused(model: type[IJEPA] | type[VJEPA], use_rope: bool) -> None:
+def test_an_encoder_with_a_class_token_is_refused(use_rope: bool) -> None:
     vit = components.ENCODERS["vit_rope" if use_rope else "vit"](
         image_size=8, patch_size=2, embedding_dimension=24, depth=1, num_heads=2, class_token=True
     )
@@ -294,4 +294,4 @@ def test_an_encoder_with_a_class_token_is_refused(model: type[IJEPA] | type[VJEP
     )
 
     with pytest.raises(ValueError, match="class_token=False"):
-        model(vit, predictor, losses.l1)
+        JEPA(vit, predictor, losses.l1)

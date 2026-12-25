@@ -2,13 +2,19 @@
 
 import functools
 import inspect
+import logging
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, TypeVar, cast
 
 import torch
+import yaml
 from torch import nn
+from torch.utils.data import Dataset
 
-from jepa_playground import encoder, losses, predictor, projector, regularizers, targets
+from jepa_playground import encoder, losses, predictor, projector, regularizers, targets, views
+from jepa_playground.config import import_outside, outside_code
+
+logger = logging.getLogger(__name__)
 
 Part = TypeVar("Part")
 
@@ -36,6 +42,8 @@ PREDICTOR_SIZES = {
     "state_dimension",
     "conditioning_dimension",
 }
+# what a view maker's constructor may ask for that no views setting gives.
+VIEW_SIZES = {"grid_size", "num_time_steps"}
 PREDICTION_LOSSES = {"smooth_l1": losses.smooth_l1, "l1": losses.l1, "mse": losses.mse}
 REGULARIZERS = {"none": None, "sigreg": regularizers.sigreg, "vicreg": regularizers.vicreg}
 # whether the regulariser also sees the target's embeddings.
@@ -106,6 +114,50 @@ def build_projector(model_config: dict[str, Any]) -> nn.Module:
         activation=lookup(ACTIVATIONS, model_config["projector_activation"], "model.projector_activation"),
         dimension=model_config["projector_dimension"],
     )
+
+
+def view_maker(name: str) -> type[views.ViewMaker]:
+    """Returns the class views.type names: a shipped one by its name in `VIEWS`, or another as module.Class.
+
+    Raises:
+        ValueError: if there is no such class, or it is not a view maker.
+    """
+
+    if name in views.VIEWS:
+        return views.VIEWS[name]
+    hint = (
+        f"Set it to one of: {', '.join(views.VIEWS)}, or to a class of your own, as module.Class from the directory "
+        "you run in."
+    )
+    module, _, class_name = str(name).rpartition(".")
+    if not module:
+        raise ValueError(f"views.type is {name!r}, which is not known. {hint}")
+    part = getattr(import_outside(module, "views.type", name, hint), class_name, None)
+    if not isinstance(part, type):
+        raise ValueError(f"views.type is {name!r}, and {module} has no class {class_name!r}. {hint}")
+    if not (hasattr(part, "provides") and hasattr(part, "wrap")):
+        raise ValueError(
+            f"views.type is {name!r}, which is not a view maker. Make it a subclass of "
+            "jepa_playground.views.MaskedViews."
+        )
+    return cast(type[views.ViewMaker], part)
+
+
+def build_views(views_config: dict[str, Any], grid_size: int, num_time_steps: int = 1) -> views.CheckedViews:
+    """Returns the view maker views.type names, given the other settings of the section and the sizes it takes.
+
+    Args:
+        views_config: the config's views section.
+        grid_size: patches along a side of the encoder's input.
+        num_time_steps: tubelets along time of a clip, 1 for an image.
+    """
+
+    name = views_config["type"]
+    part = view_maker(name)
+    available = {**views_config, "grid_size": grid_size, "num_time_steps": num_time_steps}
+    with outside_code("views.type", name):
+        maker = part(**{key: available[key] for key in constructor_arguments(part) if key in available})
+    return views.CheckedViews(maker, name, tokens_per_input=grid_size**2 * num_time_steps)
 
 
 def constructor_arguments(part: type) -> dict[str, inspect.Parameter]:
@@ -223,6 +275,106 @@ def check_predictor(model_config: dict[str, Any], provides: str) -> None:
         raise ValueError(f"model.predictor is {name!r}, which needs {', '.join(missing)}, not in this method's config.")
 
 
+def check_views(views_config: dict[str, Any]) -> None:
+    """Raises ValueError unless the views section has every setting its view maker needs and none it does not take."""
+
+    name = views_config["type"]
+    taken = {
+        key: argument for key, argument in constructor_arguments(view_maker(name)).items() if key not in VIEW_SIZES
+    }
+    unknown = [f"views.{key}" for key in views_config if key != "type" and key not in taken]
+    if unknown:
+        raise ValueError(
+            f"views.type is {name!r}, which does not take {', '.join(unknown)}. "
+            f"It takes: {', '.join(taken) or 'none'}. "
+            "In the config file, give views the settings of its type and no others."
+        )
+    missing = [
+        f"views.{key}"
+        for key, argument in taken.items()
+        if argument.default is argument.empty and key not in views_config
+    ]
+    if missing:
+        raise ValueError(f"views.type is {name!r}, which needs {', '.join(missing)} in the config file.")
+
+
+def record_view_defaults(config: dict[str, Any]) -> None:
+    """Sets, in place, the views settings the config leaves out to the defaults of its view maker.
+
+    A run's saved config then holds the values it trained with, and a changed default is a changed setting.
+
+    Raises:
+        ValueError: if there is no such view maker or a YAML file cannot hold one of its defaults.
+    """
+
+    if "views" not in config:
+        return
+    section = config["views"]
+    name = section["type"]
+    for key, argument in constructor_arguments(view_maker(name)).items():
+        if key in VIEW_SIZES or key in section or argument.default is argument.empty:
+            continue
+        try:
+            # as reading the saved config gives it back: a tuple as a list.
+            section[key] = yaml.safe_load(yaml.safe_dump(argument.default))
+        except yaml.YAMLError:
+            raise ValueError(
+                f"views.type is {name!r}, whose default for {key} is {argument.default!r}, which a config file cannot "
+                "hold. Make it a number, a string, a boolean, null, or a list or mapping of those."
+            ) from None
+
+
+def check_masks(config: dict[str, Any], num_time_steps: int = 1) -> None:
+    """Raises ValueError for views or a predictor that a method predicting masked positions cannot use.
+
+    Args:
+        num_time_steps: tubelets along time of the clips it trains on, 1 for images.
+    """
+
+    model, name = config["model"], config["views"]["type"]
+    part = view_maker(name)
+    if part.provides != "positions":
+        raise ValueError(f"views.type is {name!r}, which makes no masks, but this method predicts masked positions.")
+    if num_time_steps > 1 and "num_time_steps" not in constructor_arguments(part):
+        raise ValueError(f"views.type is {name!r}, which masks images, but this method trains on clips.")
+    maker = build_views(config["views"], model["image_size"] // model["patch_size"], num_time_steps)
+    check_predictor(model, part.provides)
+    frames = [model["num_frames"]] if "num_frames" in model else []
+    try_batch(maker, (3, *frames, model["image_size"], model["image_size"]), config["data"]["batch_size"])
+
+
+def try_batch(maker: views.CheckedViews, input_shape: Sequence[int], batch_size: int) -> None:
+    """Makes one batch of noise and leaves torch's generator as it was. Warns of targets the context shows.
+
+    Raises:
+        ValueError: if a model cannot train on the batch, or the package refuses to make it.
+        OutsideError: if the view maker's own code raises an error.
+    """
+
+    chosen = f"views.type is {maker.name!r}"
+    with torch.random.fork_rng(devices=[]):
+        noise = cast(Dataset, [(torch.randn(*input_shape), 0)] * batch_size)
+        try:
+            data: Any = maker.wrap(noise)
+            samples = [data[index % len(data)] for index in range(batch_size)]
+        except Exception as error:  # its wrap may need what only the real dataset has.
+            logger.warning(
+                f"{chosen}, whose wrap does not take a list of (input, label) pairs, so no batch was tried before "
+                f"the run: {error}"
+            )
+            return
+        try:
+            batch = maker(samples)
+        except RuntimeError as error:
+            raise ValueError(f"{chosen}, which cannot make a batch: {error}") from error
+    shown = views.visible_share(batch.masks)
+    if shown:
+        logger.warning(
+            f"{chosen}, whose context shows {shown:.1%} of the tokens to predict in the one batch tried before the "
+            "run. Later batches are not checked for this."
+        )
+
+
 def check_num_frames(key: str, num_frames: int, tubelet_size: int) -> None:
     """Raises ValueError unless tubelets fill a clip of the num_frames that config key gives, or it is one image."""
 
@@ -245,6 +397,8 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
         section, name = key.split(".")
         if name in config.get(section, {}):
             lookup(registry, config[section][name], key)
+    if "views" in config:
+        check_views(config["views"])
     model = config.get("model", {})
     for heads, name in (("num_heads", "embedding_dimension"), ("predictor_num_heads", "predictor_dimension")):
         if heads in model and name in model and model[name] % model[heads]:

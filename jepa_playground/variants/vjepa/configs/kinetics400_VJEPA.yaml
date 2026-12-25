@@ -25,10 +25,11 @@ data:
   num_workers: 0
   fake_data: false
 
-mask:
-  num_blocks: [8, 2]
-  spatial_scales: [0.15, 0.7]
-  aspect_ratio: [0.75, 1.5]
+views:
+  type: multiblock_3d # a key of VIEWS in jepa_playground.views
+  num_target_blocks: [8, 2] # merged into one target, for each mask
+  spatial_scales: [0.15, 0.7] # share of a frame each of those blocks covers, for each mask
+  target_aspect_ratio: [0.75, 1.5]
   min_keep: 4
 
 model:

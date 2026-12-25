@@ -227,7 +227,10 @@ def test_lacking_names_the_overridden_settings_a_config_does_not_have() -> None:
     assert lacking(RUN, ["model.depth=3", "model.projector=mlp", "loss.target=ema"]) == ["model.projector"]
 
 
-def test_a_run_listed_as_new_is_stale_once_the_base_has_every_setting_it_overrides() -> None:
+def test_a_run_listed_as_new_is_stale_once_the_base_has_every_setting_it_overrides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(ONLY, "base", {})
     shipped, *_ = arguments("ijepa", "projector", "base")
     now = load_config(shipped)
     before = {**now, "model": {key: value for key, value in now["model"].items() if key != "projector"}}
