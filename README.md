@@ -120,7 +120,7 @@ jepa-playground results runs/*      # one table, averaged over runs that differ 
 jepa-playground bench ijepa.yaml    # time the training step and the data loader separately
 ```
 
-With `logging.snapshot_every` set, training also keeps snapshots of the weights. `checkpoint=all` evaluates each one, and `jepa-playground results runs/*/snapshots` shows the results by training step.
+With `logging.snapshot_every` set, training also keeps snapshots of the weights. `jepa-playground eval <run> checkpoint=all` evaluates each one, and `jepa-playground results runs/*/snapshots` shows the results by training step.
 
 ## Viewer
 
