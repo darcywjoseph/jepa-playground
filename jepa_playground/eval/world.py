@@ -22,6 +22,12 @@ SHEET_COLUMNS = 10
 LOGGED_HORIZONS = (1, 3, 5)
 
 
+def _order(dataset: EpisodeDataset, seed: int) -> Tensor:
+    """Returns the windows of dataset in the random order they are drawn in, [N]."""
+
+    return torch.randperm(len(dataset), generator=torch.Generator().manual_seed(seed))
+
+
 def _windows(
     dataset: EpisodeDataset, count: int, seed: int, pixel_steps: Sequence[int] | None = None
 ) -> dict[str, Tensor]:
@@ -32,9 +38,8 @@ def _windows(
 
     if not len(dataset):
         raise ValueError("the held-out episodes hold no window this long; hold more out or ask for shorter windows.")
-    order = torch.randperm(len(dataset), generator=torch.Generator().manual_seed(seed))[:count]
     windows = []
-    for index in order:
+    for index in _order(dataset, seed)[:count]:
         window = dataset[int(index)]
         if pixel_steps is not None:
             # indexing copies the kept steps, so the rest of the window's frames are freed before the next is read.
@@ -204,8 +209,23 @@ def rollout_error(
     return {**metrics, **{f"copy_mse_h{h + 1}": float(value) for h, value in enumerate(copy)}}
 
 
+def _other_actions(dataset: EpisodeDataset, count: int, seed: int) -> Tensor:
+    """Returns the actions of another episode for each window `_windows` draws: those of the next in the same order."""
+
+    order = _order(dataset, seed)
+    episodes = dataset.episode_ids[order]
+    others = [
+        order[(position + int((episodes.roll(-position) != episodes[position]).nonzero()[0])) % len(order)]
+        for position in range(min(count, len(order)))
+    ]
+    return torch.stack([dataset[int(index)]["action"] for index in others])
+
+
 def logged_windows(episodes: Callable[[int], EpisodeDataset], num_steps: int, count: int) -> dict[str, Tensor] | None:
-    """Returns the windows a run measures `action_metrics` on, or None, with a warning, if there are fewer than two.
+    """Returns the windows a run measures `action_metrics` on, or None, with a warning, if there are none.
+
+    "other_action" holds the actions of a window of another episode for each, since those of the same episode are often
+    alike. It is left out, with a warning, if all the windows are of one episode.
 
     Args:
         episodes: episodes(T) returns the windows of T steps to draw from, model.action_block rows apart.
@@ -215,13 +235,22 @@ def logged_windows(episodes: Callable[[int], EpisodeDataset], num_steps: int, co
     """
 
     wanted = max(num_steps, LOGGED_HORIZONS[-1] + 1)
-    for steps in range(wanted, num_steps - 1, -1):
-        dataset = episodes(steps)
-        if len(dataset) >= 2:
+    for fewest_episodes in (2, 1):
+        for steps in range(wanted, num_steps - 1, -1):
+            dataset = episodes(steps)
+            if len(dataset.episode_ids.unique()) < fewest_episodes:
+                continue
             if steps < wanted:
                 logger.warning(f"The episodes are short, so no rollout error is logged beyond {steps - 1} actions.")
-            return _windows(dataset, count, seed=0)
-    logger.warning(f"No two windows of {num_steps} steps are held out, so the action signals are not logged.")
+            data = _windows(dataset, count, seed=0)
+            if fewest_episodes == 2:
+                return {**data, "other_action": _other_actions(dataset, count, seed=0)}
+            logger.warning(
+                "The held-out windows are all of one episode, whose actions are too alike to tell whether the "
+                "predictor reads them, so shuffled_action_loss is not logged."
+            )
+            return data
+    logger.warning(f"No window of {num_steps} steps is held out, so the action signals are not logged.")
     return None
 
 
@@ -239,8 +268,8 @@ def action_metrics(
 
     Returns:
         "true_action_loss": the prediction loss on the windows.
-        "shuffled_action_loss": the same with every window given the actions of another, and its own frames and states.
-            A predictor that ignores the actions scores the same on both.
+        "shuffled_action_loss": the same with every window given its "other_action", and its own frames and states. A
+            predictor that ignores the actions scores the same on both. Missing if the windows have no such column.
         "rollout_mse_h<h>": what `rollout_error` calls mse_h<h>, for each h of LOGGED_HORIZONS the windows hold.
     """
 
@@ -248,12 +277,10 @@ def action_metrics(
         if latents is None:
             latents = encode(model, data["pixels"], device)
         states = data["proprio"][:, :num_steps].to(device) if "proprio" in data else None
-        actions = data["action"][:, : num_steps - 1].to(device)
-        # the windows are in random order, so the next one is as good as any other, and none keeps its own actions.
-        given = {"true": actions, "shuffled": actions.roll(1, dims=0)}
         metrics = {
-            f"{name}_action_loss": model.latent_loss(latents[:, :num_steps], taken, states).item()
-            for name, taken in given.items()
+            name: model.latent_loss(latents[:, :num_steps], data[key][:, : num_steps - 1].to(device), states).item()
+            for name, key in (("true_action_loss", "action"), ("shuffled_action_loss", "other_action"))
+            if key in data
         }
         steps = LOGGED_HORIZONS[-1] + 1
         rolled = {key: column[:, :steps] for key, column in data.items()}

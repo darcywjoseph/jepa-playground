@@ -21,7 +21,7 @@ from jepa_playground.variants.vjepa2.model_ac import VJEPA2AC
 from tests.conftest import as_overrides, shipped_config
 from tests.test_bench import tiny_config
 from tests.test_signals import build, records
-from tests.test_train_smoke import AC_CONFIG, LEWM_CONFIG, same_state
+from tests.test_train_smoke import AC_CONFIG, ACTION_SIGNALS, LEWM_CONFIG, same_state
 
 CPU = torch.device("cpu")
 
@@ -46,7 +46,8 @@ def test_the_signals_of_lewm_worked_out_by_hand() -> None:
     positions = actions.cumsum(dim=1) - actions
     actions[:, -1] = torch.nan  # an episode's last step has none
 
-    metrics = world.action_metrics(model, {"action": actions}, 3, CPU, latents=positions)
+    windows = {"action": actions, "other_action": actions.roll(1, dims=0)}
+    metrics = world.action_metrics(model, windows, 3, CPU, latents=positions)
 
     assert metrics == pytest.approx(
         {
@@ -72,7 +73,8 @@ def test_the_signals_of_the_action_conditioned_vjepa2_worked_out_by_hand() -> No
     states = torch.tensor([0.5, 0.5, -0.5]).view(3, 1, 1).repeat(1, 2, 1)
     actions = torch.tensor([[1.0, torch.nan], [-1.0, torch.nan], [0.1, torch.nan]]).unsqueeze(-1)
 
-    metrics = world.action_metrics(model, {"action": actions, "proprio": states}, 2, CPU, latents=tokens)
+    windows = {"action": actions, "other_action": actions.roll(1, dims=0), "proprio": states}
+    metrics = world.action_metrics(model, windows, 2, CPU, latents=tokens)
 
     # given 0.1, 1 and -1 but their own frames and states, only the second window turns the wrong way and misses by 2.
     # The teacher-forced term and the rollout of one step are the same here, and the loss is their sum.
@@ -105,7 +107,7 @@ def test_the_signals_are_measured_in_eval_mode_and_leave_the_model_and_the_rando
     [
         (32, 6, [1, 3, 5], None),
         (4, 4, [1, 3], "no rollout error is logged beyond 3 actions"),
-        (2, None, [], "No two windows of 3 steps"),
+        (2, None, [], "No window of 3 steps"),
     ],
 )
 def test_short_episodes_leave_out_the_long_horizons_and_then_the_signals_and_the_run_says_so(
@@ -126,6 +128,54 @@ def test_short_episodes_leave_out_the_long_horizons_and_then_the_signals_and_the
     model = VJEPA2AC(nn.Identity(), NoPredictor(), toy_world.step, 1, losses.l1)  # type: ignore[arg-type]
     metrics = world.action_metrics(model, windows, 3, CPU, latents=torch.randn(len(windows["action"]), steps, 1, 2))
     assert [name for name in metrics if "rollout" in name] == [f"rollout_mse_h{h}" for h in horizons]
+
+
+def marked_episodes(lengths: list[int]) -> list[dict[str, torch.Tensor]]:
+    """Episodes whose every action is their number."""
+
+    return [
+        {"action": torch.full((length, 1), float(number)), "pixels": torch.zeros(length, 1, 1, 3, dtype=torch.uint8)}
+        for number, length in enumerate(lengths)
+    ]
+
+
+# in the last two one episode has nearly all the windows, so all four drawn are of it.
+@pytest.mark.parametrize("lengths", [[9, 9, 9], [200, 6], [6, 200]])
+def test_each_window_is_given_the_actions_of_another_episode_whenever_there_are_two(lengths: list[int]) -> None:
+    made = marked_episodes(lengths)
+    stream = torch.get_rng_state()
+
+    windows, again = (world.logged_windows(lambda steps: Episodes.from_episodes(made, steps), 3, 4) for _ in range(2))
+
+    assert windows is not None and again is not None and len(windows["action"]) == 4
+    assert (windows["other_action"] != windows["action"]).all()
+    assert torch.equal(windows["other_action"], again["other_action"])
+    assert torch.equal(torch.get_rng_state(), stream)
+    if 200 in lengths:
+        assert len(windows["action"].unique()) == 1
+
+
+def test_shorter_windows_are_used_if_only_one_episode_is_long_enough_for_the_longest_horizon() -> None:
+    made = marked_episodes([9, 4])
+
+    windows = world.logged_windows(lambda steps: Episodes.from_episodes(made, steps), 3, 4)
+
+    assert windows is not None and windows["action"].shape[1] == 4
+    assert (windows["other_action"] != windows["action"]).all()
+
+
+def test_a_single_held_out_episode_leaves_out_the_shuffled_loss_alone_and_the_run_says_so(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    config = tiny_config("vjepa2_ac", tmp_path / "no-data")
+    config["data"]["held_out_episodes"] = 1
+    config["optimization"].update(max_steps=2)
+
+    variants.METHODS["vjepa2_ac"].train(config)  # type: ignore[misc]
+
+    assert len([message for message in caplog.messages if "all of one episode" in message]) == 1
+    for reading in records(config):
+        assert ACTION_SIGNALS - reading.keys() == {"shuffled_action_loss"}
 
 
 @pytest.mark.parametrize(
