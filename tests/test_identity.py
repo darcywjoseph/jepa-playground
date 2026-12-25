@@ -1,5 +1,6 @@
 """The comparisons behind tests/identity.py: which differences between two trees it reports."""
 
+import itertools
 import json
 import pathlib
 from typing import Any
@@ -8,7 +9,18 @@ import pytest
 import torch
 
 from jepa_playground.config import config_files, load_config
-from tests.identity import DATA, NEEDED, RUNS, ambiguous, arguments, cases, compare_configs, compare_runs
+from tests.identity import (
+    DATA,
+    JOBS,
+    NEEDED,
+    RUNS,
+    ambiguous,
+    arguments,
+    cases,
+    compare_configs,
+    compare_runs,
+    settings,
+)
 
 LINES = [{"step": 0, "loss": 0.5}, {"step": 1, "loss": 0.25}, {"step": 1, "knn_acc": 0.75}]
 WEIGHTS = {"encoder.weight": torch.arange(6.0).view(2, 3), "encoder.count": torch.tensor(3)}
@@ -138,6 +150,19 @@ def test_no_run_could_train_the_same_from_the_wrong_setting(run: str) -> None:
     config = load_config(path, overrides)
 
     assert ambiguous(config, [load_config(name) for name in config_files()], NEEDED.get(run, ())) == []
+
+
+@pytest.mark.parametrize("method", JOBS)
+def test_no_two_switches_agree_in_every_run_of_a_method(method: str) -> None:
+    # `ambiguous` cannot ask this of one run: of any three switches two are equal.
+    runs = []
+    for name in RUNS[method]:
+        path, *overrides = arguments(method, name, "branch", "data")
+        runs.append({key: value for key, value in settings(load_config(path, overrides)) if type(value) is bool})
+    values = {key: [run[key] for run in runs] for key in runs[0]}
+    varied = {key: seen for key, seen in values.items() if len(set(seen)) > 1}
+
+    assert [pair for pair in itertools.combinations(varied, 2) if varied[pair[0]] == varied[pair[1]]] == []
 
 
 RUN: dict[str, dict[str, Any]] = {

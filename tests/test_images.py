@@ -170,6 +170,15 @@ def test_a_folder_of_images_of_any_size_loads_at_the_asked_size_with_its_classes
     assert [train.dataset[index][1] for index in (0, 4, 8)] == [0, 1, 2]
 
 
+@pytest.mark.parametrize(("split", "size"), [("train", 12), ("test", 9)])
+def test_load_split_reads_the_split_it_is_asked_for(split: str, size: int, tmp_path: pathlib.Path) -> None:
+    root = image_folder(tmp_path / "mine", ("train",))
+    image_folder(root, ("test",), per_class=3)
+    config = shipped_config(IJEPA_CONFIG, ["data.dataset=folder", f"data.data_dir={root}"])
+
+    assert len(cast(Sized, images.load_split(config, split).dataset)) == size
+
+
 def test_a_test_folder_missing_a_class_keeps_the_labels_of_the_train_folder(tmp_path: pathlib.Path) -> None:
     root = image_folder(tmp_path / "mine", ("train", "test"))
     shutil.rmtree(root / "test" / "class1")

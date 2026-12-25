@@ -118,8 +118,8 @@ RUNS = {
     },
     "lejepa": {
         "shipped": f"{SIGREG} {WORKERS}",
-        "vicreg": f"{VICREG} model.class_token=false model.learned_positions=false",
-        "none": "loss.regularizer=none optimization.max_steps=25",
+        "vicreg": f"{VICREG} model.class_token=false",
+        "none": "loss.regularizer=none model.learned_positions=false optimization.max_steps=25",
         "imagenette": f"{SIGREG} {REAL_IMAGES} data.dataset=imagenette",
     },
     "lewm": {

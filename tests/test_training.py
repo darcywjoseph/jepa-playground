@@ -80,6 +80,13 @@ def test_build_optimizer_trains_every_module_and_decays_biases_and_norms_only_wh
     assert decays == {weight: 0.1, bias: rest, **dict.fromkeys(modules[1].parameters(), rest)}
 
 
+@pytest.mark.parametrize(("device", "fused"), [("cuda", True), ("cpu", None)])
+def test_build_optimizer_uses_the_fused_kernel_on_cuda_only(device: str, fused: bool | None) -> None:
+    optimizer = training.build_optimizer(torch.device(device), torch.nn.Linear(2, 2))
+
+    assert [group["fused"] for group in optimizer.param_groups] == [fused, fused]
+
+
 def test_a_loader_with_workers_keeps_them_and_draws_each_item_from_its_own_seed() -> None:
     loader = training.train_loader(Noise(), {"batch_size": 4, "num_workers": 2}, with_noise)
     torch.manual_seed(0)
