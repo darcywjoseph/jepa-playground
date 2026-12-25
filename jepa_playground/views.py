@@ -62,10 +62,15 @@ class ViewMaker(Protocol):
 
 
 class MaskedViews:
-    """The base of a masking scheme, which only has to write `sample_masks`."""
+    """The base of a masking scheme, which only has to write `sample_masks`.
+
+    Attributes:
+        tokens_per_input: how many tokens the encoder makes of an input, which `components.build_views` sets.
+    """
 
     provides: str | None = "positions"
     num_masks = 1
+    tokens_per_input: int | None = None
 
     def wrap(self, dataset: Dataset) -> Dataset:
         """Returns dataset as it is."""
@@ -73,15 +78,32 @@ class MaskedViews:
         return dataset
 
     def sample_masks(self, batch_size: int) -> list[Mask]:
-        """Returns num_masks masks for batch_size inputs, drawn from torch's generator so that a seed repeats them."""
+        """Returns num_masks masks for batch_size inputs, drawn from torch's generator so that a seed repeats them.
 
-        raise NotImplementedError
+        `check_masks` says what a mask must hold.
+        """
+
+        raise NotImplementedError("it is not written, and a masking scheme needs it")
+
+    def draw_masks(self, batch_size: int) -> list[Mask]:
+        """Returns the masks `sample_masks` draws.
+
+        Raises:
+            ValueError: if `check_masks` refuses them.
+        """
+
+        masks = self.sample_masks(batch_size)
+        try:
+            check_masks(masks, self.num_masks, batch_size, self.tokens_per_input)
+        except ValueError as error:
+            raise ValueError(f"{type(self).__name__}.sample_masks: {error}") from None
+        return masks
 
     def __call__(self, samples: list) -> Batch:
         """Batches (input, label) pairs and masks them."""
 
         inputs, labels = default_collate(samples)
-        return Batch(inputs, labels, self.sample_masks(len(inputs)))
+        return Batch(inputs, labels, self.draw_masks(len(inputs)))
 
 
 class MultiBlockViews(MaskedViews):
@@ -238,6 +260,71 @@ class MultiBlock3DViews(MaskedViews):
 
 
 VIEWS: dict[str, type[ViewMaker]] = {"multiblock": MultiBlockViews, "multiblock_3d": MultiBlock3DViews}
+
+
+def check_masks(masks: Sequence[Mask], num_masks: int, batch_size: int, tokens_per_input: int | None = None) -> None:
+    """Raises ValueError unless there are num_masks masks a model can train on, each for batch_size inputs.
+
+    Every index tensor has a row per input, of at least one token and none twice. The targets of a mask have one size.
+    A target may share tokens with the context, but an input must have one to predict that is not in its context.
+
+    Args:
+        tokens_per_input: what every index must be below; None leaves that unchecked.
+    """
+
+    if not isinstance(masks, list | tuple) or not all(isinstance(mask, Mask) for mask in masks):
+        raise ValueError("it must return a list of views.Mask.")
+    if len(masks) != num_masks:
+        raise ValueError(f"it returned {len(masks)} masks, but num_masks is {num_masks}.")
+
+    for number, (context_idx, target_idxs) in enumerate(masks):
+        if not isinstance(target_idxs, list | tuple) or len(target_idxs) == 0:
+            raise ValueError(f"target_idxs of mask {number} must be a list with a tensor for each target.")
+        named = {"context_idx": context_idx, **{f"target_idxs[{i}]": idx for i, idx in enumerate(target_idxs)}}
+        for name, idx in named.items():
+            _check_indices(f"{name} of mask {number}", idx, batch_size, tokens_per_input)
+        sizes = [idx.size(1) for idx in target_idxs]
+        if len(set(sizes)) > 1:
+            raise ValueError(f"the targets of mask {number} have {sizes} tokens, but must all have the same number.")
+        if _visible(context_idx, target_idxs).all(dim=1).any():
+            raise ValueError(f"mask {number} has an input whose targets are all in its context, so it hides nothing.")
+
+
+def _check_indices(name: str, idx: Tensor, batch_size: int, tokens_per_input: int | None) -> None:
+    """Raises ValueError, starting with name, unless idx is a [batch_size, n] tensor of different tokens in each row."""
+
+    if not isinstance(idx, Tensor) or idx.dtype != torch.long:
+        found = idx.dtype if isinstance(idx, Tensor) else type(idx).__name__
+        raise ValueError(f"{name} must be a tensor of token indices, of dtype torch.int64, not {found}.")
+    if idx.ndim != 2 or len(idx) != batch_size or idx.size(1) == 0:
+        raise ValueError(
+            f"{name} has shape {list(idx.shape)}, but must have {batch_size} rows, one for each input of the batch, "
+            "of at least one token."
+        )
+    ordered = idx.sort(dim=1).values
+    lowest, highest = int(ordered[:, 0].min()), int(ordered[:, -1].max())
+    if lowest < 0 or (tokens_per_input is not None and highest >= tokens_per_input):
+        allowed = (
+            "below 0" if tokens_per_input is None else f"outside 0 to {tokens_per_input - 1}, the tokens of an input"
+        )
+        raise ValueError(f"{name} has the index {lowest if lowest < 0 else highest}, {allowed}.")
+    if (ordered[:, 1:] == ordered[:, :-1]).any():
+        raise ValueError(f"{name} has a token twice for one input.")
+
+
+def _visible(context_idx: Tensor, target_idxs: Sequence[Tensor]) -> Tensor:
+    """Returns which of the tokens of every target, side by side, are in the context of their input."""
+
+    targets = torch.cat(list(target_idxs), dim=1)
+    size = int(max(context_idx.max(), targets.max())) + 1
+    shown = context_idx.new_zeros(len(context_idx), size, dtype=torch.bool).scatter_(1, context_idx, True)
+    return shown.gather(1, targets)
+
+
+def visible_share(masks: Sequence[Mask]) -> float:
+    """Returns the share of the tokens to predict that the context already shows."""
+
+    return torch.cat([_visible(*mask).flatten() for mask in masks]).float().mean().item()
 
 
 def stack_indices(masks: list[Tensor]) -> Tensor:

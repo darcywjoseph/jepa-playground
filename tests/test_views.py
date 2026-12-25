@@ -1,6 +1,7 @@
 """The shipped view makers, and ones from outside the package."""
 
 import pathlib
+import re
 import subprocess
 import sys
 from typing import Any
@@ -10,7 +11,7 @@ import torch
 import yaml
 from torch.utils.data import Dataset, Subset
 
-from jepa_playground import training
+from jepa_playground import components, training
 from jepa_playground.config import load_config
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
@@ -322,7 +323,8 @@ def test_a_mask_in_a_file_of_ones_own_trains_and_is_evaluated_and_benchmarked_fr
     assert status == 0, output
     assert len(list((tmp_path / "runs/rows/media/masks").iterdir())) == 2
     drawn = [line.split() for line in (tmp_path / "drawn.txt").read_text().splitlines()]
-    assert len({process for process, _ in drawn}) >= 2 and {num_rows for _, num_rows in drawn} == {"2"}
+    # the command itself tries one batch, and each worker draws its own.
+    assert len({process for process, _ in drawn}) == 3 and {num_rows for _, num_rows in drawn} == {"2"}
 
     status, output = command(tmp_path, "eval", "runs/rows", "probe=knn", "--device", "cpu")
     assert status == 0 and (tmp_path / "runs/rows/result-knn.json").is_file(), output
@@ -395,6 +397,91 @@ def test_views_that_cannot_work_are_refused_in_one_line_before_the_run_directory
     _, error = capsys.readouterr().err.splitlines()
     assert message in error
     assert not (tmp_path / "runs").exists()
+
+
+TOKENS = torch.arange(GRID * GRID).expand(BATCH, -1)
+CONTEXT, TARGET = TOKENS[:, :16], TOKENS[:, 16:32]
+
+
+class Fixed(MaskedViews):
+    """Returns the masks a test gives it."""
+
+    masks: Any = None
+
+    def __init__(self, grid_size: int) -> None: ...
+
+    def sample_masks(self, batch_size: int) -> list[Mask]:
+        masks: list[Mask] = self.masks
+        return masks
+
+
+FIXED = f"{__name__}.{Fixed.__name__}"
+WRONG_MASKS = {
+    "no list": (Mask(CONTEXT, [TARGET]), "it must return a list of views.Mask."),
+    "plain tuple": ([(CONTEXT, [TARGET])], "it must return a list of views.Mask."),
+    "none": ([], "it returned 0 masks, but num_masks is 1."),
+    "one too many": ([Mask(CONTEXT, [TARGET])] * 2, "it returned 2 masks, but num_masks is 1."),
+    "targets not in a list": ([Mask(CONTEXT, TARGET)], "target_idxs of mask 0 must be a list"),  # type: ignore[arg-type]
+    "no targets": ([Mask(CONTEXT, [])], "target_idxs of mask 0 must be a list"),
+    "one row for the batch": (
+        [Mask(CONTEXT[:1], [TARGET[:1]])],
+        "context_idx of mask 0 has shape [1, 16], but must have 4 rows",
+    ),
+    "one row": ([Mask(CONTEXT[0], [TARGET])], "context_idx of mask 0 has shape [16], but must have 4 rows"),
+    "empty context": ([Mask(CONTEXT[:, :0], [TARGET])], "context_idx of mask 0 has shape [4, 0], but must have"),
+    "empty target": ([Mask(CONTEXT, [TARGET, TARGET[:, :0]])], "target_idxs[1] of mask 0 has shape [4, 0], but must"),
+    "booleans": ([Mask(TOKENS < 9, [TOKENS >= 9])], "of dtype torch.int64, not torch.bool."),
+    "ragged": ([Mask(list(CONTEXT), [TARGET])], "of dtype torch.int64, not list."),  # type: ignore[arg-type]
+    "targets of two sizes": ([Mask(CONTEXT, [TARGET, TARGET[:, 1:]])], "mask 0 have [16, 15] tokens, but must all"),
+    "too high": ([Mask(CONTEXT, [TARGET + 33])], "target_idxs[0] of mask 0 has the index 64, outside 0 to 63"),
+    "negative": ([Mask(CONTEXT - 1, [TARGET])], "context_idx of mask 0 has the index -1, outside 0 to 63"),
+    "twice": ([Mask(CONTEXT, [TARGET // 2])], "target_idxs[0] of mask 0 has a token twice for one input."),
+    "target is the context": ([Mask(CONTEXT, [CONTEXT])], "whose targets are all in its context, so it hides nothing."),
+    "one input hides nothing": (
+        [Mask(CONTEXT, [torch.cat([TARGET[1:], CONTEXT[:1]])])],
+        "whose targets are all in its context, so it hides nothing.",
+    ),
+}
+
+
+@pytest.mark.parametrize(("masks", "message"), WRONG_MASKS.values(), ids=WRONG_MASKS)
+def test_masks_a_model_cannot_train_on_are_refused_before_the_run_and_in_each_batch(
+    masks: Any, message: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(Fixed, "masks", masks)
+    config = load_config(config_with_views(tmp_path / "mine.yaml", IJEPA_CONFIG, {"type": FIXED}))
+    config["data"]["batch_size"] = BATCH
+
+    with pytest.raises(ValueError, match=re.escape(message)) as refused:
+        ijepa_train.check(config)
+    assert str(refused.value).startswith(f"views.type is {FIXED!r}, which cannot mask a batch: Fixed.sample_masks: ")
+    with pytest.raises(ValueError, match=f"^Fixed.sample_masks: .*{re.escape(message)}"):
+        components.build_views(config["views"], GRID)(image_batch())
+
+
+def test_a_target_may_share_tokens_with_the_context_and_the_check_says_how_many(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    config = load_config(config_with_views(tmp_path / "mine.yaml", IJEPA_CONFIG, {"type": FIXED}))
+    config["data"]["batch_size"] = BATCH
+
+    monkeypatch.setattr(Fixed, "masks", [Mask(CONTEXT, [TARGET, TARGET + 8])])  # targets may overlap each other
+    ijepa_train.check(config)
+    assert not caplog.messages
+
+    monkeypatch.setattr(Fixed, "masks", [Mask(CONTEXT, [TARGET - 4])])
+    ijepa_train.check(config)
+    assert caplog.messages == [f"views.type is {FIXED!r}, whose context shows 25.0% of the tokens to predict."]
+
+
+@pytest.mark.parametrize("train", [ijepa_train, vjepa_train])
+def test_the_check_of_the_masks_leaves_the_random_numbers_as_they_were(train: Any) -> None:
+    config = load_config("ijepa/cifar10_IJEPA" if train is ijepa_train else "vjepa/kinetics400_VJEPA")
+    state = torch.get_rng_state()
+
+    train.check(config)
+
+    assert torch.equal(torch.get_rng_state(), state)
 
 
 def test_ijepa_takes_the_3d_blocks_with_a_mask_token_for_each_mask(tmp_path: pathlib.Path) -> None:

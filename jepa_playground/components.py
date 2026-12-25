@@ -2,6 +2,7 @@
 
 import functools
 import inspect
+import logging
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, TypeVar, cast
 
@@ -10,6 +11,8 @@ from torch import nn
 
 from jepa_playground import encoder, losses, predictor, projector, regularizers, targets, views
 from jepa_playground.config import import_outside
+
+logger = logging.getLogger(__name__)
 
 Part = TypeVar("Part")
 
@@ -149,7 +152,10 @@ def build_views(views_config: dict[str, Any], grid_size: int, num_time_steps: in
 
     part = view_maker(views_config["type"])
     available = {**views_config, "grid_size": grid_size, "num_time_steps": num_time_steps}
-    return part(**{name: available[name] for name in constructor_arguments(part) if name in available})
+    maker = part(**{name: available[name] for name in constructor_arguments(part) if name in available})
+    if isinstance(maker, views.MaskedViews):
+        maker.tokens_per_input = grid_size**2 * num_time_steps
+    return maker
 
 
 def constructor_arguments(part: type) -> dict[str, inspect.Parameter]:
@@ -303,8 +309,31 @@ def check_masks(config: dict[str, Any], num_time_steps: int = 1) -> None:
         raise ValueError(f"views.type is {name!r}, which makes no masks, but this method predicts masked positions.")
     if num_time_steps > 1 and "num_time_steps" not in constructor_arguments(part):
         raise ValueError(f"views.type is {name!r}, which masks images, but this method trains on clips.")
-    build_views(config["views"], model["image_size"] // model["patch_size"], num_time_steps)  # refuses its own settings
+    maker = build_views(config["views"], model["image_size"] // model["patch_size"], num_time_steps)
     check_predictor(model, part.provides)
+    # one with a __call__ of its own may draw its masks in another way.
+    if isinstance(maker, views.MaskedViews) and type(maker).__call__ is views.MaskedViews.__call__:
+        try_masks(name, maker, config["data"]["batch_size"])
+
+
+def try_masks(name: str, maker: views.MaskedViews, batch_size: int) -> None:
+    """Draws the masks of one batch and leaves torch's generator as it was. Warns of targets the context shows.
+
+    Args:
+        name: the config's views.type, for the messages.
+
+    Raises:
+        ValueError: if they cannot be drawn or a model cannot train on them.
+    """
+
+    with torch.random.fork_rng(devices=[]):
+        try:
+            masks = maker.draw_masks(batch_size)
+        except (RuntimeError, ValueError) as error:
+            raise ValueError(f"views.type is {name!r}, which cannot mask a batch: {error}") from error
+    shown = views.visible_share(masks)
+    if shown:
+        logger.warning(f"views.type is {name!r}, whose context shows {shown:.1%} of the tokens to predict.")
 
 
 def check_num_frames(key: str, num_frames: int, tubelet_size: int) -> None:
