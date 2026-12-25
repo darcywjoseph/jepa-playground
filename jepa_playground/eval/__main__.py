@@ -188,7 +188,7 @@ def chosen_checkpoints(run_dir: pathlib.Path, checkpoint: str | None, phase: str
     if not snapshots:
         raise ValueError(
             f"{run_dir} has no snapshots. Train with logging.snapshot_every=1 to save one after every epoch, or leave "
-            "checkpoint= out to evaluate ckpt.pt."
+            f"checkpoint= out to evaluate ckpt.pt. A finished run does not train again, so delete {run_dir} first."
         )
 
     steps: dict[str | None, list[str]] = {}

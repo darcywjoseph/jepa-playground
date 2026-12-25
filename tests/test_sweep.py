@@ -491,6 +491,24 @@ def test_a_result_that_cannot_be_read_is_made_again(text: str, sweep: Sweep, cap
     assert result("toy_s0", "knn") == expected
 
 
+def test_a_finished_run_without_the_snapshots_asked_for_is_told_how_to_get_them(
+    sweep: Sweep, capfd: pytest.CaptureFixture[str]
+) -> None:
+    config = {**yaml.safe_load(pathlib.Path(TOY).read_text()), "logging": {"snapshot_every": None}}
+    pathlib.Path("base.yaml").write_text(yaml.safe_dump(config))
+    sweep({"config": "base.yaml", "seeds": [0]})
+    grid = {"settings": {"logging.snapshot_every": [1]}, "eval": ["probe=knn checkpoint=all"]}
+
+    with pytest.raises(SystemExit):
+        sweep({"config": "base.yaml", "seeds": [0], **grid})
+    error = capfd.readouterr().err
+    assert "A finished run does not train again, so delete runs/toy_s0 first." in error
+
+    shutil.rmtree("runs/toy_s0")
+    sweep({"config": "base.yaml", "seeds": [0], **grid})
+    assert len(list(pathlib.Path("runs/toy_s0").glob("snapshots/*/result-knn.json"))) == 2
+
+
 def test_a_failed_evaluation_does_not_stop_the_sweep_but_the_command_ends_in_error(
     sweep: Sweep, capfd: pytest.CaptureFixture[str]
 ) -> None:
