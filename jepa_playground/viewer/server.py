@@ -26,7 +26,7 @@ PAGES = {
 }
 # the world models of runs started before `meta.json` held their kind.
 OLDER_WORLD_VARIANTS = {"lewm", "vjepa2_ac"}
-LIST_KEYS = ("loss", "prediction_loss", "probe_acc", "knn_acc", "emb_std", "emb_rank")
+LIST_KEYS = ("loss", "prediction_loss", "probe_acc", "knn_acc", "feature_std", "rankme")
 MEDIA_TYPES = {".png": "image/png"}
 ROLLOUT_KINDS = ("plan_goal", "plan")
 ANALYSIS = "analysis.json"

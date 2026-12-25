@@ -1,7 +1,9 @@
 """Signs of collapse in [N, D] features, their principal components, and eval mode for a model."""
 
 import contextlib
+import math
 from collections.abc import Iterator
+from typing import Any
 
 import torch
 import torch.nn.functional as F
@@ -35,8 +37,15 @@ def effective_rank(features: torch.Tensor) -> float:
         k for rank k with equal singular values, 1.0 for identical rows, 0.0 for an all-zero matrix.
     """
 
+    if not features.isfinite().all():
+        return math.nan  # LAPACK can raise on these
     # CPU: svdvals is slow or missing on MPS. float64: in float32, identical rows get rank 1 + 5e-7.
-    singular_values = torch.linalg.svdvals(features.detach().cpu().double())
+    features = features.detach().cpu().double()
+    if len(features) > 10 * features.size(1):
+        # seven times faster on the tokens of a batch, and only loses values under 1e-8 of the largest.
+        singular_values = torch.linalg.eigvalsh(features.T @ features).clamp_min(0).sqrt()
+    else:
+        singular_values = torch.linalg.svdvals(features)
     total = singular_values.sum()
     if total == 0:
         return 0.0
@@ -44,16 +53,32 @@ def effective_rank(features: torch.Tensor) -> float:
 
 
 @torch.no_grad()
-def embedding_diagnostics(encoder: nn.Module, inputs: torch.Tensor) -> dict[str, float]:
-    """Returns emb_std, emb_std_min and emb_rank of the batch's mean-pooled embeddings; rank is at most min(B, D).
+def collapse_metrics(model: Any, inputs: torch.Tensor) -> dict[str, float]:
+    """Measures collapse of the features evaluation uses: model's `encode` in eval mode, mean-pooled over tokens.
 
-    The encoder runs in eval mode and is given back in the mode it had.
+    Args:
+        model: its `encode` gives tokens [B, N, D], or [B, T, D] or [B, T, N, D] for a world model.
+        inputs: a batch as `encode` takes it. Use the same one at every step, so that only the model moves the
+            numbers, and more than D inputs where that is affordable, as rankme cannot exceed their number.
+
+    Returns:
+        "feature_std": standard deviation over the batch, averaged over the D dimensions. VICReg's
+            variance term holds this standard deviation up.
+        "feature_std_min": the smallest of those D standard deviations.
+        "rankme": RankMe of the pooled features [B, D], not centred, from 1 to min(B, D).
+        "token_rankme": RankMe of all the tokens [B * N, D]. The same as rankme if `encode` gives one token.
     """
 
-    with eval_mode(encoder):
-        embeddings = encoder(inputs).mean(dim=1)
-    std, std_min = feature_std(embeddings)
-    return {"emb_std": std, "emb_std_min": std_min, "emb_rank": effective_rank(embeddings)}
+    with eval_mode(model):
+        tokens = model.encode(inputs).float().flatten(1, -2)  # [B, N, D]
+    features = tokens.mean(dim=1)
+    std, std_min = feature_std(features)
+    return {
+        "feature_std": std,
+        "feature_std_min": std_min,
+        "rankme": effective_rank(features),
+        "token_rankme": effective_rank(tokens.flatten(0, 1)),
+    }
 
 
 def principal_components(features: torch.Tensor, count: int) -> tuple[torch.Tensor, torch.Tensor]:

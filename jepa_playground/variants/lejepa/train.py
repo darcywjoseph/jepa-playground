@@ -140,9 +140,10 @@ def train(config: dict[str, Any]) -> LeJEPA:
 
     device, settings, path = training.start(config)
     model, optimizer, loader, num_classes = build(config, device)
+    held_out_images = training.held_out_batch(config, load_split, 2 * config["model"]["head_dimension"], device)
 
     with contextlib.ExitStack() as hooks:
-        # the probe and the diagnostics read the embeddings of the training forward pass instead of encoding again.
+        # the probe reads the embeddings of the training forward pass instead of encoding again.
         head_output, watching = online.watch_target_tokens(model.head)
         hooks.enter_context(watching)
         media_every = logs_config["media_every"]
@@ -174,15 +175,14 @@ def train(config: dict[str, Any]) -> LeJEPA:
             if probe is not None:
                 terms["probe_loss"], terms["probe_acc"] = probe.step(head_output["tokens"], labels)
 
-            if step % logs_config["log_every"] == 0:
-                embeddings = head_output["tokens"].detach().float()
-                std, std_min = diagnostics.feature_std(embeddings)
-                emb = {"emb_std": std, "emb_std_min": std_min, "emb_rank": diagnostics.effective_rank(embeddings)}
-                training.log_step(path, epoch, step, loss, learning_rate, emb, terms, weight_decay)
-
             if media_every and step % media_every == 0:
                 visualize.log_held_out_features(path, step, model.encoder, held_out, held_out_pictures)
                 visualize.log_spectrum(path, step, head_output["tokens"])
+
+            # after the images, because this forward pass overwrites head_output.
+            if step % logs_config["log_every"] == 0:
+                collapse = diagnostics.collapse_metrics(model, held_out_images)
+                training.log_step(path, epoch, step, loss, learning_rate, collapse, terms, weight_decay)
 
     return model
 

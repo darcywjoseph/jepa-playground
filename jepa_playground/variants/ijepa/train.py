@@ -173,6 +173,7 @@ def train(config: dict[str, Any]) -> IJEPA:
         load_split,
         schedule,
         log_media,
+        held_out_count=2 * config["model"]["embedding_dimension"],
     )
     return model
 

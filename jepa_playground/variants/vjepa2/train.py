@@ -116,6 +116,7 @@ def train_phase(
         load_split,
         schedule,
         functools.partial(log_media, path, config["model"]["tubelet_size"], prefix=f"{phase}/"),
+        vjepa_train.HELD_OUT_FRAMES // phase_config["num_frames"],
         phase,
         probe,
     )

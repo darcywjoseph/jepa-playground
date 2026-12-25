@@ -125,7 +125,7 @@ def test_training_logs_finite_losses_and_saves_a_checkpoint(lewm_run: pathlib.Pa
     records = run_records({"run": {"dir": str(lewm_run.parent), "name": lewm_run.name}})
     assert len(records) > 2
     assert all(torch.isfinite(torch.tensor(record["loss"])) for record in records)
-    assert {"prediction_loss", "regularizer_loss", "emb_rank"} <= set(records[0])
+    assert {"prediction_loss", "regularizer_loss", "rankme", "token_rankme"} <= set(records[0])
     assert torch.load(lewm_run / "ckpt.pt")["epoch"] == 1
 
 

@@ -16,7 +16,7 @@ from torch.utils.data import DataLoader, Dataset, Sampler
 from jepa_playground import components, configure_logging, run, runtime, variants
 from jepa_playground.config import load_config
 from jepa_playground.data import SPLITS, Labelled
-from jepa_playground.eval import diagnostics, online
+from jepa_playground.eval import diagnostics, online, visualize
 
 logger = logging.getLogger(__name__)
 
@@ -467,7 +467,7 @@ def log_step(
     step: int,
     loss: torch.Tensor,
     learning_rate: float,
-    emb: dict[str, float],
+    collapse: dict[str, float],
     terms: dict[str, torch.Tensor],
     weight_decay: float | None = None,
     phase: str | None = None,
@@ -475,7 +475,7 @@ def log_step(
     """Logs a step's loss, learning rate and terms as a line and as a metrics record.
 
     Args:
-        emb: the embedding diagnostics emb_std, emb_std_min and emb_rank; empty for a method without them.
+        collapse: what `diagnostics.collapse_metrics` returns.
         terms: every other value to log, such as the loss's parts or the online probe's loss and accuracy.
         weight_decay: logged only if given.
     """
@@ -486,12 +486,12 @@ def log_step(
     decay = "" if weight_decay is None else f" wd {weight_decay:.3f}"
     logger.info(
         f"{prefix}epoch {epoch} step {step} loss {loss_value:.4f} lr {learning_rate:.2e}{decay}"
-        + "".join(f" {name} {value:.4f}" for name, value in {**emb, **values}.items())
+        + "".join(f" {name} {value:.4f}" for name, value in {**collapse, **values}.items())
     )
     record = {"step": step, "epoch": epoch, "loss": loss_value, "lr": learning_rate}
     if weight_decay is not None:
         record["wd"] = weight_decay
-    run.log(path, {**({} if phase is None else {"phase": phase}), **record, **emb, **values})
+    run.log(path, {**({} if phase is None else {"phase": phase}), **record, **collapse, **values})
 
 
 def knn(
@@ -523,6 +523,28 @@ def knn(
     )
 
 
+def held_out_batch(
+    config: dict[str, Any],
+    load_split: Callable[[dict[str, Any], str, str | None], Labelled],
+    count: int,
+    device: torch.device,
+    phase: str | None = None,
+) -> torch.Tensor:
+    """Returns count test inputs for `diagnostics.collapse_metrics`, the same for every run on the data.
+
+    Data with no test split gives training inputs, without augmentation, and logs a warning.
+    """
+
+    try:
+        dataset = load_split(config, "test", phase).dataset
+        if len(cast(Sized, dataset)) == 0:
+            raise ValueError("The test split is empty.")
+    except ValueError as error:
+        logger.warning(f"{error} Collapse is measured on training inputs instead.")
+        dataset = load_split(config, "train", phase).dataset
+    return visualize.held_out(dataset, count).to(device)
+
+
 def train_masked(
     config: dict[str, Any],
     path: pathlib.Path,
@@ -536,6 +558,7 @@ def train_masked(
     load_split: Callable[[dict[str, Any], str, str | None], Labelled],
     schedule: Callable[[int], tuple[float, float | None, float]],
     log_media: Callable[[int, Sequence[Any], torch.Tensor, torch.Tensor], None],
+    held_out_count: int,
     phase: str | None = None,
     probe: online.OnlineProbe | None = None,
 ) -> online.OnlineProbe | None:
@@ -545,11 +568,12 @@ def train_masked(
     encoder, trains the online probe and logs. An epoch ends with the kNN check and a checkpoint.
 
     Args:
-        model: has `evaluation_encoder`, `predictor` and `update_target_encoder(momentum)`.
+        model: has `encode`, `evaluation_encoder`, `predictor` and `update_target_encoder(momentum)`.
         loader: yields batches that start with (inputs, labels).
         schedule: schedule(step) sets the optimiser's learning rate and weight decay and returns
             (learning rate, weight decay to log or None, target encoder momentum).
         log_media: log_media(step, batch, target tokens [B, N, D], the predictor's last output) logs a step's images.
+        held_out_count: how many held-out inputs the collapse metrics are measured on.
         probe: an online probe to keep training; None starts one if eval.online_probe is on.
 
     Returns:
@@ -557,6 +581,7 @@ def train_masked(
     """
 
     logs_config, eval_config = config["logging"], config["eval"]
+    held_out = held_out_batch(config, load_split, held_out_count, device, phase)
     with contextlib.ExitStack() as hooks:
         target_output, watching = online.watch_target_tokens(model.evaluation_encoder)
         hooks.enter_context(watching)
@@ -588,8 +613,8 @@ def train_masked(
                 terms["probe_loss"], terms["probe_acc"] = probe.step(tokens.mean(dim=1), batch[1])
 
             if step % logs_config["log_every"] == 0:
-                emb = diagnostics.embedding_diagnostics(model.evaluation_encoder, batch[0])
-                log_step(path, epoch, step, loss, learning_rate, emb, terms, weight_decay, phase)
+                collapse = diagnostics.collapse_metrics(model, held_out)
+                log_step(path, epoch, step, loss, learning_rate, collapse, terms, weight_decay, phase)
 
             if media_every and step % media_every == 0:
                 log_media(step, batch, tokens, predicted["last"])

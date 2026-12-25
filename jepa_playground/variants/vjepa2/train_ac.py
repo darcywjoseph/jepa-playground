@@ -19,7 +19,7 @@ from jepa_playground import components, encoder, run, runtime, training, variant
 from jepa_playground.data import to_pixels
 from jepa_playground.data.episodes import Episodes
 from jepa_playground.envs import toy_world
-from jepa_playground.eval import visualize
+from jepa_playground.eval import diagnostics, visualize
 from jepa_playground.variants.vjepa2.model_ac import VJEPA2AC, ACPredictor, ac_loss, check_auto_steps, encode_frames
 
 logger = logging.getLogger(__name__)
@@ -157,6 +157,7 @@ def train(config: dict[str, Any]) -> ACPredictor:
     device, settings, path = training.start(config)
     model, optimizer, loader = build(config, device)
     vit, predictor = model.encoder, model.predictor
+    held_out = visualize.held_out_frames(held_out_episodes(config, 1), 2 * config["model"]["embedding_dimension"])
 
     total_steps = training.total_steps(config, loader)
     warmup_steps = training.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
@@ -166,6 +167,7 @@ def train(config: dict[str, Any]) -> ACPredictor:
 
     runtime.compile_modules(settings, vit, predictor)
     parts: dict[str, training.Stateful] = {"predictor": predictor, "encoder": vit, "optimizer": optimizer}
+    collapse: dict[str, float] = {}
     for epoch, step, batch in training.steps(config, path, loader, parts, device):
         learning_rate = training.warmup_hold_decay_schedule(
             step,
@@ -181,7 +183,9 @@ def train(config: dict[str, Any]) -> ACPredictor:
         loss, terms = training.optimize(model, optimizer, training_step, batch, step, device, settings)
 
         if step % logs_config["log_every"] == 0:
-            training.log_step(path, epoch, step, loss, learning_rate, {}, terms)
+            # the encoder is frozen, so what the first log step measures holds for the whole run.
+            collapse = collapse or diagnostics.collapse_metrics(model, held_out.to(device))
+            training.log_step(path, epoch, step, loss, learning_rate, collapse, terms)
         if logs_config["media_every"] and step % logs_config["media_every"] == 0:
             with runtime.autocast(device, settings):
                 log_media(path, step, model, *batch)

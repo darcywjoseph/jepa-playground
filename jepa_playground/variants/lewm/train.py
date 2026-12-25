@@ -168,6 +168,16 @@ def training_step(model: LeWM, batch: Sequence[Any], step: int) -> dict[str, tor
     return terms
 
 
+def held_out_frames(config: dict[str, Any], count: int) -> torch.Tensor:
+    """Returns count frames [count, 1, 3, H, W] of held-out episodes; of training ones, with a warning, if none are."""
+
+    training_frames, frames = split(config, all_episodes(config, 1, 1, ["pixels"]))
+    if not len(frames):
+        logger.warning("data.test_fraction is 0, so collapse is measured on training frames.")
+        frames = training_frames
+    return visualize.held_out_frames(frames, count)
+
+
 def train(config: dict[str, Any]) -> LeWM:
     """Trains LeWM in a new run directory and saves a checkpoint after each epoch."""
 
@@ -175,6 +185,7 @@ def train(config: dict[str, Any]) -> LeWM:
 
     device, settings, path = training.start(config)
     model, optimizer, loader = build(config, device)
+    held_out = held_out_frames(config, 2 * config["model"]["embedding_dimension"]).to(device)
 
     total_steps = training.total_steps(config, loader)
     warmup_steps = training.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
@@ -183,14 +194,11 @@ def train(config: dict[str, Any]) -> LeWM:
 
     runtime.compile_modules(settings, *model.children())
     with contextlib.ExitStack() as hooks:
-        # the diagnostics read the latents of the training forward pass instead of encoding again.
-        latents: dict[str, torch.Tensor] = {}
-        hooks.enter_context(
-            model.projector.register_forward_hook(lambda _module, _inputs, output: latents.update(tokens=output))
-        )
         media_every = logs_config["media_every"]
         if media_every:
             encoder_output, watching = online.watch_target_tokens(model.encoder)
+            hooks.enter_context(watching)
+            latents, watching = online.watch_target_tokens(model.projector)
             hooks.enter_context(watching)
         for epoch, step, batch in training.steps(
             config, path, loader, {"model": model, "optimizer": optimizer}, device
@@ -203,16 +211,15 @@ def train(config: dict[str, Any]) -> LeWM:
                 model, optimizer, training_step, batch, step, device, settings, optimiser_config["grad_clip"]
             )
 
-            if step % logs_config["log_every"] == 0:
-                embeddings = latents["tokens"].detach().float()
-                std, std_min = diagnostics.feature_std(embeddings)
-                emb = {"emb_std": std, "emb_std_min": std_min, "emb_rank": diagnostics.effective_rank(embeddings)}
-                training.log_step(path, epoch, step, loss, learning_rate, emb, terms)
-
             if media_every and step % media_every == 0:
                 pictures = to_pixels(batch[0].flatten(0, 1)[: visualize.SHOWN])
                 visualize.log_patch_features(path, step, pictures, encoder_output["tokens"][:, 1:])
                 visualize.log_spectrum(path, step, latents["tokens"])
+
+            # after the images, because this forward pass overwrites what they are drawn from.
+            if step % logs_config["log_every"] == 0:
+                collapse = diagnostics.collapse_metrics(model, held_out)
+                training.log_step(path, epoch, step, loss, learning_rate, collapse, terms)
 
     return model
 

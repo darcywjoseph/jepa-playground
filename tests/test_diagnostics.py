@@ -1,12 +1,14 @@
-"""Per-dimension spread and effective rank of [N, D] features."""
+"""Per-dimension spread and effective rank of [N, D] features, and the collapse metrics of a model."""
 
 import math
+import statistics
 
+import numpy as np
 import pytest
 import torch
 from torch import nn
 
-from jepa_playground.eval.diagnostics import effective_rank, embedding_diagnostics, feature_std
+from jepa_playground.eval.diagnostics import collapse_metrics, effective_rank, feature_std
 
 
 def equal_singular_values(rank: int, rows: int = 12, columns: int = 8) -> torch.Tensor:
@@ -48,9 +50,104 @@ def test_feature_std_returns_the_mean_and_minimum_of_the_per_dimension_spread() 
     assert minimum == 0.0
 
 
-def test_embedding_diagnostics_run_the_encoder_in_eval_mode_and_give_it_back_in_its_mode() -> None:
-    inputs = torch.randn(8, 5, 4, generator=torch.Generator().manual_seed(0))
-    encoder = nn.Dropout(0.5).train()
+def test_effective_rank_of_features_that_are_not_finite_is_nan() -> None:
+    assert math.isnan(effective_rank(torch.tensor([[1.0, 2.0], [math.nan, 0.0]])))
 
-    assert embedding_diagnostics(encoder, inputs) == embedding_diagnostics(nn.Identity(), inputs)
-    assert encoder.training
+
+class Encodes(nn.Module):
+    """A model whose tokens are its inputs, through layer."""
+
+    def __init__(self, layer: nn.Module | None = None) -> None:
+        super().__init__()
+        self.layer = layer or nn.Identity()
+
+    def encode(self, inputs: torch.Tensor) -> torch.Tensor:
+        tokens: torch.Tensor = self.layer(inputs)
+        return tokens
+
+
+def basis(size: int) -> torch.Tensor:
+    """Returns size orthonormal rows that are not along the axes."""
+
+    return torch.linalg.qr(torch.randn(size, size, generator=torch.Generator().manual_seed(0))).Q
+
+
+def naive_rankme(rows: list[list[float]]) -> float:
+    """RankMe as its paper writes it, without the 1e-7 it adds to each share."""
+
+    singular = np.linalg.svd(np.array(rows), compute_uv=False)
+    shares = [value / sum(singular) for value in singular]
+    return math.exp(-sum(share * math.log(share) for share in shares if share > 0))
+
+
+def test_a_batch_of_identical_embeddings_has_rank_one_and_no_spread() -> None:
+    metrics = collapse_metrics(Encodes(), torch.randn(1, 1, 8).expand(200, 4, 8))
+
+    assert metrics["rankme"] == pytest.approx(1, abs=1e-4)
+    assert metrics["token_rankme"] == pytest.approx(1, abs=1e-4)
+    assert metrics["feature_std"] == pytest.approx(0, abs=1e-6)
+
+
+@pytest.mark.parametrize("k", [1, 3, 8])
+def test_embeddings_spread_equally_over_k_orthogonal_directions_have_rankme_k(k: int) -> None:
+    directions = 3 * torch.eye(8)[:k]
+    inputs = torch.cat([directions, -directions]).unsqueeze(1)  # each direction holds +3 and -3, the rest 0
+    std = math.sqrt(2 * 3**2 / (2 * k - 1))
+
+    metrics = collapse_metrics(Encodes(), inputs)
+    rotated = collapse_metrics(Encodes(), inputs @ basis(8))
+
+    assert metrics["feature_std"] == pytest.approx(k * std / 8)
+    assert metrics["feature_std_min"] == pytest.approx(std if k == 8 else 0)
+    for found in (metrics, rotated):
+        assert found["rankme"] == pytest.approx(k, abs=1e-4)
+        assert found["token_rankme"] == pytest.approx(k, abs=1e-4)
+
+
+@pytest.mark.parametrize("shape", [(30, 7, 6), (30, 1, 6), (9, 1, 5, 6)], ids=["tokens", "steps", "steps of tokens"])
+def test_the_collapse_metrics_match_a_naive_reference_for_every_shape_encode_gives(shape: tuple[int, ...]) -> None:
+    scales = torch.tensor([4.0, 2.0, 1.0, 0.5, 0.1, 0.01])
+    inputs = torch.randn(shape, generator=torch.Generator().manual_seed(1)) * scales + 0.3
+    batch = inputs.double().flatten(1, -2).tolist()
+    pooled = [[sum(column) / len(column) for column in zip(*tokens, strict=True)] for tokens in batch]
+    stds = [statistics.stdev(column) for column in zip(*pooled, strict=True)]
+
+    metrics = collapse_metrics(Encodes(), inputs)
+
+    assert metrics == pytest.approx(
+        {
+            "feature_std": sum(stds) / len(stds),
+            "feature_std_min": min(stds),
+            "rankme": naive_rankme(pooled),
+            "token_rankme": naive_rankme([token for tokens in batch for token in tokens]),
+        },
+        rel=1e-4,
+    )
+
+
+def test_token_rankme_shows_a_collapse_that_pooling_cancels() -> None:
+    varied = basis(8).unsqueeze(1).expand(8, 2, 8)
+    along_one = torch.tensor([[1e4], [-1e4]]) * basis(8)[0]  # the same for every input, and 0 on average
+
+    metrics = collapse_metrics(Encodes(), varied + along_one)
+
+    assert metrics["rankme"] == pytest.approx(8, abs=0.01)
+    assert metrics["token_rankme"] < 1.1
+
+
+def test_rankme_shows_a_collapse_across_inputs_that_the_tokens_of_each_input_hide() -> None:
+    by_position = basis(8).expand(16, 8, 8)  # token n is the same in every input
+
+    metrics = collapse_metrics(Encodes(), by_position)
+
+    assert metrics["feature_std"] == pytest.approx(0, abs=1e-6)
+    assert metrics["rankme"] == pytest.approx(1, abs=1e-4)
+    assert metrics["token_rankme"] == pytest.approx(8, abs=1e-4)
+
+
+def test_the_collapse_metrics_encode_in_eval_mode_and_give_the_model_back_in_its_mode() -> None:
+    inputs = torch.randn(8, 5, 4, generator=torch.Generator().manual_seed(0))
+    model = Encodes(nn.Dropout(0.5)).train()
+
+    assert collapse_metrics(model, inputs) == collapse_metrics(Encodes(), inputs)
+    assert model.training and model.layer.training

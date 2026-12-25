@@ -11,6 +11,7 @@ from torchvision.utils import make_grid
 
 from jepa_playground import run
 from jepa_playground.data import to_pixels
+from jepa_playground.data.episodes import EpisodeDataset
 from jepa_playground.encoder import gather_tokens
 from jepa_playground.eval.diagnostics import eval_mode, principal_components
 
@@ -209,6 +210,13 @@ def held_out(dataset: Dataset, count: int = SHOWN) -> torch.Tensor:
     """Returns count inputs spread evenly over a dataset of (input, label) pairs, the same ones on every call."""
 
     return torch.stack([dataset[index][0] for index in spread(len(dataset), count).tolist()])  # type: ignore[arg-type]
+
+
+def held_out_frames(windows: EpisodeDataset, count: int) -> torch.Tensor:
+    """Returns the first frame of count windows spread evenly over a dataset, uint8 [count, 1, 3, H, W]."""
+
+    frames = [windows[index]["pixels"][:1] for index in spread(len(windows), count).tolist()]
+    return torch.stack(frames).movedim(-1, -3)
 
 
 @torch.no_grad()
