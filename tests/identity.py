@@ -87,47 +87,48 @@ JOBS = {
 WORKERS = "data.num_workers=2"
 EMA = "optimization.ema=[0.9,0.97]"
 SIGREG = "loss.regularizer=sigreg loss.regularizer_weight=0.13"
+SLICES = "loss.sigreg_num_slices=70"
 VICREG = "loss.regularizer=vicreg loss.regularizer_weight=0.13"
 PROJECTOR = "model.projector=mlp model.projector_hidden=[44,28] model.projector_dimension=20"
 CLIP = "optimization.grad_clip=0.16"
 REAL_IMAGES = "data.fake_data=false data.data_dir={data}/.. optimization.max_steps=15"
 # Episodes train at the size they were stored at, so the patches are huge to keep this cheap.
 REAL_EPISODES = f"""data.fake_data=false data.path={{data}} model.image_size=224 model.patch_size=56
-    model.action_dimension=2 optimization.max_steps=15 {SIGREG} {CLIP}"""
+    model.action_dimension=2 optimization.max_steps=15 {SIGREG} {SLICES} {CLIP}"""
 
 # At most one run per method uses workers, because macOS takes five seconds to stop each one.
 RUNS = {
     "ijepa": {
         "shipped": f"{EMA} {WORKERS}",
-        "sigreg": f"{SIGREG} loss.target=stopgrad loss.prediction=mse data.dataset=cifar100",
-        "vicreg": f"{VICREG} data.dataset=imagenette",
+        "sigreg": f"{SIGREG} {SLICES} loss.target=stopgrad loss.prediction=mse data.dataset=cifar100",
+        "vicreg": f"{VICREG} loss.target=backprop data.dataset=imagenette",
         # Small enough that the context often has to be redrawn.
         "masks": f"{EMA} mask.min_keep=20 mask.context_scale=[0.42,0.62]",
         "projector": f"{EMA} {PROJECTOR} loss.target_normalization=none",
-        "both_views": f"""{SIGREG} loss.sigreg_num_slices=70 loss.regularizer_input=context_and_target
+        "both_views": f"""{SIGREG} {SLICES} loss.regularizer_input=context_and_target
             loss.target=backprop {PROJECTOR} model.projector_activation=relu""",
         "cifar10": f"{EMA} {REAL_IMAGES} model.image_size=45 eval.knn_every=1",
         "cifar100": f"{EMA} {REAL_IMAGES} model.image_size=45 data.dataset=cifar100",
     },
     "vjepa": {
         "shipped": EMA,
-        "sigreg": f"{SIGREG} loss.prediction=mse",
+        "sigreg": f"{SIGREG} loss.target=backprop loss.prediction=mse",
         "vicreg": f"{VICREG} loss.target=stopgrad",
         "kinetics": f"{EMA} data.fake_data=false data.data_dir={{data}} data.frameskip=6 optimization.max_steps=16",
     },
     "vjepa2": {
         "shipped": "optimization.ema=0.9",
         "sigreg": f"{SIGREG} loss.target=stopgrad phases.pretrain.max_steps=16",
-        "vicreg": f"{VICREG} phases.cooldown.max_steps=16",
+        "vicreg": f"{VICREG} loss.target=backprop phases.cooldown.max_steps=16",
     },
     "lejepa": {
-        "shipped": f"{SIGREG} {WORKERS}",
+        "shipped": f"{SIGREG} {SLICES} {WORKERS}",
         "vicreg": f"{VICREG} model.class_token=false",
         "none": "loss.regularizer=none model.learned_positions=false optimization.max_steps=25",
-        "imagenette": f"{SIGREG} {REAL_IMAGES} data.dataset=imagenette",
+        "imagenette": f"{SIGREG} {SLICES} {REAL_IMAGES} data.dataset=imagenette",
     },
     "lewm": {
-        "shipped": f"{SIGREG} {CLIP} {WORKERS}",
+        "shipped": f"{SIGREG} {SLICES} {CLIP} {WORKERS}",
         "vicreg": f"{VICREG} {CLIP} model.history_size=1",
         "none": "loss.regularizer=none optimization.grad_clip=null",
         "pusht": f"{REAL_EPISODES} model.history_size=4",
@@ -148,10 +149,8 @@ DATA = {
 KINETICS_VIDEOS = 24
 
 # Exempt from `ambiguous`. The data fixes image_size and action_dimension, TwoRoom ships with a history of 1, and the
-# CIFAR-10 run is too short for a second epoch, so kNN has to run on the first. main cannot set I-JEPA's number of
-# slices, so until it can the branch has to use the 256 it does.
+# CIFAR-10 run is too short for a second epoch, so kNN has to run on the first.
 NEEDED = {
-    "ijepa sigreg": {"loss.sigreg_num_slices"},
     "ijepa cifar10": {"eval.knn_every"},
     "lewm vicreg": {"model.history_size"},
     "lewm pusht": {"model.image_size", "model.action_dimension"},
@@ -170,23 +169,17 @@ USED_WITH = {
     "loss.sigreg_num_slices": ("loss.regularizer", ("sigreg",)),
 }
 
-BACKPROP = ("ijepa vicreg", "vjepa sigreg", "vjepa2 vicreg")
-SLICES = ("lejepa shipped", "lejepa imagenette", "lewm shipped", "lewm pusht", "lewm tworoom")
-
 # Overrides for one side, keyed by method or by run ("ijepa sigreg"). If you rename a config key, move its override here
 # from JOBS or RUNS, old name under base and new name under branch. Move the new name back after the merge. A new key
 # goes under branch until the base has it too, and then in COMMON.
 ONLY: dict[str, dict[str, str]] = {
-    "base": {**dict.fromkeys(BACKPROP, "loss.target=none"), **dict.fromkeys(SLICES, "loss.sigreg_projections=70")},
-    "branch": {
-        **dict.fromkeys(BACKPROP, "loss.target=backprop"),
-        **dict.fromkeys(SLICES, "loss.sigreg_num_slices=70"),
-    },
+    "base": {},
+    "branch": {},
 }
 
 # Runs of settings their branch added. One is skipped while the base lacks a setting it overrides, where any other run
-# fails. Once the base has them it is compared like the rest, and its name can go.
-NEW = {"ijepa projector", "ijepa both_views"}
+# fails. Once the base has them its name must go, or the script fails.
+NEW: set[str] = set()
 
 # Augmentations and phases run in the order the config lists them.
 ORDERED = {"data.augmentations", "phases"}
@@ -210,6 +203,17 @@ def lacking(config: dict[str, Any], overrides: Iterable[str]) -> list[str]:
 
     has = dict(settings(config))
     return [key for key in (override.partition("=")[0] for override in overrides) if key not in has]
+
+
+def stale(names: Iterable[str], configs: dict[str, dict[str, Any]]) -> list[str]:
+    """Returns those of names, taken from NEW, whose every setting configs has, so the base can train them."""
+
+    found = []
+    for run in sorted(names):
+        shipped, *overrides = arguments(*run.split(), "base")
+        if not lacking(configs[shipped], overrides):
+            found.append(run)
+    return found
 
 
 def git(*args: str) -> str:
@@ -468,6 +472,11 @@ def main() -> None:
             if not same:
                 failed.append("configs")
             print(f"{'configs':<20} {line}", flush=True)
+
+            listed = stale(NEW, configs["base"])
+            if listed:
+                failed.append("NEW")
+                print(f"{'NEW':<20} lists runs the base can train, so take them out: {', '.join(listed)}", flush=True)
 
             runs = {}
             for method, name in cases(args.methods):
