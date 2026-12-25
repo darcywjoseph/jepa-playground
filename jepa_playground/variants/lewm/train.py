@@ -17,6 +17,7 @@ The learning rate moves every step, as in the official code.
 import contextlib
 import functools
 import logging
+import math
 import pathlib
 from collections.abc import Sequence
 from typing import Any
@@ -45,29 +46,50 @@ FAKE_EPISODES, FAKE_LENGTH = 6, 40
 ACTION_WINDOWS = 64  # held-out windows the action signals are measured on
 
 
-def all_episodes(config: dict[str, Any], num_steps: int, frameskip: int, keys: Sequence[str] | None) -> Episodes:
-    """Returns the windows of every episode of data.path, or of a few episodes of noise for data.fake_data."""
+def fake_episodes(config: dict[str, Any], count: int, seed: int) -> list[dict[str, torch.Tensor]]:
+    """Returns count episodes of noise, FAKE_LENGTH steps each, with the image size and actions of the config."""
 
-    data_config, model_config = config["data"], config["model"]
-    if not data_config["fake_data"]:
-        return load_episodes(data_config["path"], num_steps, frameskip, keys)
-    generator = torch.Generator().manual_seed(0)
-    size, action_dimension = model_config["image_size"], model_config["action_dimension"]
-    fake = [
+    size, action_dimension = config["model"]["image_size"], config["model"]["action_dimension"]
+    generator = torch.Generator().manual_seed(seed)
+    return [
         {
             "pixels": torch.randint(0, 256, (FAKE_LENGTH, size, size, 3), generator=generator, dtype=torch.uint8),
             "action": torch.randn(FAKE_LENGTH, action_dimension, generator=generator),
             "state": torch.randn(FAKE_LENGTH, 4, generator=generator),
         }
-        for _ in range(FAKE_EPISODES)
+        for _ in range(count)
     ]
-    return Episodes.from_episodes(fake, num_steps, frameskip)
+
+
+def all_episodes(config: dict[str, Any], num_steps: int, frameskip: int, keys: Sequence[str] | None) -> Episodes:
+    """Returns the windows of every episode of data.path, or of a few episodes of noise for data.fake_data."""
+
+    if not config["data"]["fake_data"]:
+        return load_episodes(config["data"]["path"], num_steps, frameskip, keys)
+    return Episodes.from_episodes(fake_episodes(config, FAKE_EPISODES, seed=0), num_steps, frameskip)
 
 
 def split(config: dict[str, Any], episodes: Episodes) -> tuple[EpisodeSubset, EpisodeSubset]:
-    """Returns the training windows and the held-out ones, split by episode with the run's seed."""
+    """Returns the training windows and the held-out ones, split by episode with the run's seed.
 
-    return split_episodes(episodes, config["data"]["test_fraction"], config["run"]["seed"])
+    Of fake data, whose few episodes hold out too little for the diagnostics of a large model, the held-out windows
+    may be of more episodes, made for the purpose. The training windows are the same either way.
+    """
+
+    training_windows, held_out = split_episodes(episodes, config["data"]["test_fraction"], config["run"]["seed"])
+    if config["data"]["fake_data"] and len(held_out.episodes):
+        needed = max(2, math.ceil(collapse_frames(config) / FAKE_LENGTH))
+        if len(held_out.episodes) < needed:
+            fake = fake_episodes(config, needed, seed=1)
+            more = Episodes.from_episodes(fake, episodes.num_steps, episodes.frameskip)
+            held_out = EpisodeSubset(more, more.episodes)
+    return training_windows, held_out
+
+
+def collapse_frames(config: dict[str, Any]) -> int:
+    """Returns how many held-out frames a run measures collapse on, if the data has as many."""
+
+    return 2 * int(config["model"]["embedding_dimension"])
 
 
 def held_out_episodes(config: dict[str, Any], num_steps: int, frameskip: int = 1) -> EpisodeSubset:
@@ -196,7 +218,7 @@ def train(config: dict[str, Any]) -> LeWM:
     device, settings, path = training.start(config)
     model, optimizer, loader = build(config, device)
     if logs_config["diagnostics_every"]:
-        held_out = held_out_frames(config, 2 * config["model"]["embedding_dimension"])
+        held_out = held_out_frames(config, collapse_frames(config))
         episodes = functools.partial(diagnosed_episodes, config)
         windows = world.logged_windows(episodes, model.history_size + 1, ACTION_WINDOWS)
 

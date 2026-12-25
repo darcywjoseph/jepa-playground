@@ -448,7 +448,7 @@ def test_collapse_is_measured_on_at_least_twice_as_many_inputs_as_the_features_a
         ("vjepa", "data.test_fraction=0.1", 3, 384),
         ("vjepa2", "data.test_fraction=0.1", 3, 384),
         ("lejepa", "model.head_dimension=300", 512, 600),
-        ("lewm", "model.embedding_dimension=32", 40, 64),
+        ("lewm", "data.test_fraction=0 model.embedding_dimension=128", 240, 256),
         ("vjepa2_ac", "data.held_out_episodes=1", 32, 48),
     ],
 )
@@ -463,7 +463,7 @@ def test_collapse_is_measured_once_on_each_held_out_input_when_there_are_too_few
 ) -> None:
     measured = record_collapse_inputs(monkeypatch)
 
-    collapse_run(variant, tmp_path, 2, override, "logging.diagnostics_every=1")
+    collapse_run(variant, tmp_path, 2, *override.split(), "logging.diagnostics_every=1")
 
     assert measured
     for inputs, width in measured:
