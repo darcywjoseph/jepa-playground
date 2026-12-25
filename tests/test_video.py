@@ -145,7 +145,7 @@ def test_a_video_run_logs_both_online_checks(video_run: pathlib.Path) -> None:
     records = read_jsonl(video_run / "metrics.jsonl")
     knn_records = [record for record in records if "knn_acc" in record]
 
-    assert all(0 <= record["probe_acc"] <= 1 for record in records if "knn_acc" not in record)
+    assert all(0 <= record["probe_acc"] <= 1 for record in records if "loss" in record)
     assert len(knn_records) == (1 if video_run.name.startswith("vjepa_") else 2)
     assert all(record.keys() - {"phase"} == {"step", "epoch", "knn_acc"} for record in knn_records)
 

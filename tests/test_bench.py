@@ -13,6 +13,7 @@ import torch
 
 from jepa_playground import bench, run, runtime, training, variants
 from jepa_playground.data import images, video
+from jepa_playground.eval import diagnostics
 from jepa_playground.variants.ijepa import train as ijepa_train
 from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, VARIANTS, as_overrides, run_cli, shipped_config
 from tests.test_train_smoke import (
@@ -42,6 +43,10 @@ METRICS = {
     "log_step_extra_ms_p10",
     "log_step_extra_ms_p90",
     "log_step_share",
+    "diagnostics_extra_ms_median",
+    "diagnostics_extra_ms_p10",
+    "diagnostics_extra_ms_p90",
+    "diagnostics_share",
     "data_samples_per_second",
 }
 # (variant, phase) for every builder; V-JEPA 2 once per phase.
@@ -181,7 +186,7 @@ def test_bench_result_reports_every_metric_and_round_trips_through_json(
     for name, value in result["metrics"].items():
         assert isinstance(value, int | float) and not isinstance(value, bool), name
         # noise can take a log step's extra time below 0.
-        assert math.isfinite(value) and (value > 0 or name.startswith("log_step")), name
+        assert math.isfinite(value) and (value > 0 or name.startswith(("log_step", "diagnostics"))), name
     # LeJEPA and LeWM alone have no frozen copy of their encoder.
     frozen = result["metrics"]["parameters_total"] - result["metrics"]["parameters_trainable"]
     assert (frozen == 0) == (variant in ("lejepa", "lewm")) and frozen >= 0
@@ -204,7 +209,7 @@ def test_bench_result_reports_every_metric_and_round_trips_through_json(
 
 
 @pytest.mark.parametrize(("variant", "phase"), RUNS)
-def test_the_cost_of_a_log_step_is_what_the_methods_own_loop_spends_on_logging(
+def test_the_costs_of_logging_and_of_the_diagnostics_are_what_the_methods_own_loop_spends_on_each(
     variant: str, phase: str | None, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, clock: list[float]
 ) -> None:
     def taking(seconds: float, function: Any) -> Any:
@@ -217,14 +222,31 @@ def test_the_cost_of_a_log_step_is_what_the_methods_own_loop_spends_on_logging(
     monkeypatch.setattr(training, "optimize", taking(0.1, training.optimize))
     monkeypatch.setattr(run, "log", taking(0.25, run.log))
     config = tiny_config(variant, tmp_path / "no-data")
-    config["logging"]["log_every"] = 5
+    monkeypatch.setattr(diagnostics, "collapse_metrics", taking(0.5, diagnostics.collapse_metrics))
+    config["logging"].update(log_every=5, diagnostics_every=10)
+    # V-JEPA 2-AC measures its frozen encoder once, in the warmup, and then only writes the line again.
+    collapse = 250 if variant == "vjepa2_ac" else 750
 
     metrics = bench.run_bench(config, phase, warmup=1, steps=3, data_batches=0)["metrics"]
 
     assert metrics["model_step_ms_median"] == pytest.approx(100)
     assert metrics["loop_step_ms_median"] == pytest.approx(100)
     assert metrics["log_step_extra_ms_median"] == pytest.approx(250)
-    assert metrics["log_step_share"] == pytest.approx(250 / (5 * 100 + 250))
+    assert metrics["diagnostics_extra_ms_median"] == pytest.approx(collapse)
+    ten_steps = 10 * 100 + 2 * 250 + collapse
+    assert metrics["log_step_share"] == pytest.approx(2 * 250 / ten_steps)
+    assert metrics["diagnostics_share"] == pytest.approx(collapse / ten_steps)
+
+
+def test_a_config_with_its_diagnostics_off_has_no_diagnostics_cost(tmp_path: pathlib.Path) -> None:
+    config = tiny_config("vjepa2_ac", tmp_path / "no-data")
+    config["logging"]["diagnostics_every"] = None
+
+    result = bench.run_bench(config, warmup=1, steps=1, data_batches=0)
+
+    assert "log_step_share" in result["metrics"]
+    assert not [name for name in result["metrics"] if name.startswith("diagnostics")]
+    assert re.search(r"^diagnostics not measured", bench.summary(result), re.MULTILINE)
 
 
 @pytest.mark.parametrize("shared_optimize", [True, False])
@@ -393,9 +415,13 @@ CANNED: dict[str, Any] = {
         "log_step_extra_ms_p10": -1.0,
         "log_step_extra_ms_p90": 9.0,
         "log_step_share": 0.0066,
+        "diagnostics_extra_ms_median": 80.0,
+        "diagnostics_extra_ms_p10": 70.0,
+        "diagnostics_extra_ms_p90": 90.0,
+        "diagnostics_share": 0.0075,
         "data_samples_per_second": 100.0,
     },
-    "config": {"logging": {"log_every": 50}},
+    "config": {"logging": {"log_every": 50, "diagnostics_every": 500}},
     "data": {"batch_size": 4, "num_workers": 2, "fake_data": False, "batches_timed": 20},
     "meta": {
         "variant": "ijepa",
@@ -481,6 +507,9 @@ def test_cli_takes_flags_and_overrides_in_any_order_and_writes_the_result(
         r"^log step    \+7\.0 ms median \(p10 -1\.0, p90 \+9\.0\) .* 0\.66% of training at log_every 50$",
         printed,
         re.MULTILINE,
+    )
+    assert re.search(
+        r"^diagnostics \+80\.0 ms median .* 0\.75% of training at diagnostics_every 500$", printed, re.MULTILINE
     )
     assert re.search(r"^bottleneck  data$", printed, re.MULTILINE)
 

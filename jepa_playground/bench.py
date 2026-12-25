@@ -11,8 +11,12 @@ Log step:
     step, and each log step is compared with the plain step after it. A p10 below 0 means the noise is larger than
     the cost.
 
-    The share of training assumes the config's logging.log_every. It leaves out waiting for data, checkpoints, the
-    kNN check and the images of logging.media_every.
+Diagnostics:
+    The extra time of a step that also measures collapse. Every second log step does, and each is compared with the
+    log step after it.
+
+    The shares of training assume the config's logging.log_every and logging.diagnostics_every. They leave out
+    waiting for data, checkpoints, the kNN check and the images of logging.media_every.
 
 Data:
     The loader as configured, with no model. `--data-batches 0` skips it.
@@ -174,29 +178,32 @@ def time_model_steps(
 
 def time_log_steps(
     config: dict[str, Any], phase: str | None, warmup: int, steps: int, device: torch.device
-) -> tuple[list[float], list[float]] | None:
-    """Runs the method's own train on one fixed batch of fake data, logging every second step, and times each step.
+) -> tuple[list[float], list[float], list[float]] | None:
+    """Runs the method's own train on one fixed batch of fake data and times each step.
+
+    Every second step logs, and every second one of those also measures collapse.
 
     A step lasts from the loop receiving the batch to the loop asking for the next one, with the device synchronised.
 
     Args:
         config: a loaded config; not changed.
         phase: the phase to time; the others run no step.
-        warmup: untimed steps first, rounded up to an even number.
-        steps: timed steps, log and plain together, rounded up to an even number.
+        warmup: untimed steps first, rounded up to a multiple of 4.
+        steps: timed steps of every kind together, rounded up to a multiple of 4.
         device: the device the config trains on.
 
     Returns:
-        (seconds of each log step, seconds of the plain step after each), or None if there is no train or
-        logging.log_every, train skips the phase, or its loop is not over training.steps.
+        (seconds of each step that logs and measures collapse, of the log step after it, of the plain step after
+        that), or None if there is no train or logging.log_every, train skips the phase, or its loop is not over
+        training.steps.
     """
 
     train = variants.method(config).train
     if train is None or "log_every" not in config.get("logging", {}):
         return None
 
-    warmup += warmup % 2
-    total = warmup + steps + steps % 2
+    warmup += -warmup % 4
+    total = warmup + steps + -steps % 4
     measured_phase = phase
     seconds: list[float] = []
 
@@ -225,13 +232,14 @@ def time_log_steps(
 
     config = copy.deepcopy(config)
     config["data"]["fake_data"] = True
-    config["logging"].update(log_every=2, media_every=None)
+    config["logging"].update(log_every=2, diagnostics_every=4, media_every=None)
     disabled = logging.root.manager.disable
     # train takes only a config, so patching is the only way into its loop. The real total_steps raises when the
-    # dataset is smaller than a batch, and fake data can be.
+    # dataset is smaller than a batch, and fake data can be. The extra step is never run: a run's last step measures
+    # collapse, and here it would be one of the plain ones.
     with (
         tempfile.TemporaryDirectory() as directory,
-        mock.patch.multiple(training, steps=timed_steps, total_steps=lambda *_, **__: total),
+        mock.patch.multiple(training, steps=timed_steps, total_steps=lambda *_, **__: total + 1),
         contextlib.suppress(UntimedStep),
         register_optimizer_step_pre_hook(stop) as untimed,
     ):
@@ -243,7 +251,7 @@ def time_log_steps(
             logging.disable(disabled)
 
     timed = seconds[warmup:]
-    return (timed[::2], timed[1::2]) if timed else None
+    return (timed[::4], timed[2::4], timed[3::4]) if timed else None
 
 
 def time_data(loader: DataLoader, batches: int) -> tuple[float, int]:
@@ -291,12 +299,13 @@ def run_bench(
         config: a loaded config with a `variant` key. The device comes from runtime.device.
         phase: the V-JEPA 2 phase to measure; None for any other variant.
         warmup: untimed steps before timing, of the model step and of the training loop.
-        steps: timed steps of each; half of the loop's are log steps.
+        steps: timed steps of each; half of the loop's log and a quarter also measure collapse.
         data_batches: data batches to time; 0 skips the data half and the bottleneck.
 
     Returns:
         {"schema", "kind": "bench", "metrics", "config", "data", "meta"}. metrics holds numbers only.
-        The log-step ones are missing when time_log_steps returns None.
+        The log-step and diagnostics ones are missing when time_log_steps returns None, and the diagnostics ones
+        for a config without logging.diagnostics_every or with it null.
 
     Raises:
         ValueError: if the variant or phase is wrong (see resolve_variant), or the loader is too short to time.
@@ -329,14 +338,20 @@ def run_bench(
 
     timed = time_log_steps(config, phase, warmup, steps, device)
     if timed is not None:
-        logged, plain = (1000 * np.array(part) for part in timed)
-        p10, extra, p90 = (float(value) for value in np.percentile(logged - plain, [10, 50, 90]))
-        between_logs = config["logging"]["log_every"] * float(np.median(plain))
-        metrics["loop_step_ms_median"] = float(np.median(plain))
-        metrics["log_step_extra_ms_median"] = extra
-        metrics["log_step_extra_ms_p10"] = p10
-        metrics["log_step_extra_ms_p90"] = p90
-        metrics["log_step_share"] = extra / (between_logs + extra)
+        diagnosed, logged, plain = (1000 * np.array(part) for part in timed)
+        metrics["loop_step_ms_median"] = per_step = float(np.median(plain))
+        extras = {"log_step": (logged - plain, config["logging"]["log_every"])}
+        if config["logging"].get("diagnostics_every") is not None:
+            extras["diagnostics"] = (diagnosed - logged, config["logging"]["diagnostics_every"])
+        added = {}
+        for name, (extra, every) in extras.items():
+            p10, median, p90 = (float(value) for value in np.percentile(extra, [10, 50, 90]))
+            metrics[f"{name}_extra_ms_median"] = median
+            metrics[f"{name}_extra_ms_p10"] = p10
+            metrics[f"{name}_extra_ms_p90"] = p90
+            added[name] = median / every
+        for name, extra in added.items():
+            metrics[f"{name}_share"] = extra / (per_step + sum(added.values()))
 
     batches_timed, verdict = 0, None
     if data_batches > 0:
@@ -360,7 +375,7 @@ def run_bench(
 
 
 def summary(result: dict[str, Any]) -> str:
-    """Returns seven lines that say what a bench result measured, for people."""
+    """Returns eight lines that say what a bench result measured, for people."""
 
     metrics, data, meta = result["metrics"], result["data"], result["meta"]
     name = meta["variant"] if meta["phase"] is None else f"{meta['variant']} [{meta['phase']}]"
@@ -376,6 +391,16 @@ def summary(result: dict[str, Any]) -> str:
         log_line = "not measured (pretrain_checkpoint is set, so training skips the pretrain phase)"
     else:
         log_line = "not measured (it needs logging.log_every in the config and a train that loops over training.steps)"
+
+    if "diagnostics_share" in metrics:
+        diagnostics_line = (
+            f"{metrics['diagnostics_extra_ms_median']:+.1f} ms median "
+            f"(p10 {metrics['diagnostics_extra_ms_p10']:+.1f}, p90 {metrics['diagnostics_extra_ms_p90']:+.1f}), "
+            f"{metrics['diagnostics_share']:.2%} of training at diagnostics_every "
+            f"{result['config']['logging']['diagnostics_every']}"
+        )
+    else:
+        diagnostics_line = "not measured"
 
     if "data_samples_per_second" in metrics:
         data_line = (
@@ -400,6 +425,7 @@ def summary(result: dict[str, Any]) -> str:
             f"(p10 {metrics['model_step_ms_p10']:.1f}, p90 {metrics['model_step_ms_p90']:.1f}), "
             f"{metrics['model_samples_per_second']:.0f} samples/s",
             f"log step    {log_line}",
+            f"diagnostics {diagnostics_line}",
             f"data        {data_line}",
             f"memory      {memory_line}",
             f"parameters  {metrics['parameters_trainable'] / 1e6:.2f}M trainable, "

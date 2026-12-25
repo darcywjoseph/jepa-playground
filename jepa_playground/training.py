@@ -16,7 +16,7 @@ from torch.utils.data import DataLoader, Dataset, Sampler
 from jepa_playground import components, configure_logging, run, runtime, variants
 from jepa_playground.config import load_config
 from jepa_playground.data import SPLITS, Labelled
-from jepa_playground.eval import diagnostics, online
+from jepa_playground.eval import diagnostics, online, visualize
 
 logger = logging.getLogger(__name__)
 
@@ -40,8 +40,8 @@ class NonFiniteLoss(ArithmeticError):
 def check(config: dict[str, Any], overrides: Sequence[str] = (), resume: bool = False) -> None:
     """Raises, in one line, for a setting that cannot work.
 
-    Checked in order: the parts the config names, run.seed, runtime, with resume a run that differs from the config (see
-    `run.check_resume`), then what the config's method refuses.
+    Checked in order: the parts the config names, run.seed, logging, runtime, with resume a run that differs from the
+    config (see `run.check_resume`), then what the config's method refuses.
 
     Raises:
         ValueError: for any of these but a device this machine does not have.
@@ -51,11 +51,20 @@ def check(config: dict[str, Any], overrides: Sequence[str] = (), resume: bool = 
     method = variants.method(config)
     components.check(config, overrides)
     run.check_seed(config["run"]["seed"])
+    check_logging(config)
     runtime.check(config["runtime"])
     runtime.pick_device(config["runtime"]["device"])
     if resume:
         run.check_resume(config)
     method.check(config)
+
+
+def check_logging(config: dict[str, Any]) -> None:
+    """Raises ValueError, in one line, unless logging.diagnostics_every is at least 1, null or not in the config."""
+
+    every = config.get("logging", {}).get("diagnostics_every")
+    if every is not None and every < 1:
+        raise ValueError(f"logging.diagnostics_every is {every}. Set it to 1 or more, or to null for no diagnostics.")
 
 
 def read_config(path: str, overrides: Sequence[str] = ()) -> dict[str, Any]:
@@ -122,6 +131,7 @@ def start(config: dict[str, Any]) -> tuple[torch.device, runtime.Settings, pathl
     """
 
     configure_logging()
+    check_logging(config)
     device = runtime.pick_device(config["runtime"]["device"])
     settings = runtime.setup(device, config["runtime"])
     kind = "image" if variants.method(config).load_world_model is None else "world"
@@ -467,7 +477,6 @@ def log_step(
     step: int,
     loss: torch.Tensor,
     learning_rate: float,
-    emb: dict[str, float],
     terms: dict[str, torch.Tensor],
     weight_decay: float | None = None,
     phase: str | None = None,
@@ -475,7 +484,6 @@ def log_step(
     """Logs a step's loss, learning rate and terms as a line and as a metrics record.
 
     Args:
-        emb: the embedding diagnostics emb_std, emb_std_min and emb_rank; empty for a method without them.
         terms: every other value to log, such as the loss's parts or the online probe's loss and accuracy.
         weight_decay: logged only if given.
     """
@@ -486,12 +494,30 @@ def log_step(
     decay = "" if weight_decay is None else f" wd {weight_decay:.3f}"
     logger.info(
         f"{prefix}epoch {epoch} step {step} loss {loss_value:.4f} lr {learning_rate:.2e}{decay}"
-        + "".join(f" {name} {value:.4f}" for name, value in {**emb, **values}.items())
+        + "".join(f" {name} {value:.4f}" for name, value in values.items())
     )
     record = {"step": step, "epoch": epoch, "loss": loss_value, "lr": learning_rate}
     if weight_decay is not None:
         record["wd"] = weight_decay
-    run.log(path, {**({} if phase is None else {"phase": phase}), **record, **emb, **values})
+    run.log(path, {**({} if phase is None else {"phase": phase}), **record, **values})
+
+
+def diagnostics_due(logs_config: dict[str, Any], step: int, total_steps: int) -> bool:
+    """Returns whether to measure collapse at step: every diagnostics_every steps and at the last, never if null."""
+
+    every = logs_config["diagnostics_every"]
+    return every is not None and (step % every == 0 or step == total_steps - 1)
+
+
+def log_collapse(
+    path: pathlib.Path, epoch: int, step: int, collapse: dict[str, float], phase: str | None = None
+) -> None:
+    """Logs what `diagnostics.collapse_metrics` returns as a line and as a metrics record of its own."""
+
+    prefix = "" if phase is None else f"[{phase}] "
+    values = "".join(f" {name} {value:.4f}" for name, value in collapse.items())
+    logger.info(f"{prefix}epoch {epoch} step {step}{values}")
+    run.log(path, {**({} if phase is None else {"phase": phase}), "step": step, "epoch": epoch, **collapse})
 
 
 def knn(
@@ -523,6 +549,39 @@ def knn(
     )
 
 
+def collapse_count(available: int, wanted: int) -> int:
+    """Returns how many inputs to measure collapse on: wanted, or all the available ones, with a warning, if fewer."""
+
+    if available < wanted:
+        logger.warning(
+            f"Collapse is measured on {available} inputs, all the data has, instead of the {wanted} wanted, "
+            "so rankme reads lower."
+        )
+    return min(available, wanted)
+
+
+def held_out_inputs(
+    config: dict[str, Any],
+    load_split: Callable[[dict[str, Any], str, str | None], Labelled],
+    count: int,
+    phase: str | None = None,
+) -> torch.Tensor:
+    """Returns count test inputs for `diagnostics.collapse_metrics`, the same for every run on the data.
+
+    Data with fewer gives each of them once, and data with no test split gives training inputs, without
+    augmentation. Both log a warning.
+    """
+
+    try:
+        dataset = load_split(config, "test", phase).dataset
+        if len(cast(Sized, dataset)) == 0:
+            raise ValueError("The test split is empty.")
+    except ValueError as error:
+        logger.warning(f"{error} Collapse is measured on training inputs instead.")
+        dataset = load_split(config, "train", phase).dataset
+    return visualize.held_out(dataset, collapse_count(len(cast(Sized, dataset)), count))
+
+
 def train_masked(
     config: dict[str, Any],
     path: pathlib.Path,
@@ -545,7 +604,7 @@ def train_masked(
     encoder, trains the online probe and logs. An epoch ends with the kNN check and a checkpoint.
 
     Args:
-        model: has `evaluation_encoder`, `predictor` and `update_target_encoder(momentum)`.
+        model: has `encode`, `evaluation_encoder`, `predictor` and `update_target_encoder(momentum)`.
         loader: yields batches that start with (inputs, labels).
         schedule: schedule(step) sets the optimiser's learning rate and weight decay and returns
             (learning rate, weight decay to log or None, target encoder momentum).
@@ -557,6 +616,10 @@ def train_masked(
     """
 
     logs_config, eval_config = config["logging"], config["eval"]
+    batch_size = cast(int, loader.batch_size)
+    total = total_steps(config, loader, phase)
+    if logs_config["diagnostics_every"]:
+        held_out = held_out_inputs(config, load_split, 2 * config["model"]["embedding_dimension"], phase)
     with contextlib.ExitStack() as hooks:
         target_output, watching = online.watch_target_tokens(model.evaluation_encoder)
         hooks.enter_context(watching)
@@ -574,9 +637,7 @@ def train_masked(
         parts: dict[str, Stateful] = {"model": model, "optimizer": optimizer}
         if probe is not None:
             parts["probe"] = probe
-        end_epoch = functools.partial(
-            knn, config, model, load_split, cast(int, loader.batch_size), device, path, phase=phase
-        )
+        end_epoch = functools.partial(knn, config, model, load_split, batch_size, device, path, phase=phase)
         runtime.compile_modules(settings, *model.children())
         for epoch, step, batch in steps(config, path, loader, parts, device, phase, end_epoch):
             learning_rate, weight_decay, momentum = schedule(step)
@@ -588,8 +649,11 @@ def train_masked(
                 terms["probe_loss"], terms["probe_acc"] = probe.step(tokens.mean(dim=1), batch[1])
 
             if step % logs_config["log_every"] == 0:
-                emb = diagnostics.embedding_diagnostics(model.evaluation_encoder, batch[0])
-                log_step(path, epoch, step, loss, learning_rate, emb, terms, weight_decay, phase)
+                log_step(path, epoch, step, loss, learning_rate, terms, weight_decay, phase)
+
+            if diagnostics_due(logs_config, step, total):
+                collapse = diagnostics.collapse_metrics(model, held_out, batch_size, device)
+                log_collapse(path, epoch, step, collapse, phase)
 
             if media_every and step % media_every == 0:
                 log_media(step, batch, tokens, predicted["last"])

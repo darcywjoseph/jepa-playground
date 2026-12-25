@@ -163,8 +163,9 @@ USED_WITH = {
 }
 
 # Overrides for one side, keyed by method or by run ("ijepa sigreg"). If you rename a config key, move its override here
-# from JOBS or RUNS, old name under base and new name under branch. Move the new name back after the merge.
-ONLY: dict[str, dict[str, str]] = {"base": {}, "branch": {}}
+# from JOBS or RUNS, old name under base and new name under branch. Move the new name back after the merge. A new key
+# goes under branch until the base has it too, and then in COMMON.
+ONLY: dict[str, dict[str, str]] = {"base": {}, "branch": dict.fromkeys(JOBS, "logging.diagnostics_every=37")}
 
 # Augmentations and phases run in the order the config lists them.
 ORDERED = {"data.augmentations", "phases"}

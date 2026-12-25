@@ -124,7 +124,9 @@ def test_overrides_train_ijepa_without_an_ema_copy_and_log_the_penalty_on_its_ow
 
     config = shipped_config(IJEPA_CONFIG, overrides)
     assert ijepa_train.build_model(config).target is targets.STOPGRAD
-    for record in read_jsonl(run.run_dir(config) / "metrics.jsonl"):
+    records = [record for record in read_jsonl(run.run_dir(config) / "metrics.jsonl") if "loss" in record]
+    assert len(records) == 2
+    for record in records:
         assert record["regularizer_loss"] > 0
         assert record["loss"] == pytest.approx(record["prediction_loss"] + 0.25 * record["regularizer_loss"])
 

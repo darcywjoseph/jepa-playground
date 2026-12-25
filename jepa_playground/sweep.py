@@ -193,6 +193,7 @@ def _run_config(base: str, overrides: list[str], keys: Iterable[str], elsewhere:
         variants.method(config).resolve(config)
         components.check(config, overrides)
         run.check_seed(config["run"]["seed"])
+        training.check_logging(config)
     else:
         config = training.read_config(base, overrides)
     for key in keys:
