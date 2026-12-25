@@ -23,12 +23,14 @@ RESUME_MAY_CHANGE = LOG_INTERVALS | {
     "data.data_dir",
     "data.num_workers",
     "logging.media_every",
+    "logging.snapshot_every",
 }
 
 NULL_TYPES: dict[str, type] = {
     "max_steps": int,
     "diagnostics_every": int,
     "media_every": int,
+    "snapshot_every": int,
     "knn_every": int,
     "grad_clip": float,
     "pretrain_checkpoint": str,

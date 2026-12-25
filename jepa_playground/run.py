@@ -1,4 +1,4 @@
-"""One directory per training run: its config, metadata, metrics, media, checkpoints and result files."""
+"""One directory per training run: its config, metadata, metrics, media, checkpoints, snapshots and result files."""
 
 import importlib.metadata
 import json
@@ -187,6 +187,7 @@ def start_run(
         (path / "metrics.jsonl").unlink(missing_ok=True)
         (path / "media.jsonl").unlink(missing_ok=True)
         shutil.rmtree(path / "media", ignore_errors=True)
+        shutil.rmtree(path / "snapshots", ignore_errors=True)
 
     seed_everything(config["run"]["seed"])
     return path
@@ -261,6 +262,19 @@ def save_checkpoint(path: pathlib.Path, state: dict[str, Any], name: str = "ckpt
     media = path / "media.jsonl"
     media_records = media.read_bytes().count(b"\n") if media.exists() else 0
     save(path / name, {**state, "media_records": media_records})
+
+
+def save_snapshot(path: pathlib.Path, state: dict[str, Any]) -> None:
+    """Saves state, a checkpoint without what only training needs, as `snapshots/<step>.pt` in the run directory path.
+
+    A state with a "phase" is saved as `snapshots/<phase>-<step>.pt`, because steps restart in each. The config saved
+    with it is the one the run started with, so a resumed run writes the same file.
+    """
+
+    phase = f"{state['phase']}-" if "phase" in state else ""
+    file = path / "snapshots" / f"{phase}{state['step']:08d}.pt"
+    file.parent.mkdir(exist_ok=True)
+    save(file, {**state, "config": yaml.safe_load((path / "config.yaml").read_text())})
 
 
 def save(file: pathlib.Path, state: Any) -> None:
