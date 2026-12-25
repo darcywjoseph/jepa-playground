@@ -32,6 +32,7 @@ model: # the first seven are the encoder's, and are replaced by those of the run
   num_heads: 3
   predictor_dimension: 192 # official: 1024 wide, 24 deep (300M parameters)
   predictor_depth: 6
+  predictor_num_heads: 3
 
 loss:
   prediction: l1 # l1 | smooth_l1 | mse

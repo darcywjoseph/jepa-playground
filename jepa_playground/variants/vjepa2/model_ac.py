@@ -35,7 +35,10 @@ class ACPredictor(nn.Module):
         self.state_encoder = nn.Linear(2, predictor_dimension)
 
         self.blocks = nn.ModuleList(
-            [encoder.Block(predictor_dimension, num_heads, rope_grid_size=grid_size) for _ in range(depth)]
+            [
+                encoder.Block(predictor_dimension, num_heads, rope_grid_size=grid_size, heads_key="predictor_num_heads")
+                for _ in range(depth)
+            ]
         )
         self.norm = nn.LayerNorm(predictor_dimension)
         self.output_projection = nn.Linear(predictor_dimension, embedding_dimension)

@@ -2,7 +2,6 @@
 
 import json
 import pathlib
-from typing import Any
 
 import pytest
 import torch
@@ -13,9 +12,8 @@ from torchvision.io import read_image
 from jepa_playground import components
 from jepa_playground.encoder import gather_tokens
 from jepa_playground.eval import visualize
-from jepa_playground.variants.ijepa import train as ijepa_train
-from tests.conftest import IJEPA_CONFIG, shipped_config
-from tests.test_components import tiny_overrides
+from tests.conftest import shipped_config
+from tests.test_projector import METHODS
 
 WHITE = torch.ones(1, 3, 4, 4)
 
@@ -179,21 +177,22 @@ def test_the_prediction_error_is_the_distance_to_the_target_it_is_given(tmp_path
     assert right == pytest.approx([0.2 * value for value in visualize.ERROR], abs=0.01)
 
 
+@pytest.mark.parametrize("name", METHODS)
 @pytest.mark.parametrize("target", ["ema", "stopgrad", "backprop"])
 @pytest.mark.parametrize("projector", ["none", "mlp"])
 @pytest.mark.parametrize("normalization", ["layer_norm", "none"])
 def test_the_prediction_error_is_drawn_against_the_target_the_loss_used(
-    normalization: str, projector: str, target: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    normalization: str, projector: str, target: str, name: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     compared: list[torch.Tensor] = []
-    drawn: list[tuple[Any, ...]] = []
+    drawn: list[tuple[list[torch.Tensor], torch.Tensor]] = []
 
     def prediction_loss(prediction: torch.Tensor, wanted: torch.Tensor) -> torch.Tensor:
         compared.append(wanted.detach().clone())
         return nn.functional.mse_loss(prediction, wanted)
 
     monkeypatch.setitem(components.PREDICTION_LOSSES, "mse", prediction_loss)
-    monkeypatch.setattr(visualize, "log_masked", lambda *args, **kwargs: drawn.append(args))
+    monkeypatch.setattr(visualize, "log_masked", lambda *args, **kwargs: drawn.append((args[4], args[6])))
     chosen = [
         "logging.media_every=1",
         f"loss.target={target}",
@@ -201,10 +200,13 @@ def test_the_prediction_error_is_drawn_against_the_target_the_loss_used(
         f"model.projector={projector}",
         "model.projector_dimension=20",
     ]
-    ijepa_train.train(shipped_config(IJEPA_CONFIG, [*tiny_overrides(tmp_path, "mse"), *chosen]))
+    train, config_path, overrides = METHODS[name]
+    train.train(shipped_config(config_path, [*overrides(tmp_path), "loss.prediction=mse", *chosen]))
 
-    assert len(drawn) == len(compared) == 2
-    for (*_, target_idxs, _, wanted, _), used in zip(drawn, compared, strict=True):
+    # a video method compares once per mask and draws the last.
+    masks = 1 if name == "ijepa" else 2
+    assert len(drawn) >= 2 and len(compared) == masks * len(drawn)
+    for (target_idxs, wanted), used in zip(drawn, compared[masks - 1 :: masks], strict=True):
         torch.testing.assert_close(torch.cat([gather_tokens(wanted, idx) for idx in target_idxs]), used)
 
 

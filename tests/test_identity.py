@@ -14,6 +14,7 @@ from tests.identity import (
     JOBS,
     NEEDED,
     NEW,
+    ONLY,
     RUNS,
     ambiguous,
     arguments,
@@ -21,7 +22,10 @@ from tests.identity import (
     compare_configs,
     compare_runs,
     lacking,
+    matched,
+    only,
     settings,
+    stale,
 )
 
 LINES = [{"step": 0, "loss": 0.5}, {"step": 1, "loss": 0.25}, {"step": 1, "knn_acc": 0.75}]
@@ -151,7 +155,7 @@ def test_no_run_could_train_the_same_from_the_wrong_setting(run: str) -> None:
     path, *overrides = arguments(method, name, "branch", "data")
     config = load_config(path, overrides)
 
-    assert ambiguous(config, [load_config(name) for name in config_files()], NEEDED.get(run, ())) == []
+    assert ambiguous(config, [load_config(name) for name in config_files()], NEEDED.get(run, ()), matched(run)) == []
 
 
 @pytest.mark.parametrize("method", JOBS)
@@ -209,8 +213,27 @@ def test_a_setting_of_a_part_the_method_cannot_choose_is_always_used() -> None:
     assert ambiguous(config, [config]) == ["model.projector_hidden is 36, which is 0, 1 or a value that ships"]
 
 
+def test_a_new_key_only_the_branch_sets_is_matched_and_a_renamed_one_is_not(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(ONLY, "base", {"ijepa": "model.width=8"})
+    monkeypatch.setitem(ONLY, "branch", {"ijepa": "model.size=8", "ijepa masks": "model.heads=[4,2]"})
+
+    assert only("ijepa masks", "branch") == ["model.size=8", "model.heads=[4,2]"]
+    assert matched("ijepa masks") == {"model.heads"} and matched("ijepa shipped") == set()
+    config = {"model": {"size": 8, "heads": [4, 2], "depth": 4}}
+    assert ambiguous(config, [config], ["model.size", "model.depth"], {"model.heads"}) == []
+
+
 def test_lacking_names_the_overridden_settings_a_config_does_not_have() -> None:
     assert lacking(RUN, ["model.depth=3", "model.projector=mlp", "loss.target=ema"]) == ["model.projector"]
+
+
+def test_a_run_listed_as_new_is_stale_once_the_base_has_every_setting_it_overrides() -> None:
+    shipped, *_ = arguments("ijepa", "projector", "base")
+    now = load_config(shipped)
+    before = {**now, "model": {key: value for key, value in now["model"].items() if key != "projector"}}
+
+    assert stale({"ijepa projector", "ijepa shipped"}, {shipped: now}) == ["ijepa projector", "ijepa shipped"]
+    assert stale({"ijepa projector", "ijepa shipped"}, {shipped: before}) == ["ijepa shipped"]
 
 
 def test_every_run_named_beside_the_runs_exists() -> None:

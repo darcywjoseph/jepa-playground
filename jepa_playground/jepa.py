@@ -32,9 +32,9 @@ class JEPA(nn.Module):
             target: how targets are made; see jepa_playground.targets. The default is the paper's EMA copy.
             regularizer: scalar penalty on the embeddings; see jepa_playground.regularizers.
             regularizer_weight: what the penalty is multiplied by before it is added to the loss.
-            target_normalization: applied to the targets [B, N, P] before the loss. Only I-JEPA reads it.
+            target_normalization: applied to the targets [B, N, P] before the loss.
             regularize_target: penalise the target embeddings [B, N, P] of the whole input too, before they are
-                normalised, and average the two penalties. Only I-JEPA reads it.
+                normalised, with a penalty of its own in the average.
             projector: maps the encoder's tokens [..., D] to the [..., P] that the predictor, the loss and the
                 regulariser see; None leaves them as they are.
 

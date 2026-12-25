@@ -90,6 +90,12 @@ def test_a_video_model_without_an_ema_copy_makes_targets_and_features_with_its_e
     assert loss.requires_grad
 
 
+def test_layer_norm_moves_each_token_on_its_own_to_mean_0_and_spread_1() -> None:
+    normalized = targets.layer_norm(torch.tensor([[[1.0, 3.0], [10.0, 30.0]]]))
+
+    torch.testing.assert_close(normalized, torch.tensor([[[-1.0, 1.0], [-1.0, 1.0]]]))
+
+
 def test_every_target_trains_from_overrides_and_starts_from_the_same_loss(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

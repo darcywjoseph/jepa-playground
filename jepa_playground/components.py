@@ -111,7 +111,7 @@ def build_predictor(
         embedding_dimension=model_config["projector_dimension" if projects else "embedding_dimension"],
         predictor_dimension=model_config["predictor_dimension"],
         depth=model_config["predictor_depth"],
-        num_heads=model_config["num_heads"],
+        num_heads=model_config["predictor_num_heads"],
         num_time_steps=vit.num_time_steps,
         **options,
     )
@@ -126,9 +126,42 @@ def build_regularizer(loss_config: dict[str, Any]) -> Callable[[torch.Tensor, in
     return regularizer
 
 
+def build_loss(loss_config: dict[str, Any]) -> dict[str, Any]:
+    """Returns the parts the config's loss section names, as arguments of the JEPA constructor."""
+
+    return {
+        "prediction_loss": lookup(PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction"),
+        "target": lookup(targets.TARGETS, loss_config["target"], "loss.target"),
+        "regularizer": build_regularizer(loss_config),
+        "regularizer_weight": loss_config["regularizer_weight"],
+        "target_normalization": lookup(
+            targets.TARGET_NORMALIZATIONS, loss_config["target_normalization"], "loss.target_normalization"
+        ),
+        "regularize_target": lookup(REGULARIZER_INPUTS, loss_config["regularizer_input"], "loss.regularizer_input"),
+    }
+
+
+def check_regularizer_input(loss_config: dict[str, Any]) -> None:
+    """Raises ValueError for a regulariser on targets that get no gradient."""
+
+    sees_target = loss_config["regularizer"] != "none" and loss_config["regularizer_input"] == "context_and_target"
+    if sees_target and loss_config["target"] != "backprop":
+        raise ValueError(
+            "loss.regularizer_input is 'context_and_target', which needs loss.target=backprop: with "
+            f"{loss_config['target']!r} no gradient reaches the target's embeddings."
+        )
+
+
+def check_num_frames(key: str, num_frames: int, tubelet_size: int) -> None:
+    """Raises ValueError unless tubelets fill a clip of the num_frames that config key gives, or it is one image."""
+
+    if num_frames > 1 and num_frames % tubelet_size:
+        raise ValueError(f"{key} is {num_frames}, not a multiple of model.tubelet_size, {tubelet_size}.")
+
+
 def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
-    """Raises ValueError unless every part the config names is in its registry, model.num_heads divides the model's
-    dimensions and every override is used.
+    """Raises ValueError unless every part the config names is in its registry, the heads of the encoder and of the
+    predictor divide their widths, patches fill the input and every override is used.
 
     A key the config does not have is skipped: V-JEPA 2-AC has no predictor, target or regulariser to choose.
 
@@ -142,11 +175,15 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
         if name in config.get(section, {}):
             lookup(registry, config[section][name], key)
     model = config.get("model", {})
-    for name in ("embedding_dimension", "predictor_dimension"):
-        if name in model and "num_heads" in model and model[name] % model["num_heads"]:
-            raise ValueError(
-                f"model.num_heads is {model['num_heads']}, which does not divide model.{name}, {model[name]}."
-            )
+    for heads, name in (("num_heads", "embedding_dimension"), ("predictor_num_heads", "predictor_dimension")):
+        if heads in model and name in model and model[name] % model[heads]:
+            raise ValueError(f"model.{heads} is {model[heads]}, which does not divide model.{name}, {model[name]}.")
+    if "image_size" in model and model["image_size"] % model["patch_size"]:
+        raise ValueError(
+            f"model.image_size is {model['image_size']}, not a multiple of model.patch_size, {model['patch_size']}."
+        )
+    if "num_frames" in model:
+        check_num_frames("model.num_frames", model["num_frames"], model["tubelet_size"])
     for override in overrides:
         key = override.split("=", 1)[0]
         if key not in USED_ONLY_BY:
@@ -156,3 +193,5 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
         chosen = config.get(section, {}).get(name)
         if chosen is not None and chosen not in choices:
             raise ValueError(f"{key} is only used when {chooser} is {' or '.join(choices)}, and it is {chosen!r}.")
+        if key == "model.projector_activation" and not model["projector_hidden"]:
+            raise ValueError(f"{key} is only used between layers, and model.projector_hidden is [], which leaves one.")

@@ -40,6 +40,7 @@ TINY_VIDEO_MODEL = {
     "num_heads": 2,
     "predictor_dimension": 24,
     "predictor_depth": 1,
+    "predictor_num_heads": 2,
 }
 TINY_LEJEPA_MODEL = {
     "embedding_dimension": 16,
@@ -700,7 +701,7 @@ def assert_ac_run_trained_only_the_predictor(ac: ACRun) -> None:
         embedding_dimension=model_config["embedding_dimension"],
         predictor_dimension=model_config["predictor_dimension"],
         depth=model_config["predictor_depth"],
-        num_heads=model_config["num_heads"],
+        num_heads=model_config["predictor_num_heads"],
     )
     fresh.load_state_dict(checkpoint["predictor"], strict=True)
     train_ac.load_frozen_encoder(None, model_config).load_state_dict(checkpoint["encoder"], strict=True)
@@ -842,6 +843,23 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
         (IJEPA_CONFIG, ["runtime.device=cuda"], "runtime.device is 'cuda', which is not available here"),
         (IJEPA_CONFIG, ["variant=my.methd.train"], "there is no module named 'my'"),
         (IJEPA_CONFIG, ["model.num_heads=5"], "model.num_heads is 5, which does not divide"),
+        (
+            AC_CONFIG,
+            ["encoder_checkpoint=null", "model.predictor_num_heads=5"],
+            "model.predictor_num_heads is 5, which does not divide model.predictor_dimension, 192.",
+        ),
+        (IJEPA_CONFIG, ["model.image_size=33"], "model.image_size is 33, not a multiple of model.patch_size, 4."),
+        (VJEPA_CONFIG, ["model.num_frames=15"], "model.num_frames is 15, not a multiple of model.tubelet_size, 2."),
+        (
+            VJEPA2_CONFIG,
+            ["phases.pretrain.num_frames=15"],
+            "phases.pretrain.num_frames is 15, not a multiple of model.tubelet_size, 2.",
+        ),
+        (
+            VJEPA2_CONFIG,
+            ["phases.cooldown.num_frames=31"],
+            "phases.cooldown.num_frames is 31, not a multiple of model.tubelet_size, 2.",
+        ),
         (IJEPA_CONFIG, ["runtime.amp=fp8"], "runtime.amp is 'fp8'. Set it to none or bf16."),
         (IJEPA_CONFIG, ["logging.diagnostics_every=0"], "logging.diagnostics_every is 0. Set it to 1 or more, or to"),
         (
@@ -865,6 +883,11 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
             ["model.projector=mlp", "model.projector_activation=tanh"],
             "model.projector_activation is 'tanh'; use one of: relu, gelu.",
         ),
+        (
+            IJEPA_CONFIG,
+            ["model.projector=mlp", "model.projector_hidden=[]", "model.projector_activation=relu"],
+            "model.projector_activation is only used between layers, and model.projector_hidden is []",
+        ),
         (IJEPA_CONFIG, ["loss.regularizer_input=context"], "loss.regularizer_input is only used when loss.regularizer"),
         (
             IJEPA_CONFIG,
@@ -880,6 +903,21 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
             IJEPA_CONFIG,
             ["loss.regularizer=vicreg", "loss.regularizer_input=context_and_target", "loss.target=stopgrad"],
             "with 'stopgrad' no gradient reaches the target's embeddings",
+        ),
+        *(
+            (config, ["loss.regularizer=sigreg", "loss.regularizer_input=context_and_target"], "needs loss.target=")
+            for config in (VJEPA_CONFIG, VJEPA2_CONFIG)
+        ),
+        *(
+            (config, [f"{key}={value}"], f"{key} is only used when")
+            for config in (VJEPA_CONFIG, VJEPA2_CONFIG)
+            for key, value in (
+                ("model.projector_hidden", "[64]"),
+                ("model.projector_activation", "relu"),
+                ("model.projector_dimension", "64"),
+                ("loss.regularizer_input", "context"),
+                ("loss.sigreg_num_slices", "8"),
+            )
         ),
         (IJEPA_CONFIG, ["loss.regularizer_input=target"], "is 'target'; use one of: context, context_and_target."),
         (IJEPA_CONFIG, ["loss.target_normalization=l2"], "loss.target_normalization is 'l2'; use one of: layer_norm"),
