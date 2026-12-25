@@ -44,7 +44,8 @@ function logTicks(lo, hi) {
 const tickFmt = (v, f) => f === pct ? Math.round(v * 100) + '%' : v && Math.abs(v) < .01 ? v.toExponential(1).replace('.0e', 'e') : String(+v.toPrecision(3));
 const canLog = (c, ys) => !!c.log && ys.every(v => v > 0);
 function domain(ys, log) {
-  const lo = Math.min(...ys), hi = Math.max(...ys), pad = (hi - lo || Math.abs(hi) || 1) * .05;
+  // means of the same value can differ in their last digit, a range too small to put ticks in.
+  const lo = Math.min(...ys), hi = Math.max(...ys), pad = (hi - lo > Math.abs(hi) * 1e-9 ? hi - lo : Math.abs(hi) || 1) * .05;
   return log ? [lo / 1.08, hi * 1.08] : [lo - pad, hi + pad];
 }
 
