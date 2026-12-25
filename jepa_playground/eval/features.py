@@ -50,7 +50,7 @@ def checkpoint_stamp(checkpoint_file: pathlib.Path, checkpoint: dict[str, Any]) 
     }
 
 
-def _check_source(config: dict[str, Any], split: str) -> None:
+def check_source(config: dict[str, Any], split: str) -> None:
     """Raises ValueError unless split is known and the config's variant has feature extraction."""
 
     if split not in SPLITS:
@@ -101,7 +101,7 @@ def run_features(
     """
 
     config, checkpoint = trained or run.load_trained(run_dir, name)
-    _check_source(config, split)
+    check_source(config, split)
     stamp = checkpoint_stamp(run_dir / name, checkpoint)
     cache = cache_path(run_dir, split, name)
     if cache.is_file():

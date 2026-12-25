@@ -25,6 +25,9 @@ from jepa_playground.config import RESUME_MAY_CHANGE, compared, load_config
 PACKAGE_DIR = pathlib.Path(__file__).parent
 SCHEMA = "jepa.result/v1"
 
+# what the eval command writes in evaluation_dir: results and caches.
+EVALUATION_FILES = ("result-*.json", "analysis.json", "features-*.pt", "latents.pt")
+
 logger = logging.getLogger(__name__)
 
 
@@ -116,19 +119,19 @@ def check_resume(config: dict[str, Any]) -> bool:
     if missing:
         raise ValueError(f"run.resume=true found a checkpoint in {path}, but no {' or '.join(missing)} to resume with.")
     saved = yaml.safe_load((path / "config.yaml").read_text())
-    key = _first_difference(config, saved)
+    key = first_difference(config, saved)
     if key is not None:
         raise ValueError(f"run.resume=true needs the config {path} started with, but {key} differs from it.")
     return True
 
 
-def _first_difference(config: dict[str, Any], saved: dict[str, Any], prefix: str = "") -> str | None:
+def first_difference(config: dict[str, Any], saved: dict[str, Any], prefix: str = "") -> str | None:
     """Returns the first dotted key outside RESUME_MAY_CHANGE whose value differs, or None."""
 
     for name in [*config, *(name for name in saved if name not in config)]:
         key, value, saved_value = prefix + name, config.get(name), saved.get(name)
         if isinstance(value, dict) and isinstance(saved_value, dict):
-            found = _first_difference(value, saved_value, f"{key}.")
+            found = first_difference(value, saved_value, f"{key}.")
             if found is not None:
                 return found
         elif compared(key, value) != compared(key, saved_value) and key not in RESUME_MAY_CHANGE:
@@ -146,7 +149,8 @@ def start_run(
             the two apart.
 
     Returns:
-        The run directory. A new run writes `config.yaml` and `meta.json`. A resume adds to "resumes" in `meta.json`
+        The run directory. A new run writes `config.yaml` and `meta.json` and deletes what is left of a run that was
+        there before: its metrics, media, snapshots and EVALUATION_FILES. A resume adds to "resumes" in `meta.json`
         and drops the `metrics.jsonl` and `media.jsonl` records that no checkpoint covers. A resume on another device,
         amp, compile or number of workers than the run started on logs a warning, as its results will differ from an
         uninterrupted run's.
@@ -188,6 +192,9 @@ def start_run(
         (path / "media.jsonl").unlink(missing_ok=True)
         shutil.rmtree(path / "media", ignore_errors=True)
         shutil.rmtree(path / "snapshots", ignore_errors=True)
+        for pattern in EVALUATION_FILES:
+            for file in path.glob(pattern):
+                file.unlink()
 
     seed_everything(config["run"]["seed"])
     return path

@@ -60,6 +60,19 @@ def test_a_run_that_stopped_before_its_first_step_is_started_again_in_place(tmp_
     assert yaml.safe_load((path / "config.yaml").read_text())["optimization"]["lr"] == 0.5
 
 
+def test_a_run_started_again_in_place_drops_what_was_measured_on_the_model_before(tmp_path: pathlib.Path) -> None:
+    path = run.start_run(config_in(tmp_path), CPU)
+    fresh = {child.name for child in path.iterdir()}
+    (path / "snapshots" / "00000004").mkdir(parents=True)
+    measured = ("result-knn.json", "result-plan-grad.json", "features-train.pt", "latents.pt", "analysis.json")
+    for name in (*measured, "snapshots/00000004/result-knn.json", "notes.txt"):
+        (path / name).write_text("of the model before")
+
+    run.start_run(config_in(tmp_path, "run.resume=true"), CPU)
+
+    assert {child.name for child in path.iterdir()} == fresh | {"notes.txt"}
+
+
 def test_a_new_run_is_refused_in_a_directory_that_holds_only_a_checkpoint(tmp_path: pathlib.Path) -> None:
     config = config_in(tmp_path)
     path = run.run_dir(config)
