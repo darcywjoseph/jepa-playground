@@ -496,7 +496,7 @@ def check_num_frames(key: str, num_frames: int, tubelet_size: int) -> None:
 
 def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
     """Raises ValueError unless every part the config names is in its registry, the heads of the encoder and of the
-    predictor divide their widths, patches fill the input and every override is used.
+    predictor divide their widths, patches fill the input, the projector gives a vector and every override is used.
 
     A key the config does not have is skipped: V-JEPA 2-AC has no projector, target or regulariser to choose.
 
@@ -519,6 +519,8 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
         raise ValueError(
             f"model.image_size is {model['image_size']}, not a multiple of model.patch_size, {model['patch_size']}."
         )
+    if model.get("projector", "none") != "none" and model["projector_dimension"] < 1:
+        raise ValueError(f"model.projector_dimension is {model['projector_dimension']}. Set it to 1 or more.")
     if "num_frames" in model:
         check_num_frames("model.num_frames", model["num_frames"], model["tubelet_size"])
     for override in overrides:

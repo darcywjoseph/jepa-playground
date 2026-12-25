@@ -907,6 +907,10 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
             ["model.projector_dimension=64"],
             "model.projector_dimension is only used when model.projector is",
         ),
+        *(
+            (config, ["model.projector=mlp", "model.projector_dimension=0"], "model.projector_dimension is 0. Set it")
+            for config in (IJEPA_CONFIG, VJEPA_CONFIG, VJEPA2_CONFIG, LEJEPA_CONFIG, LEWM_CONFIG)
+        ),
         (IJEPA_CONFIG, ["model.projector=linear"], "model.projector is 'linear'; use one of: none, mlp."),
         (
             IJEPA_CONFIG,
