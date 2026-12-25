@@ -331,6 +331,28 @@ def build_loss(loss_config: dict[str, Any]) -> dict[str, Any]:
     return parts
 
 
+def check_regularizer_settings(loss_config: dict[str, Any]) -> None:
+    """Raises ValueError for a setting that the chosen regulariser needs and lacks or that it does not take."""
+
+    name = loss_config["regularizer"]
+    taken = regularizer_arguments(name)
+    keys = {f"loss.{key}" for key in loss_config}
+    missing = [key for key, argument in taken.items() if argument.default is argument.empty and key not in keys]
+    if missing:
+        raise ValueError(
+            f"loss.regularizer is {name!r}, which needs {', '.join(missing)}. Set it on the command line or in the "
+            "config file."
+        )
+    # a key may be of another regulariser whose name starts with this one's: vicreg_exp_scale, of vicreg_exp.
+    own = own_settings({"loss": loss_config})
+    unknown = sorted(key for key in keys if key.startswith(f"loss.{name}_") and key not in own)
+    if unknown:
+        raise ValueError(
+            f"loss.regularizer is {name!r}, which does not take {', '.join(unknown)}. "
+            f"It takes: {', '.join(key for key in taken if key in own) or 'none'}."
+        )
+
+
 def check_regularizer_input(loss_config: dict[str, Any]) -> None:
     """Raises NeedsSetting for a regulariser on targets that get no gradient."""
 
@@ -609,6 +631,8 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
             lookup(registry, config[section][name], key)
     if "views" in config:
         check_views(config["views"])
+    if "regularizer" in config.get("loss", {}):
+        check_regularizer_settings(config["loss"])
     model = config.get("model", {})
     for heads, name in (("num_heads", "embedding_dimension"), ("predictor_num_heads", "predictor_dimension")):
         if heads in model and name in model and model[name] % model[heads]:
