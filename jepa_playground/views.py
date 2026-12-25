@@ -51,6 +51,7 @@ class ViewMaker(Protocol):
     One that provides None also has num_views, the views of each image. A batch must hold all the views of one image
     before those of the next, which is checked only through its labels. One that provides "conditioning" has num_frames,
     the frames of a window. Its samples are windows of that many, as `data.episodes.EpisodeDataset` gives them.
+    A window must not cross an episode boundary, which cannot be checked from the batch.
 
     Attributes:
         provides: what a batch holds besides the inputs, "positions" for masks, "conditioning" or None.
