@@ -706,6 +706,10 @@ def train_masked(
             # after the images, because its forward passes overwrite the prediction they are drawn from.
             if signals is not None:
                 metrics = diagnostics.collapse_metrics(model, held_out, batch_size, device)
+                if model.target.copies:
+                    metrics["target_encoder_distance"] = diagnostics.relative_distance(
+                        model.context_encoder, model.target_encoder
+                    )
                 log_diagnostics(path, epoch, step, {**metrics, **signals}, phase)
 
     return probe

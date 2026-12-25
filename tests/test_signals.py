@@ -43,6 +43,11 @@ def test_a_parts_gradient_norm_is_over_all_its_weights_together_and_a_part_that_
     assert norms == {"encoder_grad_norm": 7.0, "predictor_grad_norm": 0.0}  # 4 + 9 + 36 = 49
 
 
+def test_the_distance_of_two_sets_of_weights_is_relative_to_the_size_of_the_first() -> None:
+    # they are 3 and 4 apart, 5 together, and the first set has norm 10.
+    assert diagnostics.relative_distance(Holds([6, 0], [8]), Holds([3, 0], [4])) == pytest.approx(0.5)
+
+
 def test_the_target_metrics_worked_out_by_hand() -> None:
     target = torch.tensor([[[3.0, 4.0]], [[0.0, 0.0]]])  # norms 5 and 0
 
@@ -208,6 +213,22 @@ class Raw(nn.Module):
 
     def forward(self, frames: torch.Tensor) -> torch.Tensor:
         return frames.flatten(1).unsqueeze(1)
+
+
+def test_the_target_encoder_closes_the_same_share_of_its_distance_at_every_ema_step() -> None:
+    model = tiny_ijepa()
+    start = diagnostics.relative_distance(model.context_encoder, model.target_encoder)
+    with torch.no_grad():
+        for parameter in model.context_encoder.parameters():
+            parameter.add_(torch.randn_like(parameter))
+    apart = diagnostics.relative_distance(model.context_encoder, model.target_encoder)
+
+    for _ in range(7):
+        model.update_target_encoder(0.8)
+
+    assert start == 0 < apart
+    after = diagnostics.relative_distance(model.context_encoder, model.target_encoder)
+    assert after == pytest.approx(0.8**7 * apart, rel=1e-4)
 
 
 class Gives(nn.Module):

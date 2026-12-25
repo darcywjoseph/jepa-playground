@@ -132,6 +132,15 @@ def target_metrics(comparison: losses.Comparison) -> dict[str, float]:
     return {**metrics, "mean_target_loss": comparison.prediction_loss(mean).item()}
 
 
+@torch.no_grad()
+def relative_distance(module: nn.Module, other: nn.Module) -> float:
+    """Returns the L2 distance between the weights of two modules of one shape, over the L2 norm of module's."""
+
+    weights = list(module.parameters())
+    apart = [weight - moved for weight, moved in zip(weights, other.parameters(), strict=True)]
+    return (nn.utils.get_total_norm(apart) / nn.utils.get_total_norm(weights)).item()
+
+
 def principal_components(features: torch.Tensor, count: int) -> tuple[torch.Tensor, torch.Tensor]:
     """Returns the projection onto the first count principal components and the variance ratio of every component.
 
