@@ -378,7 +378,7 @@ def test_resume_accepts_a_moved_run_with_other_data_dir_and_logging_intervals(tm
     shutil.move(tmp_path / "runs", tmp_path / "moved")
 
     changed = [f"run.dir={tmp_path / 'moved'}", f"data.data_dir={tmp_path / 'other'}", "logging.log_every=7"]
-    changed.append("logging.diagnostics_every=3")
+    changed += ["logging.diagnostics_every=3", "logging.diagnostics=full"]
     output = run_script("vjepa", tmp_path, "first", *RESUME, *changed)
 
     assert printed_steps(output) == [(None, 7)]

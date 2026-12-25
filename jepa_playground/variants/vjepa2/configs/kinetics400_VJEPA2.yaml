@@ -82,6 +82,7 @@ phases:
 logging:
   log_every: 20
   diagnostics_every: 500 # log collapse, gradient and target diagnostics every this many steps and at the last, null for never; takes as long as 7 steps, or 15 in cooldown
+  diagnostics: basic # basic | full (also gradient norms by block and by loss term, and images of the spectra behind rankme; adds under 0.1% to training time, 0.2% with a regularizer)
   media_every: null # log images of the masks, prediction error and features for the viewer every this many steps
   snapshot_every: null # save the weights under snapshots/ every this many epochs and at the last, null for never
 

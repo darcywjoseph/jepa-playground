@@ -56,7 +56,11 @@ def effective_rank(features: torch.Tensor) -> float:
 
 @torch.no_grad()
 def collapse_metrics(
-    model: Any, inputs: Sequence[torch.Tensor], batch_size: int, device: torch.device
+    model: Any,
+    inputs: Sequence[torch.Tensor],
+    batch_size: int,
+    device: torch.device,
+    pooled: dict[str, torch.Tensor] | None = None,
 ) -> dict[str, float]:
     """Measures collapse of each representation the model makes of inputs, in eval mode and mean-pooled over tokens.
 
@@ -69,6 +73,7 @@ def collapse_metrics(
             low near it.
         batch_size: how many inputs to encode at once.
         device: where the model lives.
+        pooled: filled with the pooled features [B, D] of each representation, by its prefix.
 
     Returns:
         For each representation, under its prefix:
@@ -91,6 +96,8 @@ def collapse_metrics(
     for prefix in made[0]:
         tokens = torch.cat([batch[prefix] for batch in made]).flatten(1, -2)  # [B, N, D]
         features = tokens.mean(dim=1)
+        if pooled is not None:
+            pooled[prefix] = features
         std, std_min = feature_std(features)
         metrics |= {
             f"{prefix}feature_std": std,
@@ -110,6 +117,50 @@ def gradient_norms(parts: Mapping[str, nn.Module]) -> dict[str, float]:
         if trained:
             gradients = [parameter.grad for parameter in trained if parameter.grad is not None]
             norms[f"{name}_grad_norm"] = nn.utils.get_total_norm(gradients).item()
+    return norms
+
+
+def blocks(parts: Mapping[str, nn.Module]) -> dict[str, nn.Module]:
+    """Returns what the module lists of each part hold as "<part>_block_<i>", with i counted from the part's input."""
+
+    return {
+        f"{name}_block_{index}": block
+        for name, part in parts.items()
+        for index, block in enumerate(
+            block for module in part.modules() if isinstance(module, nn.ModuleList) for block in module
+        )
+    }
+
+
+def loss_term_gradient_norms(
+    loss: torch.Tensor, terms: Mapping[str, torch.Tensor], parts: Mapping[str, nn.Module]
+) -> dict[str, float]:
+    """Measures how hard each term of the loss pulls on each part. Takes a backward pass per term and keeps the graph.
+
+    Args:
+        loss: a sum of terms, each times a weight.
+        terms: the terms before their weights. Those the loss does not depend on are left out.
+
+    Returns:
+        "<term>_<part>_grad_norm", what `gradient_norms` would give if the loss were that term times its weight, for
+        each part the term reaches.
+    """
+
+    terms = {name: term for name, term in terms.items() if term.requires_grad}
+    if not terms:
+        return {}
+    weights = torch.autograd.grad(loss, list(terms.values()), retain_graph=True, allow_unused=True)
+    trained = [parameter for part in parts.values() for parameter in part.parameters() if parameter.requires_grad]
+    norms = {}
+    for (term, value), weight in zip(terms.items(), weights, strict=True):
+        if weight is None:
+            continue
+        found = torch.autograd.grad(value, trained, weight, retain_graph=True, allow_unused=True)
+        gradients = {parameter: g for parameter, g in zip(trained, found, strict=True) if g is not None}
+        for name, part in parts.items():
+            reached = [gradients[parameter] for parameter in part.parameters() if parameter in gradients]
+            if reached:
+                norms[f"{term}_{name}_grad_norm"] = nn.utils.get_total_norm(reached).item()
     return norms
 
 

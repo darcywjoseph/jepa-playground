@@ -420,7 +420,7 @@ CANNED: dict[str, Any] = {
         "diagnostics_share": 0.0075,
         "data_samples_per_second": 100.0,
     },
-    "config": {"logging": {"log_every": 50, "diagnostics_every": 500}},
+    "config": {"logging": {"log_every": 50, "diagnostics_every": 500, "diagnostics": "full"}},
     "data": {"batch_size": 4, "num_workers": 2, "fake_data": False, "batches_timed": 20},
     "meta": {
         "variant": "ijepa",
@@ -508,7 +508,9 @@ def test_cli_takes_flags_and_overrides_in_any_order_and_writes_the_result(
         re.MULTILINE,
     )
     assert re.search(
-        r"^diagnostics \+80\.0 ms median .* 0\.75% of training at diagnostics_every 500$", printed, re.MULTILINE
+        r"^diagnostics \+80\.0 ms median .* 0\.75% of training at diagnostics_every 500, level full$",
+        printed,
+        re.MULTILINE,
     )
     assert re.search(r"^bottleneck  data$", printed, re.MULTILINE)
 

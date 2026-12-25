@@ -60,12 +60,15 @@ def check(config: dict[str, Any], overrides: Sequence[str] = (), resume: bool = 
 
 
 def check_logging(config: dict[str, Any]) -> None:
-    """Raises ValueError, in one line, unless each interval below is at least 1, null or not in the config."""
+    """Raises ValueError, in one line, for an interval that is neither at least 1 nor null or an unknown level."""
 
     for key, made in (("diagnostics_every", "diagnostics"), ("snapshot_every", "snapshots")):
         every = config.get("logging", {}).get(key)
         if every is not None and every < 1:
             raise ValueError(f"logging.{key} is {every}. Set it to 1 or more, or to null for no {made}.")
+    level = config.get("logging", {}).get("diagnostics", "basic")
+    if level not in ("basic", "full"):
+        raise ValueError(f"logging.diagnostics is {level!r}. Set it to basic or full.")
 
 
 def read_config(path: str, overrides: Sequence[str] = ()) -> dict[str, Any]:
@@ -470,6 +473,7 @@ def optimize(
     settings: runtime.Settings,
     grad_clip: float | None = None,
     signals: dict[str, float] | None = None,
+    full: bool = False,
 ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
     """Runs the method's training_step under the run's autocast and takes one optimiser step on its "loss".
 
@@ -477,6 +481,7 @@ def optimize(
         grad_clip: the largest norm of all of model's gradients together; None leaves them as they are.
         signals: filled with `diagnostics.gradient_norms`, taken before the clipping, and `diagnostics.target_metrics`
             of this step. The model then needs `trained_parts` and `comparison`. None measures neither.
+        full: also fill signals with the gradient norms of each block and of each term of the loss.
 
     Returns:
         (the loss, the other terms training_step returned).
@@ -493,9 +498,13 @@ def optimize(
         hint = " On MPS this follows the GPU running out of memory: lower data.batch_size." * (device.type == "mps")
         raise NonFiniteLoss(f"the loss is {loss.item()} at step {step}, so training stopped.{hint}")
     optimizer.zero_grad()
+    if signals is not None and full:
+        signals.update(diagnostics.loss_term_gradient_norms(loss, terms, model.trained_parts()))
     loss.backward()
     if signals is not None:
         signals.update(diagnostics.gradient_norms(model.trained_parts()))
+        if full:
+            signals.update(diagnostics.gradient_norms(diagnostics.blocks(model.trained_parts())))
         signals.update(diagnostics.target_metrics(model.comparison))
     if grad_clip is not None:
         nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
@@ -542,14 +551,26 @@ def diagnostics_due(logs_config: dict[str, Any], step: int, total_steps: int) ->
 
 
 def log_diagnostics(
-    path: pathlib.Path, epoch: int, step: int, metrics: dict[str, float], phase: str | None = None
+    path: pathlib.Path,
+    epoch: int,
+    step: int,
+    metrics: dict[str, float],
+    phase: str | None = None,
+    pooled: dict[str, torch.Tensor] | None = None,
 ) -> None:
-    """Logs what the functions of `diagnostics` measured at a step as a line and as a metrics record of its own."""
+    """Logs what the functions of `diagnostics` measured at a step as a line and as a metrics record of its own.
+
+    Args:
+        pooled: features to log the spectrum of as an image, by prefix, as `diagnostics.collapse_metrics` fills it.
+    """
 
     prefix = "" if phase is None else f"[{phase}] "
     values = "".join(f" {name} {value:.4g}" for name, value in metrics.items())
     logger.info(f"{prefix}epoch {epoch} step {step}{values}")
     run.log(path, {**({} if phase is None else {"phase": phase}), "step": step, "epoch": epoch, **metrics})
+    for name, features in (pooled or {}).items():
+        folder = "" if phase is None else f"{phase}/"
+        visualize.log_spectrum(path, step, features, f"{folder}held_out_{name}spectrum")
 
 
 def knn(
@@ -664,6 +685,7 @@ def train_masked(
     """
 
     logs_config, eval_config = config["logging"], config["eval"]
+    full = logs_config["diagnostics"] == "full"
     batch_size = cast(int, loader.batch_size)
     total = total_steps(config, loader, phase)
     if logs_config["diagnostics_every"]:
@@ -691,7 +713,9 @@ def train_masked(
         for epoch, step, batch in steps(config, path, loader, parts, device, phase, end_epoch):
             learning_rate, weight_decay, momentum = schedule(step)
             signals: dict[str, float] | None = {} if diagnostics_due(logs_config, step, total) else None
-            loss, terms = optimize(model, optimizer, training_step, batch, step, device, settings, signals=signals)
+            loss, terms = optimize(
+                model, optimizer, training_step, batch, step, device, settings, signals=signals, full=full
+            )
             tokens = target_output["tokens"]
             model.update_target_encoder(momentum)
 
@@ -706,11 +730,12 @@ def train_masked(
 
             # after the images, because its forward passes overwrite the prediction they are drawn from.
             if signals is not None:
-                metrics = diagnostics.collapse_metrics(model, held_out, batch_size, device)
+                pooled: dict[str, torch.Tensor] | None = {} if full else None
+                metrics = diagnostics.collapse_metrics(model, held_out, batch_size, device, pooled)
                 if model.target.copies:
                     metrics["target_encoder_distance"] = diagnostics.relative_distance(
                         model.context_encoder, model.target_encoder
                     )
-                log_diagnostics(path, epoch, step, {**metrics, **signals}, phase)
+                log_diagnostics(path, epoch, step, {**metrics, **signals}, phase, pooled)
 
     return probe
