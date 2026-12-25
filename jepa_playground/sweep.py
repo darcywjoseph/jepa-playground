@@ -319,19 +319,24 @@ def _evaluated(config: dict[str, Any], evaluation: Evaluation) -> bool:
         at = eval_cli.measured_at(torch.load(path / name, map_location="cpu", mmap=True), name)
         for kind, settings in eval_cli.result_settings(config, evaluation.task).items():
             file = run.evaluation_dir(path, name) / f"result-{kind}.json"
-            if not file.is_file():
-                return False
-            result = json.loads(file.read_text())
-            # a file copied here from another machine may be of a run with another config.
-            if run.first_difference(config, result["config"]) is not None:
-                return False
-            if not _is_result_of(result, {**settings, **at}, evaluation):
+            try:
+                result = json.loads(file.read_text())
+                # a file copied here from another machine may be of a run with another config.
+                if run.first_difference(config, result["config"]) is not None:
+                    return False
+                if not _is_result_of(result, {**settings, **at}, evaluation):
+                    return False
+            except (FileNotFoundError, KeyError, TypeError, ValueError):  # none, or not a whole result
                 return False
     return True
 
 
 def _is_result_of(result: dict[str, Any], settings: dict[str, Any], evaluation: Evaluation) -> bool:
-    """Returns whether result was measured with settings, on the device the evaluation names if it names one."""
+    """Returns whether result was measured with settings, on the device the evaluation names if it names one.
+
+    Raises:
+        KeyError, TypeError, ValueError: if result is not one the eval command writes.
+    """
 
     data, meta = result["data"], result["meta"]
     if evaluation.device not in ("auto", meta["device"]):
@@ -341,11 +346,8 @@ def _is_result_of(result: dict[str, Any], settings: dict[str, Any], evaluation: 
             return False
         if value is None and data[key] is not None:
             # a null that the evaluation filled in. Only its command line tells it from the same value given by hand.
-            try:
-                task, *_ = _read_eval(meta["argv"][1:])
-                asked = eval_cli.result_settings(result["config"], task)[result["kind"]]
-            except (KeyError, ValueError):
-                return False
+            task, *_ = _read_eval(meta["argv"][1:])
+            asked = eval_cli.result_settings(result["config"], task)[result["kind"]]
             if asked[key] is not None:
                 return False
         elif data[key] != value:
