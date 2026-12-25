@@ -852,6 +852,11 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
         (VJEPA_CONFIG, ["model.num_frames=15"], "model.num_frames is 15, not a multiple of model.tubelet_size, 2."),
         (
             VJEPA2_CONFIG,
+            ["phases.pretrain.num_frames=15"],
+            "phases.pretrain.num_frames is 15, not a multiple of model.tubelet_size, 2.",
+        ),
+        (
+            VJEPA2_CONFIG,
             ["phases.cooldown.num_frames=31"],
             "phases.cooldown.num_frames is 31, not a multiple of model.tubelet_size, 2.",
         ),

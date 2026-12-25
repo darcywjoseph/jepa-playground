@@ -133,6 +133,8 @@ def check(config: dict[str, Any]) -> None:
             "or to null to run pretrain."
         )
     for phase, phase_config in config["phases"].items():
+        if phase == "pretrain" and checkpoint is not None:
+            continue
         components.check_num_frames(
             f"phases.{phase}.num_frames", phase_config["num_frames"], config["model"]["tubelet_size"]
         )

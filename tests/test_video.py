@@ -241,3 +241,23 @@ def test_vjepa2_refuses_sin_cos_parts_when_the_phases_differ_in_length_before_st
     assert exit_info.value.code == 2
     assert "Use vit_rope and transformer_rope" in capsys.readouterr().err
     assert not any(tmp_path.iterdir())
+
+
+def test_vjepa2_with_a_pretrain_checkpoint_checks_the_clip_length_of_the_cooldown_only(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    overrides = vjepa2_overrides(tmp_path)
+    model = vjepa2_train.build(shipped_config(VJEPA2_CONFIG, overrides), CPU, "pretrain")[0]
+    torch.save({"model": model.state_dict()}, tmp_path / "pretrain.pt")
+    overrides += [f"pretrain_checkpoint={tmp_path}/pretrain.pt", "phases.pretrain.num_frames=15"]
+
+    with pytest.raises(SystemExit) as exit_info:
+        run_main(monkeypatch, training.main, VJEPA2_CONFIG, [*overrides, "phases.cooldown.num_frames=7"])
+
+    assert exit_info.value.code == 2
+    assert "phases.cooldown.num_frames is 7, not a multiple" in capsys.readouterr().err
+    assert not (tmp_path / "runs").exists()
+
+    run_main(monkeypatch, training.main, VJEPA2_CONFIG, overrides)
+
+    assert torch.load(run.run_dir(shipped_config(VJEPA2_CONFIG, overrides)) / "ckpt.pt")["phase"] == "cooldown"
