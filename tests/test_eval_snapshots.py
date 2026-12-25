@@ -166,6 +166,70 @@ def test_a_result_follows_the_weights_in_the_snapshot_and_not_what_was_measured_
     assert after == {first: before[first], middle: before[first], last: before[last]}
 
 
+@pytest.mark.parametrize(
+    ("script", "task", "kinds"), [("ijepa", PROBES, ["knn", "linear"]), ("lewm", "rollout horizon=2", ["rollout"])]
+)
+def test_a_snapshot_that_fails_is_named_and_shows_no_earlier_result_and_the_others_are_measured(
+    script: str,
+    task: str,
+    kinds: list[str],
+    trained: Trained,
+    evaluate: Callable[..., None],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path, (first, middle, last) = trained(script), STEPS
+    evaluate(path, task, "checkpoint=all")
+    results_of = {kind: measured(path, kind) for kind in kinds}
+    for file in path.glob("snapshots/*/result-*.json"):
+        file.write_text(file.read_text().replace('"metrics": {', '"metrics": {"earlier": 1.0,'))
+    snapshot = path / "snapshots" / f"{middle:08d}.pt"
+    whole = snapshot.read_bytes()
+    snapshot.write_bytes(whole[: len(whole) // 2])
+    capsys.readouterr()
+
+    with pytest.raises(SystemExit) as exit_info:
+        evaluate(path, task, "checkpoint=all")
+
+    # a message as the code is printed to stderr and exits with 1.
+    assert str(exit_info.value.code).startswith(f"main: these snapshots failed:\n  step {middle}: ")
+    printed = capsys.readouterr().out.splitlines()
+    assert f"step {middle} failed" in printed and printed[-1] == "snapshots evaluated: 2, failed: 1"
+    for kind in kinds:
+        assert measured(path, kind) == {step: results_of[kind][step] for step in (first, last)}
+
+    snapshot.write_bytes(whole)
+    evaluate(path, task, "checkpoint=all")
+    assert {kind: measured(path, kind) for kind in kinds} == results_of
+    assert not list(path.rglob("*.old"))
+
+
+def test_snapshots_that_fail_alike_share_one_line_with_the_reason(
+    trained: Trained, evaluate: Callable[..., None], capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = trained("ijepa")
+
+    with pytest.raises(SystemExit) as exit_info:
+        evaluate(path, "rollout checkpoint=all")
+
+    assert exit_info.value.code == (
+        "main: these snapshots failed:\n  step 4, step 8, step 12: "
+        "variant ijepa is not a world model, so it has no rollout evaluation."
+    )
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_a_setting_that_is_refused_leaves_the_earlier_results(trained: Trained, evaluate: Callable[..., None]) -> None:
+    path = trained("ijepa")
+    evaluate(path, "probe=knn checkpoint=all")
+    before = measured(path, "knn")
+
+    for refused in ("probe=knn neighbours=5", "plan episode=5"):
+        with pytest.raises(SystemExit):
+            evaluate(path, refused, "checkpoint=all")
+
+    assert measured(path, "knn") == before
+
+
 def test_features_are_extracted_once_for_each_snapshot(
     trained: Trained, evaluate: Callable[..., None], monkeypatch: pytest.MonkeyPatch
 ) -> None:

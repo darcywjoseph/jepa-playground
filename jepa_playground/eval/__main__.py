@@ -18,12 +18,16 @@ episodes= if it runs out.
 checkpoint=<step> with any of these evaluates the snapshot at that step, and checkpoint=all every snapshot of the run,
 where logging.snapshot_every kept some. If a V-JEPA 2 run has the step in both phases, phase= says which; with
 checkpoint=all it keeps to one. The result goes to snapshots/<step>/result-<kind>.json, or snapshots/<phase>-<step>/,
-and its checkpoint_step is the step. The images for the viewer are only made without checkpoint=.
+and its checkpoint_step is the step. The images for the viewer are only made without checkpoint=. A snapshot that
+fails does not stop checkpoint=all: the others are still evaluated, and the command ends with an error that names it. A
+result the chosen snapshots had before is moved to result-<kind>.json.old until the new one is written.
 """
 
 import argparse
 import logging
 import pathlib
+import sys
+import traceback
 from typing import Any
 
 import torch
@@ -122,6 +126,13 @@ def chosen_checkpoints(run_dir: pathlib.Path, checkpoint: str | None, phase: str
     return names
 
 
+def snapshot_label(name: str) -> str:
+    """Returns the snapshot name as it is printed, e.g. "pretrain step 4"."""
+
+    phase, _, step = pathlib.PurePath(name).stem.rpartition("-")
+    return f"{phase} step {int(step)}".strip()
+
+
 def measured_at(checkpoint: dict[str, Any], name: str) -> dict[str, Any]:
     """Returns what a result's data says of the checkpoint it was measured on."""
 
@@ -133,14 +144,31 @@ def measured_at(checkpoint: dict[str, Any], name: str) -> dict[str, Any]:
     return {**at, "checkpoint_phase": checkpoint["phase"]} if "phase" in checkpoint else at
 
 
+def result_files(run_dir: pathlib.Path, name: str, kind: str) -> tuple[pathlib.Path, pathlib.Path]:
+    """Returns the result file of kind for the checkpoint name in run_dir, and where `set_aside` moves it."""
+
+    file = run.evaluation_dir(run_dir, name) / f"result-{kind}.json"
+    return file, file.with_name(f"{file.name}.old")
+
+
+def set_aside(run_dir: pathlib.Path, names: list[str], kinds: list[str]) -> None:
+    """Moves the earlier results of the checkpoints names, so that one without a new result shows none."""
+
+    for name in names:
+        for kind in kinds:
+            file, old = result_files(run_dir, name, kind)
+            if file.exists():
+                file.replace(old)
+
+
 def write(result: dict[str, Any], run_dir: pathlib.Path, name: str, label: str) -> None:
     """Writes the result of the checkpoint name in run_dir and prints a line that starts with label."""
 
-    path, data = run.evaluation_dir(run_dir, name) / f"result-{result['kind']}.json", result["data"]
+    path, old = result_files(run_dir, name, result["kind"])
     run.write_result(result, path)
+    old.unlink(missing_ok=True)
     if name != "ckpt.pt":
-        phase = f"{data['checkpoint_phase']} " if "checkpoint_phase" in data else ""
-        label = f"{phase}step {data['checkpoint_step']} {label}"
+        label = f"{snapshot_label(name)} {label}"
     print(f"{label}: {', '.join(f'{key} {value:.4g}' for key, value in result['metrics'].items())}, wrote {path}")
 
 
@@ -246,14 +274,11 @@ def run_probes(
         write(result, run_dir, name, kind)
 
 
-def world_task(
-    run_dir: pathlib.Path, task: str, overrides: list[str], device: torch.device, name: str = "ckpt.pt"
-) -> dict[str, Any]:
-    """Runs one of WORLD_TASKS on the world model of the checkpoint name in run_dir and returns its result.
+def world_settings(task: str, overrides: list[str]) -> tuple[str, dict[str, Any], dict[str, Any]]:
+    """Returns the kind of result that one of WORLD_TASKS writes, its settings and those of its planner.
 
     Raises:
-        FileNotFoundError: if run_dir has no config.yaml or no such checkpoint.
-        ValueError: if an override is refused, the variant is not a world model or the data is too small.
+        ValueError: if an override is refused.
     """
 
     settings = dict(SETTINGS[task])
@@ -265,7 +290,30 @@ def world_task(
             apply_override(settings, override)
     if settings.get("env") is not None and settings["env"] not in envs.ENVS:
         raise ValueError(f"env is {settings['env']!r}; give env= one of: {', '.join(envs.ENVS)}.")
+    # the default planner's result is the run's planning result; another planner's is kept beside it.
+    planner = settings.get("planner")
+    kind = task if planner == SETTINGS[task].get("planner") else f"{task}-{planner}"
+    return kind, settings, planner_settings
 
+
+def world_task(
+    run_dir: pathlib.Path,
+    task: str,
+    chosen: tuple[str, dict[str, Any], dict[str, Any]],
+    device: torch.device,
+    name: str = "ckpt.pt",
+) -> dict[str, Any]:
+    """Runs one of WORLD_TASKS on the world model of the checkpoint name in run_dir and returns its result.
+
+    Args:
+        chosen: the kind of result and the settings, from `world_settings`.
+
+    Raises:
+        FileNotFoundError: if run_dir has no config.yaml or no such checkpoint.
+        ValueError: if the variant is not a world model or the data is too small.
+    """
+
+    kind, settings, planner_settings = chosen[0], dict(chosen[1]), chosen[2]
     config, checkpoint = run.load_trained(run_dir, name)
     method = variants.method(config)
     if method.load_world_model is None or method.held_out_episodes is None:
@@ -278,9 +326,6 @@ def world_task(
                 f"the run's config does not name its environment; give env= one of: {', '.join(envs.ENVS)}."
             )
 
-    # the default planner's result is the run's planning result; another planner's is kept beside it.
-    planner = settings.get("planner")
-    kind = task if planner == SETTINGS[task].get("planner") else f"{task}-{planner}"
     merged = {**settings, **planner_settings}
 
     def result(metrics: dict[str, Any], data: dict[str, Any] = merged) -> dict[str, Any]:
@@ -340,26 +385,49 @@ def main() -> None:
             f"task is {' '.join(task)!r}; use probe= with one or more of {', '.join(PROBES)}, "
             f"or one of: {', '.join(WORLD_TASKS)}."
         )
+    settings: dict[str, dict[str, Any]] = {}
     try:
-        settings = {} if task[0] in WORLD_TASKS else probe_settings(kinds, task[1:])
+        if task[0] in WORLD_TASKS:
+            asked = world_settings(task[0], task[1:])
+            kinds = [asked[0]]
+        else:
+            settings = probe_settings(kinds, task[1:])
         checkpoints = chosen_checkpoints(args.run_dir, chosen.get("checkpoint"), chosen.get("phase"))
     except (FileNotFoundError, ValueError) as error:
         parser.error(str(error))
 
+    def evaluate(name: str) -> None:
+        if task[0] in WORLD_TASKS:
+            write(world_task(args.run_dir, task[0], asked, device, name), args.run_dir, name, task[0])
+            return
+        # test first: a run that held no videos out refuses before the longer train extraction.
+        trained = run.load_trained(args.run_dir, name)
+        test = features.run_features(args.run_dir, "test", device, trained, name)
+        train = features.run_features(args.run_dir, "train", device, trained, name)
+        run_probes(args.run_dir, settings, trained, train, test, device, name)
+
+    if "checkpoint" in chosen:
+        set_aside(args.run_dir, checkpoints, kinds)
+    failed: dict[str, list[str]] = {}
     for name in checkpoints:
         try:
-            if task[0] in WORLD_TASKS:
-                write(world_task(args.run_dir, task[0], task[1:], device, name), args.run_dir, name, task[0])
-                continue
-            # test first: a run that held no videos out refuses before the longer train extraction.
-            trained = run.load_trained(args.run_dir, name)
-            test = features.run_features(args.run_dir, "test", device, trained, name)
-            train = features.run_features(args.run_dir, "train", device, trained, name)
-        except (FileNotFoundError, ImportError, ValueError) as error:  # ImportError: an extra is not installed
-            parser.error(str(error))
-        run_probes(args.run_dir, settings, trained, train, test, device, name)
+            evaluate(name)
+        except Exception as error:
+            foreseen = isinstance(error, FileNotFoundError | ImportError | ValueError)  # ImportError: a missing extra
+            if chosen.get("checkpoint") != "all":
+                if foreseen:
+                    parser.error(str(error))
+                raise
+            print(f"{snapshot_label(name)} failed", flush=True)
+            if not foreseen:
+                traceback.print_exc()
+            failed.setdefault(str(error) or type(error).__name__, []).append(snapshot_label(name))
     if chosen.get("checkpoint") == "all":
-        print(f"snapshots evaluated: {len(checkpoints)}")
+        count = sum(map(len, failed.values()))
+        print(f"snapshots evaluated: {len(checkpoints) - count}" + (f", failed: {count}" if failed else ""), flush=True)
+    if failed:
+        reasons = "".join(f"\n  {', '.join(labels)}: {reason}" for reason, labels in failed.items())
+        sys.exit(f"{parser.prog}: these snapshots failed:{reasons}")
 
 
 if __name__ == "__main__":
