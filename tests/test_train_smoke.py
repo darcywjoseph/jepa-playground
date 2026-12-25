@@ -72,6 +72,7 @@ STATISTICS = ("feature_std", "feature_std_min", "rankme", "token_rankme")
 COLLAPSE = r"epoch \d+ step (\d+) " + " ".join(rf"{name} (\S+)" for name in STATISTICS) + r"(?: \w+ [-+.\de]+)*$"
 MASKED_SIGNALS = {
     *(prefix + name for prefix in ("", "context_encoder_", "prediction_") for name in STATISTICS),
+    *("encoder_grad_norm", "predictor_grad_norm"),
 }
 # what each method logs as shipped. The masked ones have a projector only if the config names one.
 SIGNALS = {
@@ -80,12 +81,15 @@ SIGNALS = {
     "vjepa2": MASKED_SIGNALS,
     "lejepa": {
         *STATISTICS,
+        *("encoder_grad_norm", "linear_head_grad_norm", "projector_grad_norm"),
     },
     "lewm": {
         *(prefix + name for prefix in ("", "prediction_") for name in STATISTICS),
+        *("encoder_grad_norm", "projector_grad_norm", "predictor_grad_norm"),
     },
     "vjepa2_ac": {
         *(prefix + name for prefix in ("", "prediction_") for name in STATISTICS),
+        "predictor_grad_norm",
     },
 }
 
@@ -534,7 +538,7 @@ def test_a_run_that_raises_leaves_no_hook_on_its_model(
         config["data"]["data_dir"] = str(tmp_path / "no-data")
     models = []
 
-    def crash(model: nn.Module, *args: Any) -> None:
+    def crash(model: nn.Module, *args: Any, **kwargs: Any) -> None:
         models.append(model)
         raise Crash
 

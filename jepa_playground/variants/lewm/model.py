@@ -199,6 +199,12 @@ class LeWM(nn.Module):
         latents = self.encode(frames)
         return {"": latents, "prediction_": self.predict(latents, self.embed_actions(actions))}
 
+    def trained_parts(self) -> dict[str, nn.Module]:
+        """Returns the modules that gradients train, by the name their gradient norm is logged under."""
+
+        predictor = nn.ModuleList([self.action_encoder, self.predictor, self.pred_proj])
+        return {"encoder": self.encoder, "projector": self.projector, "predictor": predictor}
+
     def forward(self, frames: torch.Tensor, actions: torch.Tensor, step: int = 0) -> dict[str, torch.Tensor]:
         """Computes the loss for a batch of windows.
 

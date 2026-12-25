@@ -2,7 +2,7 @@
 
 import contextlib
 import math
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
 import torch
@@ -97,6 +97,18 @@ def collapse_metrics(
             f"{prefix}token_rankme": effective_rank(tokens.flatten(0, 1)),
         }
     return metrics
+
+
+def gradient_norms(parts: Mapping[str, nn.Module]) -> dict[str, float]:
+    """Returns "<part>_grad_norm", the L2 norm of all gradients of a part together, for each part that trains."""
+
+    norms = {}
+    for name, part in parts.items():
+        trained = [parameter for parameter in part.parameters() if parameter.requires_grad]
+        if trained:
+            gradients = [parameter.grad for parameter in trained if parameter.grad is not None]
+            norms[f"{name}_grad_norm"] = nn.utils.get_total_norm(gradients).item()
+    return norms
 
 
 def principal_components(features: torch.Tensor, count: int) -> tuple[torch.Tensor, torch.Tensor]:

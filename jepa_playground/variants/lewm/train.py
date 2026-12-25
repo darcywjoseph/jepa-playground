@@ -204,8 +204,9 @@ def train(config: dict[str, Any]) -> LeWM:
                 optimizer, optimiser_config, step, total_steps, warmup_steps
             )
 
+            signals: dict[str, float] | None = {} if training.diagnostics_due(logs_config, step, total_steps) else None
             loss, terms = training.optimize(
-                model, optimizer, training_step, batch, step, device, settings, optimiser_config["grad_clip"]
+                model, optimizer, training_step, batch, step, device, settings, optimiser_config["grad_clip"], signals
             )
 
             if media_every and step % media_every == 0:
@@ -217,9 +218,9 @@ def train(config: dict[str, Any]) -> LeWM:
                 training.log_step(path, epoch, step, loss, learning_rate, terms)
 
             # after the images, because this forward pass overwrites what they are drawn from.
-            if training.diagnostics_due(logs_config, step, total_steps):
+            if signals is not None:
                 metrics = diagnostics.collapse_metrics(model, held_out, config["data"]["batch_size"], device)
-                training.log_diagnostics(path, epoch, step, metrics)
+                training.log_diagnostics(path, epoch, step, {**metrics, **signals})
 
     return model
 

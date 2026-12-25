@@ -101,6 +101,11 @@ class JEPA(nn.Module):
         context = self.projector(self.context_encoder(inputs, keep_idx=context_idx))
         return {**made, "prediction_": self.predictor(context, context_idx, target_idx)}
 
+    def trained_parts(self) -> dict[str, nn.Module]:
+        """Returns the modules that gradients train, by the name their gradient norm is logged under."""
+
+        return {"encoder": self.context_encoder, "projector": self.projector, "predictor": self.predictor}
+
     def update_target_encoder(self, momentum: float) -> None:
         """Moves the target encoder and projector via EMA to the trained ones; does nothing without an EMA copy."""
 

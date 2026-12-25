@@ -12,8 +12,8 @@ Log step:
     the cost.
 
 Diagnostics:
-    The extra time of a step that also measures collapse. Every second log step does, and each is compared with the
-    log step after it.
+    The extra time of a step that also runs the diagnostics. Every second log step does, and each is compared with
+    the log step after it.
 
     The shares of training assume the config's logging.log_every and logging.diagnostics_every. They leave out
     waiting for data, checkpoints, the kNN check and the images of logging.media_every.
@@ -181,7 +181,7 @@ def time_log_steps(
 ) -> tuple[list[float], list[float], list[float]] | None:
     """Runs the method's own train on one fixed batch of fake data and times each step.
 
-    Every second step logs, and every second one of those also measures collapse.
+    Every second step logs, and every second one of those also runs the diagnostics.
 
     A step lasts from the loop receiving the batch to the loop asking for the next one, with the device synchronised.
 
@@ -193,7 +193,7 @@ def time_log_steps(
         device: the device the config trains on.
 
     Returns:
-        (seconds of each step that logs and measures collapse, of the log step after it, of the plain step after
+        (seconds of each step that logs and runs the diagnostics, of the log step after it, of the plain step after
         that), or None if there is no train or logging.log_every, train skips the phase, or its loop is not over
         training.steps.
     """
@@ -235,8 +235,8 @@ def time_log_steps(
     config["logging"].update(log_every=2, diagnostics_every=4, media_every=None)
     disabled = logging.root.manager.disable
     # train takes only a config, so patching is the only way into its loop. The real total_steps raises when the
-    # dataset is smaller than a batch, and fake data can be. The extra step is never run: a run's last step measures
-    # collapse, and here it would be one of the plain ones.
+    # dataset is smaller than a batch, and fake data can be. The extra step is never run: a run's last step runs the
+    # diagnostics, and here it would be one of the plain ones.
     with (
         tempfile.TemporaryDirectory() as directory,
         mock.patch.multiple(training, steps=timed_steps, total_steps=lambda *_, **__: total + 1),
@@ -299,7 +299,7 @@ def run_bench(
         config: a loaded config with a `variant` key. The device comes from runtime.device.
         phase: the V-JEPA 2 phase to measure; None for any other variant.
         warmup: untimed steps before timing, of the model step and of the training loop.
-        steps: timed steps of each; half of the loop's log and a quarter also measure collapse.
+        steps: timed steps of each; half of the loop's log and a quarter also run the diagnostics.
         data_batches: data batches to time; 0 skips the data half and the bottleneck.
 
     Returns:

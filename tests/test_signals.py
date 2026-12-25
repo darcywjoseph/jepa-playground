@@ -1,7 +1,9 @@
 """The training signals: each against values worked out by hand, and against a separate computation on tiny models."""
 
+import copy
 import pathlib
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 import torch
@@ -15,6 +17,72 @@ from tests.test_losses import tiny_ijepa
 
 CPU = torch.device("cpu")
 SETTINGS = runtime.setup(CPU, {"device": "cpu", "amp": "none", "compile": False})
+
+
+class Holds(nn.Module):
+    """Two weights of given values, and the gradients set on them."""
+
+    def __init__(self, first: list[float], second: list[float]) -> None:
+        super().__init__()
+        self.first, self.second = (nn.Parameter(torch.tensor(values).float()) for values in (first, second))
+
+
+def test_a_parts_gradient_norm_is_over_all_its_weights_together_and_a_part_that_does_not_train_has_none() -> None:
+    trained, untouched, frozen = Holds([0, 0], [0]), Holds([1], [1]), Holds([1], [1]).requires_grad_(False)
+    trained.first.grad, trained.second.grad = torch.tensor([2.0, 3.0]), torch.tensor([6.0])
+
+    norms = diagnostics.gradient_norms(
+        {"encoder": trained, "predictor": untouched, "projector": nn.Identity(), "linear_head": frozen}
+    )
+
+    assert norms == {"encoder_grad_norm": 7.0, "predictor_grad_norm": 0.0}  # 4 + 9 + 36 = 49
+
+
+def build(variant: str, phase: str | None, tmp_path: pathlib.Path) -> tuple[Any, Any, Any]:
+    """Returns the variant's tiny model, its optimiser with a learning rate, and one batch."""
+
+    config = tiny_config(variant, tmp_path / "no-data")
+    torch.manual_seed(0)
+    model, optimizer, loader, *_ = variants.method(config).build(config, CPU, phase)
+    training.set_lr_and_weight_decay(optimizer, 1e-3, 0.0)
+    return model, optimizer, next(iter(loader))
+
+
+@pytest.mark.parametrize("clip", [None, 1e-3])
+@pytest.mark.parametrize(("variant", "phase"), RUNS)
+def test_the_gradient_norms_are_those_of_the_loss_before_clipping_and_leave_the_step_as_it_is(
+    variant: str, phase: str | None, clip: float | None, tmp_path: pathlib.Path
+) -> None:
+    model, optimizer, batch = build(variant, phase, tmp_path)
+    alone = copy.deepcopy(model)
+    step = variants.METHODS[variant].training_step
+    parts = alone.trained_parts()
+    weights = {name: [p for p in part.parameters() if p.requires_grad] for name, part in parts.items()}
+    trained = [p for name in weights for p in weights[name]]
+    torch.manual_seed(1)
+    gradients = iter(torch.autograd.grad(step(alone, batch, 0)["loss"], trained))
+    expected = {
+        f"{name}_grad_norm": sum(next(gradients).square().sum().item() for _ in part) ** 0.5
+        for name, part in weights.items()
+        if part
+    }
+
+    plain_model, plain_optimizer, _ = build(variant, phase, tmp_path)
+    signals: dict[str, float] = {}
+    after = []
+    for trainee, its_optimizer, asked in ((model, optimizer, signals), (plain_model, plain_optimizer, None)):
+        torch.manual_seed(1)
+        training.optimize(trainee, its_optimizer, step, batch, 0, CPU, SETTINGS, clip, asked)
+        after.append((trainee.state_dict(), torch.get_rng_state()))
+
+    assert {name: value for name, value in signals.items() if name.endswith("_grad_norm")} == pytest.approx(
+        expected, rel=1e-4
+    )
+    # every weight the optimiser moves is in one part, and in one only.
+    assert sorted(p.numel() for p in trained) == sorted(p.numel() for g in optimizer.param_groups for p in g["params"])
+    (measured, measured_rng), (plain, plain_rng) = after
+    assert torch.equal(measured_rng, plain_rng)
+    assert measured.keys() == plain.keys() and all(torch.equal(measured[name], plain[name]) for name in plain)
 
 
 class Gives(nn.Module):

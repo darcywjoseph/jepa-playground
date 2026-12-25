@@ -190,6 +190,11 @@ class VJEPA2AC(nn.Module):
         tokens = self.encode(frames)
         return {"": tokens, "prediction_": targets.layer_norm(self.predictor(tokens, actions, states))}
 
+    def trained_parts(self) -> dict[str, nn.Module]:
+        """Returns the modules that gradients train, by the name their gradient norm is logged under."""
+
+        return {"predictor": self.predictor}
+
     def rollout(self, latents: torch.Tensor, actions: torch.Tensor, state: torch.Tensor | None = None) -> torch.Tensor:
         """Imagines the frames that follow each action sequence, feeding every prediction back in.
 

@@ -461,7 +461,7 @@ def to_device(batch: Any, device: torch.device) -> Any:
 
 
 def optimize(
-    model: nn.Module,
+    model: Any,
     optimizer: torch.optim.Optimizer,
     training_step: Callable[[Any, Any, int], dict[str, torch.Tensor]],
     batch: Any,
@@ -469,11 +469,14 @@ def optimize(
     device: torch.device,
     settings: runtime.Settings,
     grad_clip: float | None = None,
+    signals: dict[str, float] | None = None,
 ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
     """Runs the method's training_step under the run's autocast and takes one optimiser step on its "loss".
 
     Args:
         grad_clip: the largest norm of all of model's gradients together; None leaves them as they are.
+        signals: filled with `diagnostics.gradient_norms` of the model's `trained_parts`, taken before the clipping.
+            None measures nothing.
 
     Returns:
         (the loss, the other terms training_step returned).
@@ -491,6 +494,8 @@ def optimize(
         raise NonFiniteLoss(f"the loss is {loss.item()} at step {step}, so training stopped.{hint}")
     optimizer.zero_grad()
     loss.backward()
+    if signals is not None:
+        signals.update(diagnostics.gradient_norms(model.trained_parts()))
     if grad_clip is not None:
         nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
     optimizer.step()
@@ -691,7 +696,8 @@ def train_masked(
         runtime.compile_modules(settings, *model.children())
         for epoch, step, batch in steps(config, path, loader, parts, device, phase, end_epoch):
             learning_rate, weight_decay, momentum = schedule(step)
-            loss, terms = optimize(model, optimizer, training_step, batch, step, device, settings)
+            signals: dict[str, float] | None = {} if diagnostics_due(logs_config, step, total) else None
+            loss, terms = optimize(model, optimizer, training_step, batch, step, device, settings, signals=signals)
             tokens = target_output["tokens"]
             model.update_target_encoder(momentum)
 
@@ -706,8 +712,8 @@ def train_masked(
                 log_media(step, batch, tokens, target, predicted["last"])
 
             # after the images, because its forward passes overwrite the prediction they are drawn from.
-            if diagnostics_due(logs_config, step, total):
+            if signals is not None:
                 metrics = diagnostics.collapse_metrics(model, held_out, batch_size, device)
-                log_diagnostics(path, epoch, step, metrics, phase)
+                log_diagnostics(path, epoch, step, {**metrics, **signals}, phase)
 
     return probe

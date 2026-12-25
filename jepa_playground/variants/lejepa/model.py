@@ -95,3 +95,8 @@ class LeJEPA(nn.Module):
         """Returns the tokens `diagnostics.collapse_metrics` measures: only `encode`'s, as there is no predictor."""
 
         return {"": self.encode(images)}
+
+    def trained_parts(self) -> dict[str, nn.Module]:
+        """Returns the modules that gradients train, by the name their gradient norm is logged under."""
+
+        return {"encoder": self.encoder, "linear_head": self.head, "projector": self.projector}

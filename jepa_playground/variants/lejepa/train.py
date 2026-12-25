@@ -164,7 +164,10 @@ def train(config: dict[str, Any]) -> LeJEPA:
                 optimizer, optimiser_config, step, total_steps, warmup_steps
             )
 
-            loss, terms = training.optimize(model, optimizer, training_step, (views, labels), step, device, settings)
+            signals: dict[str, float] | None = {} if training.diagnostics_due(logs_config, step, total_steps) else None
+            loss, terms = training.optimize(
+                model, optimizer, training_step, (views, labels), step, device, settings, signals=signals
+            )
 
             if probe is not None:
                 terms["probe_loss"], terms["probe_acc"] = probe.step(head_output["tokens"], labels)
@@ -177,9 +180,9 @@ def train(config: dict[str, Any]) -> LeJEPA:
                 training.log_step(path, epoch, step, loss, learning_rate, terms, weight_decay)
 
             # after the images, because this forward pass overwrites head_output.
-            if training.diagnostics_due(logs_config, step, total_steps):
+            if signals is not None:
                 metrics = diagnostics.collapse_metrics(model, held_out_images, batch_size, device)
-                training.log_diagnostics(path, epoch, step, metrics)
+                training.log_diagnostics(path, epoch, step, {**metrics, **signals})
 
     return model
 

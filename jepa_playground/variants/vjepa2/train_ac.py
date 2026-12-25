@@ -196,13 +196,14 @@ def train(config: dict[str, Any]) -> ACPredictor:
         )
         training.set_lr_and_weight_decay(optimizer, learning_rate, optimiser_config["weight_decay"])
 
-        loss, terms = training.optimize(model, optimizer, training_step, batch, step, device, settings)
+        signals: dict[str, float] | None = {} if training.diagnostics_due(logs_config, step, total_steps) else None
+        loss, terms = training.optimize(model, optimizer, training_step, batch, step, device, settings, signals=signals)
 
         if step % logs_config["log_every"] == 0:
             training.log_step(path, epoch, step, loss, learning_rate, terms)
-        if training.diagnostics_due(logs_config, step, total_steps):
+        if signals is not None:
             metrics = diagnostics.collapse_metrics(model, held_out, data_config["batch_size"], device)
-            training.log_diagnostics(path, epoch, step, metrics)
+            training.log_diagnostics(path, epoch, step, {**metrics, **signals})
         if logs_config["media_every"] and step % logs_config["media_every"] == 0:
             with runtime.autocast(device, settings):
                 log_media(path, step, model, *batch)
