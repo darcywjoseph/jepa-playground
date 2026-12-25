@@ -18,7 +18,7 @@ import pytest
 import torch
 import yaml
 
-from jepa_playground import cli, run
+from jepa_playground import cli, envs, run
 from jepa_playground.data.episodes import append_episodes
 from jepa_playground.envs import toy_world
 from tests.conftest import Crash, read_jsonl
@@ -589,6 +589,29 @@ def test_an_evaluation_that_does_not_fit_the_config_is_refused(
         sweep({"config": config, "settings": settings, "seeds": [0], "eval": [evaluation]}, "--print")
 
     assert f"which cannot be run: {error}" in capfd.readouterr().err.splitlines()[-1]
+
+
+def test_planning_without_its_extra_is_refused_before_any_run_starts(
+    sweep: Sweep, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delitem(sys.modules, envs.ENVS["pusht"].module, raising=False)
+    monkeypatch.setitem(sys.modules, "pymunk", None)
+    settings = {"runtime.device": ["cpu"], "data.fake_data": [True]}
+    grid = {"config": "lewm/pusht_LeWM", "settings": settings, "seeds": [0], "eval": ["rollout", "plan env=pusht"]}
+
+    with pytest.raises(SystemExit) as exit_info:
+        sweep(grid)
+
+    assert exit_info.value.code == 2
+    captured = capfd.readouterr()
+    assert captured.err.splitlines()[-1] == (
+        "jepa-playground sweep: error: eval has 'plan env=pusht' in the grid, which cannot be run: "
+        'pusht needs the envs extra: pip install "jepa-playground[envs]"'
+    )
+    assert captured.out == "" and not pathlib.Path("runs").exists()
+
+    sweep(grid, "--print")  # another machine may have it
+    assert " plan env=pusht" in capfd.readouterr().out
 
 
 def test_a_sweep_of_a_world_model_plans_with_each_run_and_its_snapshots(

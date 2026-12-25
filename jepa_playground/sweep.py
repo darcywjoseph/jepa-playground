@@ -22,7 +22,7 @@ from typing import Any, NamedTuple, NoReturn
 import torch
 import yaml
 
-from jepa_playground import components, run, runtime, training, variants
+from jepa_playground import components, envs, run, runtime, training, variants
 from jepa_playground.config import Loader, apply_override, compared, config_file, flatten, load_config, sweep_files
 from jepa_playground.eval import __main__ as eval_cli
 
@@ -262,7 +262,7 @@ def _check_evaluations(evaluations: list[Evaluation], config: dict[str, Any], el
     """Raises ValueError unless each evaluation fits a run of config and leaves the results of the others alone.
 
     Args:
-        elsewhere: whether another machine evaluates the run, so its device goes unchecked.
+        elsewhere: whether another machine evaluates the run, so its device and environment go unchecked.
     """
 
     writers: dict[str, list[tuple[Evaluation, dict[str, Any]]]] = {}
@@ -272,7 +272,10 @@ def _check_evaluations(evaluations: list[Evaluation], config: dict[str, Any], el
             _check_checkpoint(evaluation, config)
             if not elsewhere:
                 runtime.pick_device(evaluation.device)
-        except (RuntimeError, ValueError) as error:
+                if evaluation.task[0] == "plan":
+                    for settings in results.values():
+                        envs.make(settings["env"], 1).close()
+        except (ImportError, RuntimeError, ValueError) as error:  # ImportError: an extra is not installed
             raise _refused(evaluation.text, error) from None
         for kind, settings in results.items():
             for other, other_settings in writers.get(kind, []):
