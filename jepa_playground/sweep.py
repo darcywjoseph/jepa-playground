@@ -296,9 +296,13 @@ def _check_checkpoint(evaluation: Evaluation, config: dict[str, Any]) -> None:
         raise ValueError(f"checkpoint is {checkpoint!r}; give a step or all.")
     if config.get("logging", {}).get("snapshot_every") is None:
         raise ValueError("the runs keep no snapshots. Add logging.snapshot_every: [1] to the settings.")
-    phases = list(config.get("phases", {}))
+    phases = config.get("phases", {})
     if phase is not None and phase not in phases:
         raise ValueError(f"phase is {phase!r}, and the phases of the config are: {', '.join(phases) or 'none'}.")
+    sections = [phases[phase]] if phase is not None else list(phases.values()) or [config["optimization"]]
+    limits = [section["max_steps"] for section in sections]
+    if checkpoint != "all" and None not in limits and int(checkpoint) > max(limits):
+        raise ValueError(f"checkpoint is {checkpoint}, but max_steps stops the runs at step {max(limits)}.")
 
 
 def _share_a_checkpoint(one: Evaluation, other: Evaluation) -> bool:

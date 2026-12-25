@@ -575,6 +575,25 @@ def test_an_evaluation_that_cannot_be_run_is_refused_before_any_run_starts(
             "probe=knn checkpoint=all phase=warmup",
             "phase is 'warmup', and the phases of the config are: pretrain, cooldown.",
         ),
+        (IJEPA, {}, "probe=knn checkpoint=8", "the runs keep no snapshots. Add logging.snapshot_every: [1] to the "),
+        (
+            IJEPA,
+            {"logging.snapshot_every": [1], "optimization.max_steps": [10]},
+            "probe=knn checkpoint=11",
+            "checkpoint is 11, but max_steps stops the runs at step 10.",
+        ),
+        (
+            "vjepa2/kinetics400_VJEPA2",
+            {"logging.snapshot_every": [1], "phases.pretrain.max_steps": [5], "phases.cooldown.max_steps": [9]},
+            "probe=knn checkpoint=6 phase=pretrain",
+            "checkpoint is 6, but max_steps stops the runs at step 5.",
+        ),
+        (
+            "vjepa2/kinetics400_VJEPA2",
+            {"logging.snapshot_every": [1], "phases.pretrain.max_steps": [5], "phases.cooldown.max_steps": [9]},
+            "probe=knn checkpoint=10",
+            "checkpoint is 10, but max_steps stops the runs at step 9.",
+        ),
     ],
 )
 def test_an_evaluation_that_does_not_fit_the_config_is_refused(
@@ -589,6 +608,25 @@ def test_an_evaluation_that_does_not_fit_the_config_is_refused(
         sweep({"config": config, "settings": settings, "seeds": [0], "eval": [evaluation]}, "--print")
 
     assert f"which cannot be run: {error}" in capfd.readouterr().err.splitlines()[-1]
+
+
+@pytest.mark.parametrize(
+    ("settings", "checkpoint"),
+    [
+        ({"phases.pretrain.max_steps": [5], "phases.cooldown.max_steps": [9]}, "checkpoint=9"),
+        ({"phases.pretrain.max_steps": [5]}, "checkpoint=99999"),
+        ({"phases.pretrain.max_steps": [5]}, "checkpoint=all"),
+    ],
+    ids=["last-step", "a-phase-without-max_steps", "all"],
+)
+def test_a_step_that_a_run_may_reach_is_not_refused(
+    settings: dict[str, Any], checkpoint: str, sweep: Sweep, capfd: pytest.CaptureFixture[str]
+) -> None:
+    settings = {"logging.snapshot_every": [1], **settings}
+    evaluation = f"probe=knn {checkpoint}"
+    sweep({"config": "vjepa2/kinetics400_VJEPA2", "settings": settings, "seeds": [0], "eval": [evaluation]}, "--print")
+
+    assert capfd.readouterr().out.endswith(f" {evaluation}\n")
 
 
 def test_planning_without_its_extra_is_refused_before_any_run_starts(
