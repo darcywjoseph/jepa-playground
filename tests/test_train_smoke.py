@@ -1081,6 +1081,7 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
                 ("views.num_frames=1", "'windows', whose num_frames is 1, but a window needs at least 2"),
                 ("views.num_frames=2", "loss.rollout_steps is 2, but a window of 2 frames has 1 to predict; use 1 to"),
                 ("model.image_size=32", "made inputs of shape [8, 3, 64, 64], but the model takes [8, 3, 32, 32]."),
+                ("data.num_episodes=0", "nothing to train on: the dataset has 0 samples and views.type, 'windows',"),
                 ("data.num_frames=8", "Unknown config key data.num_frames."),
                 ("loss.auto_steps=2", "Unknown config key loss.auto_steps."),
                 ("loss.target=stopgrad", "Unknown config key loss.target."),

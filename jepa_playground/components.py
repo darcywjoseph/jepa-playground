@@ -470,6 +470,11 @@ def try_batch(
             source = [{"pixels": pixels, **columns}] * batch_size
         try:
             data: Any = maker.wrap(source)
+            if not len(data):
+                raise ValueError(
+                    f"There is nothing to train on: the dataset has {len(source)} samples and views.type, "
+                    f"{maker.name!r}, keeps none of them."
+                )
             samples = [data[index % len(data)] for index in range(batch_size)]
         except Exception as error:  # its wrap may need what only the real dataset has.
             if dataset is not None:
