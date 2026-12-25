@@ -42,7 +42,8 @@ VIDEO = f"""{CROP} data.augmentations.random_resized_crop.ratio=[0.8,1.3]
     data.augmentations.random_horizontal_flip.p=0.45 data.test_fraction=0.21 data.frameskip=20
     model.image_size=65 model.patch_size=13 model.tubelet_size=9 model.embedding_dimension=48 model.depth=2
     model.num_heads=8 model.predictor_dimension=144 model.predictor_num_heads=24 model.predictor_depth=5
-    eval.knn_every=10"""
+    eval.knn_every=10 views.num_target_blocks=[15,3] views.spatial_scales=[0.07,0.4]
+    views.target_aspect_ratio=[0.7,1.6] views.min_keep=12"""
 
 # The odd values are deliberate. No two settings in a run share a number and none has its shipped value, so code that
 # reads the wrong setting or falls back to a default trains differently. `ambiguous` checks this.
@@ -50,6 +51,8 @@ JOBS = {
     "ijepa": f"""ijepa/cifar10_IJEPA {COMMON} {FAKE_DATA} {PROBES} {SCHEDULE} {CROP} data.batch_size=100
         model.image_size=72 model.patch_size=9 model.embedding_dimension=24 model.depth=2 model.num_heads=8
         model.predictor_dimension=36 model.predictor_num_heads=12 model.predictor_depth=5
+        views.num_target_blocks=3 views.target_scale=[0.12,0.18] views.target_aspect_ratio=[0.7,1.6]
+        views.context_scale=[0.8,0.95] views.min_keep=10
         optimization.epochs=6 optimization.final_weight_decay=0.3 eval.knn_every=4""",
     "vjepa": f"""vjepa/kinetics400_VJEPA {COMMON} {FAKE_DATA} {PROBES} {SCHEDULE} {VIDEO}
         data.batch_size=4 model.num_frames=18
@@ -59,7 +62,7 @@ JOBS = {
         phases.pretrain.warmup_fraction=0.23
         phases.cooldown.num_frames=27 phases.cooldown.batch_size=6 phases.cooldown.epochs=14""",
     "lejepa": f"""lejepa/cifar10_LeJEPA {COMMON} {FAKE_DATA} {PROBES} {SCHEDULE} {CROP}
-        data.batch_size=60 data.num_views=3
+        data.batch_size=60
         data.augmentations.color_jitter.brightness=0.7 data.augmentations.color_jitter.contrast=0.6
         data.augmentations.color_jitter.saturation=0.5 data.augmentations.color_jitter.hue=0.15
         data.augmentations.color_jitter.p=0.75 data.augmentations.random_grayscale.p=0.25
@@ -67,7 +70,7 @@ JOBS = {
         data.augmentations.gaussian_blur.p=0.55 data.augmentations.random_solarize.threshold=90
         data.augmentations.random_solarize.p=0.33 data.augmentations.random_horizontal_flip.p=0.45
         model.image_size=50 model.patch_size=10 model.embedding_dimension=24 model.depth=5 model.num_heads=8
-        model.drop_path=0.3 model.head_dimension=40 model.projector_hidden=36 model.projector_dimension=20
+        model.drop_path=0.3
         optimization.epochs=4 eval.knn_every=2""",
     "lewm": f"""lewm/pusht_LeWM {COMMON} {FAKE_DATA} {SCHEDULE}
         data.frameskip=6 data.test_fraction=0.31 data.batch_size=28
@@ -87,6 +90,8 @@ SIGREG = "loss.regularizer=sigreg loss.regularizer_weight=0.13"
 SLICES = "loss.sigreg_num_slices=70"
 VICREG = "loss.regularizer=vicreg loss.regularizer_weight=0.13"
 PROJECTOR = "model.projector=mlp model.projector_hidden=[44,28] model.projector_dimension=22"
+PROJECTED = "model.projector_dimension=20"
+LEJEPA_SIZES = "views.num_views=3 model.linear_head_dimension=40"
 BOTH_VIEWS = f"""{SIGREG} {SLICES} loss.regularizer_input=context_and_target loss.target=backprop {PROJECTOR}
     model.projector_activation=relu"""
 CLIP = "optimization.grad_clip=0.16"
@@ -104,7 +109,7 @@ RUNS = {
         "sigreg": f"{SIGREG} {SLICES} loss.target=stopgrad loss.prediction=mse data.dataset=cifar100",
         "vicreg": f"{VICREG} loss.target=backprop data.dataset=imagenette",
         # Small enough that the context often has to be redrawn.
-        "masks": EMA,
+        "masks": f"{EMA} views.min_keep=20 views.context_scale=[0.42,0.62]",
         "projector": f"{EMA} {PROJECTOR} loss.target_normalization=none",
         "both_views": BOTH_VIEWS,
         "cifar10": f"{EMA} {REAL_IMAGES} model.image_size=45 eval.knn_every=1",
@@ -126,10 +131,14 @@ RUNS = {
         "both_views": BOTH_VIEWS,
     },
     "lejepa": {
-        "shipped": f"{SIGREG} {SLICES} {WORKERS}",
-        "vicreg": f"{VICREG} model.class_token=false",
-        "none": "loss.regularizer=none model.learned_positions=false optimization.max_steps=25",
-        "imagenette": f"{SIGREG} {SLICES} {REAL_IMAGES} data.dataset=imagenette",
+        "shipped": f"{SIGREG} {SLICES} {PROJECTED} {WORKERS}",
+        "vicreg": f"{VICREG} {PROJECTED}",
+        "none": f"loss.regularizer=none {PROJECTED} model.learned_positions=false optimization.max_steps=25",
+        "imagenette": f"{SIGREG} {SLICES} {PROJECTED} {REAL_IMAGES} data.dataset=imagenette",
+        "stopgrad": f"""{SIGREG} {SLICES} {LEJEPA_SIZES} {PROJECTED} model.projector_hidden=[44,28]
+            model.projector_activation=gelu loss.target=stopgrad loss.prediction=smooth_l1
+            loss.target_normalization=layer_norm""",
+        "no_projector": f"{VICREG} {LEJEPA_SIZES} model.projector=none model.pool=mean loss.prediction=l1",
     },
     "lewm": {
         "shipped": f"{SIGREG} {SLICES} {CLIP} {WORKERS} {CAUSAL_ADALN}",
@@ -179,34 +188,24 @@ USED_WITH = {
     "loss.sigreg_num_slices": ("loss.regularizer", ("sigreg",)),
 }
 
-IMAGE_MASKS = """{0}.num_target_blocks=3 {0}.target_scale=[0.12,0.18] {0}.target_aspect_ratio=[0.7,1.6]
-    {0}.context_scale=[0.8,0.95] {0}.min_keep=10"""
-SMALL_CONTEXT = "{0}.min_keep=20 {0}.context_scale=[0.42,0.62]"
-OLD_VIDEO_MASKS = "mask.num_blocks=[15,3] mask.spatial_scales=[0.07,0.4] mask.aspect_ratio=[0.7,1.6] mask.min_keep=12"
-VIDEO_MASKS = """views.num_target_blocks=[15,3] views.spatial_scales=[0.07,0.4] views.target_aspect_ratio=[0.7,1.6]
-    views.min_keep=12"""
-
 # Overrides for one side, keyed by method or by run ("ijepa sigreg"). If you rename a config key, move its override here
-# from JOBS or RUNS, old name under base and new name under branch. Move the new name back after the merge. A new key
-# goes under branch, with the value that trains as the base does, until the base has it too, and then in JOBS or RUNS.
+# from JOBS or RUNS, old name under base and new name under branch. Move the new name back after the merge. A key that
+# keeps its name but takes its value in another form, such as a list, is done the same way. A new key goes under
+# branch, with the value that trains as the base does, until the base has it too, and then in JOBS or RUNS.
 ONLY: dict[str, dict[str, str]] = {
     "base": {
-        "ijepa": IMAGE_MASKS.format("mask"),
-        "ijepa masks": SMALL_CONTEXT.format("mask"),
-        "vjepa": OLD_VIDEO_MASKS,
-        "vjepa2": OLD_VIDEO_MASKS,
+        "lejepa": "data.num_views=3 model.head_dimension=40 model.projector_hidden=36",
+        "lejepa vicreg": "model.class_token=false",
     },
     "branch": {
-        "ijepa": IMAGE_MASKS.format("views"),
-        "ijepa masks": SMALL_CONTEXT.format("views"),
-        "vjepa": VIDEO_MASKS,
-        "vjepa2": VIDEO_MASKS,
+        "lejepa": "views.num_views=3 model.linear_head_dimension=40 model.projector_hidden=[36,36]",
+        "lejepa vicreg": "model.pool=mean",
     },
 }
 
 # Runs of settings their branch added. One is skipped while the base lacks a setting it overrides, where any other run
 # fails. Once the base has them its name must go, or the script fails. ONLY does not apply to them.
-NEW: set[str] = set()
+NEW: set[str] = {"lejepa stopgrad", "lejepa no_projector"}
 
 # Augmentations and phases run in the order the config lists them.
 ORDERED = {"data.augmentations", "phases"}
@@ -228,6 +227,13 @@ def matched(run: str) -> set[str]:
     old, new = ([override.partition("=") for override in only(run, side)] for side in ("base", "branch"))
     renamed = {value for _, _, value in old}
     return {key for key, _, value in new if value not in renamed}
+
+
+def reshaped(method: str) -> set[str]:
+    """Returns the keys ONLY gives each side of a method's runs another value for, as their form changed."""
+
+    old, new = (dict(override.split("=", 1) for override in only(method, side)) for side in ("base", "branch"))
+    return {key for key, value in old.items() if new.get(key, value) != value}
 
 
 def arguments(method: str, name: str, side: str, data: object = None) -> list[str]:
@@ -343,13 +349,22 @@ def ambiguous(
 
 
 def compare_configs(base: dict[str, Any], branch: dict[str, Any]) -> tuple[bool, str, list[str]]:
-    """Returns whether the settings both sides ship are equal, a summary, and a line per setting only one side has."""
+    """Returns whether the settings both sides ship are equal, a summary, and a line per setting not compared.
+
+    Those are the settings only one side has and the `reshaped` ones.
+    """
 
     shared = sorted(base.keys() & branch.keys())
     old, new = (
         {f"{name} {key}": value for name in shared for key, value in settings(side[name])} for side in (base, branch)
     )
-    both = [key for key in old if key in new]
+    changed = [
+        found
+        for name in shared
+        for key in sorted(reshaped(str(base[name].get("variant"))))
+        if (found := f"{name} {key}") in old and found in new
+    ]
+    both = [key for key in old if key in new and key not in changed]
     # repr, because True == 1 and NaN != NaN.
     differences = [
         f"{key} is {old[key]} on the base and {new[key]} on the branch"
@@ -359,17 +374,21 @@ def compare_configs(base: dict[str, Any], branch: dict[str, Any]) -> tuple[bool,
     if not both:
         differences.append("no setting in common")
 
-    alone = [
-        f"only on the {side}: {name}"
-        for side, names, others in (("base", base, branch), ("branch", branch, base))
-        for name in names
-        if name not in others
-    ] + [
-        f"only on the {side}: {key}, {value}"
-        for side, values, others in (("base", old, new), ("branch", new, old))
-        for key, value in values.items()
-        if key not in others
-    ]
+    alone = (
+        [
+            f"only on the {side}: {name}"
+            for side, names, others in (("base", base, branch), ("branch", branch, base))
+            for name in names
+            if name not in others
+        ]
+        + [
+            f"only on the {side}: {key}, {value}"
+            for side, values, others in (("base", old, new), ("branch", new, old))
+            for key, value in values.items()
+            if key not in others
+        ]
+        + [f"in another form: {key}, {old[key]} on the base and {new[key]} on the branch" for key in changed]
+    )
     line = "; ".join(
         ["differs", *differences] if differences else [f"same, {len(both)} settings in {len(shared)} files"]
     )
@@ -589,7 +608,8 @@ def main() -> None:
     if untrained:
         print(f"SKIPPED {len(untrained)} runs the base cannot train, so nothing checked them: {', '.join(untrained)}.")
     if alone:
-        print("NOT COMPARED, as one side lacks them. Check that its code does what the value on the other side says:")
+        print("NOT COMPARED, as one side lacks them or has them in another form. Check that its code does what the")
+        print("value on the other side says:")
         print(*(f"    {name}" for name in alone), sep="\n")
     sys.exit(bool(failed))
 

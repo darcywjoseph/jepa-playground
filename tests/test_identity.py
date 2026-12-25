@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 import torch
 
+from jepa_playground import components
 from jepa_playground.config import config_files, load_config
 from tests.identity import (
     DATA,
@@ -149,12 +150,29 @@ def test_a_setting_both_sides_ship_must_be_equal(branch: dict[str, Any], same: b
     assert result == same and message in "; ".join([line, *alone])
 
 
+def test_a_setting_whose_form_changed_is_listed_and_not_compared_in_the_configs_of_that_method_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(ONLY, "base", {"lejepa": "model.hidden=3 model.depth=2", "ijepa": ""})
+    monkeypatch.setitem(ONLY, "branch", {"lejepa": "model.hidden=[3,3] model.depth=2"})
+
+    def ships(variant: str, hidden: Any, depth: int = 4) -> dict[str, Any]:
+        return {"a/b": {"variant": variant, "model": {"hidden": hidden, "depth": depth}}}
+
+    line = "in another form: a/b model.hidden, 8 on the base and [8, 8] on the branch"
+    same = "same, 2 settings in 1 files"
+    assert compare_configs(ships("lejepa", 8), ships("lejepa", [8, 8])) == (True, same, [line])
+    assert not compare_configs(ships("lejepa", 8), ships("lejepa", [8, 8], depth=5))[0]
+    assert not compare_configs(ships("ijepa", 8), ships("ijepa", [8, 8]))[0]
+
+
 @pytest.mark.parametrize("run", [" ".join(case) for case in cases()])
-def test_no_run_could_train_the_same_from_the_wrong_setting(run: str) -> None:
+def test_no_run_is_refused_or_could_train_the_same_from_the_wrong_setting(run: str) -> None:
     method, name = run.split()
     path, *overrides = arguments(method, name, "branch", "data")
     config = load_config(path, overrides)
 
+    components.check(config, overrides)
     assert ambiguous(config, [load_config(name) for name in config_files()], NEEDED.get(run, ()), matched(run)) == []
 
 
@@ -164,7 +182,12 @@ def test_no_two_switches_agree_in_every_run_of_a_method(method: str) -> None:
     runs = []
     for name in RUNS[method]:
         path, *overrides = arguments(method, name, "branch", "data")
-        runs.append({key: value for key, value in settings(load_config(path, overrides)) if type(value) is bool})
+        # model.pool switches the encoder's class token on and off.
+        chosen = {
+            key: value == "class_token" if key == "model.pool" else value
+            for key, value in settings(load_config(path, overrides))
+        }
+        runs.append({key: value for key, value in chosen.items() if type(value) is bool})
     values = {key: [run[key] for run in runs] for key in runs[0]}
     varied = {key: seen for key, seen in values.items() if len(set(seen)) > 1}
 

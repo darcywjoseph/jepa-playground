@@ -1,4 +1,4 @@
-"""The loss and gradients of the masked methods under each setting, beside the same computation written out in full."""
+"""The loss and gradients of each setting of the masked methods and LeJEPA, beside the same computation written out."""
 
 from collections.abc import Iterable
 from typing import Any
@@ -10,11 +10,12 @@ from torch import nn
 from jepa_playground.encoder import VisionTransformer
 from jepa_playground.predictor import Positions, RopeTransformerPredictor, TransformerPredictor
 from jepa_playground.variants.ijepa import train as ijepa_train
+from jepa_playground.variants.lejepa import train as lejepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from jepa_playground.views import Mask
 from tests.conftest import IJEPA_CONFIG, shipped_config
-from tests.test_train_smoke import VJEPA2_CONFIG, VJEPA_CONFIG
+from tests.test_train_smoke import LEJEPA_CONFIG, VJEPA2_CONFIG, VJEPA_CONFIG
 
 # a 2 by 2 grid of patches, in two time steps for a clip. RoPE needs 6 numbers per head.
 SIZES = """model.image_size=8 model.patch_size=4 model.embedding_dimension=24 model.depth=1 model.num_heads=2
@@ -181,4 +182,112 @@ def test_the_loss_and_its_gradients_are_those_of_the_reference(name: str, settin
     expected["loss"].backward()
     params = [param for part in trained_parts for param in part.parameters()]
     for param, wanted in zip(params, trained.parameters(), strict=True):
+        torch.testing.assert_close(param.grad, wanted.grad, rtol=1e-3, atol=1e-5)
+
+
+LEJEPA_SIZES = """model.image_size=8 model.patch_size=4 model.embedding_dimension=24 model.depth=2 model.num_heads=2
+    model.linear_head_dimension=11 model.projector_hidden=[9,8] model.projector_dimension=7 model.drop_path=0.4
+    views.num_views=3 loss.regularizer_weight=0.3""".split()
+LEJEPA_SETTINGS = {
+    "shipped": ["loss.sigreg_num_slices=5"],
+    "mean": ["model.pool=mean", "loss.sigreg_num_slices=5"],
+    "fixed-positions": ["model.learned_positions=false", "loss.regularizer=none"],
+    "vicreg-stopgrad": ["loss.regularizer=vicreg", "loss.target=stopgrad", "loss.prediction=l1"],
+    "backprop": ["loss.regularizer=vicreg", "loss.prediction=l1"],
+    "normalized": ["loss.regularizer=vicreg", "loss.target_normalization=layer_norm", "loss.prediction=smooth_l1"],
+    "gelu": ["loss.sigreg_num_slices=5", "model.projector_activation=gelu"],
+    "no-projector": ["loss.sigreg_num_slices=5", "model.projector=none", "model.pool=mean"],
+}
+
+
+class LeJEPAReference(nn.Module):
+    """The weights of a LeJEPA: an encoder, a linear head and those of a projector's layers, if it has one."""
+
+    def __init__(self, model: Any, sizes: dict[str, Any]) -> None:
+        super().__init__()
+        self.has_class_token = sizes["pool"] == "class_token"
+        self.encoder = VisionTransformer(
+            8,
+            4,
+            embedding_dimension=24,
+            depth=2,
+            num_heads=2,
+            class_token=self.has_class_token,
+            learned_positions=sizes["learned_positions"],
+            drop_path=0.4,
+        )
+        self.encoder.load_state_dict(model.encoder.state_dict())
+        self.weights = nn.ParameterList(
+            [param.detach().clone() for part in (model.head, model.projector) for param in part.parameters()]
+        )
+        self.activation: nn.Module = {"relu": nn.ReLU(), "gelu": nn.GELU()}[sizes["projector_activation"]]
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Returns the projection of each view, [B * V, P]."""
+
+        tokens = self.encoder(x)
+        pooled = tokens[:, 0] if self.has_class_token else tokens.sum(dim=1) / tokens.size(1)
+        head_weight, head_bias, *layers = self.weights
+        z = pooled @ head_weight.T + head_bias
+        while layers:
+            weight, bias, *layers = layers
+            z = z @ weight.T + bias
+            if layers:
+                scale, shift, *layers = layers
+                z = self.activation(standardized(z, 0) * scale + shift)
+        return z
+
+
+def lejepa_reference_terms(reference: nn.Module, config: dict[str, Any], x: torch.Tensor) -> dict[str, torch.Tensor]:
+    """Returns the loss and its parts: the mean, over views and images, of the error of a view to its image's centre."""
+
+    settings, num_views = config["loss"], config["views"]["num_views"]
+    z = reference(x)
+    images = [z[start : start + num_views] for start in range(0, len(z), num_views)]
+    errors = []
+    for of_image in images:
+        centre = of_image.sum(dim=0) / num_views
+        if settings["target"] == "stopgrad":
+            centre = centre.detach()
+        if settings["target_normalization"] == "layer_norm":
+            centre = standardized(centre, 0)
+        far = (of_image - centre).abs()
+        smooth = torch.where(far < 1, far.square() / 2, far - 0.5)
+        errors.append({"mse": far.square(), "l1": far, "smooth_l1": smooth}[settings["prediction"]])
+    prediction_loss = torch.stack(errors).mean()
+    if settings["regularizer"] == "none":
+        return {"loss": prediction_loss}
+
+    by_view = [torch.stack([of_image[view] for of_image in images]) for view in range(num_views)]
+    slices = settings["sigreg_num_slices"]
+    penalties = [
+        vicreg(of_view) if settings["regularizer"] == "vicreg" else sigreg(of_view, slices) for of_view in by_view
+    ]
+    penalty = sum(penalties, torch.tensor(0.0)) / num_views
+    return {"loss": prediction_loss + 0.3 * penalty, "prediction_loss": prediction_loss, "regularizer_loss": penalty}
+
+
+@pytest.mark.parametrize("setting", LEJEPA_SETTINGS)
+def test_the_loss_of_lejepa_and_its_gradients_are_those_of_the_reference(setting: str) -> None:
+    config = shipped_config(LEJEPA_CONFIG, [*LEJEPA_SIZES, *LEJEPA_SETTINGS[setting]])
+    torch.manual_seed(0)
+    model = lejepa_train.build_model(config)
+    with torch.no_grad():
+        for param in model.parameters():
+            param.add_(0.1 * torch.randn_like(param))
+    reference = LeJEPAReference(model, config["model"])
+    x = torch.randn(5 * 3, 3, 8, 8)
+
+    # the same seed drops the same residual branches.
+    torch.manual_seed(1)
+    terms = model(x, STEP)
+    torch.manual_seed(1)
+    expected = lejepa_reference_terms(reference, config, x)
+
+    assert terms.keys() == expected.keys()
+    for key, value in expected.items():
+        torch.testing.assert_close(terms[key], value, rtol=1e-4, atol=1e-6)
+    terms["loss"].backward()
+    expected["loss"].backward()
+    for param, wanted in zip(model.parameters(), reference.parameters(), strict=True):
         torch.testing.assert_close(param.grad, wanted.grad, rtol=1e-3, atol=1e-5)

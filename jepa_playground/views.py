@@ -27,8 +27,9 @@ class Batch(NamedTuple):
     """What a training step is given.
 
     Attributes:
-        inputs: images [B, 3, H, W] or clips [B, 3, T, H, W].
-        labels: [B], or None for data without any.
+        inputs: images [B, 3, H, W], clips [B, 3, T, H, W], or V views of each image [B * V, 3, H, W] with those of an
+            image next to each other.
+        labels: [B], or [B * V] for views, or None for data without any.
         masks: the masks of each input, empty for a method that has none.
         conditioning: [B, T - 1, C], what is known and done at each frame, or None.
     """
@@ -49,10 +50,13 @@ class ViewMaker(Protocol):
     Attributes:
         provides: what a batch holds besides the inputs, "positions" for masks, "conditioning" or None.
         num_masks: masks per input, each of which gets its own mask token; 0 without masks.
+        num_views: views of each image, needed when provides is None. A batch must hold all the views of one image
+            before those of the next, which is checked only through its labels.
     """
 
     provides: str | None
     num_masks: int
+    num_views: int
 
     def __init__(self, *args: Any, **kwargs: Any) -> None: ...
 
@@ -64,7 +68,8 @@ class ViewMaker(Protocol):
 
 
 class CheckedViews:
-    """A view maker whose batches a model can train on: one that `check_masks` refuses is never returned.
+    """A view maker whose batches a model can train on: one that `check_masks` or `check_augmented` refuses is never
+    returned.
 
     `components.build_views` puts every view maker in one, and this is the training loader's collate_fn.
     """
@@ -80,6 +85,7 @@ class CheckedViews:
         self.name = name
         self.tokens_per_input = tokens_per_input
         self.num_masks = maker.num_masks
+        self.num_views = getattr(maker, "num_views", 1)
 
     def wrap(self, dataset: Dataset) -> Dataset:
         """Returns the dataset to draw the samples from."""
@@ -91,7 +97,7 @@ class CheckedViews:
         """Returns the batch the view maker makes of samples.
 
         Raises:
-            ValueError: if it is not a `Batch` or `check_masks` refuses its masks.
+            ValueError: if it is not a `Batch`, `check_masks` refuses its masks or `check_augmented` its views.
             OutsideError: if a view maker from outside the package raises an error.
         """
 
@@ -101,6 +107,8 @@ class CheckedViews:
             if not isinstance(batch, Batch):
                 raise ValueError(f"it must be a views.Batch, not {type(batch).__name__}.")
             check_masks(batch.masks, self.num_masks, len(batch.inputs), self.tokens_per_input)
+            if self.maker.provides is None:
+                check_augmented(batch, len(samples), self.num_views)
         except ValueError as error:
             raise ValueError(f"views.type is {self.name!r}, which made a batch that cannot be used: {error}") from None
         return batch
@@ -111,6 +119,7 @@ class MaskedViews:
 
     provides: str | None = "positions"
     num_masks = 1
+    num_views = 1
 
     def wrap(self, dataset: Dataset) -> Dataset:
         """Returns dataset as it is."""
@@ -285,7 +294,78 @@ class MultiBlock3DViews(MaskedViews):
         ]
 
 
-VIEWS: dict[str, type[ViewMaker]] = {"multiblock": MultiBlockViews, "multiblock_3d": MultiBlock3DViews}
+class RepeatedItems(Dataset):
+    """Each item is (views [V, C, H, W], label): V draws of the same item of an augmented dataset."""
+
+    def __init__(self, dataset: Dataset, num_views: int) -> None:
+        self.dataset = dataset
+        self.num_views = num_views
+
+    def __len__(self) -> int:
+        return len(self.dataset)  # type: ignore[arg-type]
+
+    def __getitem__(self, index: int) -> tuple[Tensor, int]:
+        draws = [self.dataset[index] for _ in range(self.num_views)]
+        return torch.stack([image for image, _ in draws]), draws[0][1]
+
+
+class AugmentedViews:
+    """LeJEPA's views: num_views copies of each image, each with its own draw of data.augmentations."""
+
+    provides: str | None = None
+    num_masks = 0
+
+    def __init__(self, num_views: int = 4) -> None:
+        """
+        Raises:
+            ValueError: if num_views is below 1.
+        """
+
+        if num_views < 1:
+            raise ValueError(f"views.num_views is {num_views}, but an image needs at least one view.")
+        self.num_views = num_views
+
+    def wrap(self, dataset: Dataset) -> Dataset:
+        """Returns dataset with num_views draws of an item in each."""
+
+        return RepeatedItems(dataset, self.num_views)
+
+    def __call__(self, samples: list) -> Batch:
+        """Batches (views [V, C, H, W], label) pairs, with the label repeated for each view."""
+
+        inputs, labels = default_collate(samples)
+        return Batch(inputs.flatten(0, 1), labels.repeat_interleave(inputs.size(1)), [])
+
+
+VIEWS: dict[str, type[ViewMaker]] = {
+    "multiblock": MultiBlockViews,
+    "multiblock_3d": MultiBlock3DViews,
+    "augmented": AugmentedViews,
+}
+
+
+def check_augmented(batch: Batch, num_images: int, num_views: int) -> None:
+    """Raises ValueError unless batch has num_views views of each of num_images images, an image's next to each other.
+
+    The labels tell: those of an image's views are the same.
+    """
+
+    inputs, labels = batch.inputs, batch.labels
+    total = num_views * num_images
+    if not isinstance(inputs, Tensor) or inputs.ndim == 0 or len(inputs) != total:
+        found = f"shape {list(inputs.shape)}" if isinstance(inputs, Tensor) else f"type {type(inputs).__name__}"
+        raise ValueError(
+            f"its inputs have {found}, but must be a tensor of {total} views: num_views is {num_views}, for each of "
+            f"{num_images} images."
+        )
+    if labels is None:
+        return
+    if not isinstance(labels, Tensor) or labels.shape != (total,):
+        found = f"shape {list(labels.shape)}" if isinstance(labels, Tensor) else f"type {type(labels).__name__}"
+        raise ValueError(f"its labels have {found}, but must be a tensor of {total}, one for each view.")
+    of_image = labels.view(num_images, num_views)
+    if (of_image != of_image[:, :1]).any():
+        raise ValueError("the views of an image must be next to each other, but their labels differ.")
 
 
 def check_masks(masks: Sequence[Mask], num_masks: int, batch_size: int, tokens_per_input: int) -> None:
