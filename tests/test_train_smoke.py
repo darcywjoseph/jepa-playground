@@ -75,7 +75,7 @@ MASKED_SIGNALS = {
     *("target_encoder_distance", "encoder_grad_norm", "predictor_grad_norm"),
     *("target_norm", "normalized_target_norm", "mean_target_loss"),
 }
-ACTION_SIGNALS = {"true_action_loss", "shuffled_action_loss"}
+ACTION_SIGNALS = {"true_action_loss", "shuffled_action_loss", "rollout_mse_h1", "rollout_mse_h3", "rollout_mse_h5"}
 # what each method logs as shipped. The masked ones have a projector only if the config names one.
 SIGNALS = {
     "ijepa": MASKED_SIGNALS,
@@ -291,7 +291,7 @@ MEDIA_RUNS: dict[str, tuple[Any, str, dict[str, Any], list[str]]] = {
         AC_CONFIG,
         {
             "encoder_checkpoint": None,
-            "data": {"num_episodes": 6, "num_frames": 4, "batch_size": 2},
+            "data": {"num_episodes": 6, "num_frames": 6, "batch_size": 2},
             "model": TINY_VIDEO_MODEL,
         },
         ["prediction_error"],

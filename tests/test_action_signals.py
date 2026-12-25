@@ -1,4 +1,4 @@
-"""The signals of the methods that read actions: by hand and on trained models."""
+"""The signals of the methods that read actions: by hand, on trained models and against the rollout evaluation."""
 
 import pathlib
 import sys
@@ -8,9 +8,10 @@ import pytest
 import torch
 from torch import nn
 
-from jepa_playground import losses, variants
+from jepa_playground import losses, run, variants
 from jepa_playground.data.episodes import Episodes
 from jepa_playground.envs import toy_world
+from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.eval import world
 from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.lewm.model import LeWM
@@ -42,6 +43,10 @@ def test_the_signals_of_lewm_worked_out_by_hand() -> None:
             # the windows are given -1, 1 and 2 for the first step and so miss it by -2 + 1, -1 + 1 and 3 + 1.
             # for the second they are given -2, 2 and 4 and miss it by -4 + 1, -2 + 1 and 6 + 1.
             "shuffled_action_loss": (1 + 0 + 16 + 9 + 1 + 49) / 6,
+            # every step of a rollout adds 1 to the distance.
+            "rollout_mse_h1": 1,
+            "rollout_mse_h3": 9,
+            "rollout_mse_h5": 25,
         }
     )
 
@@ -61,7 +66,7 @@ def test_the_signals_of_the_action_conditioned_vjepa2_worked_out_by_hand() -> No
 
     # given 0.1, 1 and -1 but their own frames and states, only the second window turns the wrong way and misses by 2.
     # The teacher-forced term and the rollout of one step are the same here, and the loss is their sum.
-    expected = {"true_action_loss": 0, "shuffled_action_loss": 2 * 2 / 3}
+    expected = {"true_action_loss": 0, "shuffled_action_loss": 2 * 2 / 3, "rollout_mse_h1": 0}
     assert metrics == pytest.approx(expected, abs=1e-4)
 
 
@@ -85,11 +90,55 @@ def test_the_signals_are_measured_in_eval_mode_and_leave_the_model_and_the_rando
     assert trains["shuffled_action_loss"] != trains["true_action_loss"]
 
 
-def test_a_run_with_no_two_windows_held_out_has_no_action_signals_and_says_so(caplog: pytest.LogCaptureFixture) -> None:
-    made = toy_world.episodes(4, 2, seed=1)
+@pytest.mark.parametrize(
+    ("length", "steps", "horizons", "warning"),
+    [
+        (32, 6, [1, 3, 5], None),
+        (4, 4, [1, 3], "no rollout error is logged beyond 3 actions"),
+        (2, None, [], "No two windows of 3 steps"),
+    ],
+)
+def test_short_episodes_leave_out_the_long_horizons_and_then_the_signals_and_the_run_says_so(
+    length: int, steps: int | None, horizons: list[int], warning: str | None, caplog: pytest.LogCaptureFixture
+) -> None:
+    made = toy_world.episodes(4, length, seed=1)
 
-    assert world.logged_windows(lambda steps: Episodes.from_episodes(made, steps), 3, 64) is None
-    assert "No two windows of 3 steps" in caplog.text
+    windows = world.logged_windows(lambda steps: Episodes.from_episodes(made, steps), 3, 64)
+
+    assert warning in caplog.text if warning else not caplog.messages
+    if steps is None:
+        assert windows is None
+        return
+    assert windows is not None and windows["pixels"].shape[:2] == (
+        min(64, 4 * (length - steps + 1)),
+        steps,
+    )
+    model = VJEPA2AC(nn.Identity(), nn.Module(), toy_world.step, 1, losses.l1)  # type: ignore[arg-type]
+    model.predictor.forward = lambda frames, *_: frames  # type: ignore[method-assign]
+    metrics = world.action_metrics(model, windows, 3, CPU, latents=torch.randn(len(windows["action"]), steps, 1, 2))
+    assert [name for name in metrics if "rollout" in name] == [f"rollout_mse_h{h}" for h in horizons]
+
+
+@pytest.mark.parametrize(
+    ("variant", "overrides", "horizon"),
+    [("lewm", {}, 5), ("vjepa2_ac", {}, 5), ("vjepa2_ac", {"num_frames": 8}, 7)],  # windows of 6, 6 and 8 steps
+)
+def test_the_logged_rollout_error_is_that_of_the_rollout_evaluation_on_the_same_weights_and_windows(
+    variant: str, overrides: dict[str, int], horizon: int, tmp_path: pathlib.Path
+) -> None:
+    config = tiny_config(variant, tmp_path / "no-data")
+    config["data"].update(overrides)
+    config["optimization"].update(max_steps=3, start_lr=1e-2, lr=1e-2)
+    variants.METHODS[variant].train(config)  # type: ignore[misc]
+
+    module: Any = sys.modules[variants.METHODS[variant].build.__module__]
+    settings = eval_cli.world_settings("rollout", [f"horizon={horizon}", f"windows={module.ACTION_WINDOWS}"])
+    evaluated = eval_cli.world_task(run.run_dir(config), "rollout", settings, CPU)["metrics"]
+
+    logged = records(config)[-1]
+    for h in world.LOGGED_HORIZONS:
+        assert logged[f"rollout_mse_h{h}"] == pytest.approx(evaluated[f"mse_h{h}"], rel=1e-5)
+    assert len({evaluated[f"mse_h{h}"] for h in range(1, horizon + 1)}) == horizon
 
 
 def ignore_actions(module: nn.Module, inputs: tuple[torch.Tensor, ...]) -> tuple[torch.Tensor, ...]:

@@ -18,6 +18,8 @@ from jepa_playground.world_model import BATCH_SIZE, WorldModel, channels_first, 
 logger = logging.getLogger(__name__)
 
 SHEET_COLUMNS = 10
+# logged while a run trains. The last is how far planning and the rollout evaluation look ahead by default.
+LOGGED_HORIZONS = (1, 3, 5)
 
 
 def _windows(
@@ -165,6 +167,18 @@ def _rollout(model: WorldModel, data: dict[str, Tensor], first: Tensor, device: 
     return torch.cat(predicted)
 
 
+def _rollout_mse(model: WorldModel, data: dict[str, Tensor], latents: Tensor, device: torch.device) -> Tensor:
+    """Returns the squared error of the prediction after each of the windows' H actions, [H].
+
+    Args:
+        data: windows of H + 1 steps, as `_rollout` takes them.
+        latents: the true latents of all their frames, [N, H + 1, ...].
+    """
+
+    error = _rollout(model, data, latents[:, :1], device) - latents[:, 1:]
+    return error.square().mean(dim=[0, *range(2, error.ndim)])
+
+
 @torch.no_grad()
 def rollout_error(
     model: WorldModel, dataset: EpisodeDataset, settings: dict[str, Any], device: torch.device
@@ -184,7 +198,7 @@ def rollout_error(
     latents = encode(model, data["pixels"], device)  # [N, H + 1, ...]
     true = latents[:, 1:]
     dimensions = [0, *range(2, true.ndim)]
-    error = (_rollout(model, data, latents[:, :1], device) - true).square().mean(dim=dimensions)  # [H]
+    error = _rollout_mse(model, data, latents, device)
     copy = (latents[:, :1] - true).square().mean(dim=dimensions)
     metrics = {f"mse_h{h + 1}": float(value) for h, value in enumerate(error)}
     return {**metrics, **{f"copy_mse_h{h + 1}": float(value) for h, value in enumerate(copy)}}
@@ -195,13 +209,18 @@ def logged_windows(episodes: Callable[[int], EpisodeDataset], num_steps: int, co
 
     Args:
         episodes: episodes(T) returns the windows of T steps to draw from, model.action_block rows apart.
-        num_steps: how many steps the method trains on.
+        num_steps: how many steps the method trains on. The windows have more if the last of LOGGED_HORIZONS needs
+            them and the episodes are long enough.
         count: how many windows to use, or all of them if there are fewer.
     """
 
-    dataset = episodes(num_steps)
-    if len(dataset) >= 2:
-        return _windows(dataset, count, seed=0)
+    wanted = max(num_steps, LOGGED_HORIZONS[-1] + 1)
+    for steps in range(wanted, num_steps - 1, -1):
+        dataset = episodes(steps)
+        if len(dataset) >= 2:
+            if steps < wanted:
+                logger.warning(f"The episodes are short, so no rollout error is logged beyond {steps - 1} actions.")
+            return _windows(dataset, count, seed=0)
     logger.warning(f"No two windows of {num_steps} steps are held out, so the action signals are not logged.")
     return None
 
@@ -210,7 +229,7 @@ def logged_windows(episodes: Callable[[int], EpisodeDataset], num_steps: int, co
 def action_metrics(
     model: Any, data: dict[str, Tensor], num_steps: int, device: torch.device, latents: Tensor | None = None
 ) -> dict[str, float]:
-    """Measures in eval mode whether the model's predictions depend on the actions.
+    """Measures in eval mode whether the model's predictions depend on the actions and how fast rollouts drift.
 
     Args:
         model: a world model whose `latent_loss(latents, actions, states)` is the prediction loss it trains with.
@@ -222,6 +241,7 @@ def action_metrics(
         "true_action_loss": the prediction loss on the windows.
         "shuffled_action_loss": the same with every window given the actions of another, and its own frames and states.
             A predictor that ignores the actions scores the same on both.
+        "rollout_mse_h<h>": what `rollout_error` calls mse_h<h>, for each h of LOGGED_HORIZONS the windows hold.
     """
 
     with diagnostics.eval_mode(model):
@@ -231,10 +251,14 @@ def action_metrics(
         actions = data["action"][:, : num_steps - 1].to(device)
         # the windows are in random order, so the next one is as good as any other, and none keeps its own actions.
         given = {"true": actions, "shuffled": actions.roll(1, dims=0)}
-        return {
+        metrics = {
             f"{name}_action_loss": model.latent_loss(latents[:, :num_steps], taken, states).item()
             for name, taken in given.items()
         }
+        steps = LOGGED_HORIZONS[-1] + 1
+        rolled = {key: column[:, :steps] for key, column in data.items()}
+        errors = _rollout_mse(model, rolled, latents[:, :steps], device).tolist()
+        return {**metrics, **{f"rollout_mse_h{h}": errors[h - 1] for h in LOGGED_HORIZONS if h <= len(errors)}}
 
 
 def state_probe(

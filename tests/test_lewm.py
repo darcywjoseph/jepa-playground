@@ -133,8 +133,8 @@ def test_lewm_trains_on_a_lance_dataset_read_by_loader_workers(tmp_path: pathlib
     generator = torch.Generator().manual_seed(0)
     made = [
         {
-            "pixels": torch.randint(0, 256, (24, 28, 28, 3), dtype=torch.uint8, generator=generator),
-            "action": torch.randn(24, 2, generator=generator),
+            "pixels": torch.randint(0, 256, (30, 28, 28, 3), dtype=torch.uint8, generator=generator),
+            "action": torch.randn(30, 2, generator=generator),
         }
         for _ in range(4)
     ]
