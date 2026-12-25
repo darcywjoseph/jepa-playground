@@ -76,6 +76,20 @@ USED_ONLY_BY: dict[str, tuple[str, tuple[str, ...]]] = {
 }
 
 
+class NeedsSetting(ValueError):
+    """The refusal of a setting that works once another one changes.
+
+    Attributes:
+        key: the config key of the other setting.
+        choices: the values of it that will do.
+    """
+
+    def __init__(self, message: str, key: str, choices: Sequence[Any]) -> None:
+        super().__init__(message)
+        self.key = key
+        self.choices = choices
+
+
 def lookup(registry: Mapping[str, Part], name: str, key: str) -> Part:
     """Returns the part called name.
 
@@ -274,13 +288,15 @@ def build_loss(loss_config: dict[str, Any]) -> dict[str, Any]:
 
 
 def check_regularizer_input(loss_config: dict[str, Any]) -> None:
-    """Raises ValueError for a regulariser on targets that get no gradient."""
+    """Raises NeedsSetting for a regulariser on targets that get no gradient."""
 
     sees_target = loss_config["regularizer"] != "none" and loss_config["regularizer_input"] == "context_and_target"
     if sees_target and loss_config["target"] != "backprop":
-        raise ValueError(
+        raise NeedsSetting(
             "loss.regularizer_input is 'context_and_target', which needs loss.target=backprop: with "
-            f"{loss_config['target']!r} no gradient reaches the target's embeddings."
+            f"{loss_config['target']!r} no gradient reaches the target's embeddings.",
+            "loss.target",
+            ["backprop"],
         )
 
 
@@ -553,6 +569,8 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
         section, name = chooser.split(".")
         chosen = config.get(section, {}).get(name)
         if chosen is not None and chosen not in choices:
-            raise ValueError(f"{key} is only used when {chooser} is {' or '.join(choices)}, and it is {chosen!r}.")
+            raise NeedsSetting(
+                f"{key} is only used when {chooser} is {' or '.join(choices)}, and it is {chosen!r}.", chooser, choices
+            )
         if key == "model.projector_activation" and not model["projector_hidden"]:
             raise ValueError(f"{key} is only used between layers, and model.projector_hidden is [], which leaves one.")

@@ -5,18 +5,19 @@ Usage:
     jepa-playground parts views
 
 A key is followed by the methods whose config has it. If one of them refuses a part, each part has beside it the methods
-it is for: those whose checks before a run accept it with every other setting as shipped.
+it is for: those whose checks before a run accept it with every other setting as shipped, then those that accept it once
+another setting changes, if the refusal says which.
 """
 
 import argparse
 import copy
 import functools
 import inspect
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from jepa_playground import components, variants
-from jepa_playground.config import shipped_configs
+from jepa_playground.config import apply_override, shipped_configs
 from jepa_playground.planners import PLANNERS
 
 # a setting of an evaluation, not a key of a config.
@@ -55,11 +56,17 @@ def methods(key: str) -> list[str]:
     return [variant for variant, config in _configs().items() if name in config.get(section, {})]
 
 
-def takes(variant: str, key: str, name: str) -> bool:
-    """Returns whether the checks before a run let the method have the part in the config it ships with."""
+def needs(variant: str, key: str, name: str) -> dict[str, Sequence[Any]] | None:
+    """Returns what has to change in the config the method ships with before the checks of a run let it have the part.
 
+    Returns:
+        The values that will do, by config key: empty if it takes the part as shipped, None if no refusal says what
+        would help.
+    """
+
+    changes: dict[str, Sequence[Any]] = {}
     if key == PLANNER:
-        return True
+        return changes
     config = copy.deepcopy(_configs()[variant])
     section, setting = key.split(".")
     if key == "views.type":
@@ -67,24 +74,44 @@ def takes(variant: str, key: str, name: str) -> bool:
         shipped = {other["views"]["type"]: other["views"] for other in _configs().values()}
         config["views"] = copy.deepcopy(shipped.get(name, {"type": name}))
     config[section][setting] = name
-    try:
-        components.check(config)
-        variants.method(config).check(config)
-    except ValueError:
-        return False
-    return True
+    while True:
+        try:
+            components.check(config, [f"{key}={name}"])
+            variants.method(config).check(config)
+            return changes
+        except components.NeedsSetting as error:
+            if error.key == key or error.key in changes:
+                return None
+            changes[error.key] = error.choices
+            apply_override(config, f"{error.key}={error.choices[0]}")
+        except ValueError:
+            return None
+
+
+def takers(key: str, name: str) -> str:
+    """Returns the methods that take the part as shipped, then those that need a change, with the change."""
+
+    groups: dict[str, list[str]] = {"": []}
+    for variant in methods(key):
+        changes = needs(variant, key, name)
+        if changes is not None:
+            wanted = ", and ".join(f"{other} is {' or '.join(map(str, some))}" for other, some in changes.items())
+            groups.setdefault(wanted and f" once {wanted}", []).append(variant)
+    if groups[""] == methods(key):
+        return "all"
+    return "; ".join(", ".join(some) + change for change, some in groups.items() if some) or "none"
 
 
 def describe(key: str) -> list[str]:
     """Returns the lines of one registry: its key and methods, then a line for each part."""
 
     having = methods(key)
-    taking = {name: [variant for variant in having if takes(variant, key, name)] for name in REGISTRIES[key]}
+    taking = {name: takers(key, name) for name in REGISTRIES[key]}
     where = "a setting of jepa-playground eval <run> plan, for" if key == PLANNER else "in the config of"
     lines = [f"{key}, {where} {', '.join(having)}"]
     columns = [list(taking)]
-    if any(some != having for some in taking.values()):
-        columns.append(["for " + ("all" if some == having else ", ".join(some) or "none") for some in taking.values()])
+    if any(some != "all" for some in taking.values()):
+        columns.append([f"for {some}" for some in taking.values()])
     widths = [max(map(len, column)) for column in columns]
     for name, *rest in zip(*columns, strict=True):
         cells = [cell.ljust(width) for cell, width in zip([name, *rest], widths, strict=True)]
