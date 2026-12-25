@@ -32,7 +32,7 @@ from jepa_playground.config import config_files, load_config
 print(json.dumps({name: load_config(name) for name in config_files()}))
 """
 
-COMMON = "runtime.device=cpu logging.log_every=7 logging.diagnostics_every=37"
+COMMON = "runtime.device=cpu logging.log_every=7 logging.diagnostics_every=37 logging.snapshot_every=17"
 FAKE_DATA = "data.fake_data=true data.num_workers=0"
 PROBES = "eval.online_probe=true eval.probe_lr=0.02"
 RATES = "optimization.start_lr=3e-4 optimization.lr=3e-3 optimization.final_lr=2e-5 optimization.weight_decay=0.06"

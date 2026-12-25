@@ -68,6 +68,7 @@ logging:
   log_every: 50
   diagnostics_every: 50 # log feature_std and rankme of held-out data every this many steps and at the last, null for never
   media_every: null # log images of the masks, prediction error and features for the viewer every this many steps
+  snapshot_every: null # save the weights under snapshots/ every this many epochs and at the last, null for never
 
 eval: # watch the encoder while it trains
   online_probe: false

@@ -60,11 +60,12 @@ def check(config: dict[str, Any], overrides: Sequence[str] = (), resume: bool = 
 
 
 def check_logging(config: dict[str, Any]) -> None:
-    """Raises ValueError, in one line, unless logging.diagnostics_every is at least 1, null or not in the config."""
+    """Raises ValueError, in one line, unless each interval below is at least 1, null or not in the config."""
 
-    every = config.get("logging", {}).get("diagnostics_every")
-    if every is not None and every < 1:
-        raise ValueError(f"logging.diagnostics_every is {every}. Set it to 1 or more, or to null for no diagnostics.")
+    for key, made in (("diagnostics_every", "diagnostics"), ("snapshot_every", "snapshots")):
+        every = config.get("logging", {}).get(key)
+        if every is not None and every < 1:
+            raise ValueError(f"logging.{key} is {every}. Set it to 1 or more, or to null for no {made}.")
 
 
 def read_config(path: str, overrides: Sequence[str] = ()) -> dict[str, Any]:
@@ -231,11 +232,14 @@ def steps(
     Each epoch is seeded from run.seed, the phase and the epoch. After it, end_epoch(epoch, next step) runs and the
     state of each part is saved under its key with the epoch, the next step, the phase and the config, as `ckpt.pt`,
     or `ckpt-<phase>.pt` for a phase before the last. A resume loads the parts from that checkpoint first.
+
+    Every logging.snapshot_every epochs, and after the last step, the modules among parts are also saved as a snapshot.
     """
 
     section = config["optimization"] if phase is None else config["phases"][phase]
     total, prefix = total_steps(config, loader, phase), "" if phase is None else f"[{phase}] "
     name = "ckpt.pt" if phase == variants.final_phase(config) else f"ckpt-{phase}.pt"
+    snapshot_every = config.get("logging", {}).get("snapshot_every")
     first_epoch, step = 0, 0
     state = run.load_checkpoint(path, name)
     if state is not None:
@@ -265,8 +269,12 @@ def steps(
             raise NonFiniteLoss(f"the weights are not finite after epoch {epoch}, so training stopped.")
         if end_epoch is not None:
             end_epoch(epoch, step)
-        phased = {} if phase is None else {"phase": phase}
-        run.save_checkpoint(path, {**state, "epoch": epoch, "step": step, **phased, "config": config}, name)
+        position = {"epoch": epoch, "step": step, **({} if phase is None else {"phase": phase})}
+        # before the checkpoint, so a run stopped between the two saves this snapshot again when it resumes.
+        if snapshot_every is not None and ((epoch + 1) % snapshot_every == 0 or step >= total):
+            modules = {key: state[key] for key, part in parts.items() if isinstance(part, nn.Module)}
+            run.save_snapshot(path, {**modules, **position})
+        run.save_checkpoint(path, {**state, **position, "config": config}, name)
 
 
 def finished(config: dict[str, Any]) -> bool:

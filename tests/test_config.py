@@ -435,9 +435,10 @@ def test_vjepa2_with_a_pretrain_checkpoint_skips_pretrain_and_starts_the_cooldow
 
 
 def test_runs_on_another_device_or_worker_count_are_not_seeds_of_one_experiment() -> None:
-    config = {"runtime": {"device": "cpu"}, "data": {"num_workers": 0, "data_dir": "a"}, "run": {"seed": 0}}
-    moved = {"runtime": {"device": "cpu"}, "data": {"num_workers": 0, "data_dir": "b"}, "run": {"seed": 1}}
-    other = {"runtime": {"device": "mps"}, "data": {"num_workers": 2, "data_dir": "a"}, "run": {"seed": 0}}
+    data = {"dataset": "cifar10", "num_workers": 0, "data_dir": "a"}
+    config = {"runtime": {"device": "cpu"}, "data": data, "run": {"seed": 0}}
+    moved = {"runtime": {"device": "cpu"}, "data": {**data, "data_dir": "b"}, "run": {"seed": 1}}
+    other = {"runtime": {"device": "mps"}, "data": {**data, "num_workers": 2}, "run": {"seed": 0}}
 
     assert experiment_settings(config) == experiment_settings(moved)
     assert experiment_settings(config) != experiment_settings(other)
