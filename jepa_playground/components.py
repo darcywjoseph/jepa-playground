@@ -13,7 +13,7 @@ from torch import nn
 from torch.utils.data import Dataset
 
 from jepa_playground import encoder, losses, predictor, projector, regularizers, targets, views
-from jepa_playground.config import import_outside, outside_code
+from jepa_playground.config import import_outside, outside_code, shipped_configs
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +38,7 @@ PREDICTOR_SIZES = {
     "grid_size",
     "num_time_steps",
     "num_mask_tokens",
+    "zero_init_mask_tokens",
     "history_size",
     "embedding_dimension",
     "action_dimension",
@@ -262,7 +263,7 @@ def build_predictor(
 def regularizer_arguments(name: str) -> dict[str, inspect.Parameter]:
     """Returns what the regulariser called name takes after (embeddings, step), by config key."""
 
-    part = REGULARIZERS.get(name)
+    part = REGULARIZERS[name]
     try:
         arguments = [] if part is None else list(inspect.signature(part).parameters.values())
     except (TypeError, ValueError):  # some callables, such as those written in C, have no signature
@@ -286,17 +287,38 @@ def setting_defaults(arguments: Mapping[str, inspect.Parameter]) -> dict[str, An
     return defaults
 
 
-def own_settings(config: dict[str, Any]) -> dict[str, Any]:
-    """Returns the default of each setting that some regulariser alone takes, by key, if config picks a regulariser.
+def predictor_arguments(name: str) -> dict[str, inspect.Parameter]:
+    """Returns what the constructor of the predictor called name takes that no shipped config has, by config key.
 
-    They are those of every regulariser, because the override that picks one may come after those that set it up.
+    A setting some shipped methods have stays theirs, or LeWM, which has one token a frame, would accept block_causal.
     """
 
-    if "regularizer" not in (config.get("loss") or {}):
-        return {}
-    return {
-        key: default for name in REGULARIZERS for key, default in setting_defaults(regularizer_arguments(name)).items()
-    }
+    shipped = {key for _, config in shipped_configs().values() for key in config["model"]}
+    arguments = constructor_arguments(PREDICTORS[name]).items()
+    own = {f"predictor_{key}": argument for key, argument in arguments if key not in PREDICTOR_SIZES}
+    return {f"model.{key}": argument for key, argument in own.items() if key not in shipped}
+
+
+# each config key whose parts have settings of their own, with what returns those of one part.
+OWN_ARGUMENTS: tuple[tuple[str, Callable[[str], dict[str, inspect.Parameter]]], ...] = (
+    ("loss.regularizer", regularizer_arguments),
+    ("model.predictor", predictor_arguments),
+)
+
+
+def own_settings(config: dict[str, Any]) -> dict[str, Any]:
+    """Returns the default of each setting that the regularisers and predictors config can pick from take, by key.
+
+    They are those of every such part, because the override that picks one may come after those that set it up.
+    """
+
+    found: dict[str, Any] = {}
+    for key, arguments in OWN_ARGUMENTS:
+        section, chooser = key.split(".")
+        if chooser in (config.get(section) or {}):
+            for name in REGISTRIES[key]:
+                found |= setting_defaults(arguments(name))
+    return found
 
 
 def build_regularizer(loss_config: dict[str, Any]) -> Callable[[torch.Tensor, int], torch.Tensor] | None:
@@ -430,7 +452,7 @@ def check_views(views_config: dict[str, Any]) -> None:
 
 
 def record_defaults(config: dict[str, Any]) -> None:
-    """Sets, in place, the settings of its view maker and regulariser that the config leaves out to their defaults.
+    """Sets, in place, the settings of its parts that the config leaves out to their defaults.
 
     A run's saved config then holds the values it trained with, and a changed default is a changed setting.
 
@@ -438,11 +460,15 @@ def record_defaults(config: dict[str, Any]) -> None:
         ValueError: if there is no such view maker or a YAML file cannot hold one of its defaults.
     """
 
-    loss = config.get("loss") or {}
-    arguments = regularizer_arguments(loss.get("regularizer", "none"))
-    optional = {key: argument for key, argument in arguments.items() if argument.default is not argument.empty}
-    for key, default in setting_defaults(optional).items():
-        loss.setdefault(key.removeprefix("loss."), default)
+    for chooser, arguments in OWN_ARGUMENTS:
+        part_section, chosen = chooser.split(".")
+        settings = config.get(part_section) or {}
+        if settings.get(chosen) not in REGISTRIES[chooser]:
+            continue  # `check` refuses an unknown name
+        taken = arguments(settings[chosen])
+        for key, default in setting_defaults(taken).items():
+            if taken[key].default is not inspect.Parameter.empty:
+                settings.setdefault(key.removeprefix(f"{part_section}."), default)
 
     if "views" not in config:
         return
