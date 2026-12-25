@@ -1,4 +1,4 @@
-"""Train every combination of a grid of settings and seeds, one run after another."""
+"""Train and evaluate every combination of a grid of settings and seeds, one run after another."""
 
 import argparse
 import copy
@@ -17,14 +17,16 @@ import sys
 import tempfile
 import textwrap
 from collections.abc import Collection, Iterable
-from typing import Any
+from typing import Any, NamedTuple, NoReturn
 
+import torch
 import yaml
 
-from jepa_playground import components, run, training, variants
+from jepa_playground import components, run, runtime, training, variants
 from jepa_playground.config import Loader, apply_override, compared, config_file, flatten, load_config, sweep_files
+from jepa_playground.eval import __main__ as eval_cli
 
-GRID_KEYS = ("config", "settings", "seeds")
+GRID_KEYS = ("config", "settings", "seeds", "eval")
 SET_BY_SWEEP = ("run.name", "run.seed", "run.resume")
 
 EXAMPLE = "ijepa/sweeps/cifar10_lr_regularizer"
@@ -38,11 +40,30 @@ GRID_HELP = """\
 {grid}
 config is a YAML config file or the name of a shipped config. settings, which may be left out, gives a list of values
 for each config key. A run is named after the config's run.name, the settings that vary and the seed, such as
-ijepa_cifar10_regularizer=none_lr=0.001_s0.
+ijepa_cifar10_regularizer=none_lr=0.001_s0. eval, which may be left out too, lists the evaluations of every run, each
+written as after `jepa-playground eval <run>`, such as plan episodes=50 or probe=knn checkpoint=all.
 
-Run the command again to go on after an interruption: it skips the finished runs and resumes a half-trained one.
-A run that fails does not stop the ones after it, and the command then exits with status 1.
+Run the command again to go on after an interruption: it skips the finished runs, resumes a half-trained one and
+evaluates a trained one that lacks a result. A run or an evaluation that fails does not stop the ones after it, and the
+command then exits with status 1.
 """
+
+
+class Evaluation(NamedTuple):
+    """An evaluation of the grid."""
+
+    text: str  # as the grid has it
+    words: list[str]  # what follows the run directory on the command line
+    task: list[str]  # the task and its overrides
+    chosen: dict[str, str]  # checkpoint= and phase=
+    device: str
+
+
+class _EvalParser(argparse.ArgumentParser):
+    """Refuses the arguments with a ValueError, because the mistake is in the grid and not on the command line."""
+
+    def error(self, message: str) -> NoReturn:
+        raise ValueError(message)
 
 
 def grid_file(path: str) -> pathlib.Path:
@@ -62,11 +83,21 @@ def grid_file(path: str) -> pathlib.Path:
     return shipped
 
 
-def read_grid(path: pathlib.Path) -> tuple[str, dict[str, list[Any]], list[Any]]:
-    """Returns the (config, settings, seeds) of a grid file.
+def _read_eval(arguments: list[str]) -> tuple[list[str], dict[str, str], str]:
+    """Returns the (task, chosen, device) of the eval command's arguments, or raises ValueError if it refuses them."""
+
+    parser = _EvalParser(add_help=False)
+    eval_cli.add_arguments(parser)
+    args = parser.parse_intermixed_args(arguments)
+    return *eval_cli.read_task(args.task), args.device
+
+
+def read_grid(path: pathlib.Path) -> tuple[str, dict[str, list[Any]], list[Any], list[Evaluation]]:
+    """Returns the (config, settings, seeds, evaluations) of a grid file.
 
     Raises:
-        ValueError: if the file does not hold a grid, or a list in it is empty.
+        ValueError: if the file does not hold a grid, a list of settings or seeds in it is empty, or the eval command
+            does not take an evaluation in it.
     """
 
     try:
@@ -99,7 +130,27 @@ def read_grid(path: pathlib.Path) -> tuple[str, dict[str, list[Any]], list[Any]]
     for key in SET_BY_SWEEP:
         if key in settings:
             raise ValueError(f"{key} cannot be in the grid's settings: a sweep sets it. List the seeds under seeds.")
-    return str(grid["config"]), settings, grid["seeds"]
+
+    listed = grid.get("eval") or []
+    if not isinstance(listed, list) or not all(isinstance(text, str) for text in listed):
+        raise ValueError(
+            f"eval is {listed!r} in the grid, but it takes a list of what to write after `jepa-playground eval <run>`, "
+            "e.g. a line with - probe=knn,linear."
+        )
+    evaluations = []
+    for text in listed:
+        try:
+            words = shlex.split(text)
+            evaluations.append(Evaluation(text, words, *_read_eval(["run", *words])))
+        except ValueError as error:
+            raise _refused(text, error) from None
+    return str(grid["config"]), settings, grid["seeds"], evaluations
+
+
+def _refused(text: str, reason: object) -> ValueError:
+    """Returns the error for an evaluation of the grid that cannot be run."""
+
+    return ValueError(f"eval has {text!r} in the grid, which cannot be run: {reason}")
 
 
 def _override(key: str, value: Any) -> str:
@@ -207,7 +258,96 @@ def _run_config(base: str, overrides: list[str], keys: Iterable[str], elsewhere:
     return config
 
 
-def _train(command: list[str]) -> int:
+def _check_evaluations(evaluations: list[Evaluation], config: dict[str, Any], elsewhere: bool) -> None:
+    """Raises ValueError unless each evaluation fits a run of config and leaves the results of the others alone.
+
+    Args:
+        elsewhere: whether another machine evaluates the run, so its device goes unchecked.
+    """
+
+    writers: dict[str, list[tuple[Evaluation, dict[str, Any]]]] = {}
+    for evaluation in evaluations:
+        try:
+            results = eval_cli.result_settings(config, evaluation.task)
+            _check_checkpoint(evaluation, config)
+            if not elsewhere:
+                runtime.pick_device(evaluation.device)
+        except (RuntimeError, ValueError) as error:
+            raise _refused(evaluation.text, error) from None
+        for kind, settings in results.items():
+            for other, other_settings in writers.get(kind, []):
+                same = (settings, evaluation.device) == (other_settings, other.device)
+                if not same and _share_a_checkpoint(evaluation, other):
+                    raise _refused(evaluation.text, f"its {kind} result would replace the one of {other.text!r}.")
+            writers.setdefault(kind, []).append((evaluation, settings))
+
+
+def _check_checkpoint(evaluation: Evaluation, config: dict[str, Any]) -> None:
+    """Raises ValueError if a run of config cannot save the checkpoints the evaluation chooses."""
+
+    checkpoint, phase = evaluation.chosen.get("checkpoint"), evaluation.chosen.get("phase")
+    if checkpoint is None:
+        eval_cli.chosen_checkpoints(run.run_dir(config), checkpoint, phase)  # refuses a phase
+        return
+    if not eval_cli.names_checkpoint(checkpoint):
+        raise ValueError(f"checkpoint is {checkpoint!r}; give a step or all.")
+    if config.get("logging", {}).get("snapshot_every") is None:
+        raise ValueError("the runs keep no snapshots. Add logging.snapshot_every: [1] to the settings.")
+    phases = list(config.get("phases", {}))
+    if phase is not None and phase not in phases:
+        raise ValueError(f"phase is {phase!r}, and the phases of the config are: {', '.join(phases) or 'none'}.")
+
+
+def _share_a_checkpoint(one: Evaluation, other: Evaluation) -> bool:
+    """Returns whether two evaluations may be of one checkpoint."""
+
+    steps, phases = ([each.chosen.get(key) for each in (one, other)] for key in ("checkpoint", "phase"))
+    same_step = steps[0] == steps[1] or (None not in steps and "all" in steps)
+    return same_step and (phases[0] == phases[1] or None in phases)
+
+
+def _evaluated(config: dict[str, Any], evaluation: Evaluation) -> bool:
+    """Returns whether config's run has every result of the evaluation, from the weights and settings it would use."""
+
+    path = run.run_dir(config)
+    try:
+        names = eval_cli.chosen_checkpoints(path, evaluation.chosen.get("checkpoint"), evaluation.chosen.get("phase"))
+    except (OSError, ValueError):
+        return False  # the eval command says why
+    for name in names:
+        # so a result from before the run trained on does not count.
+        at = eval_cli.measured_at(torch.load(path / name, map_location="cpu", mmap=True), name)
+        for kind, settings in eval_cli.result_settings(config, evaluation.task).items():
+            file = run.evaluation_dir(path, name) / f"result-{kind}.json"
+            if not file.is_file() or not _is_result_of(json.loads(file.read_text()), {**settings, **at}, evaluation):
+                return False
+    return True
+
+
+def _is_result_of(result: dict[str, Any], settings: dict[str, Any], evaluation: Evaluation) -> bool:
+    """Returns whether result was measured with settings, on the device the evaluation names if it names one."""
+
+    data, meta = result["data"], result["meta"]
+    if evaluation.device not in ("auto", meta["device"]):
+        return False
+    for key, value in json.loads(json.dumps(settings)).items():
+        if key not in data:
+            return False
+        if value is None and data[key] is not None:
+            # a null that the evaluation filled in. Only its command line tells it from the same value given by hand.
+            try:
+                task, *_ = _read_eval(meta["argv"][1:])
+                asked = eval_cli.result_settings(result["config"], task)[result["kind"]]
+            except (KeyError, ValueError):
+                return False
+            if asked[key] is not None:
+                return False
+        elif data[key] != value:
+            return False
+    return True
+
+
+def _run_command(command: list[str]) -> int:
     """Returns the exit status of command, which a Ctrl-C kills."""
 
     handler = signal.signal(signal.SIGINT, signal.SIG_IGN)  # inherited, so the child prints no traceback
@@ -224,11 +364,11 @@ def _train(command: list[str]) -> int:
 
 
 def main() -> None:
-    """Trains the runs of a grid file that have not finished, or prints the command that trains each run."""
+    """Trains and evaluates the runs of a grid file that have not finished, or prints the commands that do."""
 
     example = textwrap.indent(sweep_files()[EXAMPLE].read_text(), "  ")
     parser = argparse.ArgumentParser(
-        description="Trains every combination of a grid of settings and seeds, one run after another.",
+        description="Trains and evaluates every combination of a grid of settings and seeds, one run after another.",
         epilog=GRID_HELP.format(example=EXAMPLE, copy=COPY_EXAMPLE, grid=example),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -236,51 +376,69 @@ def main() -> None:
     parser.add_argument(
         "--print",
         action="store_true",
-        help="print the train command of every run, one per line, instead of training, to share them between machines; "
-        "a checkpoint the config takes settings from must be on this one",
+        help="print the train and eval commands of every run, one run per line, instead of running them, to share the "
+        "runs between machines; a checkpoint the config takes settings from must be on this one",
     )
     args = parser.parse_args()
 
     with tempfile.TemporaryDirectory(prefix="jepa-playground-sweep-") as directory:
         try:
-            config, settings, seeds = read_grid(grid_file(args.grid))
+            config, settings, seeds, evaluations = read_grid(grid_file(args.grid))
             load_config(config)  # first, so an error names the file and not the copy below
             # a copy, so editing the config during the sweep does not change the later runs.
             base = shutil.copy(config_file(config), directory)
             runs = expand(base, settings, seeds)
             configs = {name: _run_config(base, overrides, settings, args.print) for name, overrides in runs.items()}
+            for run_config in configs.values():
+                _check_evaluations(evaluations, run_config, args.print)
         except (OSError, ValueError, RuntimeError) as error:
             parser.error(str(error))
 
+        def eval_arguments(name: str, evaluation: Evaluation) -> list[str]:
+            return ["eval", str(run.run_dir(configs[name])), *evaluation.words]
+
         if args.print:
-            for overrides in runs.values():
-                print(shlex.join(["jepa-playground", "train", config, *overrides]))
+            for name, overrides in runs.items():
+                commands = [["train", config, *overrides], *(eval_arguments(name, each) for each in evaluations)]
+                print(" && ".join(shlex.join(["jepa-playground", *command]) for command in commands))
             return
 
-        finished, failed = 0, []
+        trained, evaluated, finished = 0, 0, 0
+        failed: dict[str, list[str]] = {}
         for number, (name, overrides) in enumerate(runs.items(), 1):
-            title = f"[{number}/{len(runs)}] {name}"
-            if training.finished(configs[name]):
-                print(f"{title} has finished, skipped", flush=True)
+            to_train = not training.finished(configs[name])
+            # a result found before the training has ended is not of the final weights.
+            missing = [each for each in evaluations if to_train or not _evaluated(configs[name], each)]
+            if not to_train and not missing:
+                print(f"[{number}/{len(runs)}] {name} has finished, skipped", flush=True)
                 finished += 1
                 continue
-            print(title, flush=True)
-            # a new process, so a run that is killed or out of memory does not end the sweep. -P stops a checkout in the
-            # working directory from shadowing the installed package.
-            command = [sys.executable, "-P", "-m", "jepa_playground.cli", "train", base, *overrides]
-            try:
-                status = _train(command)
-            except KeyboardInterrupt:
-                print(f"{title} was interrupted. Run the same command again to go on from there.", flush=True)
-                sys.exit(130)
-            if status != 0:
-                print(f"{title} failed", flush=True)
-                failed.append(name)
+            steps = {name: ["train", base, *overrides]} if to_train else {}
+            steps |= {f"{name} eval {each.text}".rstrip(): eval_arguments(name, each) for each in missing}
+            for step, arguments in steps.items():
+                title = f"[{number}/{len(runs)}] {step}"
+                print(title, flush=True)
+                # a new process, so a run that is killed or out of memory does not end the sweep. -P stops a checkout in
+                # the working directory from shadowing the installed package.
+                command = [sys.executable, "-P", "-m", "jepa_playground.cli", *arguments]
+                try:
+                    status = _run_command(command)
+                except KeyboardInterrupt:
+                    print(f"{title} was interrupted. Run the same command again to go on from there.", flush=True)
+                    sys.exit(130)
+                if status != 0:
+                    print(f"{title} failed", flush=True)
+                    failed.setdefault(name, []).append(step)
+                    if arguments[0] == "train":
+                        break
+            if name not in failed:
+                trained += to_train
+                evaluated += not to_train
 
-    trained = len(runs) - finished - len(failed)
-    print(f"{len(runs)} runs: {trained} trained, {finished} skipped, {len(failed)} failed", flush=True)
+    done = f"{trained} trained and evaluated, {evaluated} evaluated" if evaluations else f"{trained} trained"
+    print(f"{len(runs)} runs: {done}, {finished} skipped, {len(failed)} failed", flush=True)
     if failed:
-        sys.exit(f"{parser.prog}: these runs failed: {', '.join(failed)}")
+        sys.exit(f"{parser.prog}: these runs failed: {', '.join(itertools.chain(*failed.values()))}")
 
 
 if __name__ == "__main__":

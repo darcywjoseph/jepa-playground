@@ -62,6 +62,7 @@ SETTINGS: dict[str, dict[str, Any]] = {
 PROBES = ("knn", "linear")
 WORLD_TASKS = ("plan", "rollout", "state_probe", "analysis")
 CHOICES = ("checkpoint", "phase")
+DEFAULT_TASK = "probe=knn,linear"
 
 
 def probe_settings(names: list[str], overrides: list[str]) -> dict[str, dict[str, Any]]:
@@ -81,6 +82,94 @@ def probe_settings(names: list[str], overrides: list[str]) -> dict[str, dict[str
         for chosen in takers:
             apply_override(chosen, override)
     return settings
+
+
+def world_settings(task: str, overrides: list[str]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Returns (the settings of one of WORLD_TASKS, those of its planner) with the overrides applied.
+
+    Raises:
+        ValueError: if an override is refused or env names no environment.
+    """
+
+    settings = dict(SETTINGS[task])
+    planner_settings: dict[str, Any] = {}
+    if task == "plan":
+        settings, planner_settings = planning.read_settings(settings, overrides)
+    else:
+        for override in overrides:
+            apply_override(settings, override)
+    if settings.get("env") is not None and settings["env"] not in envs.ENVS:
+        raise ValueError(f"env is {settings['env']!r}; give env= one of: {', '.join(envs.ENVS)}.")
+    return settings, planner_settings
+
+
+def fit_to_run(config: dict[str, Any], task: str, settings: dict[str, Any]) -> str:
+    """Sets the env of a world task's settings, in place, to the run's if it is None, and returns the result's kind.
+
+    Raises:
+        ValueError: if the config's variant is not a world model, or neither names an environment the task needs.
+    """
+
+    method = variants.method(config)
+    if method.load_world_model is None or method.held_out_episodes is None:
+        raise ValueError(f"variant {config['variant']} is not a world model, so it has no {task} evaluation.")
+    if "env" in settings and settings["env"] is None:
+        settings["env"] = method.env(config)
+        if settings["env"] is None:
+            raise ValueError(
+                f"the run's config does not name its environment; give env= one of: {', '.join(envs.ENVS)}."
+            )
+    # the default planner's result is the run's planning result; another planner's is kept beside it.
+    planner = settings.get("planner")
+    return task if planner == SETTINGS[task].get("planner") else f"{task}-{planner}"
+
+
+def read_task(words: list[str]) -> tuple[list[str], dict[str, str]]:
+    """Returns (the task and its overrides, the CHOICES among the words of a command line after the run).
+
+    Raises:
+        ValueError: if there is no such task.
+    """
+
+    chosen = {key: value for key, _, value in (word.partition("=") for word in words) if key in CHOICES}
+    task = [word for word in words if word.partition("=")[0] not in CHOICES] or [DEFAULT_TASK]
+    if task[0] not in WORLD_TASKS and (
+        not task[0].startswith("probe=") or any(kind not in PROBES for kind in probe_names(task))
+    ):
+        raise ValueError(
+            f"task is {' '.join(task)!r}; use probe= with one or more of {', '.join(PROBES)}, "
+            f"or one of: {', '.join(WORLD_TASKS)}."
+        )
+    return task, chosen
+
+
+def probe_names(task: list[str]) -> list[str]:
+    """Returns the probes that a task of `read_task` names."""
+
+    return task[0].removeprefix("probe=").split(",")
+
+
+def result_settings(config: dict[str, Any], task: list[str]) -> dict[str, dict[str, Any]]:
+    """Returns the settings that each result of a task of `read_task` records for a run of config, by its kind.
+
+    A None among them may be recorded as the value it stands for, as analysis does with stride.
+
+    Raises:
+        ValueError: if an override is refused, or a run of config cannot be evaluated with the task.
+    """
+
+    if task[0] not in WORLD_TASKS:
+        features._check_source(config, "test")
+        return probe_settings(probe_names(task), task[1:])
+    settings, planner_settings = world_settings(task[0], task[1:])
+    kind = fit_to_run(config, task[0], settings)
+    return {kind: {**settings, **planner_settings}}
+
+
+def names_checkpoint(checkpoint: str) -> bool:
+    """Returns whether checkpoint is of the form that checkpoint= takes, a step or all."""
+
+    return checkpoint == "all" or checkpoint.isdecimal()
 
 
 def chosen_checkpoints(run_dir: pathlib.Path, checkpoint: str | None, phase: str | None) -> list[str]:
@@ -111,7 +200,7 @@ def chosen_checkpoints(run_dir: pathlib.Path, checkpoint: str | None, phase: str
     mine = {key: name for key, name in snapshots.items() if phase in (None, key[0])}
     if checkpoint == "all":
         return list(mine.values())
-    if not checkpoint.isdecimal():
+    if not names_checkpoint(checkpoint):
         raise ValueError(f"checkpoint is {checkpoint!r}; give a step or all. The run's snapshots: {listed}.")
     names = [name for (_, step), name in mine.items() if step == int(checkpoint)]
     if not names:
@@ -256,31 +345,12 @@ def world_task(
         ValueError: if an override is refused, the variant is not a world model or the data is too small.
     """
 
-    settings = dict(SETTINGS[task])
-    planner_settings: dict[str, Any] = {}
-    if task == "plan":
-        settings, planner_settings = planning.read_settings(settings, overrides)
-    else:
-        for override in overrides:
-            apply_override(settings, override)
-    if settings.get("env") is not None and settings["env"] not in envs.ENVS:
-        raise ValueError(f"env is {settings['env']!r}; give env= one of: {', '.join(envs.ENVS)}.")
-
+    settings, planner_settings = world_settings(task, overrides)
     config, checkpoint = run.load_trained(run_dir, name)
+    kind = fit_to_run(config, task, settings)
     method = variants.method(config)
-    if method.load_world_model is None or method.held_out_episodes is None:
-        raise ValueError(f"variant {config['variant']} is not a world model, so it has no {task} evaluation.")
     held_out_episodes = method.held_out_episodes
-    if "env" in settings and settings["env"] is None:
-        settings["env"] = method.env(config)
-        if settings["env"] is None:
-            raise ValueError(
-                f"the run's config does not name its environment; give env= one of: {', '.join(envs.ENVS)}."
-            )
-
-    # the default planner's result is the run's planning result; another planner's is kept beside it.
-    planner = settings.get("planner")
-    kind = task if planner == SETTINGS[task].get("planner") else f"{task}-{planner}"
+    assert method.load_world_model is not None and held_out_episodes is not None
     merged = {**settings, **planner_settings}
 
     def result(metrics: dict[str, Any], data: dict[str, Any] = merged) -> dict[str, Any]:
@@ -309,39 +379,38 @@ def world_task(
     return result(metrics)
 
 
-def main() -> None:
-    """Runs the probes or the world-model task asked for, and writes and prints each result."""
+def add_arguments(parser: argparse.ArgumentParser) -> None:
+    """Adds the command's arguments to parser. Read them with parse_intermixed_args, so settings may follow --device."""
 
-    configure_logging()
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("run_dir", type=pathlib.Path, help="a run directory, e.g. runs/ijepa_cifar10")
     parser.add_argument(
         "task",
         nargs="*",
-        default=["probe=knn,linear"],
+        default=[DEFAULT_TASK],
         help="probe=knn,linear (default), or plan, rollout, state_probe or analysis, each followed by settings as "
         "key=value; checkpoint=<step> or checkpoint=all evaluates snapshots, phase= those of one phase",
     )
     parser.add_argument(
         "--device", choices=("auto", "cuda", "mps", "cpu"), default="auto", help="where the probes run (default auto)"
     )
-    args = parser.parse_intermixed_args()  # so that settings may follow --device
+
+
+def main() -> None:
+    """Runs the probes or the world-model task asked for, and writes and prints each result."""
+
+    configure_logging()
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    add_arguments(parser)
+    args = parser.parse_intermixed_args()
 
     try:
         device = runtime.pick_device(args.device)
     except RuntimeError as error:
         parser.error(str(error))
 
-    chosen = {key: value for key, _, value in (word.partition("=") for word in args.task) if key in CHOICES}
-    task = [word for word in args.task if word.partition("=")[0] not in CHOICES] or parser.get_default("task")
-    kinds = task[0].removeprefix("probe=").split(",")
-    if task[0] not in WORLD_TASKS and (not task[0].startswith("probe=") or any(kind not in PROBES for kind in kinds)):
-        parser.error(
-            f"task is {' '.join(task)!r}; use probe= with one or more of {', '.join(PROBES)}, "
-            f"or one of: {', '.join(WORLD_TASKS)}."
-        )
     try:
-        settings = {} if task[0] in WORLD_TASKS else probe_settings(kinds, task[1:])
+        task, chosen = read_task(args.task)
+        settings = {} if task[0] in WORLD_TASKS else probe_settings(probe_names(task), task[1:])
         checkpoints = chosen_checkpoints(args.run_dir, chosen.get("checkpoint"), chosen.get("phase"))
     except (FileNotFoundError, ValueError) as error:
         parser.error(str(error))

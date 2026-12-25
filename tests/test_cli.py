@@ -65,7 +65,8 @@ def test_the_example_grid_expands_to_its_runs_by_name_and_as_a_copy(
             *("jepa-playground", "train", "ijepa/cifar10_IJEPA"),
             *(f"optimization.lr={lr}", f"loss.regularizer={regularizer}", "optimization.epochs=100"),
             *(f"run.seed={seed}", f"run.name=ijepa_cifar10_regularizer={regularizer}_lr={lr}_s{seed}"),
-            "run.resume=true",
+            *("run.resume=true", "&&", "jepa-playground", "eval"),
+            *(f"runs/ijepa_cifar10_regularizer={regularizer}_lr={lr}_s{seed}", "probe=knn,linear"),
         ]
         for seed in (0, 1, 2)
         for lr in (0.001, 0.0003)
