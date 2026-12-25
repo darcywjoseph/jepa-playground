@@ -125,7 +125,6 @@ def train_phase(
 def check(config: dict[str, Any]) -> None:
     """Raises ValueError, in one line, unless V-JEPA's checks pass and the phases and pretrain_checkpoint can work."""
 
-    vjepa_train.check(config)
     checkpoint = config["pretrain_checkpoint"]
     if checkpoint is not None and not pathlib.Path(checkpoint).is_file():
         raise ValueError(
@@ -138,6 +137,7 @@ def check(config: dict[str, Any]) -> None:
         components.check_num_frames(
             f"phases.{phase}.num_frames", phase_config["num_frames"], config["model"]["tubelet_size"]
         )
+        vjepa_train.check(as_vjepa(config, phase))
     frames = {phase_config["num_frames"] for phase_config in config["phases"].values()}
     parts = (config["model"]["encoder"], config["model"]["predictor"])
     if len(frames) > 1 and parts != ("vit_rope", "transformer_rope"):

@@ -30,14 +30,15 @@ def build_model(config: dict[str, Any]) -> JEPA:
     model_config = config["model"]
     encoder = components.build_encoder(model_config)
     projector = components.build_projector(model_config)
-    predictor = components.build_predictor(model_config, encoder)
+    num_masks = components.build_views(config["views"], encoder.grid_size).num_masks
+    predictor = components.build_predictor(model_config, encoder, num_mask_tokens=num_masks)
     return JEPA(encoder, predictor, projector=projector, **components.build_loss(config["loss"]))
 
 
 def build(
     config: dict[str, Any], device: torch.device, phase: str | None = None
 ) -> tuple[JEPA, torch.optim.Optimizer, torch.utils.data.DataLoader, int]:
-    """Builds the model, its optimiser and the training loader of data.dataset, masked in blocks.
+    """Builds the model, its optimiser and the training loader of data.dataset, masked as views.type says.
 
     Args:
         config: config dict loaded from yaml file.
@@ -49,18 +50,11 @@ def build(
         decay set yet; the training loop sets both every step. The loader yields a `views.Batch` of images.
     """
 
-    data_config, mask_config = config["data"], config["mask"]
+    data_config = config["data"]
 
     model = build_model(config).to(device)
 
-    view_maker = views.MultiBlockViews(
-        cast(int, model.context_encoder.grid_size),
-        num_target_blocks=mask_config["num_target_blocks"],
-        target_scale=mask_config["target_scale"],
-        target_aspect_ratio=mask_config["target_aspect_ratio"],
-        context_scale=mask_config["context_scale"],
-        min_keep=mask_config["min_keep"],
-    )
+    view_maker = components.build_views(config["views"], cast(int, model.context_encoder.grid_size))
     image_size = config["model"]["image_size"]
     train_set = images.load_images(
         data_config["dataset"],
@@ -70,7 +64,7 @@ def build(
         images.build_augmentations(data_config["augmentations"], image_size),
         fake=data_config["fake_data"],
     )
-    loader = training.train_loader(train_set.dataset, data_config, view_maker)
+    loader = training.train_loader(view_maker.wrap(train_set.dataset), data_config, view_maker)
 
     # context_encoder, projector and predictor trained via gradients. their EMA copies arent.
     optimizer = training.build_optimizer(device, model.context_encoder, model.projector, model.predictor)
@@ -136,10 +130,10 @@ def train(config: dict[str, Any]) -> JEPA:
 
 
 def check(config: dict[str, Any]) -> None:
-    """Raises ValueError, in one line, for data settings, a predictor or a regulariser input that cannot work."""
+    """Raises ValueError, in one line, for data settings, views, a predictor or a regulariser input that cannot work."""
 
     images.check(config)
-    components.check_predictor(config["model"], "positions")
+    components.check_masks(config)
     components.check_regularizer_input(config["loss"])
 
 

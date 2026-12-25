@@ -40,7 +40,6 @@ SCHEDULE = f"{RATES} optimization.warmup_fraction=0.23"
 CROP = "data.augmentations.random_resized_crop.scale=[0.35,0.93]"
 VIDEO = f"""{CROP} data.augmentations.random_resized_crop.ratio=[0.8,1.3]
     data.augmentations.random_horizontal_flip.p=0.45 data.test_fraction=0.21 data.frameskip=20
-    mask.num_blocks=[15,3] mask.spatial_scales=[0.07,0.4] mask.aspect_ratio=[0.7,1.6] mask.min_keep=12
     model.image_size=65 model.patch_size=13 model.tubelet_size=9 model.embedding_dimension=48 model.depth=2
     model.num_heads=8 model.predictor_dimension=144 model.predictor_num_heads=24 model.predictor_depth=5
     eval.knn_every=10"""
@@ -49,8 +48,6 @@ VIDEO = f"""{CROP} data.augmentations.random_resized_crop.ratio=[0.8,1.3]
 # reads the wrong setting or falls back to a default trains differently. `ambiguous` checks this.
 JOBS = {
     "ijepa": f"""ijepa/cifar10_IJEPA {COMMON} {FAKE_DATA} {PROBES} {SCHEDULE} {CROP} data.batch_size=100
-        mask.num_target_blocks=3 mask.target_scale=[0.12,0.18] mask.target_aspect_ratio=[0.7,1.6]
-        mask.context_scale=[0.8,0.95] mask.min_keep=10
         model.image_size=72 model.patch_size=9 model.embedding_dimension=24 model.depth=2 model.num_heads=8
         model.predictor_dimension=36 model.predictor_num_heads=12 model.predictor_depth=5
         optimization.epochs=6 optimization.final_weight_decay=0.3 eval.knn_every=4""",
@@ -94,8 +91,8 @@ BOTH_VIEWS = f"""{SIGREG} {SLICES} loss.regularizer_input=context_and_target los
     model.projector_activation=relu"""
 CLIP = "optimization.grad_clip=0.16"
 REAL_IMAGES = "data.fake_data=false data.data_dir={data}/.. optimization.max_steps=15"
-CAUSAL_ADALN = """model.predictor_depth=3 model.predictor_head_dimension=10 model.predictor_mlp_dimension=48
-    model.predictor_dropout=0.2"""
+CAUSAL_ADALN = """model.predictor_depth=3 model.predictor_num_heads=9 model.predictor_head_dimension=10
+    model.predictor_mlp_dimension=48 model.predictor_dropout=0.2 model.predictor_output_hidden=52"""
 # Episodes train at the size they were stored at, so the patches are huge to keep this cheap.
 REAL_EPISODES = f"""data.fake_data=false data.path={{data}} model.image_size=224 model.patch_size=56
     model.action_dimension=2 optimization.max_steps=15 {SIGREG} {SLICES} {CLIP}"""
@@ -107,7 +104,7 @@ RUNS = {
         "sigreg": f"{SIGREG} {SLICES} loss.target=stopgrad loss.prediction=mse data.dataset=cifar100",
         "vicreg": f"{VICREG} loss.target=backprop data.dataset=imagenette",
         # Small enough that the context often has to be redrawn.
-        "masks": f"{EMA} mask.min_keep=20 mask.context_scale=[0.42,0.62]",
+        "masks": EMA,
         "projector": f"{EMA} {PROJECTOR} loss.target_normalization=none",
         "both_views": BOTH_VIEWS,
         "cifar10": f"{EMA} {REAL_IMAGES} model.image_size=45 eval.knn_every=1",
@@ -182,17 +179,34 @@ USED_WITH = {
     "loss.sigreg_num_slices": ("loss.regularizer", ("sigreg",)),
 }
 
+IMAGE_MASKS = """{0}.num_target_blocks=3 {0}.target_scale=[0.12,0.18] {0}.target_aspect_ratio=[0.7,1.6]
+    {0}.context_scale=[0.8,0.95] {0}.min_keep=10"""
+SMALL_CONTEXT = "{0}.min_keep=20 {0}.context_scale=[0.42,0.62]"
+OLD_VIDEO_MASKS = "mask.num_blocks=[15,3] mask.spatial_scales=[0.07,0.4] mask.aspect_ratio=[0.7,1.6] mask.min_keep=12"
+VIDEO_MASKS = """views.num_target_blocks=[15,3] views.spatial_scales=[0.07,0.4] views.target_aspect_ratio=[0.7,1.6]
+    views.min_keep=12"""
+
 # Overrides for one side, keyed by method or by run ("ijepa sigreg"). If you rename a config key, move its override here
 # from JOBS or RUNS, old name under base and new name under branch. Move the new name back after the merge. A new key
 # goes under branch, with the value that trains as the base does, until the base has it too, and then in JOBS or RUNS.
 ONLY: dict[str, dict[str, str]] = {
-    "base": {"lewm": "model.predictor_heads=9"},
-    "branch": {"lewm": "model.predictor_num_heads=9 model.predictor_output_hidden=36"},
+    "base": {
+        "ijepa": IMAGE_MASKS.format("mask"),
+        "ijepa masks": SMALL_CONTEXT.format("mask"),
+        "vjepa": OLD_VIDEO_MASKS,
+        "vjepa2": OLD_VIDEO_MASKS,
+    },
+    "branch": {
+        "ijepa": IMAGE_MASKS.format("views"),
+        "ijepa masks": SMALL_CONTEXT.format("views"),
+        "vjepa": VIDEO_MASKS,
+        "vjepa2": VIDEO_MASKS,
+    },
 }
 
 # Runs of settings their branch added. One is skipped while the base lacks a setting it overrides, where any other run
 # fails. Once the base has them its name must go, or the script fails. ONLY does not apply to them.
-NEW: set[str] = {"lewm no_predictor"}
+NEW: set[str] = set()
 
 # Augmentations and phases run in the order the config lists them.
 ORDERED = {"data.augmentations", "phases"}

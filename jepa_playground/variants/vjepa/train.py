@@ -56,16 +56,15 @@ def build_model(config: dict[str, Any]) -> JEPA:
         model_config, num_frames=model_config["num_frames"], tubelet_size=model_config["tubelet_size"]
     )
     projector = components.build_projector(model_config)
-    predictor = components.build_predictor(
-        model_config, encoder, num_mask_tokens=len(config["mask"]["num_blocks"]), zero_init_mask_tokens=True
-    )
+    num_masks = components.build_views(config["views"], encoder.grid_size, encoder.num_time_steps).num_masks
+    predictor = components.build_predictor(model_config, encoder, num_mask_tokens=num_masks, zero_init_mask_tokens=True)
     return JEPA(encoder, predictor, projector=projector, **components.build_loss(config["loss"]))
 
 
 def build(
     config: dict[str, Any], device: torch.device, phase: str | None = None
 ) -> tuple[JEPA, torch.optim.Optimizer, torch.utils.data.DataLoader, int]:
-    """Builds the model, its optimiser and the training loader of data.dataset, masked in 3D blocks.
+    """Builds the model, its optimiser and the training loader of data.dataset, masked as views.type says.
 
     Args:
         config: config dict loaded from a yaml file.
@@ -77,23 +76,19 @@ def build(
         set yet; the training loop sets both every step. The loader yields a `views.Batch` of clips.
     """
 
-    data_config, mask_config, model_config = config["data"], config["mask"], config["model"]
+    data_config, model_config = config["data"], config["model"]
 
     model = build_model(config).to(device)
 
-    view_maker = views.MultiBlock3DViews(
-        cast(int, model.context_encoder.grid_size),
-        cast(int, model.context_encoder.num_time_steps),
-        num_target_blocks=mask_config["num_blocks"],
-        spatial_scales=mask_config["spatial_scales"],
-        target_aspect_ratio=mask_config["aspect_ratio"],
-        min_keep=mask_config["min_keep"],
+    encoder = model.context_encoder
+    view_maker = components.build_views(
+        config["views"], cast(int, encoder.grid_size), cast(int, encoder.num_time_steps)
     )
 
     augmentations = images.build_augmentations(data_config["augmentations"], model_config["image_size"], v2)
 
     train_set = load_clips(config, "train", augmentations, random_start=True)
-    loader = training.train_loader(train_set.dataset, data_config, view_maker)
+    loader = training.train_loader(view_maker.wrap(train_set.dataset), data_config, view_maker)
 
     # context encoder, projector and predictor are trained by gradients; their EMA copies arent.
     optimizer = training.build_optimizer(device, model.context_encoder, model.projector, model.predictor)
@@ -178,7 +173,7 @@ def train(config: dict[str, Any]) -> JEPA:
 
 
 def check(config: dict[str, Any]) -> None:
-    """Raises ValueError, in one line, for data settings, a predictor or a regulariser input that cannot work.
+    """Raises ValueError, in one line, for data settings, views, a predictor or a regulariser input that cannot work.
 
     The data settings are the dataset, the augmentations and the held-out videos.
     """
@@ -187,7 +182,7 @@ def check(config: dict[str, Any]) -> None:
     images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"], v2)
     if config["eval"]["knn_every"] is not None and not config["data"]["test_fraction"]:
         raise ValueError("eval.knn_every tests on held-out videos, but data.test_fraction is 0.")
-    components.check_predictor(config["model"], "positions")
+    components.check_masks(config, config["model"]["num_frames"] // config["model"]["tubelet_size"])
     components.check_regularizer_input(config["loss"])
 
 

@@ -37,9 +37,10 @@ NULL_TYPES: dict[str, type] = {
     "encoder_checkpoint": str,
 }
 
+# sections whose order counts, and which may hold keys the shipped config does not have.
 OPEN_SECTIONS = {"data.augmentations"}
 
-ANY_LENGTH = {"num_blocks", "spatial_scales", "projector_hidden"}
+ANY_LENGTH = {"num_target_blocks", "spatial_scales", "projector_hidden"}
 
 
 class Loader(yaml.SafeLoader):
@@ -106,7 +107,8 @@ def load_config(path: str, overrides: Sequence[str] = (), check_shipped: bool = 
 
     With check_shipped, a file whose `variant` is one the toolkit ships a config for is checked against
     that config the same way, as if each of its values were an override of it: a key the shipped config
-    does not have is refused, and so is a key it has that the file leaves out.
+    does not have is refused, and so is a key it has that the file leaves out. A views section of another
+    views.type is left to `components.check`, as its keys are those of another view maker.
 
     Args:
         path: Path to a .yaml file whose top level is a mapping, or the name of a shipped config as
@@ -200,6 +202,8 @@ def _fit(config: dict[str, Any], shipped: dict[str, Any], prefix: str = "") -> N
         if name not in shipped:
             where = f"under {prefix[:-1]}" if prefix else "at the top level"
             raise ValueError(f"Unknown config key {key}. Keys {where}: {', '.join(sorted(map(str, shipped)))}.")
+        if key == "views" and isinstance(value, dict) and value.get("type") not in (None, shipped[name]["type"]):
+            continue
         if isinstance(value, dict) and isinstance(shipped[name], dict):
             _fit(value, shipped[name], f"{key}.")
         else:

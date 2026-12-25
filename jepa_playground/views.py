@@ -1,12 +1,12 @@
-"""How a batch of samples becomes what the model sees."""
+"""How a batch of samples becomes what the model sees, each chosen by its name in the config."""
 
 import math
 from collections.abc import Sequence
-from typing import NamedTuple
+from typing import Any, NamedTuple, Protocol
 
 import torch
 from torch import Tensor
-from torch.utils.data import default_collate
+from torch.utils.data import Dataset, default_collate
 
 
 class Mask(NamedTuple):
@@ -37,10 +37,40 @@ class Batch(NamedTuple):
     conditioning: Tensor | None = None
 
 
+class ViewMaker(Protocol):
+    """What every entry of `VIEWS` is: a class whose instances are the training loader's collate_fn.
+
+    Its constructor is given the settings of the config's views section, and grid_size (patches along a side) and
+    num_time_steps (tubelets along a clip, 1 for an image) if it takes them. One without num_time_steps is for images
+    alone.
+
+    Attributes:
+        provides: what a batch holds besides the inputs, "positions" for masks, "conditioning" or None.
+        num_masks: masks per input, each of which gets its own mask token; 0 without masks.
+    """
+
+    provides: str | None
+    num_masks: int
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None: ...
+
+    def wrap(self, dataset: Dataset) -> Dataset:
+        """Returns the dataset to draw the samples from."""
+
+    def __call__(self, samples: list) -> Batch:
+        """Makes a batch of samples of the dataset, such as (input, label) pairs."""
+
+
 class MaskedViews:
     """The base of a masking scheme, which only has to write `sample_masks`."""
 
+    provides: str | None = "positions"
     num_masks = 1
+
+    def wrap(self, dataset: Dataset) -> Dataset:
+        """Returns dataset as it is."""
+
+        return dataset
 
     def sample_masks(self, batch_size: int) -> list[Mask]:
         """Returns num_masks masks for batch_size inputs, drawn from torch's generator so that a seed repeats them."""
@@ -159,7 +189,7 @@ class MultiBlock3DViews(MaskedViews):
 
         if not isinstance(num_target_blocks, Sequence) or len(num_target_blocks) != len(spatial_scales):
             raise ValueError(
-                f"num_target_blocks is {num_target_blocks} and spatial_scales is {spatial_scales}, "
+                f"views.num_target_blocks is {num_target_blocks} and views.spatial_scales is {spatial_scales}, "
                 "but each is a list with one number per mask."
             )
 
@@ -205,6 +235,9 @@ class MultiBlock3DViews(MaskedViews):
             self._sample_mask(batch_size, num_blocks, scale)
             for num_blocks, scale in zip(self.num_target_blocks, self.spatial_scales, strict=True)
         ]
+
+
+VIEWS: dict[str, type[ViewMaker]] = {"multiblock": MultiBlockViews, "multiblock_3d": MultiBlock3DViews}
 
 
 def stack_indices(masks: list[Tensor]) -> Tensor:

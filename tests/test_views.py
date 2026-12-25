@@ -1,0 +1,346 @@
+"""The shipped view makers, and one registered from outside the package."""
+
+import pathlib
+from typing import Any
+
+import pytest
+import torch
+import yaml
+from torch.utils.data import Dataset, Subset
+
+from jepa_playground import components, run, training
+from jepa_playground.config import load_config
+from jepa_playground.variants.ijepa import train as ijepa_train
+from jepa_playground.views import VIEWS, Mask, MaskedViews, MultiBlock3DViews, MultiBlockViews
+from tests.conftest import IJEPA_CONFIG, VARIANTS, read_jsonl
+from tests.test_components import tiny_overrides
+from tests.test_train_smoke import VJEPA_CONFIG, run_main
+
+GRID = 8
+TIME_STEPS = 4
+BATCH = 4
+SEEDS = range(20)
+
+MULTIBLOCK = MultiBlockViews(GRID, num_target_blocks=4, target_scale=(0.15, 0.2))
+MULTIBLOCK_3D = MultiBlock3DViews(GRID, TIME_STEPS, num_target_blocks=(4, 2), spatial_scales=(0.15, 0.5))
+
+
+def image_batch() -> list[tuple[torch.Tensor, int]]:
+    return [(torch.zeros(3, 4, 4), label) for label in range(BATCH)]
+
+
+def video_batch() -> list[tuple[torch.Tensor, int]]:
+    return [(torch.zeros(3, TIME_STEPS, 4, 4), label) for label in range(BATCH)]
+
+
+def context_target_pairs(name: str, seed: int) -> tuple[list[tuple[torch.Tensor, torch.Tensor]], int]:
+    """Returns every (context [B, K], target [B, M]) pair one call produces, and the token count."""
+    torch.manual_seed(seed)
+    if name == "multiblock":
+        masks, num_tokens = MULTIBLOCK(image_batch()).masks, GRID * GRID
+    else:
+        masks, num_tokens = MULTIBLOCK_3D(video_batch()).masks, GRID * GRID * TIME_STEPS
+    return [(context, target) for context, targets in masks for target in targets], num_tokens
+
+
+@pytest.mark.parametrize("name", ["multiblock", "multiblock_3d"])
+def test_indices_are_long_and_in_range(name: str) -> None:
+    for seed in SEEDS:
+        pairs, num_tokens = context_target_pairs(name, seed)
+        for context, target in pairs:
+            for idx in (context, target):
+                assert idx.dtype == torch.long
+                assert idx.min() >= 0
+                assert idx.max() < num_tokens
+
+
+@pytest.mark.parametrize("name", ["multiblock", "multiblock_3d"])
+def test_no_token_repeats_within_a_row(name: str) -> None:
+    for seed in SEEDS:
+        pairs, _ = context_target_pairs(name, seed)
+        for context, target in pairs:
+            for idx in (context, target):
+                for row in idx:
+                    assert row.unique().numel() == row.numel()
+
+
+@pytest.mark.parametrize("name", ["multiblock", "multiblock_3d"])
+def test_context_never_contains_a_target_token(name: str) -> None:
+    for seed in SEEDS:
+        pairs, _ = context_target_pairs(name, seed)
+        for context, target in pairs:
+            for context_row, target_row in zip(context, target, strict=True):
+                assert not set(context_row.tolist()) & set(target_row.tolist())
+
+
+@pytest.mark.parametrize("name", ["multiblock", "multiblock_3d"])
+def test_same_seed_gives_same_indices(name: str) -> None:
+    first, _ = context_target_pairs(name, seed=7)
+    second, _ = context_target_pairs(name, seed=7)
+    for (context_a, target_a), (context_b, target_b) in zip(first, second, strict=True):
+        assert torch.equal(context_a, context_b)
+        assert torch.equal(target_a, target_b)
+
+
+def test_multiblock_context_cut_to_the_batch_minimum_keeps_the_lower_half_as_often_as_the_upper() -> None:
+    torch.manual_seed(0)
+    [(context, _)] = MULTIBLOCK([(torch.zeros(3, 4, 4), 0)] * 256).masks
+
+    lower = int((context // GRID >= GRID // 2).sum())
+    assert lower > 0.7 * (context.numel() - lower)
+
+
+def test_multiblock_3d_masks_cut_to_the_batch_minimum_keep_the_last_time_step_as_often_as_the_first() -> None:
+    torch.manual_seed(0)
+    views = MultiBlock3DViews(GRID, 8, num_target_blocks=(8, 2), spatial_scales=(0.15, 0.7))
+    masks = views([(torch.zeros(3, 8, 4, 4), 0)] * 32).masks
+
+    for idx in (idx for context, targets in masks for idx in (context, *targets)):
+        per_step = (idx // (GRID * GRID)).flatten().bincount(minlength=8)
+        assert per_step[-1] > 0.7 * per_step[0]
+
+
+def test_multiblock_returns_one_target_per_block_and_batched_images() -> None:
+    torch.manual_seed(0)
+    images, labels, [(context, targets)], _ = MULTIBLOCK(image_batch())
+
+    assert images.shape == (BATCH, 3, 4, 4)
+    assert labels is not None and torch.equal(labels, torch.arange(BATCH))
+    assert context.ndim == 2
+    assert context.shape[0] == BATCH
+    assert len(targets) == 4
+    for target in targets:
+        assert target.ndim == 2
+        assert target.shape[0] == BATCH
+
+
+def test_multiblock_context_keeps_min_keep_tokens_when_the_context_block_is_too_small() -> None:
+    views = MultiBlockViews(GRID, num_target_blocks=2, target_scale=(0.1, 0.1), context_scale=(0.1, 0.1), min_keep=20)
+    for seed in SEEDS:
+        torch.manual_seed(seed)
+        [(context, _)] = views(image_batch()).masks
+        assert context.shape[1] >= 20
+
+
+def test_multiblock_square_target_is_a_contiguous_four_by_four_square() -> None:
+    # 0.25 of an 8x8 grid is 16 patches, so a 1.0 aspect ratio gives a 4x4 square.
+    views = MultiBlockViews(GRID, num_target_blocks=2, target_scale=(0.25, 0.25), target_aspect_ratio=(1.0, 1.0))
+    for seed in SEEDS:
+        torch.manual_seed(seed)
+        [(_, targets)] = views(image_batch()).masks
+        for target in targets:
+            assert target.shape == (BATCH, 16)
+            for row in target:
+                rows, cols = row // GRID, row % GRID
+                top, left = int(rows.min()), int(cols.min())
+                cells = set(zip(rows.tolist(), cols.tolist(), strict=True))
+                assert cells == {(r, c) for r in range(top, top + 4) for c in range(left, left + 4)}
+
+
+def test_multiblock_3d_returns_one_mask_per_number_of_blocks_and_batched_videos() -> None:
+    torch.manual_seed(0)
+    videos, labels, masks, _ = MULTIBLOCK_3D(video_batch())
+
+    assert videos.shape == (BATCH, 3, TIME_STEPS, 4, 4)
+    assert labels is not None and torch.equal(labels, torch.arange(BATCH))
+    assert [len(targets) for _, targets in masks] == [1, 1]
+    for idx in (idx for context, targets in masks for idx in (context, *targets)):
+        assert idx.ndim == 2
+        assert idx.shape[0] == BATCH
+
+
+def test_multiblock_3d_context_keeps_min_keep_tokens() -> None:
+    # Two 7x7 blocks on an 8x8 grid leave 15, 8 or 1 free cells per frame (60, 32 or 4 tokens over
+    # 4 frames), so min_keep 10 forces a resample whenever the two blocks sit diagonally apart.
+    views = MultiBlock3DViews(
+        GRID, TIME_STEPS, num_target_blocks=(2,), spatial_scales=(0.7,), target_aspect_ratio=(1.0, 1.0), min_keep=10
+    )
+    for seed in SEEDS:
+        torch.manual_seed(seed)
+        [(context, _)] = views(video_batch()).masks
+        assert context.shape[1] >= 10
+
+
+def test_multiblock_3d_covers_the_same_square_at_every_time_step() -> None:
+    # 0.25 of an 8x8 frame is 16 cells, so a 1.0 aspect ratio gives a 4x4 square per frame.
+    views = MultiBlock3DViews(
+        GRID, TIME_STEPS, num_target_blocks=(1,), spatial_scales=(0.25,), target_aspect_ratio=(1.0, 1.0)
+    )
+    for seed in SEEDS:
+        torch.manual_seed(seed)
+        [(context, [target])] = views(video_batch()).masks
+        assert target.shape == (BATCH, TIME_STEPS * 16)
+        assert context.shape == (BATCH, TIME_STEPS * (GRID * GRID - 16))
+        for row in target:
+            times, cells = row // (GRID * GRID), row % (GRID * GRID)
+            cells_per_step = [set(cells[times == t].tolist()) for t in range(TIME_STEPS)]
+            assert len(cells_per_step[0]) == 16
+            assert all(step == cells_per_step[0] for step in cells_per_step)
+
+
+def test_multiblock_3d_needs_one_scale_per_number_of_blocks() -> None:
+    with pytest.raises(ValueError, match="a list with one number per mask"):
+        MultiBlock3DViews(GRID, TIME_STEPS, num_target_blocks=(8, 2), spatial_scales=(0.15,))
+
+
+def test_multiblock_3d_covering_the_whole_frame_raises() -> None:
+    views = MultiBlock3DViews(
+        GRID, TIME_STEPS, num_target_blocks=(1,), spatial_scales=(1.0,), target_aspect_ratio=(1.0, 1.0)
+    )
+    torch.manual_seed(0)
+    with pytest.raises(RuntimeError, match="leave fewer than"):
+        views(video_batch())
+
+
+def test_a_block_asked_to_cover_the_whole_grid_stops_one_patch_short_of_each_side() -> None:
+    views = MultiBlockViews(
+        GRID, num_target_blocks=1, target_scale=(1.0, 1.0), target_aspect_ratio=(1.0, 1.0), context_scale=(1.0, 1.0)
+    )
+    torch.manual_seed(0)
+    [(context, [target])] = views(image_batch()).masks
+
+    assert target.size(1) == (GRID - 1) ** 2
+    assert context.size(1) >= 4
+
+
+def test_multiblock_targets_leaving_too_little_context_raise() -> None:
+    views = MultiBlockViews(
+        GRID, num_target_blocks=4, target_scale=(1.0, 1.0), target_aspect_ratio=(1.0, 1.0), min_keep=GRID * 2
+    )
+    torch.manual_seed(0)
+    with pytest.raises(RuntimeError, match="context tokens"):
+        views(image_batch())
+
+
+def test_multiblock_redraws_targets_on_a_small_grid_instead_of_failing() -> None:
+    views = MultiBlockViews(4)
+    batch = [(torch.zeros(3, 2, 2), label) for label in range(BATCH)]
+    for seed in range(300):
+        torch.manual_seed(seed)
+        [(context, targets)] = views(batch).masks
+        assert context.size(1) >= 4
+        for target in targets:
+            for context_row, target_row in zip(context, target, strict=True):
+                assert not set(context_row.tolist()) & set(target_row.tolist())
+
+
+class RandomPatches(MaskedViews):
+    """Shows a random share of the patches and predicts the rest."""
+
+    def __init__(self, grid_size: int, visible_share: float) -> None:
+        self.num_tokens = grid_size**2
+        self.num_visible = round(visible_share * self.num_tokens)
+
+    def sample_masks(self, batch_size: int) -> list[Mask]:
+        order = torch.stack([torch.randperm(self.num_tokens) for _ in range(batch_size)])
+        return [Mask(order[:, : self.num_visible], [order[:, self.num_visible :]])]
+
+
+class HalfTheData(RandomPatches):
+    def wrap(self, dataset: Dataset) -> Dataset:
+        return Subset(dataset, range(len(dataset) // 2))  # type: ignore[arg-type]
+
+
+class Unmasked(RandomPatches):
+    provides = None
+
+
+@pytest.fixture(autouse=True)
+def outside_views(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, part in (("random_patches", RandomPatches), ("half", HalfTheData), ("unmasked", Unmasked)):
+        monkeypatch.setitem(VIEWS, name, part)
+
+
+def config_with_views(path: pathlib.Path, shipped: str, views: dict[str, Any]) -> str:
+    """Writes a shipped config with another views section and returns its path."""
+
+    config = yaml.safe_load((VARIANTS / shipped).read_text())
+    path.write_text(yaml.safe_dump({**config, "views": views}))
+    return str(path)
+
+
+def test_a_mask_registered_outside_the_package_trains_ijepa_with_its_setting_from_the_config_file(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = config_with_views(tmp_path / "mine.yaml", IJEPA_CONFIG, {"type": "random_patches", "visible_share": 0.25})
+    seen = []
+    step_of = ijepa_train.training_step
+
+    def training_step(model: Any, batch: Any, step: int) -> dict[str, torch.Tensor]:
+        seen.append([(context.size(1), [idx.size(1) for idx in targets]) for context, targets in batch.masks])
+        return step_of(model, batch, step)
+
+    monkeypatch.setattr(ijepa_train, "training_step", training_step)
+    for name, share in (("file", []), ("override", ["views.visible_share=0.5"])):
+        overrides = [*tiny_overrides(tmp_path, "smooth_l1"), "logging.media_every=1", f"run.name={name}", *share]
+        run_main(monkeypatch, training.main, path, overrides)
+        directory = run.run_dir(load_config(path, overrides))
+        assert len([record for record in read_jsonl(directory / "metrics.jsonl") if "loss" in record]) == 2
+        assert len(list((directory / "media/masks").iterdir())) == 2
+
+    assert seen == [[(16, [48])]] * 2 + [[(32, [32])]] * 2
+
+
+@pytest.mark.parametrize(
+    ("shipped", "views", "overrides", "message"),
+    [
+        (IJEPA_CONFIG, None, ["views.visible_share=0.5"], "Unknown config key views.visible_share."),
+        (
+            IJEPA_CONFIG,
+            None,
+            ["views.type=random_patches"],
+            "'random_patches', which does not take views.num_target_blocks, views.target_scale, "
+            "views.target_aspect_ratio, views.context_scale, views.min_keep. It takes: visible_share.",
+        ),
+        (
+            IJEPA_CONFIG,
+            {"type": "random_patches", "visible_shore": 0.5},
+            [],
+            "which does not take views.visible_shore. It takes: visible_share.",
+        ),
+        (IJEPA_CONFIG, {"type": "random_patches"}, [], "which needs views.visible_share in the config file."),
+        (IJEPA_CONFIG, {"type": "random_patches", "visible_share": 0.5, "grid_size": 9}, [], "take views.grid_size."),
+        (IJEPA_CONFIG, {"type": "unmasked", "visible_share": 0.5}, [], "'unmasked', which makes no masks, but this"),
+        (IJEPA_CONFIG, {"type": "multiblock", "min_keep": 4}, [], "Missing config keys views.num_target_blocks, "),
+        (IJEPA_CONFIG, {"visible_share": 0.5}, [], "Unknown config key views.visible_share."),
+        (IJEPA_CONFIG, {"type": "multiblock_3d", "num_target_blocks": 4}, [], "a list with one number per mask."),
+        (VJEPA_CONFIG, {"type": "multiblock"}, [], "'multiblock', which masks images, but this method trains on clips"),
+    ],
+)
+def test_views_that_cannot_work_are_refused_in_one_line_before_the_run_directory_is_made(
+    shipped: str,
+    views: dict[str, Any] | None,
+    overrides: list[str],
+    message: str,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = shipped if views is None else config_with_views(tmp_path / "mine.yaml", shipped, views)
+
+    with pytest.raises(SystemExit):
+        run_main(monkeypatch, training.main, path, [f"run.dir={tmp_path / 'runs'}", *overrides])
+
+    _, error = capsys.readouterr().err.splitlines()
+    assert message in error
+    assert not (tmp_path / "runs").exists()
+
+
+def test_ijepa_takes_the_3d_blocks_with_a_mask_token_for_each_mask(tmp_path: pathlib.Path) -> None:
+    views = {"type": "multiblock_3d", "num_target_blocks": [4, 2, 1], "spatial_scales": [0.1, 0.3, 0.5]}
+    path = config_with_views(tmp_path / "mine.yaml", IJEPA_CONFIG, views)
+
+    model = ijepa_train.train(load_config(path, tiny_overrides(tmp_path, "smooth_l1")))
+
+    assert model.get_parameter("predictor.mask_token").size(0) == 3
+
+
+def test_a_view_maker_may_wrap_the_dataset_it_is_given_samples_of(tmp_path: pathlib.Path) -> None:
+    sizes = []
+    for name in ("random_patches", "half"):
+        path = config_with_views(tmp_path / f"{name}.yaml", IJEPA_CONFIG, {"type": name, "visible_share": 0.5})
+        config = load_config(path, tiny_overrides(tmp_path, "smooth_l1"))
+        components.check(config)
+        sizes.append(len(ijepa_train.build(config, torch.device("cpu"))[2].dataset))  # type: ignore[arg-type]
+
+    assert sizes[0] == 2 * sizes[1] > 0

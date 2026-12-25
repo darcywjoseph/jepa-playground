@@ -582,7 +582,7 @@ def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loa
     vjepa_train.build_model(config).load_state_dict(checkpoint["model"], strict=True)
     assert_trained_with_ema(model, start=built[0][1], end=checkpoint["model"])
     assert torch.equal(built[0][1]["predictor.mask_token"], torch.zeros_like(built[0][1]["predictor.mask_token"]))
-    assert len(checkpoint["model"]["predictor.mask_token"]) == len(config["mask"]["num_blocks"]) == 2
+    assert len(checkpoint["model"]["predictor.mask_token"]) == len(config["views"]["num_target_blocks"]) == 2
     output = "\n".join(caplog.messages)
     assert len(logged_steps(output, r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+)$")) == STEPS
     assert len(logged_steps(output, "^" + COLLAPSE)) == STEPS
@@ -944,6 +944,24 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
                 ("loss.regularizer_input", "context"),
                 ("loss.sigreg_num_slices", "8"),
             )
+        ),
+        *(
+            (config, ["views.type=tube"], "views.type is 'tube'; use one of: multiblock, multiblock_3d.")
+            for config in (IJEPA_CONFIG, VJEPA_CONFIG, VJEPA2_CONFIG)
+        ),
+        (
+            IJEPA_CONFIG,
+            ["views.type=multiblock_3d"],
+            "views.type is 'multiblock_3d', which does not take views.target_scale, views.context_scale. It takes: "
+            "num_target_blocks, spatial_scales, target_aspect_ratio, min_keep.",
+        ),
+        *(
+            (config, ["views.type=multiblock"], "'multiblock', which does not take views.spatial_scales.")
+            for config in (VJEPA_CONFIG, VJEPA2_CONFIG)
+        ),
+        *(
+            (config, ["views.num_target_blocks=[8,2,4]"], "views.spatial_scales is [0.15, 0.7], but each is a list")
+            for config in (VJEPA_CONFIG, VJEPA2_CONFIG)
         ),
         (IJEPA_CONFIG, ["loss.regularizer_input=target"], "is 'target'; use one of: context, context_and_target."),
         (IJEPA_CONFIG, ["loss.target_normalization=l2"], "loss.target_normalization is 'l2'; use one of: layer_norm"),

@@ -8,7 +8,7 @@ from typing import Any, TypeVar, cast
 import torch
 from torch import nn
 
-from jepa_playground import encoder, losses, predictor, projector, regularizers, targets
+from jepa_playground import encoder, losses, predictor, projector, regularizers, targets, views
 
 Part = TypeVar("Part")
 
@@ -36,6 +36,8 @@ PREDICTOR_SIZES = {
     "state_dimension",
     "conditioning_dimension",
 }
+# what a view maker's constructor may ask for that no views setting gives.
+VIEW_SIZES = {"grid_size", "num_time_steps"}
 PREDICTION_LOSSES = {"smooth_l1": losses.smooth_l1, "l1": losses.l1, "mse": losses.mse}
 REGULARIZERS = {"none": None, "sigreg": regularizers.sigreg, "vicreg": regularizers.vicreg}
 # whether the regulariser also sees the target's embeddings.
@@ -43,6 +45,7 @@ REGULARIZER_INPUTS = {"context": False, "context_and_target": True}
 
 # map config key to the registry its value is looked up in.
 REGISTRIES: dict[str, Mapping[str, Any]] = {
+    "views.type": views.VIEWS,
     "model.encoder": ENCODERS,
     "model.projector": PROJECTORS,
     "model.projector_activation": ACTIVATIONS,
@@ -106,6 +109,20 @@ def build_projector(model_config: dict[str, Any]) -> nn.Module:
         activation=lookup(ACTIVATIONS, model_config["projector_activation"], "model.projector_activation"),
         dimension=model_config["projector_dimension"],
     )
+
+
+def build_views(views_config: dict[str, Any], grid_size: int, num_time_steps: int = 1) -> views.ViewMaker:
+    """Returns the view maker views.type names, given the other settings of the section and the sizes it takes.
+
+    Args:
+        views_config: the config's views section.
+        grid_size: patches along a side of the encoder's input.
+        num_time_steps: tubelets along time of a clip, 1 for an image.
+    """
+
+    part = lookup(views.VIEWS, views_config["type"], "views.type")
+    available = {**views_config, "grid_size": grid_size, "num_time_steps": num_time_steps}
+    return part(**{name: available[name] for name in constructor_arguments(part) if name in available})
 
 
 def constructor_arguments(part: type) -> dict[str, inspect.Parameter]:
@@ -223,6 +240,46 @@ def check_predictor(model_config: dict[str, Any], provides: str) -> None:
         raise ValueError(f"model.predictor is {name!r}, which needs {', '.join(missing)}, not in this method's config.")
 
 
+def check_views(views_config: dict[str, Any]) -> None:
+    """Raises ValueError unless the views section has every setting its view maker needs and none it does not take."""
+
+    name = views_config["type"]
+    taken = {
+        key: argument
+        for key, argument in constructor_arguments(lookup(views.VIEWS, name, "views.type")).items()
+        if key not in VIEW_SIZES
+    }
+    unknown = [f"views.{key}" for key in views_config if key != "type" and key not in taken]
+    if unknown:
+        raise ValueError(
+            f"views.type is {name!r}, which does not take {', '.join(unknown)}. It takes: {', '.join(taken) or 'none'}."
+        )
+    missing = [
+        f"views.{key}"
+        for key, argument in taken.items()
+        if argument.default is argument.empty and key not in views_config
+    ]
+    if missing:
+        raise ValueError(f"views.type is {name!r}, which needs {', '.join(missing)} in the config file.")
+
+
+def check_masks(config: dict[str, Any], num_time_steps: int = 1) -> None:
+    """Raises ValueError for views or a predictor that a method predicting masked positions cannot use.
+
+    Args:
+        num_time_steps: tubelets along time of the clips it trains on, 1 for images.
+    """
+
+    model, name = config["model"], config["views"]["type"]
+    part = lookup(views.VIEWS, name, "views.type")
+    if part.provides != "positions":
+        raise ValueError(f"views.type is {name!r}, which makes no masks, but this method predicts masked positions.")
+    if num_time_steps > 1 and "num_time_steps" not in constructor_arguments(part):
+        raise ValueError(f"views.type is {name!r}, which masks images, but this method trains on clips.")
+    build_views(config["views"], model["image_size"] // model["patch_size"], num_time_steps)  # refuses its own settings
+    check_predictor(model, part.provides)
+
+
 def check_num_frames(key: str, num_frames: int, tubelet_size: int) -> None:
     """Raises ValueError unless tubelets fill a clip of the num_frames that config key gives, or it is one image."""
 
@@ -245,6 +302,8 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
         section, name = key.split(".")
         if name in config.get(section, {}):
             lookup(registry, config[section][name], key)
+    if "views" in config:
+        check_views(config["views"])
     model = config.get("model", {})
     for heads, name in (("num_heads", "embedding_dimension"), ("predictor_num_heads", "predictor_dimension")):
         if heads in model and name in model and model[name] % model[heads]:
