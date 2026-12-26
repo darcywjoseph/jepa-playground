@@ -27,12 +27,6 @@ def frame_tokens(vit: encoder.VisionTransformer, frames: torch.Tensor) -> torch.
     return tokens.unflatten(0, (batch, steps))
 
 
-def encode_frames(vit: encoder.VisionTransformer, frames: torch.Tensor) -> torch.Tensor:
-    """frames [B, T, 3, H, W] -> layer-normed embeddings [B, T, N, D], each frame encoded on its own."""
-
-    return targets.layer_norm(frame_tokens(vit, frames))
-
-
 def predict_frames(
     predictor: Callable[..., torch.Tensor], tokens: torch.Tensor, actions: torch.Tensor, states: torch.Tensor
 ) -> torch.Tensor:
@@ -122,14 +116,12 @@ class VJEPA2AC(nn.Module):
         self.prediction_loss = prediction_loss
 
     def encode(self, frames: torch.Tensor) -> torch.Tensor:
-        """frames [B, T, 3, H, W], uint8 or already normalised -> the frozen encoder's tokens [B, T, N, D]."""
+        """frames [B, T, 3, H, W], uint8 or normalised -> the frozen encoder's layer-normed tokens [B, T, N, D]."""
 
-        return encode_frames(self.encoder, normalised(frames))
+        return targets.layer_norm(frame_tokens(self.encoder, normalised(frames)))
 
-    def latent_losses(
-        self, tokens: torch.Tensor, actions: torch.Tensor, states: torch.Tensor
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        """The teacher-forcing and rollout losses of windows whose frames are encoded already.
+    def latent_loss(self, tokens: torch.Tensor, actions: torch.Tensor, states: torch.Tensor) -> torch.Tensor:
+        """The training loss of windows whose frames are encoded already.
 
         Args:
             tokens: [B, T, N, D], what `encode` gives.
@@ -137,13 +129,46 @@ class VJEPA2AC(nn.Module):
             states: the state at each frame but the last, [B, T - 1, S]; any after it are not read.
         """
 
-        return ac_loss(self.predictor, tokens, actions, states, self.rollout_steps, self.prediction_loss)
-
-    def latent_loss(self, tokens: torch.Tensor, actions: torch.Tensor, states: torch.Tensor) -> torch.Tensor:
-        """The training loss, the sum of `latent_losses`."""
-
-        teacher_loss, rollout_loss = self.latent_losses(tokens, actions, states)
+        teacher_loss, rollout_loss = ac_loss(
+            self.predictor, tokens, actions, states, self.rollout_steps, self.prediction_loss
+        )
         return teacher_loss + rollout_loss
+
+    def forward(self, frames: torch.Tensor, actions: torch.Tensor, states: torch.Tensor) -> dict[str, torch.Tensor]:
+        """Computes the loss for a batch of windows.
+
+        Args:
+            frames: [B, T, 3, H, W], uint8 or already normalised.
+            actions: the action taken at each frame but the last, [B, T - 1, A].
+            states: the state at each frame but the last, [B, T - 1, S].
+
+        Returns:
+            {"loss": scalar to backpropagate, the sum of the other two, "teacher_loss", "rollout_loss"}.
+        """
+
+        tokens = frame_tokens(self.encoder, normalised(frames))
+        z = targets.layer_norm(tokens)
+        self.keep_comparison(tokens, z, actions, states)
+        teacher_loss, rollout_loss = ac_loss(
+            self.predictor, z, actions, states, self.rollout_steps, self.prediction_loss
+        )
+        return {"loss": teacher_loss + rollout_loss, "teacher_loss": teacher_loss, "rollout_loss": rollout_loss}
+
+    def keep_comparison(
+        self, tokens: torch.Tensor, z: torch.Tensor, actions: torch.Tensor, states: torch.Tensor
+    ) -> None:
+        """Keeps a step's tokens [B, T, N, D], whose frames after the first are the targets, for the diagnostics."""
+
+        z = z.float()
+
+        def prediction_loss(prediction: torch.Tensor) -> torch.Tensor:
+            def predictor(seen: torch.Tensor, *_: torch.Tensor) -> torch.Tensor:
+                return prediction[:, : seen.size(1)]
+
+            teacher, rollout = ac_loss(predictor, z, actions, states, self.rollout_steps, self.prediction_loss)
+            return teacher + rollout
+
+        self.comparison = losses.Comparison(tokens[:, 1:].float(), z[:, 1:], prediction_loss)
 
     def representations(
         self, tokens: torch.Tensor, actions: torch.Tensor, states: torch.Tensor

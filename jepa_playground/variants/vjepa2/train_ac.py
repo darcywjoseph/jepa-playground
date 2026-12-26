@@ -15,18 +15,12 @@ from typing import Any, cast
 import torch
 from torchvision.utils import make_grid
 
-from jepa_playground import components, encoder, losses, run, runtime, targets, training, variants, views, world_model
-from jepa_playground.data import normalised, to_pixels
+from jepa_playground import components, encoder, run, runtime, training, variants, views, world_model
+from jepa_playground.data import to_pixels
 from jepa_playground.data.episodes import Episodes
 from jepa_playground.envs import toy_world
 from jepa_playground.eval import diagnostics, visualize, world
-from jepa_playground.variants.vjepa2.model_ac import (
-    VJEPA2AC,
-    ac_loss,
-    check_rollout_steps,
-    frame_tokens,
-    predict_frames,
-)
+from jepa_playground.variants.vjepa2.model_ac import VJEPA2AC, check_rollout_steps, predict_frames
 from jepa_playground.views import Batch
 
 logger = logging.getLogger(__name__)
@@ -158,31 +152,14 @@ def actions_and_states(batch: Batch) -> tuple[torch.Tensor, torch.Tensor]:
 
 
 def training_step(model: VJEPA2AC, batch: Batch, step: int) -> dict[str, torch.Tensor]:
-    """Returns the loss to backpropagate and its two terms for one batch already on the model's device.
+    """Returns {"loss": the loss to backpropagate, and its two terms} for a batch on the model's device.
 
     Args:
         step: the optimiser step; unused.
-
-    Returns:
-        {"loss": teacher_loss + rollout_loss, "teacher_loss", "rollout_loss"}.
     """
 
-    actions, states = actions_and_states(batch)
-    tokens = frame_tokens(model.encoder, normalised(batch.inputs))
-    z = targets.layer_norm(tokens)
-    teacher_loss, rollout_loss = model.latent_losses(z, actions, states)
-
-    target = z.float()
-
-    def prediction_loss(prediction: torch.Tensor) -> torch.Tensor:
-        def predictor(seen: torch.Tensor, *_: torch.Tensor) -> torch.Tensor:
-            return prediction[:, : seen.size(1)]
-
-        teacher, rollout = ac_loss(predictor, target, actions, states, model.rollout_steps, model.prediction_loss)
-        return teacher + rollout
-
-    model.comparison = losses.Comparison(tokens[:, 1:].float(), target[:, 1:], prediction_loss)
-    return {"loss": teacher_loss + rollout_loss, "teacher_loss": teacher_loss, "rollout_loss": rollout_loss}
+    terms: dict[str, torch.Tensor] = model(batch.inputs, *actions_and_states(batch))
+    return terms
 
 
 @torch.no_grad()
