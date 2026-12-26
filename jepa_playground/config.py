@@ -116,14 +116,15 @@ def load_config(path: str, overrides: Sequence[str] = (), check_shipped: bool = 
     part is accepted for an int. A bool never stands in for a number, or a number for a bool. A list
     keeps its length, unless its last name is in ANY_LENGTH, and each item is checked the same way. A
     tuple, which only a setting given in code has, takes one value, a list or values separated by commas,
-    each checked against its first item.
+    each checked against its first item. A setting of `components.own_settings` takes the types listed there.
 
     For example, the override `optimization.lr=3e-4` sets the learning rate to the float 0.0003.
 
     With check_shipped, a file whose `variant` is one the toolkit ships a config for is checked against
     that config the same way, as if each of its values were an override of it: a key the shipped config
     does not have is refused, and so is a key it has that the file leaves out. A views section of another
-    views.type is left to `components.check`, as its keys are those of another view maker.
+    views.type is left to `components.check`, as its keys are those of another view maker. In the file of a
+    method of your own, only the settings that `components.own_settings` lists are checked, for their type.
 
     Args:
         path: Path to a .yaml file whose top level is a mapping, or the name of a shipped config as
@@ -156,6 +157,14 @@ def load_config(path: str, overrides: Sequence[str] = (), check_shipped: bool = 
             _fit(config, shipped[1], _own_settings(config))
         except ValueError as error:
             raise ValueError(f"{path} does not fit {shipped[0]}, the config it is checked against: {error}") from None
+    elif check_shipped:
+        for key, types_taken in _own_settings(config).items():
+            section, _, name = key.partition(".")
+            if name in config[section]:
+                try:
+                    config[section][name] = _convert_own(key, types_taken, config[section][name])
+                except ValueError as error:
+                    raise ValueError(f"{path}: {error}") from None
 
     for override in overrides:
         apply_override(config, override)
@@ -255,14 +264,16 @@ def shipped_configs() -> dict[str, tuple[str, dict[str, Any]]]:
     return shipped
 
 
-def _own_settings(config: dict[str, Any]) -> dict[str, Any]:
-    """Returns the default of each setting that config may have because one of the parts it can pick takes it."""
+def _own_settings(config: dict[str, Any]) -> dict[str, tuple[type, ...]]:
+    """Returns `components.own_settings` without the keys that the shipped config of config's variant has."""
 
     from jepa_playground import components, variants  # they import this module
 
     if "." in str(config.get("variant")):
         variants.method(config)  # the train module of a method of your own may register parts
-    return components.own_settings(config)
+    _, shipped = shipped_configs().get(str(config.get("variant")), ("", {}))
+    own = components.own_settings(config)
+    return {key: types_taken for key, types_taken in own.items() if key not in flatten(shipped)}
 
 
 def _known(section: Iterable[Any], parent: str, own: Iterable[str]) -> str:
@@ -272,15 +283,15 @@ def _known(section: Iterable[Any], parent: str, own: Iterable[str]) -> str:
     return ", ".join(sorted(names.union(map(str, section))))
 
 
-def _fit(config: dict[str, Any], shipped: dict[str, Any], own: dict[str, Any], prefix: str = "") -> None:
+def _fit(config: dict[str, Any], shipped: dict[str, Any], own: dict[str, tuple[type, ...]], prefix: str = "") -> None:
     """Converts each value of config, in place, to the type it has in shipped or own, as an override of it would be."""
 
     for name, value in config.items():
         key = f"{prefix}{name}"
         if key in OPEN_SECTIONS:
             continue
-        if name not in shipped and key in own:
-            config[name] = _convert(key, own[key], value, None)
+        if key in own:
+            config[name] = _convert_own(key, own[key], value)
             continue
         if name not in shipped:
             where = f"under {prefix[:-1]}" if prefix else "at the top level"
@@ -304,12 +315,11 @@ def apply_override(config: dict[str, Any], override: str) -> None:
     if not equals or "" in names:
         raise ValueError(f"Override {override!r} is not of the form section.key=value, e.g. optimization.lr=3e-4.")
 
+    own = _own_settings(config)
     section = config
     for depth, name in enumerate(names):
         if name not in section:
-            own = _own_settings(config)
             if key in own:
-                section[name] = own[key]
                 break
             parent = ".".join(names[:depth])
             where = f"under {parent}" if depth else "at the top level"
@@ -324,6 +334,9 @@ def apply_override(config: dict[str, Any], override: str) -> None:
             raise ValueError(f"Unknown config key {key}: {parent} is a value ({section[name]!r}), not a section.")
         section = section[name]
 
+    if key in own:
+        section[names[-1]] = _convert_own(key, own[key], _parse(key, None, text))
+        return
     existing = section[names[-1]]
     if isinstance(existing, dict):
         keys = ", ".join(f"{key}.{name}" for name in sorted(map(str, existing)))
@@ -340,6 +353,19 @@ def _parse(key: str, existing: Any, text: str) -> Any:
     except yaml.YAMLError as error:
         raise ValueError(f"The value of {key} ({text!r}) is not valid YAML: {' '.join(str(error).split())}") from None
     return _convert(key, existing, value, text)
+
+
+def _convert_own(key: str, types_taken: tuple[type, ...], value: Any) -> Any:
+    """Returns value converted to the first of types_taken if it can be, or as it is if it has one of the others."""
+
+    if not types_taken:
+        return value
+    with contextlib.suppress(ValueError, TypeError):  # a date, which YAML has, cannot be made without arguments
+        return _convert(key, types_taken[0](), value, None)
+    if type(value) in types_taken:
+        return value
+    names = " or ".join("null" if each is types.NoneType else each.__name__ for each in types_taken)
+    raise ValueError(f"{key} takes {names}, so it cannot be set to {value!r} ({type(value).__name__}).")
 
 
 def _convert(key: str, existing: Any, value: Any, text: str | None) -> Any:
