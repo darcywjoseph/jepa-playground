@@ -597,18 +597,21 @@ def test_full_diagnostics_add_to_what_basic_logs_and_change_neither_its_values_n
 
 
 @pytest.mark.parametrize(
-    ("override", "message"),
+    ("variant", "override", "message"),
     [
-        ("logging.diagnostics=all", "logging.diagnostics is 'all'. Set it to basic or full."),
-        ("logging.diagnostics_every=0", "logging.diagnostics_every is 0. Set it "),
-        ("logging.diagnostics_every=-2", "logging.diagnostics_every is -2. Set it "),
+        ("ijepa", "logging.diagnostics=all", "logging.diagnostics is 'all'. Set it to basic or full."),
+        ("ijepa", "logging.diagnostics_every=-2", "logging.diagnostics_every is -2. Set it "),
+        *(
+            (variant, "logging.diagnostics_every=0", "logging.diagnostics_every is 0. Set it ")
+            for variant in COLLAPSE_RUNS
+        ),
     ],
 )
 def test_a_train_called_from_python_refuses_diagnostics_that_cannot_work_before_the_run_directory_is_made(
-    override: str, message: str, tmp_path: pathlib.Path
+    variant: str, override: str, message: str, tmp_path: pathlib.Path
 ) -> None:
     with pytest.raises(ValueError, match=f"^{re.escape(message)}"):
-        collapse_run("ijepa", tmp_path, 1, override)
+        collapse_run(variant, tmp_path, 1, override)
 
     assert not (tmp_path / "runs").exists()
 
