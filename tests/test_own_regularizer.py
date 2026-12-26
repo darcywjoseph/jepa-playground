@@ -172,8 +172,8 @@ def test_only_an_argument_a_config_can_set_is_a_setting(
 
     for name in ("shaped_embeddings", "shaped_step", "shaped_rest", "shaped_options", "shaped_shape", "sigreg_step"):
         assert f"error: Unknown config key loss.{name}." in refusal(capsys, "train", path, *overrides, f"loss.{name}=1")
-    assert "loss.shaped_bounds is [0.5, 2.0] by default, so it takes 2 items, not 1: [3.0]." in refusal(
-        capsys, "train", path, *overrides, "loss.shaped_bounds=[3.0]"
+    assert "loss.shaped_bounds[1] is 2.0 (float) by default, so it cannot be set to 'a' (str)." in refusal(
+        capsys, "train", path, *overrides, "loss.shaped_bounds=[3.0, a]"
     )
 
     cli.main(["train", path, *overrides, "run.name=default"])

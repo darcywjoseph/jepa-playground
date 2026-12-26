@@ -4,6 +4,7 @@ import contextlib
 import functools
 import inspect
 import logging
+import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, TypeVar, cast
 
@@ -285,6 +286,18 @@ def regularizer_arguments(name: str) -> dict[str, inspect.Parameter]:
     return {f"loss.{name}_{a.name}": a for a in by_name if a not in by_position[:2]}
 
 
+def annotated_type(argument: inspect.Parameter) -> tuple[type | None, bool]:
+    """Returns the bool, int, float or str an argument is annotated with, or None, and whether it may also be None."""
+
+    # with `from __future__ import annotations` the annotation is a string.
+    written = argument.annotation
+    text = written if isinstance(written, str) else inspect.formatannotation(written)
+    optional = re.fullmatch(r"(?:\w+\.)*Optional\[(.*)\]", text)
+    names = {name.strip() for name in (f"{optional[1]} | None" if optional else text).split("|")}
+    kinds = [kind for kind in (bool, int, float, str) if names - {"None"} == {kind.__name__}]
+    return kinds[0] if kinds else None, "None" in names
+
+
 def setting_defaults(arguments: Mapping[str, inspect.Parameter]) -> dict[str, Any]:
     """Returns the default of each argument as a saved config gives it back, a tuple as a list.
 
@@ -293,11 +306,9 @@ def setting_defaults(arguments: Mapping[str, inspect.Parameter]) -> dict[str, An
     setting.
     """
 
-    scalars: dict[str, type] = {kind.__name__: kind for kind in (bool, int, float, str)}
     defaults: dict[str, Any] = {}
     for key, argument in arguments.items():
-        # with `from __future__ import annotations` the annotation is a string.
-        declared = scalars.get(str(getattr(argument.annotation, "__name__", argument.annotation)))
+        declared, _ = annotated_type(argument)
         if argument.default is argument.empty:
             defaults[key] = declared
             continue
@@ -334,19 +345,24 @@ def section_of(config: dict[str, Any], name: str) -> dict[str, Any]:
     return section if isinstance(section, dict) else {}
 
 
-def own_settings(config: dict[str, Any]) -> dict[str, Any]:
+def own_settings(config: dict[str, Any]) -> dict[str, tuple[Any, bool]]:
     """Returns the default of each setting that the regularisers and predictors config can pick from take, by key.
 
-    They are those of every such part, because the override that picks one may come after those that set it up. One
-    without a default is as `setting_defaults` gives it.
+    They are those of every such part, because the override that picks one may come after those that set it up. With
+    each is whether it may be null. One without a default, or with None, has the type its argument is annotated with
+    in its place, or None if that is not bool, int, float or str.
     """
 
-    found: dict[str, Any] = {}
+    found: dict[str, tuple[Any, bool]] = {}
     for key, arguments in OWN_ARGUMENTS:
         section, chooser = key.split(".")
         if chooser in section_of(config, section):
             for name in REGISTRIES[key]:
-                found |= setting_defaults(arguments(name))
+                taken = arguments(name)
+                for setting, default in setting_defaults(taken).items():
+                    declared, optional = annotated_type(taken[setting])
+                    nullable = optional or taken[setting].default is None
+                    found[setting] = (declared if default is None else default, nullable)
     return found
 
 

@@ -2,7 +2,7 @@
 
 import inspect
 import pathlib
-from typing import Any
+from typing import Any, Optional
 
 import pytest
 import torch
@@ -158,6 +158,92 @@ def test_a_setting_without_a_default_takes_the_type_the_argument_declares(
 
     cli.main(["train", write("mine.yaml", loss={"regularizer": "scaled", "scaled_scale": 2}), "loss.scaled_scale=0.5"])
     assert saved("example_fake")["scaled_scale"] == 0.5
+
+
+@pytest.mark.usefixtures("in_process")
+def test_a_list_setting_takes_any_number_of_items_of_the_type_of_its_default(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def listed(
+        embeddings: torch.Tensor,
+        step: int,
+        margins: tuple[float, ...] = (0.5, 1.0),
+        extra: Any = (),
+        mixed: Any = (64, "relu"),
+    ) -> torch.Tensor:
+        return torch.stack([hinge_std(embeddings, step, margin) for margin in margins]).sum()
+
+    monkeypatch.setitem(components.REGULARIZERS, "listed", listed)
+    chosen = {"regularizer": "listed", "listed_margins": [1, 2, 3], "listed_extra": [1], "listed_mixed": [0.5]}
+    path = write("mine.yaml", loss=chosen)
+
+    error = "loss.listed_margins[2] is 1.0 (float) by default, so it cannot be set to 'a' (str)."
+    assert refusal(capsys, "train", path, "loss.listed_margins=[1, 2, a]").endswith(error)
+    cli.main(["train", path, "run.name=file"])
+    typed = ["loss.listed_margins=[4]", "loss.listed_extra=[a, 0.5]", "loss.listed_mixed=[gelu, 1, 2]"]
+    cli.main(["train", path, *typed, "run.name=typed"])
+    cli.main(["sweep", write_grid(**{"loss.listed_margins": [[4], [1, 2, 3, 4]]})])
+    shipped, overrides = tiny("ijepa")
+    cli.main(["train", shipped, *overrides, "loss.regularizer=listed", "loss.listed_margins=[1, 2, 3]", "run.name=own"])
+
+    file, typed_in = saved("file"), saved("typed")
+    assert (file["listed_margins"], file["listed_extra"], file["listed_mixed"]) == ([1.0, 2.0, 3.0], [1], [0.5])
+    assert all(type(margin) is float for margin in file["listed_margins"])
+    assert typed_in["listed_margins"] == [4.0]
+    assert (typed_in["listed_extra"], typed_in["listed_mixed"]) == (["a", 0.5], ["gelu", 1, 2])
+    swept = [saved(run.name)["listed_margins"] for run in pathlib.Path("runs").glob("example_fake_*")]
+    assert sorted(swept) == [[1.0, 2.0, 3.0, 4.0], [4.0]]
+    assert saved("own")["listed_margins"] == [1.0, 2.0, 3.0]
+
+
+@pytest.mark.usefixtures("in_process")
+@pytest.mark.parametrize(
+    ("annotation", "default"),
+    [
+        (float | None, 1.0),
+        (Optional[float], 1),  # noqa: UP045
+        ("float | None", 1.0),
+        ("Optional[float]", None),
+        (float, None),
+    ],
+)
+def test_a_setting_that_may_be_none_takes_null_and_a_number(
+    annotation: Any, default: float | None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def capped(embeddings: torch.Tensor, step: int, margin: Any = default) -> torch.Tensor:
+        return hinge_std(embeddings, step, 1.0 if margin is None else margin)
+
+    capped.__annotations__["margin"] = annotation
+    monkeypatch.setitem(components.REGULARIZERS, "capped", capped)
+    number = write("number.yaml", loss={"regularizer": "capped", "capped_margin": 3})
+    null = write("mine.yaml", loss={"regularizer": "capped", "capped_margin": None})
+
+    assert "so it cannot be set to 'abc' (str)." in refusal(capsys, "train", null, "loss.capped_margin=abc")
+    cli.main(["train", null, "run.name=file"])
+    cli.main(["train", number, "loss.capped_margin=null", "run.name=typed"])
+    cli.main(["train", null, "loss.capped_margin=null", "loss.capped_margin=2", "run.name=back"])
+    cli.main(["sweep", write_grid(**{"loss.capped_margin": [None, 0.5]})])
+    shipped, overrides = tiny("ijepa")
+    cli.main(["train", shipped, *overrides, "loss.regularizer=capped", "loss.capped_margin=null", "run.name=own"])
+
+    runs = ("file", "typed", "example_fake_capped_margin=null_s0", "own")
+    assert [saved(name)["capped_margin"] for name in runs] == [None] * 4
+    assert repr(saved("back")["capped_margin"]) == "2.0"
+    assert saved("example_fake_capped_margin=0.5_s0")["capped_margin"] == 0.5
+
+
+def test_a_predictor_takes_a_longer_list_and_null(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Wide(Gated):
+        def __init__(self, widths: tuple[int, ...] = (64, 128), scale: float | None = 1.0, **settings: Any) -> None:
+            super().__init__(**settings)
+            assert (list(widths), scale) == ([8, 16, 32], None)
+
+    monkeypatch.setitem(components.PREDICTORS, "wide", Wide)
+    path = write("mine.yaml", model={"predictor": "wide", "predictor_widths": [8], "predictor_scale": 2})
+
+    cli.main(["train", path, "model.predictor_widths=[8, 16, 32]", "model.predictor_scale=null"])
+
+    assert logged("example_fake")
 
 
 def test_a_missing_argument_of_a_predictor_of_your_own_says_where_to_set_it(

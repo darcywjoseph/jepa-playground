@@ -118,8 +118,10 @@ def load_config(path: str, overrides: Sequence[str] = (), check_shipped: bool = 
     null or whose last name is in NULL_TYPES; an int is accepted for a float; a float with no fractional
     part is accepted for an int. A bool never stands in for a number, or a number for a bool. A list
     keeps its length, unless its last name is in ANY_LENGTH, and each item is checked the same way. A
-    tuple, which only a setting given in code has, takes one value, a list or values separated by commas,
-    each checked against its first item.
+    setting of `components.own_settings` is checked against its default instead of the existing value: it
+    may be null if its argument may be None, and a list may have any length, and any items if those of the
+    default differ in type. A tuple, which only a setting given in code has, takes one value, a list or
+    values separated by commas, each checked against its first item.
 
     For example, the override `optimization.lr=3e-4` sets the learning rate to the float 0.0003.
 
@@ -161,11 +163,11 @@ def load_config(path: str, overrides: Sequence[str] = (), check_shipped: bool = 
         except ValueError as error:
             raise ValueError(f"{path} does not fit {shipped[0]}, the config it is checked against: {error}") from None
     elif check_shipped:
-        for key, default in _own_settings(config).items():
+        for key, (default, nullable) in _own_settings(config).items():
             section, _, name = key.partition(".")
             if name in config[section]:
                 try:
-                    config[section][name] = _convert(key, default, config[section][name], None, BY_DEFAULT)
+                    config[section][name] = _convert(key, default, config[section][name], None, BY_DEFAULT, nullable)
                 except ValueError as error:
                     raise ValueError(f"{path}: {error}") from None
 
@@ -267,14 +269,16 @@ def shipped_configs() -> dict[str, tuple[str, dict[str, Any]]]:
     return shipped
 
 
-def _own_settings(config: dict[str, Any]) -> dict[str, Any]:
-    """Returns the default of each setting that config may have because one of the parts it can pick takes it."""
+def _own_settings(config: dict[str, Any]) -> dict[str, tuple[Any, bool]]:
+    """Returns `components.own_settings` without the keys that the shipped config of config's variant has."""
 
     from jepa_playground import components, variants  # they import this module
 
     if "." in str(config.get("variant")):
         variants.method(config)  # the train module of a method of your own may register parts
-    return components.own_settings(config)
+    _, shipped = shipped_configs().get(str(config.get("variant")), ("", {}))
+    own = components.own_settings(config)
+    return {key: setting for key, setting in own.items() if key not in flatten(shipped)}
 
 
 def _known(section: Iterable[Any], parent: str, own: Iterable[str]) -> str:
@@ -284,15 +288,16 @@ def _known(section: Iterable[Any], parent: str, own: Iterable[str]) -> str:
     return ", ".join(sorted(names.union(map(str, section))))
 
 
-def _fit(config: dict[str, Any], shipped: dict[str, Any], own: dict[str, Any], prefix: str = "") -> None:
+def _fit(config: dict[str, Any], shipped: dict[str, Any], own: dict[str, tuple[Any, bool]], prefix: str = "") -> None:
     """Converts each value of config, in place, to the type it has in shipped or own, as an override of it would be."""
 
     for name, value in config.items():
         key = f"{prefix}{name}"
         if key in OPEN_SECTIONS:
             continue
-        if name not in shipped and key in own:
-            config[name] = _convert(key, own[key], value, None, BY_DEFAULT)
+        if key in own:
+            default, nullable = own[key]
+            config[name] = _convert(key, default, value, None, BY_DEFAULT, nullable)
             continue
         if name not in shipped:
             where = f"under {prefix[:-1]}" if prefix else "at the top level"
@@ -316,12 +321,11 @@ def apply_override(config: dict[str, Any], override: str) -> None:
     if not equals or "" in names:
         raise ValueError(f"Override {override!r} is not of the form section.key=value, e.g. optimization.lr=3e-4.")
 
-    section, source = config, IN_CONFIG
+    own = _own_settings(config)
+    section = config
     for depth, name in enumerate(names):
         if name not in section:
-            own = _own_settings(config)
             if key in own:
-                section[name], source = own[key], BY_DEFAULT
                 break
             parent = ".".join(names[:depth])
             where = f"under {parent}" if depth else "at the top level"
@@ -336,33 +340,39 @@ def apply_override(config: dict[str, Any], override: str) -> None:
             raise ValueError(f"Unknown config key {key}: {parent} is a value ({section[name]!r}), not a section.")
         section = section[name]
 
-    existing = section[names[-1]]
+    existing, nullable = own.get(key) or (section[names[-1]], False)
     if isinstance(existing, dict):
         keys = ", ".join(f"{key}.{name}" for name in sorted(map(str, existing)))
         raise ValueError(f"{key} is a section, not a value. Override its keys one at a time: {keys}.")
 
-    section[names[-1]] = _parse(key, existing, text, source)
+    section[names[-1]] = _parse(key, existing, text, BY_DEFAULT if key in own else IN_CONFIG, nullable)
 
 
-def _parse(key: str, existing: Any, text: str, source: str = IN_CONFIG) -> Any:
+def _parse(key: str, existing: Any, text: str, source: str = IN_CONFIG, nullable: bool = False) -> Any:
     """Returns text read as YAML and converted to existing's type, or raises ValueError if it does not fit."""
 
     try:
         value = yaml.load(text, Loader)
     except yaml.YAMLError as error:
         raise ValueError(f"The value of {key} ({text!r}) is not valid YAML: {' '.join(str(error).split())}") from None
-    return _convert(key, existing, value, text, source)
+    return _convert(key, existing, value, text, source, nullable)
 
 
-def _convert(key: str, existing: Any, value: Any, text: str | None, source: str = IN_CONFIG) -> Any:
+def _convert(
+    key: str, existing: Any, value: Any, text: str | None, source: str = IN_CONFIG, nullable: bool = False
+) -> Any:
     """Returns value converted to existing's type, or raises ValueError if it does not fit.
 
     Args:
         existing: the value to replace, or the type itself for a setting that has none yet.
         text: the value as typed on the command line, for the hint to quote a string; None for a list item.
-        source: where existing comes from, for the error.
+        source: where existing comes from, for the error. A list that is a default may be replaced by one of any
+            length.
+        nullable: whether null fits whatever existing is.
     """
 
+    if value is None and nullable:
+        return value
     if value is None and not isinstance(existing, type):
         if existing is not None and key.rpartition(".")[2] not in NULL_TYPES:
             raise ValueError(f"{key} is {existing!r} {source}, so it cannot be set to null.")
@@ -403,7 +413,9 @@ def _convert(key: str, existing: Any, value: Any, text: str | None, source: str 
     if type(value) is not type(existing):
         raise _type_error(key, existing, value, text, source)
     if isinstance(existing, list) and existing:
-        if len(value) != len(existing) and key.rpartition(".")[2] not in ANY_LENGTH:
+        if source == BY_DEFAULT and len(set(map(type, existing))) > 1:
+            return value
+        if source == IN_CONFIG and len(value) != len(existing) and key.rpartition(".")[2] not in ANY_LENGTH:
             raise ValueError(
                 f"{key} is {existing!r} {source}, so it takes {len(existing)} items, not {len(value)}: {value!r}."
             )
