@@ -674,6 +674,25 @@ def test_a_seed_averaged_in_more_than_once_is_named_below_the_table(printed: Pri
     assert notes == [[], ["Counted more than once in n: seed 1 (run_s1, run_lr=0.01_s1)."]]
 
 
+@pytest.mark.parametrize(
+    ("max_steps", "ends", "note"),
+    [
+        (None, [(9, 114), (9, 104), (9, 448)], ["Final step differs within a row: 104 to 448 (run)."]),
+        (100, [(8, 100), (2, 100), (9, 100)], ["Final epoch differs within a row: 2 to 9 (run)."]),
+        (None, [(9, 114), (9, 114), (9, 114)], []),
+    ],
+)
+def test_the_range_of_final_steps_or_epochs_in_a_row_is_given_below_the_table(
+    max_steps: int | None, ends: list[tuple[int, int]], note: list[str], printed: Printed
+) -> None:
+    config = {"optimization.max_steps": max_steps}
+    lines = printed(
+        [trained(config, seed, checkpoint_epoch=epoch, checkpoint_step=step) for seed, (epoch, step) in enumerate(ends)]
+    )
+
+    assert [line for line in lines[2:] if line] == [[line] for line in note]
+
+
 def test_neither_a_benchmark_run_twice_nor_the_steps_of_one_seed_count_as_a_seed_given_twice(
     printed: Printed, snapshots: Snapshots, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

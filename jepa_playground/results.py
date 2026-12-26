@@ -368,7 +368,7 @@ def _step_cell(row: dict[str, Any], column: str) -> str:
 
 
 def _notes(alike: list[list[list[dict[str, Any]]]], columns: list[str], without: Collection[str]) -> list[str]:
-    """Returns what the table has to say about differences that have no column and about seeds averaged in twice.
+    """Returns what the table has to say about differences that have no column and about the seeds in a row.
 
     Args:
         alike: the groups, listed together where they share a kind and the value of every column.
@@ -403,7 +403,14 @@ def _notes(alike: list[list[list[dict[str, Any]]]], columns: list[str], without:
         doubled |= {f"seed {seed} ({', '.join(runs)})": None for (seed, *_), runs in names.items() if len(runs) > 1}
     if doubled:
         notes.append(f"Counted more than once in n: {', '.join(doubled)}.")
-    return notes
+
+    ranges = []
+    for group in (group for same in alike for group in same if not without):
+        for unit in ("step", "epoch"):
+            ends = [result["data"].get(f"checkpoint_{unit}", 0) for result in group]
+            if min(ends) < max(ends):
+                ranges.append(f"Final {unit} differs within a row: {min(ends)} to {max(ends)} ({_name(group)}).")
+    return [*notes, "\n".join(ranges)] if ranges else notes
 
 
 def main() -> None:
