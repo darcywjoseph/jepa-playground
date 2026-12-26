@@ -91,6 +91,13 @@ def train(config: dict[str, Any]) -> Model:
     total_steps = training.total_steps(config, loader)
     warmup_steps = training.warmup_steps(total_steps, optimization["warmup_fraction"])
 
+    def schedule(step: int) -> tuple[float, float, float]:
+        learning_rate, weight_decay = training.set_cosine_schedule(
+            optimizer, optimization, step, total_steps, warmup_steps
+        )
+        momentum = training.linear_schedule(step, total_steps, *optimization["ema"])
+        return learning_rate, weight_decay, momentum
+
     # the loop I-JEPA and V-JEPA use: it optimises, moves the target encoder, logs, evaluates and saves checkpoints.
     # A method that predicts something other than masked tokens writes its own, as jepa_playground/variants/lejepa does.
     training.train_masked(
@@ -104,7 +111,7 @@ def train(config: dict[str, Any]) -> Model:
         num_classes,
         training_step,
         images.load_split,
-        training.masked_schedule(optimizer, optimization, total_steps, warmup_steps),
+        schedule,
     )
     return model
 
