@@ -66,12 +66,12 @@ def combine(
 ) -> dict[str, torch.Tensor]:
     """Returns {"loss": the mean prediction loss plus regularizer_weight times the mean penalty} and both means.
 
-    The means are "prediction_loss" and "regularizer_loss" (unweighted). Without penalties only "loss" is returned.
+    The means are "prediction_loss" and "regularizer_loss" (unweighted), the second only with penalties.
     """
 
     prediction_loss = torch.stack(list(prediction_losses)).mean()
     if not regularizer_losses:
-        return {"loss": prediction_loss}
+        return {"loss": prediction_loss, "prediction_loss": prediction_loss}
     regularizer_loss = torch.stack(list(regularizer_losses)).mean()
     return {
         "loss": prediction_loss + regularizer_weight * regularizer_loss,

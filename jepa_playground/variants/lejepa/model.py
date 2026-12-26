@@ -79,7 +79,7 @@ class LeJEPA(nn.Module):
         Returns:
             {"loss": scalar to backpropagate, "prediction_loss": the loss between each view's prediction and the mean
             projection of its image, "regularizer_loss": the penalty, averaged over views}. Without a regulariser there
-            is only "loss", the prediction loss.
+            is no "regularizer_loss".
         """
 
         embeddings = self.encode(images).squeeze(1)  # [B * V, E]

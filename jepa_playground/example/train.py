@@ -36,7 +36,7 @@ class Model(JEPA):
         return self.prediction_loss(prediction, target)
 
     def forward(self, inputs: torch.Tensor, masks: Sequence[Mask], step: int = 0) -> dict[str, torch.Tensor]:
-        """Returns the "loss" of a batch of images [B, 3, H, W], and its two parts if there is a regulariser."""
+        """Returns the "loss" of a batch of images [B, 3, H, W], its prediction loss and any regulariser's."""
 
         # targets come from the whole image. With loss.target=ema this encoder is a moving average of the context's.
         target_tokens = self.evaluation_projector(self.evaluation_encoder(inputs))  # [B, N, D]

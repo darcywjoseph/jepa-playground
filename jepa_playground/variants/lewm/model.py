@@ -137,7 +137,8 @@ class LeWM(nn.Module):
 
         Returns:
             {"loss": scalar to backpropagate, "prediction_loss": the loss of each step's predicted next latent,
-            "regularizer_loss": the penalty, averaged over time steps}. Without a regulariser there is only "loss".
+            "regularizer_loss": the penalty, averaged over time steps}. Without a regulariser there is no
+            "regularizer_loss".
         """
 
         history = self.history_size

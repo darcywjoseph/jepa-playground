@@ -53,7 +53,7 @@ def test_two_views_projected_to_0_and_2_have_the_target_1_and_the_loss_1() -> No
 
     terms = model(torch.tensor([0.0, 2.0]).view(2, 1, 1))
 
-    assert terms == {"loss": torch.tensor(1.0)}
+    assert terms == {"loss": torch.tensor(1.0), "prediction_loss": torch.tensor(1.0)}
     assert model.comparison.compared.tolist() == [[[1.0]]]
 
 
@@ -159,7 +159,7 @@ def test_without_a_regulariser_the_loss_is_the_prediction_loss_alone() -> None:
 
     terms = tiny_lejepa(regularizer=None)(batch)
 
-    assert set(terms) == {"loss"}
+    assert set(terms) == {"loss", "prediction_loss"} and terms["loss"] == terms["prediction_loss"]
     assert terms["loss"].item() == pytest.approx(tiny_lejepa()(batch)["prediction_loss"].item())
 
 

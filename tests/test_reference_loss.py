@@ -145,7 +145,7 @@ def reference_terms(
         errors.append((smooth if settings["prediction"] == "smooth_l1" else far).mean())
     prediction_loss = torch.stack(errors).mean()
     if settings["regularizer"] == "none":
-        return {"loss": prediction_loss}
+        return {"loss": prediction_loss, "prediction_loss": prediction_loss}
 
     seen = [*contexts, whole] if settings["regularizer_input"] == "context_and_target" else contexts
     pooled = [embeddings.mean(dim=1) for embeddings in seen]
@@ -260,7 +260,7 @@ def lejepa_reference_terms(reference: nn.Module, config: dict[str, Any], x: torc
         errors.append({"mse": far.square(), "l1": far, "smooth_l1": smooth}[settings["prediction"]])
     prediction_loss = torch.stack(errors).mean()
     if settings["regularizer"] == "none":
-        return {"loss": prediction_loss}
+        return {"loss": prediction_loss, "prediction_loss": prediction_loss}
 
     by_view = [torch.stack([of_image[view] for of_image in images]) for view in range(num_views)]
     slices = settings["sigreg_num_slices"]
@@ -417,7 +417,7 @@ def lewm_reference_terms(
         errors.append({"mse": far.square(), "l1": far, "smooth_l1": smooth}[settings["prediction"]])
     prediction_loss = torch.stack(errors).mean()
     if settings["regularizer"] == "none":
-        return {"loss": prediction_loss}
+        return {"loss": prediction_loss, "prediction_loss": prediction_loss}
 
     penalised = range(num_frames if settings["regularizer_input"] == "context_and_target" else num_frames - 1)
     slices = settings["sigreg_num_slices"]

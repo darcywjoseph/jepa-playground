@@ -111,7 +111,7 @@ class VJEPA2AC(nn.Module):
         super().__init__()
         self.encoder = vit
         self.predictor = predictor
-        self.state_step = state_step  # (states [..., A], actions [..., A]) -> the states the actions lead to
+        self.state_step = state_step  # (states [..., S], actions [..., A]) -> the states the actions lead to
         self.rollout_steps = rollout_steps  # how many predictions the rollout of the loss makes
         self.prediction_loss = prediction_loss
 
@@ -178,7 +178,7 @@ class VJEPA2AC(nn.Module):
         Args:
             tokens: [B, T, N, D], what `encode` gives. The encoder is frozen, so a run encodes its frames only once.
             actions: [B, T, A].
-            states: [B, T, A].
+            states: [B, T, S].
         """
 
         return {"": tokens, "prediction_": predict_frames(self.predictor, tokens, actions, states)}
@@ -196,18 +196,18 @@ class VJEPA2AC(nn.Module):
         Args:
             latents: tokens of the frames seen so far, [B, T0, N, D].
             actions: candidate sequences, [B, S, H, A].
-            state: the state at each frame seen, [B, T0, A].
+            state: the state at each frame seen, [B, T0, ...].
 
         Returns:
             The predicted tokens after each action, [B, S, H, N, D].
         """
 
         if state is None:
-            raise ValueError("V-JEPA 2-AC predicts from the state at the current frame; pass state [B, T0, A].")
+            raise ValueError("V-JEPA 2-AC predicts from the state at the current frame; pass state [B, T0, ...].")
         samples, horizon = actions.shape[1:3]
         plans = actions.flatten(0, 1)  # [B * S, H, A]
         frames = latents[:, None, -1:].expand(-1, samples, -1, -1, -1).flatten(0, 1)  # [B * S, 1, N, D]
-        states = state[:, None, -1:].expand(-1, samples, -1, -1).flatten(0, 1)  # [B * S, 1, A]
+        states = state[:, None, -1:].expand(-1, samples, -1, -1).flatten(0, 1)  # [B * S, 1, ...]
         for h in range(horizon):
             prediction = predict_frames(self.predictor, frames, plans[:, : h + 1], states)[:, -1:]
             frames = torch.cat([frames, prediction], dim=1)

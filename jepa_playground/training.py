@@ -726,7 +726,8 @@ def train_masked(
     batch_size = cast(int, loader.batch_size)
     total = total_steps(config, loader, phase)
     if logs_config["diagnostics_every"]:
-        inputs = held_out_inputs(config, load_split, 2 * config["model"]["embedding_dimension"], phase)
+        width = max(config["model"]["embedding_dimension"], components.projected_dimension(config["model"]))
+        inputs = held_out_inputs(config, load_split, 2 * width, phase)
         held_out = (inputs, *held_out_masks(loader, inputs))
     with contextlib.ExitStack() as hooks:
         target_output, watching = online.watch_target_tokens(model.evaluation_encoder)
