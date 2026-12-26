@@ -571,6 +571,23 @@ def test_seeds_that_end_an_epoch_at_different_steps_are_averaged_there_and_show_
     assert (curve["steps"], curve["values"], curve["n"]) == ([56, 111], [0.25, 1.25], [3, 3])
 
 
+def test_seeds_share_the_step_or_the_epoch_by_the_max_steps_of_the_phase_they_were_measured_in(
+    snapshots: Snapshots, rows: Rows, tmp_path: pathlib.Path
+) -> None:
+    config = {"phases.pretrain.max_steps": 100, "phases.cooldown.max_steps": None}
+    for seed, ends in enumerate(
+        ({"pretrain": (8, 100), "cooldown": (4, 57)}, {"pretrain": (9, 100), "cooldown": (4, 52)})
+    ):
+        path = snapshots([], seed, config)
+        for phase, (epoch, step) in ends.items():
+            at: dict[str, Any] = {"checkpoint_phase": phase, "checkpoint_epoch": epoch, "checkpoint_step": step}
+            run.write_result(trained(config, seed, **at, snapshot=True), path / phase / "result-knn.json")
+
+    found = rows(*(tmp_path / "runs").glob("*/snapshots"))
+
+    assert [(row["phase"], row["n"]) for row in found] == [("pretrain", "2"), ("cooldown", "2")]
+
+
 def test_the_phases_of_a_run_come_in_the_order_of_its_config(snapshots: Snapshots, rows: Rows) -> None:
     for seed in (0, 1):
         snapshots([8, 100], seed, PHASES, "cooldown")
