@@ -5,6 +5,7 @@ import functools
 import inspect
 import logging
 import re
+import types
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, TypeVar, cast
 
@@ -286,34 +287,31 @@ def regularizer_arguments(name: str) -> dict[str, inspect.Parameter]:
     return {f"loss.{name}_{a.name}": a for a in by_name if a not in by_position[:2]}
 
 
-def annotated_type(argument: inspect.Parameter) -> tuple[type | None, bool]:
-    """Returns the bool, int, float or str an argument is annotated with, or None, and whether it may also be None."""
+def setting_types(argument: inspect.Parameter, default: Any) -> tuple[type, ...]:
+    """Returns the types a setting takes, the one to convert to first, or none if it takes any value as written."""
 
     # with `from __future__ import annotations` the annotation is a string.
     written = argument.annotation
     text = written if isinstance(written, str) else inspect.formatannotation(written)
+    if written is argument.empty and default is not None:
+        return (int, float) if type(default) is int else (type(default),)
     optional = re.fullmatch(r"(?:\w+\.)*Optional\[(.*)\]", text)
     names = {name.strip() for name in (f"{optional[1]} | None" if optional else text).split("|")}
-    kinds = [kind for kind in (bool, int, float, str) if names - {"None"} == {kind.__name__}]
-    return kinds[0] if kinds else None, "None" in names
+    nullable = (types.NoneType,) if "None" in names or argument.default is None else ()
+    return next(((kind, *nullable) for kind in (bool, int, float, str) if names - {"None"} == {kind.__name__}), ())
 
 
 def setting_defaults(arguments: Mapping[str, inspect.Parameter]) -> dict[str, Any]:
-    """Returns the default of each argument as a saved config gives it back, a tuple as a list.
+    """Returns the default of each argument as a saved config gives it back, a tuple as a list, or None without one.
 
-    Without a default it is the type the argument is annotated with, or None if that is not bool, int,
-    float or str. An argument whose default a YAML file cannot hold, such as a function, is left out: it is not a
-    setting.
+    An argument whose default a YAML file cannot hold, such as a function, is left out: it is not a setting.
     """
 
-    defaults: dict[str, Any] = {}
+    defaults = {}
     for key, argument in arguments.items():
-        declared, _ = annotated_type(argument)
-        if argument.default is argument.empty:
-            defaults[key] = declared
-            continue
-        whole = declared is float and type(argument.default) is int  # margin: float = 1
-        default = float(argument.default) if whole else argument.default
+        default = None if argument.default is argument.empty else argument.default
+        if type(default) is int and setting_types(argument, default)[:1] == (float,):  # margin: float = 1
+            default = float(default)
         with contextlib.suppress(yaml.YAMLError):
             defaults[key] = yaml.safe_load(yaml.safe_dump(default))
     return defaults
@@ -338,32 +336,20 @@ OWN_ARGUMENTS: tuple[tuple[str, Callable[[str], dict[str, inspect.Parameter]]], 
 )
 
 
-def section_of(config: dict[str, Any], name: str) -> dict[str, Any]:
-    """Returns the section of config called name, or an empty one if there is none or it is a single value."""
+def own_settings(config: dict[str, Any]) -> dict[str, tuple[type, ...]]:
+    """Returns the `setting_types` of each setting of the regularisers and predictors config can pick from, by key.
 
-    section = config.get(name)
-    return section if isinstance(section, dict) else {}
-
-
-def own_settings(config: dict[str, Any]) -> dict[str, tuple[Any, bool]]:
-    """Returns the default of each setting that the regularisers and predictors config can pick from take, by key.
-
-    They are those of every such part, because the override that picks one may come after those that set it up. With
-    each is whether it may be null. One without a default, or with None, has the type its argument is annotated with
-    in its place, or None if that is not bool, int, float or str.
+    They are those of every such part, because the override that picks one may come after those that set it up.
     """
 
-    found: dict[str, tuple[Any, bool]] = {}
+    found: dict[str, tuple[type, ...]] = {}
     for key, arguments in OWN_ARGUMENTS:
         section, chooser = key.split(".")
-        if chooser in section_of(config, section):
+        if isinstance(config.get(section), dict) and chooser in config[section]:
             # predictors share their keys, so the chosen one comes last.
             for name in sorted(REGISTRIES[key], key=lambda name: name == config[section][chooser]):
                 taken = arguments(name)
-                for setting, default in setting_defaults(taken).items():
-                    declared, optional = annotated_type(taken[setting])
-                    nullable = optional or taken[setting].default is None
-                    found[setting] = (declared if default is None else default, nullable)
+                found |= {each: setting_types(taken[each], value) for each, value in setting_defaults(taken).items()}
     return found
 
 
@@ -504,7 +490,7 @@ def record_defaults(config: dict[str, Any]) -> None:
 
     for chooser, arguments in OWN_ARGUMENTS:
         part_section, chosen = chooser.split(".")
-        settings = section_of(config, part_section)
+        settings = config.get(part_section) or {}
         if settings.get(chosen) not in REGISTRIES[chooser]:
             continue  # `check` refuses an unknown name
         taken = arguments(settings[chosen])

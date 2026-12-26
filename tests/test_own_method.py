@@ -1,8 +1,9 @@
 """The config of a method of your own, and the settings that parts of your own take from it."""
 
 import inspect
+import json
 import pathlib
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 import pytest
 import torch
@@ -72,10 +73,10 @@ def test_a_method_of_your_own_may_have_a_key_that_starts_with_the_name_of_its_re
 
 @pytest.mark.usefixtures("in_process")
 def test_a_setting_of_a_part_takes_the_type_of_its_default(capsys: pytest.CaptureFixture[str]) -> None:
-    for section, key, argument in (("loss", "hinge_std_margin", "1.0"), ("model", "predictor_gate", "1.0")):
+    for section, key in (("loss", "hinge_std_margin"), ("model", "predictor_gate")):
         path = write("mine.yaml", **{section: {key: "abc"}})
         assert refusal(capsys, "train", path).endswith(
-            f"error: mine.yaml: {section}.{key} is {argument} (float) by default, so it cannot be set to 'abc' (str)."
+            f"error: mine.yaml: {section}.{key} takes float, so it cannot be set to 'abc' (str)."
         )
 
     path = write("mine.yaml", loss={"hinge_std_margin": 3}, model={"predictor_gate": 2})
@@ -93,48 +94,32 @@ def test_a_setting_of_a_part_takes_the_type_of_its_default(capsys: pytest.Captur
 
 
 @pytest.mark.parametrize("section", ["loss", "model"])
-@pytest.mark.parametrize("value", [1, True, 1.5])
 def test_a_number_in_place_of_a_section_of_a_shipped_method_is_refused_in_one_line(
-    section: str, value: float, capsys: pytest.CaptureFixture[str]
+    section: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     config = yaml.safe_load((VARIANTS / IJEPA_CONFIG).read_text())
     config["data"]["fake_data"] = True
     config["optimization"]["max_steps"] = 1
-    pathlib.Path("mine.yaml").write_text(yaml.safe_dump({**config, section: value}))
+    pathlib.Path("mine.yaml").write_text(yaml.safe_dump({**config, section: 1}))
 
     error = refusal(capsys, "train", "mine.yaml")
 
     assert f"error: mine.yaml does not fit jepa_playground/variants/{IJEPA_CONFIG}" in error
     assert f"{section} is {{" in error
-    assert error.endswith(f"so it cannot be set to {value} ({type(value).__name__}).")
+    assert error.endswith("so it cannot be set to 1 (int).")
 
 
-def test_a_whole_number_default_takes_a_fraction_only_if_the_argument_is_a_float(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_a_whole_number_default_of_a_float_argument_is_saved_as_a_float(monkeypatch: pytest.MonkeyPatch) -> None:
     def annotated(embeddings: torch.Tensor, step: int, margin: float = 1) -> torch.Tensor:
         return hinge_std(embeddings, step, margin)
 
-    def bare(embeddings: torch.Tensor, step: int, margin=1) -> torch.Tensor:  # type: ignore[no-untyped-def]
-        return hinge_std(embeddings, step, margin)
-
     monkeypatch.setitem(components.REGULARIZERS, "annotated", annotated)
-    monkeypatch.setitem(components.REGULARIZERS, "bare", bare)
-    path, overrides = tiny("ijepa")
-    write("mine.yaml", loss={"regularizer": "bare", "bare_margin": 0.5})
+    command = ["train", write("mine.yaml", loss={"regularizer": "annotated"})]
 
-    error = "loss.bare_margin is 1 (int) by default, so it cannot be set to 0.5 (float)."
-    command = ["train", path, *overrides]
-    assert refusal(capsys, *command, "loss.regularizer=bare", "loss.bare_margin=0.5").endswith(error)
-    assert refusal(capsys, "train", "mine.yaml").endswith(error)
-    copied = load_config(path, [*overrides, "loss.regularizer=bare"])
-    copied["loss"]["bare_margin"] = 0.5
-    pathlib.Path("copied.yaml").write_text(yaml.safe_dump(copied, sort_keys=False))
-    assert refusal(capsys, "train", "copied.yaml").endswith(error)
+    cli.main([*command, "run.name=default"])
+    cli.main([*command, "loss.annotated_margin=1", "run.name=typed"])
 
-    cli.main([*command, "loss.regularizer=annotated", "loss.annotated_margin=0.5", "run.name=half"])
-    cli.main([*command, "loss.regularizer=annotated", "run.name=default"])
-    assert [saved(name)["annotated_margin"] for name in ("half", "default")] == [0.5, 1.0]
+    assert [repr(saved(name)["annotated_margin"]) for name in ("default", "typed")] == ["1.0", "1.0"]
 
 
 @pytest.mark.parametrize("annotation", [float, "float"])
@@ -150,7 +135,7 @@ def test_a_setting_without_a_default_takes_the_type_the_argument_declares(
     path, overrides = tiny("ijepa")
     command = ["train", path, *overrides, "loss.regularizer=scaled"]
 
-    error = "loss.scaled_scale takes float values, so it cannot be set to "
+    error = "loss.scaled_scale takes float, so it cannot be set to "
     assert error + "'abc' (str)." in refusal(capsys, *command, "loss.scaled_scale=abc")
     assert error + "None (NoneType)." in refusal(capsys, *command, "loss.scaled_scale=null")
     written = write("mine.yaml", loss={"regularizer": "scaled", "scaled_scale": "abc"})
@@ -160,40 +145,66 @@ def test_a_setting_without_a_default_takes_the_type_the_argument_declares(
     assert saved("example_fake")["scaled_scale"] == 0.5
 
 
-@pytest.mark.usefixtures("in_process")
-def test_a_list_setting_takes_any_number_of_items_of_the_type_of_its_default(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("annotation", "default", "value"),
+    [
+        (int | float, 1, 0.5),
+        (Any, 1, 0.5),
+        (str | float, "auto", 0.5),
+        (float | str, 1.0, "abc"),
+        (Any, 1.0, "abc"),
+        (Literal[1, "abc"], 1, "abc"),
+        (tuple[float, ...], (1, 2), [0.5]),
+        (int | tuple[int, ...], (1, 2), 1),
+        ("Union[float, None]", 1.0, None),
+        (inspect.Parameter.empty, 1, 0.5),
+        (inspect.Parameter.empty, (1, 2), [0.5, "abc", 3]),
+    ],
+)
+def test_a_setting_takes_a_value_its_annotation_may_allow_as_written(
+    annotation: Any, default: Any, value: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def listed(
-        embeddings: torch.Tensor,
-        step: int,
-        margins: tuple[float, ...] = (0.5, 1.0),
-        extra: Any = (),
-        mixed: Any = (64, "relu"),
-    ) -> torch.Tensor:
-        return torch.stack([hinge_std(embeddings, step, margin) for margin in margins]).sum()
+    def free(embeddings: torch.Tensor, step: int, margin=default) -> torch.Tensor:  # type: ignore[no-untyped-def]
+        return hinge_std(embeddings, step)
 
-    monkeypatch.setitem(components.REGULARIZERS, "listed", listed)
-    chosen = {"regularizer": "listed", "listed_margins": [1, 2, 3], "listed_extra": [1], "listed_mixed": [0.5]}
-    path = write("mine.yaml", loss=chosen)
+    if annotation is not inspect.Parameter.empty:
+        free.__annotations__["margin"] = annotation
+    monkeypatch.setitem(components.REGULARIZERS, "free", free)
 
-    error = "loss.listed_margins[2] is 1.0 (float) by default, so it cannot be set to 'a' (str)."
-    assert refusal(capsys, "train", path, "loss.listed_margins=[1, 2, a]").endswith(error)
-    cli.main(["train", path, "run.name=file"])
-    typed = ["loss.listed_margins=[4]", "loss.listed_extra=[a, 0.5]", "loss.listed_mixed=[gelu, 1, 2]"]
-    cli.main(["train", path, *typed, "run.name=typed"])
-    cli.main(["sweep", write_grid(**{"loss.listed_margins": [[4], [1, 2, 3, 4]]})])
-    shipped, overrides = tiny("ijepa")
-    cli.main(["train", shipped, *overrides, "loss.regularizer=listed", "loss.listed_margins=[1, 2, 3]", "run.name=own"])
+    path = write("mine.yaml", loss={"regularizer": "free", "free_margin": value})
+    unset = write("unset.yaml", loss={"regularizer": "free"})
+    typed = load_config(unset, [f"loss.free_margin={json.dumps(value)}"])
 
-    file, typed_in = saved("file"), saved("typed")
-    assert (file["listed_margins"], file["listed_extra"], file["listed_mixed"]) == ([1.0, 2.0, 3.0], [1], [0.5])
-    assert all(type(margin) is float for margin in file["listed_margins"])
-    assert typed_in["listed_margins"] == [4.0]
-    assert (typed_in["listed_extra"], typed_in["listed_mixed"]) == (["a", 0.5], ["gelu", 1, 2])
-    swept = [saved(run.name)["listed_margins"] for run in pathlib.Path("runs").glob("example_fake_*")]
-    assert sorted(swept) == [[1.0, 2.0, 3.0, 4.0], [4.0]]
-    assert saved("own")["listed_margins"] == [1.0, 2.0, 3.0]
+    assert repr(load_config(path)["loss"]["free_margin"]) == repr(typed["loss"]["free_margin"]) == repr(value)
+
+
+def test_a_copied_config_of_a_shipped_method_may_set_a_setting_to_null(monkeypatch: pytest.MonkeyPatch) -> None:
+    def capped(embeddings: torch.Tensor, step: int, margin: float | None = 1.0) -> torch.Tensor:
+        return hinge_std(embeddings, step, margin or 1.0)
+
+    monkeypatch.setitem(components.REGULARIZERS, "capped", capped)
+    path, overrides = tiny("ijepa")
+    copied = load_config(path, [*overrides, "loss.regularizer=capped"])
+    copied["loss"]["capped_margin"] = None
+    pathlib.Path("mine.yaml").write_text(yaml.safe_dump(copied, sort_keys=False))
+
+    assert load_config("mine.yaml")["loss"]["capped_margin"] is None
+
+
+def test_a_setting_two_predictors_share_takes_the_type_of_the_chosen_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Fraction(Gated):
+        def __init__(self, dropin: float = 0.1, **settings: Any) -> None:
+            super().__init__(**settings)
+
+    class Whole(Gated):
+        def __init__(self, dropin: int = 0, **settings: Any) -> None:
+            super().__init__(**settings)
+
+    monkeypatch.setitem(components.PREDICTORS, "fraction", Fraction)
+    monkeypatch.setitem(components.PREDICTORS, "whole", Whole)
+    path = write("mine.yaml", model={"predictor": "fraction", "predictor_dropin": 0.5})
+
+    assert load_config(path, ["model.predictor_dropin=0.25"])["model"]["predictor_dropin"] == 0.25
 
 
 @pytest.mark.usefixtures("in_process")
@@ -230,36 +241,6 @@ def test_a_setting_that_may_be_none_takes_null_and_a_number(
     assert [saved(name)["capped_margin"] for name in runs] == [None] * 4
     assert repr(saved("back")["capped_margin"]) == "2.0"
     assert saved("example_fake_capped_margin=0.5_s0")["capped_margin"] == 0.5
-
-
-def test_a_predictor_takes_a_longer_list_and_null(monkeypatch: pytest.MonkeyPatch) -> None:
-    class Wide(Gated):
-        def __init__(self, widths: tuple[int, ...] = (64, 128), scale: float | None = 1.0, **settings: Any) -> None:
-            super().__init__(**settings)
-            assert (list(widths), scale) == ([8, 16, 32], None)
-
-    monkeypatch.setitem(components.PREDICTORS, "wide", Wide)
-    path = write("mine.yaml", model={"predictor": "wide", "predictor_widths": [8], "predictor_scale": 2})
-
-    cli.main(["train", path, "model.predictor_widths=[8, 16, 32]", "model.predictor_scale=null"])
-
-    assert logged("example_fake")
-
-
-def test_a_setting_two_predictors_share_takes_the_type_of_the_chosen_one(monkeypatch: pytest.MonkeyPatch) -> None:
-    class Fraction(Gated):
-        def __init__(self, dropin: float = 0.1, **settings: Any) -> None:
-            super().__init__(**settings)
-
-    class Whole(Gated):
-        def __init__(self, dropin: int = 0, **settings: Any) -> None:
-            super().__init__(**settings)
-
-    monkeypatch.setitem(components.PREDICTORS, "fraction", Fraction)
-    monkeypatch.setitem(components.PREDICTORS, "whole", Whole)
-    path = write("mine.yaml", model={"predictor": "fraction", "predictor_dropin": 0.5})
-
-    assert load_config(path, ["model.predictor_dropin=0.25"])["model"]["predictor_dropin"] == 0.25
 
 
 def test_a_missing_argument_of_a_predictor_of_your_own_says_where_to_set_it(

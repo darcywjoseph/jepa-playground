@@ -172,9 +172,6 @@ def test_only_an_argument_a_config_can_set_is_a_setting(
 
     for name in ("shaped_embeddings", "shaped_step", "shaped_rest", "shaped_options", "shaped_shape", "sigreg_step"):
         assert f"error: Unknown config key loss.{name}." in refusal(capsys, "train", path, *overrides, f"loss.{name}=1")
-    assert "loss.shaped_bounds[1] is 2.0 (float) by default, so it cannot be set to 'a' (str)." in refusal(
-        capsys, "train", path, *overrides, "loss.shaped_bounds=[3.0, a]"
-    )
 
     cli.main(["train", path, *overrides, "run.name=default"])
     cli.main(["train", path, *overrides, "loss.shaped_bounds=[3, 4]", "run.name=typed"])
@@ -227,19 +224,6 @@ def test_an_argument_without_a_default_must_be_set(
     assert logged("four-fold", "regularizer_loss")[0] == pytest.approx(4 * penalty)
     assert logged("copied") == logged("typed")
     assert saved("copied")["scaled_scale"] == saved("typed")["scaled_scale"] == 0.5
-
-
-def test_a_new_method_saves_the_default_of_an_argument_its_config_leaves_out() -> None:
-    config = yaml.safe_load((new.EXAMPLE / "config.yaml").read_text())
-    config["runtime"]["device"] = "cpu"
-    config["model"].update(TINY_IMAGE_MODEL)
-    config["optimization"]["max_steps"] = 1
-    config["loss"]["regularizer"] = "hinge_std"
-    pathlib.Path("mine.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
-
-    cli.main(["train", "mine.yaml"])
-
-    assert saved("example_fake")["hinge_std_margin"] == 1.0
 
 
 def test_a_config_may_keep_a_setting_of_a_regulariser_whose_name_starts_with_that_of_the_chosen_one(

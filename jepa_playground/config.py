@@ -46,9 +46,6 @@ NULL_TYPES: dict[str, type] = {
 # sections whose order counts, and which may hold keys the shipped config does not have.
 OPEN_SECTIONS = {"data.augmentations"}
 
-# where the value that a new one must fit comes from, for an error.
-IN_CONFIG, BY_DEFAULT = "in the config", "by default"
-
 ANY_LENGTH = {"num_target_blocks", "spatial_scales", "projector_hidden"}
 
 
@@ -118,10 +115,8 @@ def load_config(path: str, overrides: Sequence[str] = (), check_shipped: bool = 
     null or whose last name is in NULL_TYPES; an int is accepted for a float; a float with no fractional
     part is accepted for an int. A bool never stands in for a number, or a number for a bool. A list
     keeps its length, unless its last name is in ANY_LENGTH, and each item is checked the same way. A
-    setting of `components.own_settings` is checked against its default instead of the existing value: it
-    may be null if its argument may be None, and a list may have any length, and any items if those of the
-    default differ in type. A tuple, which only a setting given in code has, takes one value, a list or
-    values separated by commas, each checked against its first item.
+    tuple, which only a setting given in code has, takes one value, a list or values separated by commas,
+    each checked against its first item. A setting of `components.own_settings` takes the types listed there.
 
     For example, the override `optimization.lr=3e-4` sets the learning rate to the float 0.0003.
 
@@ -163,11 +158,11 @@ def load_config(path: str, overrides: Sequence[str] = (), check_shipped: bool = 
         except ValueError as error:
             raise ValueError(f"{path} does not fit {shipped[0]}, the config it is checked against: {error}") from None
     elif check_shipped:
-        for key, (default, nullable) in _own_settings(config).items():
+        for key, types_taken in _own_settings(config).items():
             section, _, name = key.partition(".")
             if name in config[section]:
                 try:
-                    config[section][name] = _convert(key, default, config[section][name], None, BY_DEFAULT, nullable)
+                    config[section][name] = _convert_own(key, types_taken, config[section][name])
                 except ValueError as error:
                     raise ValueError(f"{path}: {error}") from None
 
@@ -269,7 +264,7 @@ def shipped_configs() -> dict[str, tuple[str, dict[str, Any]]]:
     return shipped
 
 
-def _own_settings(config: dict[str, Any]) -> dict[str, tuple[Any, bool]]:
+def _own_settings(config: dict[str, Any]) -> dict[str, tuple[type, ...]]:
     """Returns `components.own_settings` without the keys that the shipped config of config's variant has."""
 
     from jepa_playground import components, variants  # they import this module
@@ -278,7 +273,7 @@ def _own_settings(config: dict[str, Any]) -> dict[str, tuple[Any, bool]]:
         variants.method(config)  # the train module of a method of your own may register parts
     _, shipped = shipped_configs().get(str(config.get("variant")), ("", {}))
     own = components.own_settings(config)
-    return {key: setting for key, setting in own.items() if key not in flatten(shipped)}
+    return {key: types_taken for key, types_taken in own.items() if key not in flatten(shipped)}
 
 
 def _known(section: Iterable[Any], parent: str, own: Iterable[str]) -> str:
@@ -288,7 +283,7 @@ def _known(section: Iterable[Any], parent: str, own: Iterable[str]) -> str:
     return ", ".join(sorted(names.union(map(str, section))))
 
 
-def _fit(config: dict[str, Any], shipped: dict[str, Any], own: dict[str, tuple[Any, bool]], prefix: str = "") -> None:
+def _fit(config: dict[str, Any], shipped: dict[str, Any], own: dict[str, tuple[type, ...]], prefix: str = "") -> None:
     """Converts each value of config, in place, to the type it has in shipped or own, as an override of it would be."""
 
     for name, value in config.items():
@@ -296,8 +291,7 @@ def _fit(config: dict[str, Any], shipped: dict[str, Any], own: dict[str, tuple[A
         if key in OPEN_SECTIONS:
             continue
         if key in own:
-            default, nullable = own[key]
-            config[name] = _convert(key, default, value, None, BY_DEFAULT, nullable)
+            config[name] = _convert_own(key, own[key], value)
             continue
         if name not in shipped:
             where = f"under {prefix[:-1]}" if prefix else "at the top level"
@@ -340,53 +334,61 @@ def apply_override(config: dict[str, Any], override: str) -> None:
             raise ValueError(f"Unknown config key {key}: {parent} is a value ({section[name]!r}), not a section.")
         section = section[name]
 
-    existing, nullable = own.get(key) or (section[names[-1]], False)
+    if key in own:
+        section[names[-1]] = _convert_own(key, own[key], _parse(key, None, text))
+        return
+    existing = section[names[-1]]
     if isinstance(existing, dict):
         keys = ", ".join(f"{key}.{name}" for name in sorted(map(str, existing)))
         raise ValueError(f"{key} is a section, not a value. Override its keys one at a time: {keys}.")
 
-    section[names[-1]] = _parse(key, existing, text, BY_DEFAULT if key in own else IN_CONFIG, nullable)
+    section[names[-1]] = _parse(key, existing, text)
 
 
-def _parse(key: str, existing: Any, text: str, source: str = IN_CONFIG, nullable: bool = False) -> Any:
+def _parse(key: str, existing: Any, text: str) -> Any:
     """Returns text read as YAML and converted to existing's type, or raises ValueError if it does not fit."""
 
     try:
         value = yaml.load(text, Loader)
     except yaml.YAMLError as error:
         raise ValueError(f"The value of {key} ({text!r}) is not valid YAML: {' '.join(str(error).split())}") from None
-    return _convert(key, existing, value, text, source, nullable)
+    return _convert(key, existing, value, text)
 
 
-def _convert(
-    key: str, existing: Any, value: Any, text: str | None, source: str = IN_CONFIG, nullable: bool = False
-) -> Any:
+def _convert_own(key: str, types_taken: tuple[type, ...], value: Any) -> Any:
+    """Returns value converted to the first of types_taken if it can be, or as it is if it has one of the others."""
+
+    if not types_taken:
+        return value
+    with contextlib.suppress(ValueError, TypeError):  # a date, which YAML has, cannot be made without arguments
+        return _convert(key, types_taken[0](), value, None)
+    if type(value) in types_taken:
+        return value
+    names = " or ".join("null" if each is types.NoneType else each.__name__ for each in types_taken)
+    raise ValueError(f"{key} takes {names}, so it cannot be set to {value!r} ({type(value).__name__}).")
+
+
+def _convert(key: str, existing: Any, value: Any, text: str | None) -> Any:
     """Returns value converted to existing's type, or raises ValueError if it does not fit.
 
     Args:
-        existing: the value to replace, or the type itself for a setting that has none yet.
         text: the value as typed on the command line, for the hint to quote a string; None for a list item.
-        source: where existing comes from, for the error. A list that is a default may be replaced by one of any
-            length.
-        nullable: whether null fits whatever existing is.
     """
 
-    if value is None and nullable:
-        return value
-    if value is None and not isinstance(existing, type):
+    if value is None:
         if existing is not None and key.rpartition(".")[2] not in NULL_TYPES:
-            raise ValueError(f"{key} is {existing!r} {source}, so it cannot be set to null.")
+            raise ValueError(f"{key} is {existing!r} in the config, so it cannot be set to null.")
         return value
-    if existing is None or isinstance(existing, type):
-        declared = existing or NULL_TYPES.get(key.rpartition(".")[2])
+    if existing is None:
+        declared = NULL_TYPES.get(key.rpartition(".")[2])
         if declared is None:
             return value
         try:
             return _convert(key, declared(), value, text)
         except ValueError:
-            taken = f"{declared.__name__} values" + (" or null" if existing is None else "")
+            found = f"{value!r} ({type(value).__name__})"
             raise ValueError(
-                f"{key} takes {taken}, so it cannot be set to {value!r} ({type(value).__name__})."
+                f"{key} takes {declared.__name__} values or null, so it cannot be set to {found}."
             ) from None
 
     if isinstance(existing, tuple) and existing:
@@ -399,7 +401,7 @@ def _convert(
     if isinstance(existing, bool) or isinstance(value, bool):
         if isinstance(existing, bool) and isinstance(value, bool):
             return value
-        raise _type_error(key, existing, value, text, source)
+        raise _type_error(key, existing, value, text)
 
     if isinstance(existing, int | float):
         if isinstance(existing, float) and isinstance(value, int | float):
@@ -408,29 +410,27 @@ def _convert(
             return value
         if isinstance(value, float) and value.is_integer():
             return int(value)
-        raise _type_error(key, existing, value, text, source)
+        raise _type_error(key, existing, value, text)
 
     if type(value) is not type(existing):
-        raise _type_error(key, existing, value, text, source)
+        raise _type_error(key, existing, value, text)
     if isinstance(existing, list) and existing:
-        if source == BY_DEFAULT and len(set(map(type, existing))) > 1:
-            return value
-        if source == IN_CONFIG and len(value) != len(existing) and key.rpartition(".")[2] not in ANY_LENGTH:
+        if len(value) != len(existing) and key.rpartition(".")[2] not in ANY_LENGTH:
             raise ValueError(
-                f"{key} is {existing!r} {source}, so it takes {len(existing)} items, not {len(value)}: {value!r}."
+                f"{key} is {existing!r} in the config, so it takes {len(existing)} items, not {len(value)}: {value!r}."
             )
         return [
-            _convert(f"{key}[{index}]", existing[min(index, len(existing) - 1)], item, None, source)
+            _convert(f"{key}[{index}]", existing[min(index, len(existing) - 1)], item, None)
             for index, item in enumerate(value)
         ]
     return value
 
 
-def _type_error(key: str, existing: Any, value: Any, text: str | None, source: str) -> ValueError:
-    """Builds the error for a value whose type does not match existing's, which comes from source."""
+def _type_error(key: str, existing: Any, value: Any, text: str | None) -> ValueError:
+    """Builds the error for a value whose type does not match the config's."""
 
     message = (
-        f"{key} is {existing!r} ({type(existing).__name__}) {source}, "
+        f"{key} is {existing!r} ({type(existing).__name__}) in the config, "
         f"so it cannot be set to {value!r} ({type(value).__name__})."
     )
     if isinstance(existing, str) and text is not None:
