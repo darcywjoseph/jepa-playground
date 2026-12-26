@@ -153,14 +153,14 @@ def loss_term_gradient_norms(
 
     Args:
         loss: a sum of terms, each times a weight.
-        terms: the terms before their weights. Those the loss does not depend on are left out.
+        terms: the terms before their weights. Those the loss does not depend on are left out, as is the loss itself.
 
     Returns:
         "<term>_<part>_grad_norm", what `gradient_norms` would give if the loss were that term times its weight, for
         each part the term reaches.
     """
 
-    terms = {name: term for name, term in terms.items() if term.requires_grad}
+    terms = {name: term for name, term in terms.items() if term.requires_grad and term is not loss}
     if not terms:
         return {}
     weights = torch.autograd.grad(loss, list(terms.values()), retain_graph=True, allow_unused=True)

@@ -57,10 +57,11 @@ def test_the_gradient_norms_of_the_terms_of_a_loss_worked_out_by_hand() -> None:
         (encoder.first * torch.tensor([3.0, 4.0])).sum() + 12 * encoder.second.sum() + 2 * predictor.first.sum()
     )
     penalty = encoder.first.square().sum()  # its gradient is 2 and 4
+    loss = prediction + 0.5 * penalty
 
     norms = diagnostics.loss_term_gradient_norms(
-        prediction + 0.5 * penalty,
-        {"prediction_loss": prediction, "regularizer_loss": penalty, **unused},
+        loss,
+        {"prediction_loss": prediction, "regularizer_loss": penalty, "whole": loss, **unused},
         {"encoder": encoder, "predictor": predictor, "projector": nn.Identity()},
     )
 

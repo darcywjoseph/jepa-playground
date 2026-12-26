@@ -76,7 +76,7 @@ def build(
 
 
 def training_step(model: LeJEPA, batch: Batch, step: int) -> dict[str, torch.Tensor]:
-    """Returns {"loss": the loss to backpropagate, and its parts if regularised} for a batch on the model's device.
+    """Returns {"loss": the loss to backpropagate, and its parts} for a batch on the model's device.
 
     Args:
         step: the optimiser step, which seeds the regulariser.

@@ -63,7 +63,7 @@ def test_combine_averages_the_losses_and_the_penalties_and_weights_only_the_pena
         "prediction_loss": 2.0,
         "regularizer_loss": 4.0,
     }
-    assert losses.combine([one, three], [], 0.25) == {"loss": torch.tensor(2.0)}
+    assert losses.combine([one, three], [], 0.25) == dict.fromkeys(("loss", "prediction_loss"), torch.tensor(2.0))
 
 
 def test_lookup_returns_the_part_and_refuses_an_unknown_name_with_the_key_and_the_known_names() -> None:
