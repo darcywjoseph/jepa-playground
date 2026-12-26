@@ -357,7 +357,8 @@ def own_settings(config: dict[str, Any]) -> dict[str, tuple[Any, bool]]:
     for key, arguments in OWN_ARGUMENTS:
         section, chooser = key.split(".")
         if chooser in section_of(config, section):
-            for name in REGISTRIES[key]:
+            # predictors share their keys, so the chosen one comes last.
+            for name in sorted(REGISTRIES[key], key=lambda name: name == config[section][chooser]):
                 taken = arguments(name)
                 for setting, default in setting_defaults(taken).items():
                     declared, optional = annotated_type(taken[setting])

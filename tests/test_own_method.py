@@ -246,6 +246,22 @@ def test_a_predictor_takes_a_longer_list_and_null(monkeypatch: pytest.MonkeyPatc
     assert logged("example_fake")
 
 
+def test_a_setting_two_predictors_share_takes_the_type_of_the_chosen_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Fraction(Gated):
+        def __init__(self, dropin: float = 0.1, **settings: Any) -> None:
+            super().__init__(**settings)
+
+    class Whole(Gated):
+        def __init__(self, dropin: int = 0, **settings: Any) -> None:
+            super().__init__(**settings)
+
+    monkeypatch.setitem(components.PREDICTORS, "fraction", Fraction)
+    monkeypatch.setitem(components.PREDICTORS, "whole", Whole)
+    path = write("mine.yaml", model={"predictor": "fraction", "predictor_dropin": 0.5})
+
+    assert load_config(path, ["model.predictor_dropin=0.25"])["model"]["predictor_dropin"] == 0.25
+
+
 def test_a_missing_argument_of_a_predictor_of_your_own_says_where_to_set_it(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
