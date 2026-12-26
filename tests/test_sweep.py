@@ -414,6 +414,30 @@ def test_a_sweep_stopped_during_an_evaluation_goes_on_with_it_and_trains_nothing
 
 
 @pytest.mark.usefixtures("in_process")
+@pytest.mark.parametrize(
+    ("key", "old", "new"), [("data.data_dir", "setA", "setB"), ("data.path", "here/toy.lance", "there/toy.lance")]
+)
+def test_a_finished_run_that_the_grid_now_gives_other_data_says_what_it_was_trained_on(
+    key: str, old: str, new: str, sweep: Sweep, capfd: pytest.CaptureFixture[str]
+) -> None:
+    config = yaml.safe_load(pathlib.Path(TOY).read_text())
+    config["data"][key.partition(".")[2]] = ""
+    pathlib.Path("base.yaml").write_text(yaml.safe_dump(config))
+    grid = {"config": "base.yaml", "settings": {key: [old]}, "seeds": [0]}
+    sweep(grid)
+    sweep(grid)
+    assert started(capfd.readouterr().out)[-1:] == ["toy_s0 has finished, skipped"]
+
+    sweep({**grid, "settings": {key: [new]}})
+    trained_on = f"toy_s0 was trained with {key}={old}, not {new}"
+    assert started(capfd.readouterr().out) == [trained_on, "toy_s0 has finished, skipped"]
+
+    # its evaluation is of the old data too.
+    sweep({**grid, "settings": {key: [new]}, "eval": ["probe=knn"]})
+    assert started(capfd.readouterr().out) == [trained_on, "toy_s0 eval probe=knn"]
+
+
+@pytest.mark.usefixtures("in_process")
 def test_an_evaluation_whose_arguments_change_in_the_grid_runs_again_and_replaces_its_old_result(
     sweep: Sweep, capfd: pytest.CaptureFixture[str]
 ) -> None:
