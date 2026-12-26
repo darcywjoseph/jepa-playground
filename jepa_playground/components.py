@@ -12,10 +12,9 @@ from typing import Any, TypeVar, cast
 import torch
 import yaml
 from torch import nn
-from torch.utils.data import Dataset
 
 from jepa_playground import encoder, losses, predictor, projector, regularizers, targets, views
-from jepa_playground.config import import_outside, outside_code, shipped_configs
+from jepa_playground.config import import_outside, shipped_configs
 
 logger = logging.getLogger(__name__)
 
@@ -185,7 +184,7 @@ def build_views(
     grid_size: int,
     num_time_steps: int = 1,
     conditioning: Mapping[str, int] | None = None,
-) -> views.CheckedViews:
+) -> Any:
     """Returns the view maker views.type names, given the other settings of the section and the sizes it takes.
 
     Args:
@@ -193,13 +192,9 @@ def build_views(
         grid_size: patches along a side of the encoder's input.
         num_time_steps: tubelets along time of a clip, 1 for an image.
         conditioning: the width of each column of a window that makes the conditioning, in the order they go in.
-
-    Raises:
-        ValueError: if the view maker does not say how many masks, whole views or frames it makes of an input.
     """
 
-    name = views_config["type"]
-    part = view_maker(name)
+    part = view_maker(views_config["type"])
     columns = conditioning or {}
     available = {
         **views_config,
@@ -207,13 +202,7 @@ def build_views(
         "num_time_steps": num_time_steps,
         "conditioning_columns": tuple(columns),
     }
-    with outside_code("views.type", name):
-        maker = part(**{key: available[key] for key in constructor_arguments(part) if key in available})
-    counts = {None: ["num_views"], "conditioning": ["num_frames"]}
-    missing = [each for each in ["num_masks", *counts.get(maker.provides, [])] if not hasattr(maker, each)]
-    if missing:
-        raise ValueError(f"views.type is {name!r}, a class without {' or '.join(missing)}, which it must have.")
-    return views.CheckedViews(maker, name, grid_size**2 * num_time_steps, sum(columns.values()))
+    return part(**{key: available[key] for key in constructor_arguments(part) if key in available})
 
 
 def constructor_arguments(part: type) -> dict[str, inspect.Parameter]:
@@ -452,25 +441,27 @@ def check_predictor(model_config: dict[str, Any], provides: str | None) -> None:
         raise ValueError(f"model.predictor is {name!r}, which needs {', '.join(missing)}, not in this method's config.")
 
 
+def view_arguments(name: str) -> dict[str, inspect.Parameter]:
+    """Returns what the constructor of the view maker called name takes of the views section, by config key."""
+
+    arguments = constructor_arguments(view_maker(name)).items()
+    return {f"views.{key}": argument for key, argument in arguments if key not in VIEW_SIZES}
+
+
 def check_views(views_config: dict[str, Any]) -> None:
     """Raises ValueError unless the views section has every setting its view maker needs and none it does not take."""
 
     name = views_config["type"]
-    taken = {
-        key: argument for key, argument in constructor_arguments(view_maker(name)).items() if key not in VIEW_SIZES
-    }
-    unknown = [f"views.{key}" for key in views_config if key != "type" and key not in taken]
+    taken = view_arguments(name)
+    given = [f"views.{key}" for key in views_config if key != "type"]
+    unknown = [key for key in given if key not in taken]
     if unknown:
         raise ValueError(
             f"views.type is {name!r}, which does not take {', '.join(unknown)}. "
-            f"It takes: {', '.join(taken) or 'none'}. "
+            f"It takes: {', '.join(key.removeprefix('views.') for key in taken) or 'none'}. "
             "In the config file, give views the settings of its type and no others."
         )
-    missing = [
-        f"views.{key}"
-        for key, argument in taken.items()
-        if argument.default is argument.empty and key not in views_config
-    ]
+    missing = [key for key, argument in taken.items() if argument.default is argument.empty and key not in given]
     if missing:
         raise ValueError(f"views.type is {name!r}, which needs {', '.join(missing)} in the config file.")
 
@@ -481,34 +472,19 @@ def record_defaults(config: dict[str, Any]) -> None:
     A run's saved config then holds the values it trained with, and a changed default is a changed setting.
 
     Raises:
-        ValueError: if there is no such view maker or a YAML file cannot hold one of its defaults.
+        ValueError: if there is no such view maker.
     """
 
-    for chooser, arguments in OWN_ARGUMENTS:
-        part_section, chosen = chooser.split(".")
-        settings = config.get(part_section) or {}
-        if settings.get(chosen) not in REGISTRIES[chooser]:
+    for chooser, arguments in (*OWN_ARGUMENTS, ("views.type", view_arguments)):
+        section, chosen = chooser.split(".")
+        settings = config.get(section) or {}
+        name = settings.get(chosen)
+        if name is None or (name not in REGISTRIES[chooser] and chooser not in TAKES_OUTSIDE):
             continue  # `check` refuses an unknown name
-        taken = arguments(settings[chosen])
+        taken = arguments(name)
         for key, default in setting_defaults(taken).items():
             if taken[key].default is not inspect.Parameter.empty:
-                settings.setdefault(key.removeprefix(f"{part_section}."), default)
-
-    if "views" not in config:
-        return
-    section = config["views"]
-    name = section["type"]
-    for key, argument in constructor_arguments(view_maker(name)).items():
-        if key in VIEW_SIZES or key in section or argument.default is argument.empty:
-            continue
-        try:
-            # as reading the saved config gives it back: a tuple as a list.
-            section[key] = yaml.safe_load(yaml.safe_dump(argument.default))
-        except yaml.YAMLError:
-            raise ValueError(
-                f"views.type is {name!r}, whose default for {key} is {argument.default!r}, which a config file cannot "
-                "hold. Make it a number, a string, a boolean, null, or a list or mapping of those."
-            ) from None
+                settings.setdefault(key.removeprefix(f"{section}."), default)
 
 
 def check_masks(config: dict[str, Any], num_time_steps: int = 1) -> None:
@@ -524,14 +500,17 @@ def check_masks(config: dict[str, Any], num_time_steps: int = 1) -> None:
         raise ValueError(f"views.type is {name!r}, which makes no masks, but this method predicts masked positions.")
     if num_time_steps > 1 and "num_time_steps" not in constructor_arguments(part):
         raise ValueError(f"views.type is {name!r}, which masks images, but this method trains on clips.")
-    maker = build_views(config["views"], model["image_size"] // model["patch_size"], num_time_steps)
+    grid_size = model["image_size"] // model["patch_size"]
+    maker = build_views(config["views"], grid_size, num_time_steps)
     if not maker.num_masks:
         raise ValueError(
             f"views.type is {name!r}, whose num_masks is {maker.num_masks}, but this method needs at least one mask."
         )
     check_predictor(model, part.provides)
-    frames = [model["num_frames"]] if "num_frames" in model else []
-    try_batch(maker, (3, *frames, model["image_size"], model["image_size"]), config["data"]["batch_size"])
+    num_tokens = grid_size**2 * num_time_steps
+    check_one_batch(
+        config, maker, lambda batch: views.check_masks(batch.masks, maker.num_masks, len(batch.inputs), num_tokens)
+    )
 
 
 def check_augmented(config: dict[str, Any]) -> None:
@@ -545,18 +524,15 @@ def check_augmented(config: dict[str, Any]) -> None:
         )
     maker = build_views(config["views"], model["image_size"] // model["patch_size"])
     check_predictor(model, provides)
-    try_batch(maker, (3, model["image_size"], model["image_size"]), config["data"]["batch_size"])
+    batch_size = config["data"]["batch_size"]
+    check_one_batch(config, maker, lambda batch: views.check_augmented(batch, batch_size, maker.num_views))
 
 
-def check_windows(
-    config: dict[str, Any], conditioning: Mapping[str, int], windows: Callable[[int], Dataset] | None = None
-) -> None:
+def check_windows(config: dict[str, Any], conditioning: Mapping[str, int]) -> None:
     """Raises ValueError for views or a predictor that a method predicting the next frame of a window cannot use.
 
     Args:
         conditioning: as `build_views` takes it.
-        windows: windows(T) returns the training windows of T frames to try the views on, for a method that can read
-            them at once. None tries them on noise.
     """
 
     model, name = config["model"], config["views"]["type"]
@@ -573,76 +549,32 @@ def check_windows(
             f"views.type is {name!r}, whose num_frames is {maker.num_frames}, but a window needs at least 2: one to "
             "predict from and the one after it."
         )
-    input_shape = (maker.num_frames, 3, model["image_size"], model["image_size"])
-    dataset = None if windows is None else windows(maker.num_frames)
-    try_batch(maker, input_shape, config["data"]["batch_size"], conditioning, dataset)
 
 
-def try_batch(
-    maker: views.CheckedViews,
-    input_shape: tuple[int, ...],
-    batch_size: int,
-    conditioning: Mapping[str, int] | None = None,
-    dataset: Dataset | None = None,
-) -> None:
-    """Makes one batch and leaves torch's generator as it was. Warns of targets the context shows.
-
-    Args:
-        input_shape: that of one input the model takes.
-        conditioning: as `build_views` takes it. The batch is then of windows, not of (input, label) pairs.
-        dataset: what to make the batch of. None makes it of noise.
+def check_one_batch(config: dict[str, Any], maker: views.ViewMaker, check: Callable[[views.Batch], None]) -> None:
+    """Runs check on one batch that maker makes of noise, and leaves torch's generator as it was.
 
     Raises:
-        ValueError: if a model cannot train on the batch, or the package refuses to make it.
-        OutsideError: if the view maker's own code raises an error.
+        ValueError: if maker cannot make the batch or check refuses it.
     """
 
-    chosen = f"views.type is {maker.name!r}"
+    model, batch_size = config["model"], config["data"]["batch_size"]
+    chosen = f"views.type is {config['views']['type']!r}"
+    frames = [model["num_frames"]] if "num_frames" in model else []
     with torch.random.fork_rng(devices=[]):
-        source: Any
-        if dataset is not None:
-            source = dataset
-        elif conditioning is None:
-            image = torch.randn(*input_shape)
-            # two labels, so that views of different images next to each other do not pass for those of one.
-            source = [(image, index % 2) for index in range(batch_size)]
-        else:
-            columns = {name: torch.randn(input_shape[0], width) for name, width in conditioning.items()}
-            pixels = torch.randint(0, 256, input_shape, dtype=torch.uint8).movedim(-3, -1)
-            source = [{"pixels": pixels, **columns}] * batch_size
+        image = torch.randn(3, *frames, model["image_size"], model["image_size"])
+        # two labels, so that views of different images next to each other do not pass for those of one.
+        noise: Any = [(image, index % 2) for index in range(batch_size)]
         try:
-            data: Any = maker.wrap(source)
-            if not len(data):
-                raise ValueError(
-                    f"There is nothing to train on: the dataset has {len(source)} samples and views.type, "
-                    f"{maker.name!r}, keeps none of them."
-                )
+            data: Any = maker.wrap(noise)
             samples = [data[index % len(data)] for index in range(batch_size)]
         except Exception as error:  # its wrap may need what only the real dataset has.
-            if dataset is not None:
-                raise
-            logger.warning(
-                f"{chosen}, whose wrap does not take a plain list of samples, so no batch was tried before the run: "
-                f"{error}"
-            )
+            logger.warning(f"{chosen}, whose wrap does not take a plain list, so its batches are not checked: {error}")
             return
         try:
-            batch = maker(samples)
-        except RuntimeError as error:
-            raise ValueError(f"{chosen}, which cannot make a batch: {error}") from error
-    if not batch.masks:
-        if batch.inputs.shape[1:] != input_shape:
-            raise ValueError(
-                f"{chosen}, which made inputs of shape {list(batch.inputs.shape[1:])}, but the model takes "
-                f"{list(input_shape)}."
-            )
-        return
-    shown = views.visible_share(batch.masks)
-    if shown:
-        logger.warning(
-            f"{chosen}, whose context shows {shown:.1%} of the tokens to predict in the one batch tried before the "
-            "run. Later batches are not checked for this."
-        )
+            check(maker(samples))
+        except (RuntimeError, ValueError) as error:
+            raise ValueError(f"{chosen}, which cannot make a batch to train on: {error}") from error
 
 
 def check_num_frames(key: str, num_frames: int, tubelet_size: int) -> None:

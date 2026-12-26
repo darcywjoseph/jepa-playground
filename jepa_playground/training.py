@@ -75,7 +75,7 @@ def resolve(config: dict[str, Any]) -> None:
     """Sets, in place, what the config takes from elsewhere: its method's `resolve` and the defaults of its parts.
 
     Raises:
-        ValueError: if the method cannot read its settings, or the view maker or one of its defaults cannot be used.
+        ValueError: if the method cannot read its settings, or there is no such view maker.
     """
 
     variants.method(config).resolve(config)

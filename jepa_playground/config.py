@@ -3,13 +3,10 @@
 import contextlib
 import functools
 import importlib
-import os
 import pathlib
 import re
-import sysconfig
-import traceback
 import types
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 import yaml
@@ -46,14 +43,6 @@ NULL_TYPES: dict[str, type] = {
 OPEN_SECTIONS = {"data.augmentations"}
 
 ANY_LENGTH = {"num_target_blocks", "spatial_scales", "projector_hidden"}
-
-
-# where the code that a user did not write is installed.
-LIBRARIES = tuple(sysconfig.get_path(name) + os.sep for name in ("stdlib", "purelib", "platlib"))
-
-
-class OutsideError(Exception):
-    """An error raised by code from outside the package. No command catches it, so its traceback is shown."""
 
 
 class Loader(yaml.SafeLoader):
@@ -195,30 +184,6 @@ def config_file(path: str) -> pathlib.Path:
     return shipped
 
 
-@contextlib.contextmanager
-def outside_code(key: str, name: str) -> Iterator[None]:
-    """Raises an error that came through a user's own code as an OutsideError, which names the last line of it.
-
-    Any other error is left as it is, such as one the package raises to refuse a setting.
-
-    Args:
-        key: the config key that names the code.
-        name: its value.
-    """
-
-    try:
-        yield
-    except Exception as error:
-        not_theirs = (str(pathlib.Path(__file__).parent) + os.sep, *LIBRARIES, "<frozen ")
-        theirs = [
-            frame for frame in traceback.extract_tb(error.__traceback__) if not frame.filename.startswith(not_theirs)
-        ]
-        if not theirs:
-            raise
-        line = f"{theirs[-1].filename}:{theirs[-1].lineno}"
-        raise OutsideError(f"{key} is {name!r}, whose code raised {type(error).__name__} at {line}: {error}") from error
-
-
 def import_outside(module: str, key: str, name: str, hint: str) -> types.ModuleType:
     """Imports a module from outside the package, found from the directory the command runs in.
 
@@ -229,14 +194,12 @@ def import_outside(module: str, key: str, name: str, hint: str) -> types.ModuleT
 
     Raises:
         ValueError: if there is no such module.
-        OutsideError: if its code raises an error.
     """
 
     if module.startswith("."):
         raise ValueError(f"{key} is {name!r}, which starts with a dot. {hint}")
     try:
-        with outside_code(key, name):
-            return importlib.import_module(module)
+        return importlib.import_module(module)
     except ModuleNotFoundError as error:
         if error.name is None or not f"{module}.".startswith(f"{error.name}."):
             raise
