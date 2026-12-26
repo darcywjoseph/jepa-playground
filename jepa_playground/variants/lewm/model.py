@@ -91,9 +91,10 @@ class LeWM(nn.Module):
             actions: [B, T, A] in environment units. A step with no action (NaN) counts as the mean one.
         """
 
-        if actions.shape[-1] != self.action_mean.numel():
-            # a narrower action would broadcast against the mean and train on copies of itself.
-            raise ValueError(f"each action must hold {self.action_mean.numel()} numbers, not {actions.shape[-1]}.")
+        wanted = (*latents.shape[:2], self.action_mean.numel())
+        if actions.shape != wanted:
+            # any other shape would broadcast, against the mean or in the predictor, and train on copies.
+            raise ValueError(f"actions must be {list(wanted)}, one for each latent, not {list(actions.shape)}.")
         conditioning = ((actions - self.action_mean) / self.action_std).nan_to_num(0.0)
         predicted: torch.Tensor = self.predictor(latents, conditioning=conditioning)
         return predicted
