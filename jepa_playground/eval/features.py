@@ -106,7 +106,7 @@ def run_features(
     cache = cache_path(run_dir, split, name)
     if cache.is_file():
         cached = torch.load(cache)
-        if cached["checkpoint"] == stamp and "num_classes" in cached:
+        if cached["checkpoint"] == stamp:
             return cached["features"], cached["labels"]
 
     device = device or runtime.pick_device("auto")
