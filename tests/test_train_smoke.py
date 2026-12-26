@@ -407,13 +407,14 @@ COLLAPSE_RUNS: dict[str, tuple[Any, str, dict[str, Any]]] = {
 
 
 def record_collapse_inputs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[torch.Tensor, int]]:
-    """Records the inputs of each collapse measurement and the width of their features."""
+    """Records the inputs of each collapse measurement and the width of the widest features it makes of them."""
 
     measured: list[tuple[torch.Tensor, int]] = []
     collapse_metrics = diagnostics.collapse_metrics
 
     def recording(model: Any, inputs: Sequence[torch.Tensor], *args: Any) -> dict[str, float]:
-        measured.append((inputs[0], model.representations(*(x[:2] for x in inputs))[""].size(-1)))
+        made = model.representations(*(x[:2] for x in inputs)).values()
+        measured.append((inputs[0], max(tokens.size(-1) for tokens in made)))
         return collapse_metrics(model, inputs, *args)
 
     monkeypatch.setattr(diagnostics, "collapse_metrics", recording)
@@ -432,13 +433,19 @@ def collapse_run(variant: str, tmp_path: pathlib.Path, max_steps: int, *override
     return config
 
 
-@pytest.mark.parametrize("variant", ["ijepa", "lejepa", "lewm", "vjepa2_ac"])
+@pytest.mark.parametrize(
+    ("variant", "override"),
+    [
+        *((variant, "") for variant in ("ijepa", "lejepa", "lewm", "vjepa2_ac")),
+        ("ijepa", "model.projector=mlp model.projector_dimension=50"),
+    ],
+)
 def test_collapse_is_measured_on_at_least_twice_as_many_inputs_as_the_features_are_wide(
-    variant: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    variant: str, override: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     measured = record_collapse_inputs(monkeypatch)
 
-    collapse_run(variant, tmp_path, 1)
+    collapse_run(variant, tmp_path, 1, *override.split())
 
     [(inputs, width)] = measured
     assert len(inputs) >= 2 * width
