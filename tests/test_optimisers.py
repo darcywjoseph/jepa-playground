@@ -8,6 +8,7 @@ import torch
 from torch.optim.optimizer import register_optimizer_step_pre_hook
 
 from jepa_playground import run
+from jepa_playground.jepa import JEPA
 from jepa_playground.variants.lewm import train as lewm_train
 from tests.conftest import shipped_config
 from tests.test_resume import SCRIPTS
@@ -19,6 +20,7 @@ class Step(NamedTuple):
     learning_rates: set[float]
     weight_decays: set[float]  # of the parameters with two dimensions or more
     bias_and_norm_decays: set[float]
+    betas: set[tuple[float, float]]
     gradient_norm: float
 
 
@@ -37,6 +39,7 @@ def train(method: str, tmp_path: pathlib.Path, overrides: str) -> tuple[dict[str
                 {group["lr"] for group, _ in held},
                 {group["weight_decay"] for group, parameter in held if parameter.ndim > 1},
                 {group["weight_decay"] for group, parameter in held if parameter.ndim == 1},
+                {group["betas"] for group, _ in held},
                 torch.nn.utils.get_total_norm(gradients).item(),
             )
         )
@@ -57,34 +60,50 @@ FLAT_DECAY = "optimization.final_weight_decay=0.1"
 @pytest.mark.parametrize(
     ("method", "overrides", "learning_rates", "decays_biases_and_norms"),
     [
-        ("ijepa", f"{FOUR_STEPS} {FLAT_DECAY}", [0, 4, 8, 4], False),
-        # the cosine is that of a run of 5 steps, a third of the way down at the last of these 4.
-        ("vjepa", f"{FOUR_STEPS} {FLAT_DECAY} optimization.schedule_scale=1.25", [0, 4, 8, 6], False),
+        ("ijepa", f"{FOUR_STEPS} {FLAT_DECAY}", [2, 5, 8, 6], False),
+        # the warmup is half of these 4 steps, the cosine that of a run of 6: a quarter of the way down at the last.
+        (
+            "vjepa",
+            f"{FOUR_STEPS} {FLAT_DECAY} optimization.schedule_scale=1.5",
+            [2, 5, 8, 4 + 2 * (1 + 0.5**0.5)],
+            False,
+        ),
         (
             "vjepa2",
-            "phases.pretrain.max_steps=4 phases.pretrain.warmup_fraction=0.5 phases.cooldown.max_steps=4",
-            [0, 4, 8, 8, 8, 6, 4, 2],
+            "phases.pretrain.max_steps=4 phases.pretrain.warmup_fraction=0.5 phases.cooldown.max_steps=2",
+            [2, 5, 8, 8, 8, 6],
             False,
         ),
         (
             "vjepa2_ac",
             "optimization.max_steps=4 optimization.warmup_fraction=0.25 optimization.decay_fraction=0.5",
-            [0, 8, 8, 4],
+            [2, 8, 8, 6],
             False,
         ),
-        ("lejepa", FOUR_STEPS, [0, 4, 8, 4], True),
-        ("lewm", FOUR_STEPS, [0, 4, 8, 4], True),
+        ("lejepa", FOUR_STEPS, [2, 5, 8, 6], True),
+        ("lewm", FOUR_STEPS, [2, 5, 8, 6], True),
     ],
 )
 def test_each_step_has_the_learning_rate_and_weight_decay_of_the_methods_schedule(
-    method: str, overrides: str, learning_rates: list[int], decays_biases_and_norms: bool, tmp_path: pathlib.Path
+    method: str, overrides: str, learning_rates: list[float], decays_biases_and_norms: bool, tmp_path: pathlib.Path
 ) -> None:
-    rates = "optimization.start_lr=0 optimization.lr=8e-4 optimization.final_lr=0 optimization.weight_decay=0.1"
+    rates = "optimization.start_lr=2e-4 optimization.lr=8e-4 optimization.final_lr=4e-4 optimization.weight_decay=0.1"
     _, steps = train(method, tmp_path, f"{rates} {overrides}")
 
     assert [rate for step in steps for rate in step.learning_rates] == pytest.approx([n * 1e-4 for n in learning_rates])
     assert all(step.weight_decays == {0.1} for step in steps)
     assert all(step.bias_and_norm_decays == {0.1 if decays_biases_and_norms else 0.0} for step in steps)
+    assert all(step.betas == {(0.9, 0.999)} for step in steps)
+
+
+def test_vjepa2_moves_its_target_encoder_with_the_momentum_of_the_config(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    momenta: list[float] = []
+    monkeypatch.setattr(JEPA, "update_target_encoder", lambda _, momentum: momenta.append(momentum))
+    train("vjepa2", tmp_path, "phases.pretrain.max_steps=1 phases.cooldown.max_steps=1 optimization.ema=0.9")
+
+    assert momenta == [0.9, 0.9]
 
 
 def test_lewm_clips_the_norm_of_its_gradients(tmp_path: pathlib.Path) -> None:
