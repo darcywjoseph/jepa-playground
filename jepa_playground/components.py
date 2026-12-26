@@ -1,9 +1,13 @@
 """The parts a method is built from, each chosen by name in the config."""
 
 import contextlib
+import difflib
 import functools
 import inspect
 import logging
+import pathlib
+import re
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, TypeVar, cast
 
@@ -286,17 +290,32 @@ def regularizer_arguments(name: str) -> dict[str, inspect.Parameter]:
 
 
 def setting_defaults(arguments: Mapping[str, inspect.Parameter]) -> dict[str, Any]:
-    """Returns the default of each argument as a saved config gives it back, a tuple as a list, or None without one.
+    """Returns the default of each argument as a saved config gives it back, a tuple as a list.
 
-    An argument whose default a YAML file cannot hold, such as a function, is left out: it is not a setting.
+    Without a default it is the type the argument is annotated with, or None if that is not bool, int,
+    float or str. An argument whose default a YAML file cannot hold, such as a function, is left out: it is not a
+    setting.
     """
 
-    defaults = {}
+    scalars: dict[str, type] = {kind.__name__: kind for kind in (bool, int, float, str)}
+    defaults: dict[str, Any] = {}
     for key, argument in arguments.items():
-        default = None if argument.default is argument.empty else argument.default
+        # with `from __future__ import annotations` the annotation is a string.
+        declared = scalars.get(str(getattr(argument.annotation, "__name__", argument.annotation)))
+        if argument.default is argument.empty:
+            defaults[key] = declared
+            continue
+        whole = declared is float and type(argument.default) is int  # margin: float = 1
+        default = float(argument.default) if whole else argument.default
         with contextlib.suppress(yaml.YAMLError):
             defaults[key] = yaml.safe_load(yaml.safe_dump(default))
     return defaults
+
+
+def shipped_keys(section: str) -> set[str]:
+    """Returns every key that some shipped config has in section."""
+
+    return {key for _, config in shipped_configs().values() for key in config[section]}
 
 
 def predictor_arguments(name: str) -> dict[str, inspect.Parameter]:
@@ -305,7 +324,7 @@ def predictor_arguments(name: str) -> dict[str, inspect.Parameter]:
     A setting some shipped methods have stays theirs, or LeWM, which has one token a frame, would accept block_causal.
     """
 
-    shipped = {key for _, config in shipped_configs().values() for key in config["model"]}
+    shipped = shipped_keys("model")
     arguments = constructor_arguments(PREDICTORS[name]).items()
     own = {f"predictor_{key}": argument for key, argument in arguments if key not in PREDICTOR_SIZES}
     return {f"model.{key}": argument for key, argument in own.items() if key not in shipped}
@@ -318,16 +337,24 @@ OWN_ARGUMENTS: tuple[tuple[str, Callable[[str], dict[str, inspect.Parameter]]], 
 )
 
 
+def section_of(config: dict[str, Any], name: str) -> dict[str, Any]:
+    """Returns the section of config called name, or an empty one if there is none or it is a single value."""
+
+    section = config.get(name)
+    return section if isinstance(section, dict) else {}
+
+
 def own_settings(config: dict[str, Any]) -> dict[str, Any]:
     """Returns the default of each setting that the regularisers and predictors config can pick from take, by key.
 
-    They are those of every such part, because the override that picks one may come after those that set it up.
+    They are those of every such part, because the override that picks one may come after those that set it up. One
+    without a default is as `setting_defaults` gives it.
     """
 
     found: dict[str, Any] = {}
     for key, arguments in OWN_ARGUMENTS:
         section, chooser = key.split(".")
-        if chooser in (config.get(section) or {}):
+        if chooser in section_of(config, section):
             for name in REGISTRIES[key]:
                 found |= setting_defaults(arguments(name))
     return found
@@ -366,25 +393,61 @@ def build_loss(loss_config: dict[str, Any]) -> dict[str, Any]:
 
 
 def check_regularizer_settings(loss_config: dict[str, Any]) -> None:
-    """Raises ValueError for a setting that the chosen regulariser needs and lacks or that it does not take."""
+    """Raises ValueError for a setting that the chosen regulariser needs and lacks."""
 
     name = loss_config["regularizer"]
-    taken = regularizer_arguments(name)
-    keys = {f"loss.{key}" for key in loss_config}
-    missing = [key for key, argument in taken.items() if argument.default is argument.empty and key not in keys]
+    missing = [
+        key
+        for key, argument in regularizer_arguments(name).items()
+        if argument.default is argument.empty and key.removeprefix("loss.") not in loss_config
+    ]
     if missing:
         raise ValueError(
             f"loss.regularizer is {name!r}, which needs {', '.join(missing)}. Set it on the command line or in the "
             "config file."
         )
-    # a key may be of another regulariser whose name starts with this one's: vicreg_exp_scale, of vicreg_exp.
-    own = own_settings({"loss": loss_config})
-    unknown = sorted(key for key in keys if key.startswith(f"loss.{name}_") and key not in own)
-    if unknown:
-        raise ValueError(
-            f"loss.regularizer is {name!r}, which does not take {', '.join(unknown)}. "
-            f"It takes: {', '.join(key for key in taken if key in own) or 'none'}."
-        )
+
+
+def check_misspelt_settings(config: dict[str, Any]) -> None:
+    """Raises ValueError for a key that looks like a setting of a regulariser or predictor, but that none takes.
+
+    A method of your own may have keys that only it reads, so a key that its code names is not refused.
+    """
+
+    own = own_settings(config)
+    for chooser, _ in OWN_ARGUMENTS:
+        section, name = chooser.split(".")
+        settings = section_of(config, section)
+        if name not in settings:
+            continue
+        shipped = shipped_keys(section)
+        taken = {key for key in shipped if key.startswith(f"{name}_")}
+        taken |= {key.removeprefix(f"{section}.") for key in own if key.startswith(f"{section}.")}
+        for key in sorted(map(str, settings.keys() - shipped - taken)):
+            prefixes = (f"{name}_", f"{settings[name]}_")
+            alike = key.startswith(prefixes) or difflib.get_close_matches(key, taken, cutoff=0.8)
+            folder = method_folder(config)
+            if not alike or (folder is not None and names_word(folder, key)):
+                continue
+            nor_method = "" if folder is None else f" and no code in {folder} names it"
+            raise ValueError(
+                f"Unknown config key {section}.{key}. No {name} takes it{nor_method}. The settings of a {name} under "
+                f"{section}: {', '.join(sorted(taken))}."
+            )
+
+
+def method_folder(config: dict[str, Any]) -> pathlib.Path | None:
+    """Returns the folder of the train module that the config's variant names, or None for a shipped method."""
+
+    module = sys.modules.get(str(config.get("variant")))
+    return None if module is None or module.__file__ is None else pathlib.Path(module.__file__).parent
+
+
+def names_word(folder: pathlib.Path, word: str) -> bool:
+    """Returns whether a Python file in folder, or in a folder within it, has word in its text."""
+
+    pattern = re.compile(rf"\b{re.escape(word)}\b")
+    return any(pattern.search(file.read_text("utf-8", "ignore")) for file in folder.rglob("*.py"))
 
 
 def check_regularizer_input(loss_config: dict[str, Any]) -> None:
@@ -437,7 +500,11 @@ def check_predictor(model_config: dict[str, Any], provides: str | None) -> None:
         and f"predictor_{argument.name}" not in model_config
     ]
     if missing:
-        raise ValueError(f"model.predictor is {name!r}, which needs {', '.join(missing)}, not in this method's config.")
+        own = predictor_arguments(name)
+        hint = ". Set it on the command line or in the config file."
+        if any(key not in own for key in missing):
+            hint = ", not in this method's config."
+        raise ValueError(f"model.predictor is {name!r}, which needs {', '.join(missing)}{hint}")
 
 
 def check_views(views_config: dict[str, Any]) -> None:
@@ -474,7 +541,7 @@ def record_defaults(config: dict[str, Any]) -> None:
 
     for chooser, arguments in OWN_ARGUMENTS:
         part_section, chosen = chooser.split(".")
-        settings = config.get(part_section) or {}
+        settings = section_of(config, part_section)
         if settings.get(chosen) not in REGISTRIES[chooser]:
             continue  # `check` refuses an unknown name
         taken = arguments(settings[chosen])
@@ -671,6 +738,7 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
         check_views(config["views"])
     if "regularizer" in config.get("loss", {}):
         check_regularizer_settings(config["loss"])
+    check_misspelt_settings(config)
     model = config.get("model", {})
     if "projector" in model:
         check_projector(model["projector"])

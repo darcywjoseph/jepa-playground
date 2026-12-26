@@ -172,7 +172,7 @@ def test_only_an_argument_a_config_can_set_is_a_setting(
 
     for name in ("shaped_embeddings", "shaped_step", "shaped_rest", "shaped_options", "shaped_shape", "sigreg_step"):
         assert f"error: Unknown config key loss.{name}." in refusal(capsys, "train", path, *overrides, f"loss.{name}=1")
-    assert "loss.shaped_bounds is [0.5, 2.0] in the config, so it takes 2 items, not 1: [3.0]." in refusal(
+    assert "loss.shaped_bounds is [0.5, 2.0] by default, so it takes 2 items, not 1: [3.0]." in refusal(
         capsys, "train", path, *overrides, "loss.shaped_bounds=[3.0]"
     )
 
@@ -241,10 +241,7 @@ def test_a_new_method_refuses_a_misspelt_argument_in_its_config_and_saves_the_de
     config["loss"]["hinge_std_margn"] = 0.5
     pathlib.Path("misspelt.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
 
-    assert refusal(capsys, "train", "misspelt.yaml").endswith(
-        "error: loss.regularizer is 'hinge_std', which does not take loss.hinge_std_margn. "
-        "It takes: loss.hinge_std_margin."
-    )
+    assert "error: Unknown config key loss.hinge_std_margn. " in refusal(capsys, "train", "misspelt.yaml")
     cli.main(["train", "left-out.yaml"])
     assert saved("example_fake")["hinge_std_margin"] == 1.0
 
