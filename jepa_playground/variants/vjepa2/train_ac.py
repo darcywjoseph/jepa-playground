@@ -15,7 +15,7 @@ from typing import Any, cast
 import torch
 from torchvision.utils import make_grid
 
-from jepa_playground import components, encoder, run, runtime, training, variants, views, world_model
+from jepa_playground import components, encoder, run, runtime, training, variants, world_model
 from jepa_playground.data import to_pixels
 from jepa_playground.data.episodes import Episodes
 from jepa_playground.envs import toy_world
@@ -45,7 +45,7 @@ def load_frozen_encoder(checkpoint: str | None, model_config: dict[str, Any]) ->
     return vit.requires_grad_(False).eval()
 
 
-def build_views(config: dict[str, Any]) -> views.CheckedViews:
+def build_views(config: dict[str, Any]) -> Any:
     """Returns the view maker views.type names, for windows of toy episodes."""
 
     model_config = config["model"]
@@ -270,7 +270,15 @@ def resolve(config: dict[str, Any]) -> None:
 def check(config: dict[str, Any]) -> None:
     """Raises ValueError, in one line, for views, a predictor, a rollout or shares of the run that cannot work."""
 
-    components.check_windows(config, CONDITIONING, functools.partial(training_episodes, config))
+    components.check_windows(config, CONDITIONING)
+    image_size = config["model"]["image_size"]
+    # a view maker of your own may resize the frames.
+    if config["views"]["type"] == "windows" and image_size != toy_world.SIZE:
+        raise ValueError(
+            f"model.image_size is {image_size}, but a frame of the toy world is {toy_world.SIZE} pixels wide."
+        )
+    if config["data"]["num_episodes"] < 1:
+        raise ValueError(f"data.num_episodes is {config['data']['num_episodes']}, so there is nothing to train on.")
     if config["model"]["predictor"] == "none":
         raise ValueError("model.predictor is 'none', but the predictor is all that V-JEPA 2-AC trains.")
     check_rollout_steps(config["loss"]["rollout_steps"], build_views(config).num_frames)

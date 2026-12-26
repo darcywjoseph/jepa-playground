@@ -66,6 +66,14 @@ def frames_of(values: list[float]) -> torch.Tensor:
     return torch.tensor(values).view(1, -1, 1, 1, 1).expand(-1, -1, 3, -1, -1)
 
 
+@pytest.mark.parametrize("shape", [(1, 2, 1), (1, 1, 2), (1, 3, 2), (2,)])
+def test_lewm_refuses_actions_that_are_not_one_of_its_width_for_each_latent(shape: tuple[int, ...]) -> None:
+    model = lewm(Recorder())
+
+    with pytest.raises(ValueError, match=r"actions must be \[1, 2, 2\], one for each latent"):
+        model.predict(torch.zeros(1, 2, 1), torch.zeros(shape))
+
+
 def test_vjepa2_ac_gives_its_predictor_the_action_then_the_state_of_each_frame() -> None:
     recorder = Recorder()
     model = VJEPA2AC(nn.Identity(), recorder, lambda states, actions: states + actions, 2)  # type: ignore[arg-type]
