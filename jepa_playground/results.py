@@ -42,7 +42,6 @@ WITHOUT_COLUMN = LOG_SETTINGS | {
     "runtime.compile",
     "data.num_workers",
     "logging.media_every",
-    "logging.snapshot_every",
 }
 
 

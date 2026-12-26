@@ -14,8 +14,8 @@ from typing import Any
 
 import yaml
 
-# how often a run logs and how much: this changes what a benchmark measures, but no other result.
-LOG_SETTINGS = {"logging.log_every", "logging.diagnostics_every", "logging.diagnostics"}
+# how often a run logs or saves a snapshot, and how much: this changes what a benchmark measures, but no other result.
+LOG_SETTINGS = {"logging.log_every", "logging.diagnostics_every", "logging.diagnostics", "logging.snapshot_every"}
 # the datasets whose files are the same in any data.data_dir. The folder of any other decides what is in the dataset:
 # Kinetics-400 is as many of its parts as were put there.
 DOWNLOADED_DATASETS = ("cifar10", "cifar100", "imagenette")
@@ -29,7 +29,6 @@ RESUME_MAY_CHANGE = LOG_SETTINGS | {
     "data.data_dir",
     "data.num_workers",
     "logging.media_every",
-    "logging.snapshot_every",
 }
 
 NULL_TYPES: dict[str, type] = {

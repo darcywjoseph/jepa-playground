@@ -83,6 +83,7 @@ def test_runs_with_another_data_dir_are_averaged_only_if_it_holds_the_same_downl
         ("logging.log_every", (10, 50)),
         ("logging.diagnostics_every", (10, 50)),
         ("logging.diagnostics", ("basic", "full")),
+        ("logging.snapshot_every", (None, 1)),
     ],
 )
 def test_only_benchmarks_are_kept_apart_by_how_often_and_how_much_the_run_logs(
