@@ -197,19 +197,6 @@ USED_WITH = {
     "loss.sigreg_num_slices": ("loss.regularizer", ("sigreg",)),
 }
 
-# Overrides for one side, keyed by method or by run ("ijepa sigreg"). If you rename a config key, move its override here
-# from JOBS or RUNS, old name under base and new name under branch. Move the new name back after the merge. A key that
-# keeps its name but takes its value in another form, such as a list, is done the same way. A new key goes under
-# branch, with the value that trains as the base does, until the base has it too, and then in JOBS or RUNS.
-ONLY: dict[str, dict[str, str]] = {
-    "base": {},
-    "branch": {},
-}
-
-# Runs of settings their branch added. One is skipped while the base lacks a setting it overrides, where any other run
-# fails. Once the base has them its name must go, or the script fails. ONLY does not apply to them.
-NEW: set[str] = set()
-
 # Augmentations and phases run in the order the config lists them.
 ORDERED = {"data.augmentations", "phases"}
 
@@ -218,52 +205,11 @@ def cases(methods: Iterable[str] = JOBS) -> list[tuple[str, str]]:
     return [(method, name) for method in methods for name in RUNS[method]]
 
 
-def only(run: str, side: str) -> list[str]:
-    """Returns what ONLY overrides for one side of a run."""
-
-    return [] if run in NEW else " ".join(ONLY[side].get(key, "") for key in (run.split()[0], run)).split()
-
-
-def matched(run: str) -> set[str]:
-    """Returns the keys ONLY gives the branch a value for that the base has no key for, renamed ones left out."""
-
-    old, new = ([override.partition("=") for override in only(run, side)] for side in ("base", "branch"))
-    renamed = {value for _, _, value in old}
-    return {key for key, _, value in new if value not in renamed}
-
-
-def reshaped(method: str) -> set[str]:
-    """Returns the keys ONLY gives each side of a method's runs another value for, as their form changed."""
-
-    old, new = (dict(override.split("=", 1) for override in only(method, side)) for side in ("base", "branch"))
-    return {key for key, value in old.items() if new.get(key, value) != value}
-
-
-def arguments(method: str, name: str, side: str, data: object = None) -> list[str]:
+def arguments(method: str, name: str, data: object = None) -> list[str]:
     seed = f"run.seed={101 + cases().index((method, name))}"
     return [
-        argument.replace("{data}", str(data))
-        for argument in " ".join([JOBS[method], RUNS[method][name], seed, *only(f"{method} {name}", side)]).split()
+        argument.replace("{data}", str(data)) for argument in " ".join([JOBS[method], RUNS[method][name], seed]).split()
     ]
-
-
-def lacking(config: dict[str, Any], overrides: Iterable[str]) -> list[str]:
-    """Returns the keys that overrides set and config does not have."""
-
-    has = dict(settings(config))
-    return [key for key in (override.partition("=")[0] for override in overrides) if key not in has]
-
-
-def stale(names: Iterable[str], configs: dict[str, dict[str, Any]]) -> list[str]:
-    """Returns those of names, taken from NEW, whose every setting configs has, so the base can train them."""
-
-    found = []
-    for run in sorted(names):
-        method, name = run.split()
-        shipped, *overrides = arguments(method, name, "base")
-        if not lacking(configs[shipped], overrides):
-            found.append(run)
-    return found
 
 
 def git(*args: str) -> str:
@@ -319,22 +265,15 @@ def numbers(config: dict[str, Any]) -> dict[str, float]:
     return found
 
 
-def ambiguous(
-    config: dict[str, Any],
-    shipped: Iterable[dict[str, Any]],
-    needed: Collection[str] = (),
-    matched: Collection[str] = (),
-) -> list[str]:
+def ambiguous(config: dict[str, Any], shipped: Iterable[dict[str, Any]], needed: Collection[str] = ()) -> list[str]:
     """Returns a line for each number in config that code could misread and still train the same.
 
     Args:
         needed: keys whose value may ship.
-        matched: keys left out, as only one value trains as the base does.
     """
 
     # Results don't depend on the number of workers.
-    skipped = {"data.num_workers", *matched}
-    found = {key: value for key, value in numbers(config).items() if key.partition("[")[0] not in skipped}
+    found = {key: value for key, value in numbers(config).items() if key != "data.num_workers"}
     chosen = dict(settings(config))
     unused = {key for key, (chooser, choices) in USED_WITH.items() if chosen.get(chooser, choices[0]) not in choices}
     lines = [
@@ -352,22 +291,13 @@ def ambiguous(
 
 
 def compare_configs(base: dict[str, Any], branch: dict[str, Any]) -> tuple[bool, str, list[str]]:
-    """Returns whether the settings both sides ship are equal, a summary, and a line per setting not compared.
-
-    Those are the settings only one side has and the `reshaped` ones.
-    """
+    """Returns whether the settings both sides ship are equal, a summary, and a line per setting only one side has."""
 
     shared = sorted(base.keys() & branch.keys())
     old, new = (
         {f"{name} {key}": value for name in shared for key, value in settings(side[name])} for side in (base, branch)
     )
-    changed = [
-        found
-        for name in shared
-        for key in sorted(reshaped(str(base[name].get("variant"))))
-        if (found := f"{name} {key}") in old and found in new
-    ]
-    both = [key for key in old if key in new and key not in changed]
+    both = [key for key in old if key in new]
     # repr, because True == 1 and NaN != NaN.
     differences = [
         f"{key} is {old[key]} on the base and {new[key]} on the branch"
@@ -377,21 +307,17 @@ def compare_configs(base: dict[str, Any], branch: dict[str, Any]) -> tuple[bool,
     if not both:
         differences.append("no setting in common")
 
-    alone = (
-        [
-            f"only on the {side}: {name}"
-            for side, names, others in (("base", base, branch), ("branch", branch, base))
-            for name in names
-            if name not in others
-        ]
-        + [
-            f"only on the {side}: {key}, {value}"
-            for side, values, others in (("base", old, new), ("branch", new, old))
-            for key, value in values.items()
-            if key not in others
-        ]
-        + [f"in another form: {key}, {old[key]} on the base and {new[key]} on the branch" for key in changed]
-    )
+    alone = [
+        f"only on the {side}: {name}"
+        for side, names, others in (("base", base, branch), ("branch", branch, base))
+        for name in names
+        if name not in others
+    ] + [
+        f"only on the {side}: {key}, {value}"
+        for side, values, others in (("base", old, new), ("branch", new, old))
+        for key, value in values.items()
+        if key not in others
+    ]
     line = "; ".join(
         ["differs", *differences] if differences else [f"same, {len(both)} settings in {len(shared)} files"]
     )
@@ -516,7 +442,6 @@ def main() -> None:
     folder = args.data.resolve()
     failed: list[str] = []
     skipped: list[str] = []
-    untrained: list[str] = []
     with tempfile.TemporaryDirectory(prefix="identity-") as directory:
         temporary = pathlib.Path(directory).resolve()
         trees = {"base": temporary / "tree", "branch": ROOT}
@@ -547,20 +472,9 @@ def main() -> None:
                 failed.append("configs")
             print(f"{'configs':<20} {line}", flush=True)
 
-            listed = stale(NEW, configs["base"])
-            if listed:
-                failed.append("NEW")
-                print(f"{'NEW':<20} lists runs the base can train, so take them out: {', '.join(listed)}", flush=True)
-
             runs = {}
             for method, name in cases(args.methods):
                 run = f"{method} {name}"
-                shipped, *overrides = arguments(method, name, "base")
-                new = lacking(configs["base"][shipped], overrides) if run in NEW else []
-                if new:
-                    untrained.append(run)
-                    print(f"{run:<20} SKIPPED, the base has no {', '.join(new)}", flush=True)
-                    continue
                 found = {pattern: min(folder.glob(pattern), default=None) for pattern in DATA.get(run, ())}
                 missing = [pattern for pattern, match in found.items() if match is None]
                 if missing:
@@ -575,13 +489,11 @@ def main() -> None:
                         sample_kinetics(part, data)
                     code = "from jepa_playground.cli import main; main()"
                     path = temporary / side / method / name
-                    runs[run, side] = pool.submit(
-                        python, tree, path, code, "train", *arguments(method, name, side, data)
-                    )
+                    runs[run, side] = pool.submit(python, tree, path, code, "train", *arguments(method, name, data))
 
             for method, name in cases(args.methods):
                 run = f"{method} {name}"
-                if run in (*skipped, *untrained):
+                if run in skipped:
                     continue
                 results = {side: runs[run, side].result() for side in trees}
                 errors = {side: result.stderr for side, result in results.items() if result.returncode}
@@ -596,7 +508,6 @@ def main() -> None:
                         yaml.safe_load(trained.read_text()),
                         configs["branch"].values(),
                         NEEDED.get(run, ()),
-                        matched(run),
                     )
                     if unclear:
                         same, line = False, f"{line}, but could have missed a change: {'; '.join(unclear)}"
@@ -608,11 +519,8 @@ def main() -> None:
     print(f"FAILED: {', '.join(failed)}." if failed else f"All {len(runs) // 2} runs are the same.")
     if skipped:
         print(f"SKIPPED {len(skipped)} runs, so nothing checked the code that reads their data: {', '.join(skipped)}.")
-    if untrained:
-        print(f"SKIPPED {len(untrained)} runs the base cannot train, so nothing checked them: {', '.join(untrained)}.")
     if alone:
-        print("NOT COMPARED, as one side lacks them or has them in another form. Check that its code does what the")
-        print("value on the other side says:")
+        print("NOT COMPARED, as one side lacks them. Check that its code does what the value on the other side says:")
         print(*(f"    {name}" for name in alone), sep="\n")
     sys.exit(bool(failed))
 
