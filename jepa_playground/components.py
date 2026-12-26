@@ -4,6 +4,8 @@ import contextlib
 import functools
 import inspect
 import logging
+import re
+import types
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, TypeVar, cast
 
@@ -285,6 +287,20 @@ def regularizer_arguments(name: str) -> dict[str, inspect.Parameter]:
     return {f"loss.{name}_{a.name}": a for a in by_name if a not in by_position[:2]}
 
 
+def setting_types(argument: inspect.Parameter, default: Any) -> tuple[type, ...]:
+    """Returns the types a setting takes, the one to convert to first, or none if it takes any value as written."""
+
+    # with `from __future__ import annotations` the annotation is a string.
+    written = argument.annotation
+    text = written if isinstance(written, str) else inspect.formatannotation(written)
+    if written is argument.empty and default is not None:
+        return (int, float) if type(default) is int else (type(default),)
+    optional = re.fullmatch(r"(?:\w+\.)*Optional\[(.*)\]", text)
+    names = {name.strip() for name in (f"{optional[1]} | None" if optional else text).split("|")}
+    nullable = (types.NoneType,) if "None" in names or argument.default is None else ()
+    return next(((kind, *nullable) for kind in (bool, int, float, str) if names - {"None"} == {kind.__name__}), ())
+
+
 def setting_defaults(arguments: Mapping[str, inspect.Parameter]) -> dict[str, Any]:
     """Returns the default of each argument as a saved config gives it back, a tuple as a list, or None without one.
 
@@ -294,6 +310,8 @@ def setting_defaults(arguments: Mapping[str, inspect.Parameter]) -> dict[str, An
     defaults = {}
     for key, argument in arguments.items():
         default = None if argument.default is argument.empty else argument.default
+        if type(default) is int and setting_types(argument, default)[:1] == (float,):  # margin: float = 1
+            default = float(default)
         with contextlib.suppress(yaml.YAMLError):
             defaults[key] = yaml.safe_load(yaml.safe_dump(default))
     return defaults
@@ -318,18 +336,20 @@ OWN_ARGUMENTS: tuple[tuple[str, Callable[[str], dict[str, inspect.Parameter]]], 
 )
 
 
-def own_settings(config: dict[str, Any]) -> dict[str, Any]:
-    """Returns the default of each setting that the regularisers and predictors config can pick from take, by key.
+def own_settings(config: dict[str, Any]) -> dict[str, tuple[type, ...]]:
+    """Returns the `setting_types` of each setting of the regularisers and predictors config can pick from, by key.
 
     They are those of every such part, because the override that picks one may come after those that set it up.
     """
 
-    found: dict[str, Any] = {}
+    found: dict[str, tuple[type, ...]] = {}
     for key, arguments in OWN_ARGUMENTS:
         section, chooser = key.split(".")
-        if chooser in (config.get(section) or {}):
-            for name in REGISTRIES[key]:
-                found |= setting_defaults(arguments(name))
+        if isinstance(config.get(section), dict) and chooser in config[section]:
+            # predictors share their keys, so the chosen one comes last.
+            for name in sorted(REGISTRIES[key], key=lambda name: name == config[section][chooser]):
+                taken = arguments(name)
+                found |= {each: setting_types(taken[each], value) for each, value in setting_defaults(taken).items()}
     return found
 
 
@@ -366,7 +386,7 @@ def build_loss(loss_config: dict[str, Any]) -> dict[str, Any]:
 
 
 def check_regularizer_settings(loss_config: dict[str, Any]) -> None:
-    """Raises ValueError for a setting that the chosen regulariser needs and lacks or that it does not take."""
+    """Raises ValueError for a setting that the chosen regulariser needs and lacks."""
 
     name = loss_config["regularizer"]
     taken = regularizer_arguments(name)
@@ -376,14 +396,6 @@ def check_regularizer_settings(loss_config: dict[str, Any]) -> None:
         raise ValueError(
             f"loss.regularizer is {name!r}, which needs {', '.join(missing)}. Set it on the command line or in the "
             "config file."
-        )
-    # a key may be of another regulariser whose name starts with this one's: vicreg_exp_scale, of vicreg_exp.
-    own = own_settings({"loss": loss_config})
-    unknown = sorted(key for key in keys if key.startswith(f"loss.{name}_") and key not in own)
-    if unknown:
-        raise ValueError(
-            f"loss.regularizer is {name!r}, which does not take {', '.join(unknown)}. "
-            f"It takes: {', '.join(key for key in taken if key in own) or 'none'}."
         )
 
 
