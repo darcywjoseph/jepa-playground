@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 import torch
+import yaml
 from torch import nn
 
 from jepa_playground import collect, components, targets, training, variants
@@ -23,7 +24,7 @@ from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.lewm.model import LeWM
 from jepa_playground.variants.vjepa2 import train_ac
 from jepa_playground.variants.vjepa2.model_ac import VJEPA2AC
-from tests.conftest import randomise, run_cli
+from tests.conftest import randomise, read_jsonl, run_cli, shipped_config
 from tests.test_bench import tiny_config
 from tests.test_resume import lewm_overrides
 from tests.test_train_smoke import LEWM_CONFIG, run_main
@@ -360,6 +361,36 @@ def test_a_predictor_registered_from_outside_is_checked_and_built_like_a_shipped
     assert {name.split(".")[3] for name in weights if name.startswith("predictor.transformer.layers.")} == {"0", "1"}
     with pytest.raises(ValueError, match="'halved', which needs model.predictor_num_heads"):
         components.check_predictor({"predictor": "halved", "predictor_depth": 2}, "conditioning")
+
+
+def test_an_argument_of_a_predictor_registered_from_outside_is_a_setting_that_the_run_saves(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setitem(components.PREDICTORS, "halved", Halved)
+    overrides = [*lewm_overrides(tmp_path), "model.predictor=halved"]
+
+    with pytest.raises(SystemExit):
+        run_main(monkeypatch, training.main, LEWM_CONFIG, [*overrides, "model.predictor_scal=0.1"])
+    assert "error: Unknown config key model.predictor_scal. Keys under model: " in capsys.readouterr().err
+    assert not (tmp_path / "runs").exists()
+
+    # LeWM has one token a frame and block_causal reads several, so the setting it lacks must stay refused.
+    with pytest.raises(ValueError, match=r"^Unknown config key model\.predictor_dimension\."):
+        shipped_config(LEWM_CONFIG, ["model.predictor=block_causal", "model.predictor_dimension=64"])
+
+    copied = shipped_config(LEWM_CONFIG, [*overrides, "model.predictor_scale=2"])
+    (tmp_path / "mine.yaml").write_text(yaml.safe_dump(copied, sort_keys=False))
+    run_main(monkeypatch, training.main, LEWM_CONFIG, [*overrides, "run.name=default"])
+    run_main(monkeypatch, training.main, LEWM_CONFIG, ["model.predictor_scale=2", *overrides, "run.name=typed"])
+    run_main(monkeypatch, training.main, str(tmp_path / "mine.yaml"), ["run.name=copied"])
+
+    scales, losses = {}, {}
+    for name in ("default", "typed", "copied"):
+        path = tmp_path / "runs" / name
+        scales[name] = yaml.safe_load((path / "config.yaml").read_text())["model"]["predictor_scale"]
+        losses[name] = [record["loss"] for record in read_jsonl(path / "metrics.jsonl") if "loss" in record]
+    assert scales == {"default": 0.5, "typed": 2.0, "copied": 2.0}
+    assert losses["typed"] == losses["copied"] != losses["default"]
 
 
 def test_a_lewm_run_without_a_predictor_trains_and_rolls_out_but_refuses_to_plan(

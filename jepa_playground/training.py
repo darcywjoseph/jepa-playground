@@ -72,14 +72,14 @@ def check_logging(config: dict[str, Any]) -> None:
 
 
 def resolve(config: dict[str, Any]) -> None:
-    """Sets, in place, what the config takes from elsewhere: its method's `resolve` and its view maker's defaults.
+    """Sets, in place, what the config takes from elsewhere: its method's `resolve` and the defaults of its parts.
 
     Raises:
         ValueError: if the method cannot read its settings, or the view maker or one of its defaults cannot be used.
     """
 
     variants.method(config).resolve(config)
-    components.record_view_defaults(config)
+    components.record_defaults(config)
 
 
 def read_config(path: str, overrides: Sequence[str] = ()) -> dict[str, Any]:
@@ -141,12 +141,12 @@ def main(description: str | None = "Trains the method the config's variant key n
 def start(config: dict[str, Any]) -> tuple[torch.device, runtime.Settings, pathlib.Path]:
     """Returns the device, the runtime settings in effect and the run directory, started or resumed.
 
-    Also shows the run's progress lines, as `configure_logging` does, and records the defaults of the config's view
-    maker in config, for a train called from Python.
+    Also shows the run's progress lines, as `configure_logging` does, and records the defaults of the config's
+    parts in config, for a train called from Python.
     """
 
     configure_logging()
-    components.record_view_defaults(config)
+    components.record_defaults(config)
     check_logging(config)
     device = runtime.pick_device(config["runtime"]["device"])
     settings = runtime.setup(device, config["runtime"])

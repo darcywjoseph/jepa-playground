@@ -121,7 +121,7 @@ def describe(key: str) -> list[str]:
     column = max(map(len, taking)) + 4
     wrap = functools.partial(textwrap.wrap, width=WIDTH, subsequent_indent=" " * column, break_on_hyphens=False)
     for name, some in taking.items():
-        lines += wrap(contract(key, name), initial_indent=f"  {name}".ljust(column))
+        lines += wrap(contract(key, name), initial_indent=f"  {name}".ljust(column)) or [f"  {name}"]
         if set(taking.values()) != {"all"}:
             lines += wrap(f"for {some}", initial_indent=" " * column)
     if key in components.TAKES_OUTSIDE:
