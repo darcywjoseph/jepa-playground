@@ -13,7 +13,7 @@ Log step:
 
 Diagnostics:
     The extra time of a step that also runs the diagnostics. Every second log step does, and each is compared with
-    the log step after it.
+    the log step after it. Fake inputs are repeated up to the number a run measures if its data holds out enough.
 
     The shares of training assume the config's logging.log_every and logging.diagnostics_every. They leave out
     waiting for data, checkpoints, the kNN check and the images of logging.media_every. What the diagnostics measure,
@@ -231,6 +231,12 @@ def time_log_steps(
     def stop(*_: Any) -> None:
         raise UntimedStep
 
+    held_out_inputs = training.held_out_inputs
+
+    def enough_inputs(config: dict[str, Any], load_split: Any, count: int, phase: str | None = None) -> torch.Tensor:
+        found = held_out_inputs(config, load_split, count, phase)
+        return found[torch.arange(count) % len(found)]
+
     config = copy.deepcopy(config)
     config["data"]["fake_data"] = True
     config["logging"].update(log_every=2, diagnostics_every=4, media_every=None)
@@ -240,7 +246,9 @@ def time_log_steps(
     # diagnostics, and here it would be one of the plain ones.
     with (
         tempfile.TemporaryDirectory() as directory,
-        mock.patch.multiple(training, steps=timed_steps, total_steps=lambda *_, **__: total + 1),
+        mock.patch.multiple(
+            training, steps=timed_steps, total_steps=lambda *_, **__: total + 1, held_out_inputs=enough_inputs
+        ),
         contextlib.suppress(UntimedStep),
         register_optimizer_step_pre_hook(stop) as untimed,
     ):
