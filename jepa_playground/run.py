@@ -119,19 +119,19 @@ def check_resume(config: dict[str, Any]) -> bool:
     if missing:
         raise ValueError(f"run.resume=true found a checkpoint in {path}, but no {' or '.join(missing)} to resume with.")
     saved = yaml.safe_load((path / "config.yaml").read_text())
-    key = first_difference(config, saved)
+    key = _first_difference(config, saved)
     if key is not None:
         raise ValueError(f"run.resume=true needs the config {path} started with, but {key} differs from it.")
     return True
 
 
-def first_difference(config: dict[str, Any], saved: dict[str, Any], prefix: str = "") -> str | None:
+def _first_difference(config: dict[str, Any], saved: dict[str, Any], prefix: str = "") -> str | None:
     """Returns the first dotted key outside RESUME_MAY_CHANGE whose value differs, or None."""
 
     for name in [*config, *(name for name in saved if name not in config)]:
         key, value, saved_value = prefix + name, config.get(name), saved.get(name)
         if isinstance(value, dict) and isinstance(saved_value, dict):
-            found = first_difference(value, saved_value, f"{key}.")
+            found = _first_difference(value, saved_value, f"{key}.")
             if found is not None:
                 return found
         elif compared(key, value) != compared(key, saved_value) and key not in RESUME_MAY_CHANGE:

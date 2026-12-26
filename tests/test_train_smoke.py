@@ -230,37 +230,54 @@ def assert_trained_with_ema(model: nn.Module, start: State, end: State) -> None:
         assert not torch.equal(end[name], end[context_name]), f"{name} does not lag the context encoder"
 
 
-def test_ijepa_trains_max_steps_and_saves_a_checkpoint_that_loads(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize(
+    ("module", "relative_path", "model_config", "last_epoch"),
+    [
+        (ijepa_train, IJEPA_CONFIG, TINY_IMAGE_MODEL, 0),
+        (vjepa_train, VJEPA_CONFIG, {"num_frames": 4, **TINY_VIDEO_MODEL}, 1),
+    ],
+    ids=["ijepa", "vjepa"],
+)
+def test_a_masked_method_trains_max_steps_and_saves_a_checkpoint_that_loads(
+    module: Any,
+    relative_path: str,
+    model_config: dict[str, Any],
+    last_epoch: int,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     no_data = tmp_path / "no-data"
     config = shipped_config(
-        IJEPA_CONFIG,
+        relative_path,
         as_overrides(
             {
                 "runtime": {"device": "cpu"},
                 "data": {"data_dir": str(no_data), "batch_size": 4, "num_workers": 0, "fake_data": True},
-                "model": TINY_IMAGE_MODEL,
-                "optimization": {"max_steps": STEPS},
+                "model": model_config,
+                "optimization": {"epochs": 2, "max_steps": STEPS},
                 "run": {"dir": str(tmp_path / "runs")},
                 "logging": {"log_every": 1, "diagnostics_every": 1},
             }
         ),
     )
-    built = record_builds(monkeypatch, ijepa_train, "JEPA")
+    built = record_builds(monkeypatch, module, "build_model")
 
     caplog.set_level(logging.INFO)
 
-    model = ijepa_train.train(config)
+    model = module.train(config)
 
     assert isinstance(model, JEPA)
     assert_finite(model)
     checkpoint = load_checkpoint(run.run_dir(config) / "ckpt.pt", {"model", "optimizer", "epoch", "step", "config"})
-    assert checkpoint["epoch"] == 0
+    assert checkpoint["epoch"] == last_epoch
     assert checkpoint["config"] == config
     assert same_state(checkpoint["model"], model.state_dict())
-    ijepa_train.build_model(config).load_state_dict(checkpoint["model"], strict=True)
+    module.build_model(config).load_state_dict(checkpoint["model"], strict=True)
     assert_trained_with_ema(model, start=built[0][1], end=checkpoint["model"])
+    if module is vjepa_train:
+        assert torch.equal(built[0][1]["predictor.mask_token"], torch.zeros_like(built[0][1]["predictor.mask_token"]))
+        assert len(checkpoint["model"]["predictor.mask_token"]) == len(config["views"]["num_target_blocks"]) == 2
     output = "\n".join(caplog.messages)
     pattern = r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+) prediction_loss (\S+)$"
     assert len(logged_steps(output, pattern)) == STEPS
@@ -268,7 +285,8 @@ def test_ijepa_trains_max_steps_and_saves_a_checkpoint_that_loads(
     records, collapse = run_records(config)
     assert [record["step"] for record in collapse] == list(range(STEPS))
     assert [record["step"] for record in records] == list(range(STEPS))
-    assert [record["wd"] for record in records] == pytest.approx(cosine_weight_decay(config, STEPS))
+    schedule_steps = round(STEPS * config["optimization"].get("schedule_scale", 1))
+    assert [record["wd"] for record in records] == pytest.approx(cosine_weight_decay(config, schedule_steps))
     assert_collapse_metrics(collapse, config["model"]["embedding_dimension"])
     assert not no_data.exists()
 
@@ -578,23 +596,22 @@ def test_full_diagnostics_add_to_what_basic_logs_and_change_neither_its_values_n
     }
 
 
-@pytest.mark.parametrize("variant", COLLAPSE_RUNS)
-def test_an_unknown_level_of_diagnostics_is_refused_before_the_run_directory_is_made(
-    variant: str, tmp_path: pathlib.Path
+@pytest.mark.parametrize(
+    ("variant", "override", "message"),
+    [
+        ("ijepa", "logging.diagnostics=all", "logging.diagnostics is 'all'. Set it to basic or full."),
+        ("ijepa", "logging.diagnostics_every=-2", "logging.diagnostics_every is -2. Set it "),
+        *(
+            (variant, "logging.diagnostics_every=0", "logging.diagnostics_every is 0. Set it ")
+            for variant in COLLAPSE_RUNS
+        ),
+    ],
+)
+def test_a_train_called_from_python_refuses_diagnostics_that_cannot_work_before_the_run_directory_is_made(
+    variant: str, override: str, message: str, tmp_path: pathlib.Path
 ) -> None:
-    with pytest.raises(ValueError, match=r"^logging\.diagnostics is 'all'\. Set it to basic or full\.$"):
-        collapse_run(variant, tmp_path, 1, "logging.diagnostics=all")
-
-    assert not (tmp_path / "runs").exists()
-
-
-@pytest.mark.parametrize("variant", COLLAPSE_RUNS)
-@pytest.mark.parametrize("every", [0, -2])
-def test_a_diagnostics_interval_below_one_is_refused_before_the_run_directory_is_made(
-    every: int, variant: str, tmp_path: pathlib.Path
-) -> None:
-    with pytest.raises(ValueError, match=rf"^logging\.diagnostics_every is {every}\. Set it "):
-        collapse_run(variant, tmp_path, 1, f"logging.diagnostics_every={every}")
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}"):
+        collapse_run(variant, tmp_path, 1, override)
 
     assert not (tmp_path / "runs").exists()
 
@@ -624,52 +641,6 @@ def test_a_run_that_raises_leaves_no_hook_on_its_model(
         module.train(config)
 
     assert not any(part._forward_hooks for part in models[0].modules())
-
-
-def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loads(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    no_data = tmp_path / "no-data"
-    config = shipped_config(
-        VJEPA_CONFIG,
-        as_overrides(
-            {
-                "runtime": {"device": "cpu"},
-                "data": {"data_dir": str(no_data), "batch_size": 4, "num_workers": 0, "fake_data": True},
-                "model": {"num_frames": 4, **TINY_VIDEO_MODEL},
-                "optimization": {"epochs": 2, "max_steps": STEPS},
-                "run": {"dir": str(tmp_path / "runs")},
-                "logging": {"log_every": 1, "diagnostics_every": 1},
-            }
-        ),
-    )
-    built = record_builds(monkeypatch, vjepa_train, "build_model")
-
-    caplog.set_level(logging.INFO)
-
-    model = vjepa_train.train(config)
-
-    assert isinstance(model, JEPA)
-    assert_finite(model)
-    checkpoint = load_checkpoint(run.run_dir(config) / "ckpt.pt", {"model", "optimizer", "epoch", "step", "config"})
-    assert checkpoint["epoch"] == 1
-    assert checkpoint["config"] == config
-    assert same_state(checkpoint["model"], model.state_dict())
-    vjepa_train.build_model(config).load_state_dict(checkpoint["model"], strict=True)
-    assert_trained_with_ema(model, start=built[0][1], end=checkpoint["model"])
-    assert torch.equal(built[0][1]["predictor.mask_token"], torch.zeros_like(built[0][1]["predictor.mask_token"]))
-    assert len(checkpoint["model"]["predictor.mask_token"]) == len(config["views"]["num_target_blocks"]) == 2
-    output = "\n".join(caplog.messages)
-    pattern = r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+) prediction_loss (\S+)$"
-    assert len(logged_steps(output, pattern)) == STEPS
-    assert len(logged_steps(output, "^" + COLLAPSE)) == STEPS
-    records, collapse = run_records(config)
-    assert [record["step"] for record in collapse] == list(range(STEPS))
-    assert [record["step"] for record in records] == list(range(STEPS))
-    schedule_steps = round(STEPS * config["optimization"]["schedule_scale"])
-    assert [record["wd"] for record in records] == pytest.approx(cosine_weight_decay(config, schedule_steps))
-    assert_collapse_metrics(collapse, config["model"]["embedding_dimension"])
-    assert not no_data.exists()
 
 
 class VJEPA2Run(NamedTuple):
@@ -881,19 +852,6 @@ def test_vjepa2_ac_stops_at_max_steps(tmp_path: pathlib.Path) -> None:
     assert [record["step"] for record in run_records(ac.config)[0]] == [0, 1]
 
 
-@pytest.mark.parametrize("rollout_steps", [0, 4])
-def test_vjepa2_ac_refuses_a_rollout_the_windows_cannot_hold_before_starting_a_run(
-    rollout_steps: int, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    overrides = [*ac_overrides(tmp_path, None), f"loss.rollout_steps={rollout_steps}"]
-    with pytest.raises(SystemExit) as exit_info:
-        run_main(monkeypatch, training.main, AC_CONFIG, overrides)
-
-    assert exit_info.value.code == 2
-    assert f"loss.rollout_steps is {rollout_steps}, but a window of 4 frames" in capsys.readouterr().err
-    assert not (tmp_path / "runs").exists()
-
-
 def train_tiny_ijepa(tmp_path: pathlib.Path, name: str, seed: int) -> State:
     """Trains a tiny I-JEPA for 2 steps as run name and returns its final weights."""
 
@@ -1091,11 +1049,13 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
             (AC_CONFIG, ["encoder_checkpoint=null", override], message)
             for override, message in (
                 ("model.predictor=none", "'none', but the predictor is all that V-JEPA 2-AC trains."),
-                ("model.predictor=transformer", "'transformer', which requires positions, but this method has condit"),
+                ("loss.prediction=huber", "loss.prediction is 'huber'; use one of: "),
                 ("model.predictor_dropout=0.1", "Unknown config key model.predictor_dropout."),
                 ("views.type=augmented", "'augmented', which does not take views.num_frames."),
                 ("views.num_frames=1", "'windows', whose num_frames is 1, but a window needs at least 2"),
                 ("views.num_frames=2", "loss.rollout_steps is 2, but a window of 2 frames has 1 to predict; use 1 to"),
+                ("loss.rollout_steps=0", "loss.rollout_steps is 0, but a window of 8 frames"),
+                ("loss.rollout_steps=8", "loss.rollout_steps is 8, but a window of 8 frames"),
                 ("model.image_size=32", "image_size is 32, but a frame of the toy world is 64 pixels wide."),
                 ("data.num_episodes=0", "data.num_episodes is 0, so there is nothing to train on."),
                 ("data.num_frames=8", "Unknown config key data.num_frames."),
@@ -1189,6 +1149,10 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
                 "loss.regularizer_input",
             )
         ),
+        (LEWM_CONFIG, ["data.path=missing.lance"], "data.path is"),
+        (AC_CONFIG, ["encoder_checkpoint=missing.pt"], "encoder_checkpoint is"),
+        (VJEPA2_CONFIG, ["pretrain_checkpoint=missing.pt"], "pretrain_checkpoint is"),
+        (IJEPA_CONFIG, ["run.seed=-1"], "run.seed is"),
         ("ijepa/configs/missing.yaml", [], "is neither a file nor the name of a shipped config"),
     ],
 )
@@ -1260,36 +1224,6 @@ def test_a_taken_run_name_exits_with_one_line_naming_the_run_directory(
     assert usage.startswith("usage: main")
     assert error.startswith(f"main: error: {taken} already holds a run")
     assert "run.name=" in error and "run.resume=true" in error
-
-
-@pytest.mark.parametrize(
-    ("main", "relative_path", "overrides", "error"),
-    [
-        (training.main, LEWM_CONFIG, ["data.fake_data=false", "data.path={tmp}/missing.lance"], "data.path"),
-        (training.main, AC_CONFIG, ["encoder_checkpoint={tmp}/missing.pt"], "encoder_checkpoint"),
-        (training.main, VJEPA2_CONFIG, ["pretrain_checkpoint={tmp}/missing.pt"], "pretrain_checkpoint"),
-        (training.main, IJEPA_CONFIG, ["run.seed=-1"], "run.seed"),
-    ],
-)
-def test_a_setting_that_cannot_work_exits_before_the_run_directory_is_made(
-    main: Callable[[], None],
-    relative_path: str,
-    overrides: list[str],
-    error: str,
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    common = [f"run.dir={tmp_path}/runs", "runtime.device=cpu"]
-
-    with pytest.raises(SystemExit) as exit_info:
-        run_main(
-            monkeypatch, main, relative_path, [*common, *(override.format(tmp=tmp_path) for override in overrides)]
-        )
-
-    assert exit_info.value.code == 2
-    assert capsys.readouterr().err.splitlines()[-1].startswith(f"main: error: {error} is")
-    assert not (tmp_path / "runs").exists()
 
 
 def test_a_train_command_prints_its_progress_and_last_line_on_stdout(tmp_path: pathlib.Path) -> None:

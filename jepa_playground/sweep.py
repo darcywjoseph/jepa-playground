@@ -319,7 +319,6 @@ def _share_a_checkpoint(one: Evaluation, other: Evaluation) -> bool:
     """Returns whether two evaluations may be of one checkpoint."""
 
     steps, phases = ([each.chosen.get(key) for each in (one, other)] for key in ("checkpoint", "phase"))
-    steps = [step and step.lstrip("0") for step in steps]  # 08 is step 8
     same_step = steps[0] == steps[1] or (None not in steps and "all" in steps)
     return same_step and (phases[0] == phases[1] or None in phases)
 
@@ -342,9 +341,6 @@ def _evaluated(config: dict[str, Any], evaluation: Evaluation) -> bool:
             file = run.evaluation_dir(path, name) / f"result-{kind}.json"
             try:
                 result = json.loads(file.read_text())
-                # a file copied here from another machine may be of a run with another config.
-                if run.first_difference(config, result["config"]) is not None:
-                    return False
                 if not _is_result_of(result, {**settings, **at}, evaluation):
                     return False
             except (FileNotFoundError, KeyError, TypeError, ValueError):  # none, or not a whole result

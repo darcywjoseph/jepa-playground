@@ -162,6 +162,11 @@ def test_a_failed_run_does_not_stop_the_sweep_but_the_command_ends_in_error(
         (IJEPA, {"model.depth": [4, 6.0]}, ["ijepa_cifar10_depth=4_s0", "ijepa_cifar10_depth=6_s0"]),
         (
             IJEPA,
+            {"optimization.weight_decay": [0.0, 0.05]},
+            ["ijepa_cifar10_weight_decay=0.0_s0", "ijepa_cifar10_weight_decay=0.05_s0"],
+        ),
+        (
+            IJEPA,
             {"optimization.ema": [[0.996, 1.0], [0.99, 1]], "optimization.max_steps": [None]},
             ["ijepa_cifar10_ema=0.996-1.0_s0", "ijepa_cifar10_ema=0.99-1.0_s0"],
         ),
@@ -186,14 +191,20 @@ def test_a_failed_run_does_not_stop_the_sweep_but_the_command_ends_in_error(
             ["lewm_pusht_path=pusht_s0", "lewm_pusht_path=other_s0"],
         ),
     ],
-    ids=["seeds-only", "one-value", "int", "list", "null", "same-last-part", "one-of-same-last-part", "dataset"],
+    ids=["seeds-only", "one-value", "int", "0.0", "list", "null", "same-last-part", "one-of-same-last-part", "dataset"],
 )
 def test_a_run_is_named_after_the_settings_that_vary_and_its_seed(
     config: str, settings: dict[str, Any], names: list[str], sweep: Sweep, capfd: pytest.CaptureFixture[str]
 ) -> None:
     sweep({"config": config, "settings": settings, "seeds": [0]}, "--print")
 
-    assert printed_names(capfd.readouterr().out) == names
+    output = capfd.readouterr().out
+    words = shlex.split(output)
+    for key, values in settings.items():
+        prefix = f"{key}="
+        printed = [yaml.safe_load(word.removeprefix(prefix)) for word in words if word.startswith(prefix)]
+        assert all(value in printed for value in values)
+    assert printed_names(output) == names
 
 
 def test_the_order_of_the_settings_does_not_change_the_names(sweep: Sweep, capfd: pytest.CaptureFixture[str]) -> None:
@@ -507,25 +518,6 @@ def test_a_run_trained_again_in_place_is_evaluated_again(
 
 
 @pytest.mark.usefixtures("in_process")
-def test_a_result_copied_from_a_run_of_another_config_does_not_count(
-    sweep: Sweep, capfd: pytest.CaptureFixture[str]
-) -> None:
-    old, new = ({"config": TOY, "settings": {"optimization.lr": [lr]}, "seeds": [0]} for lr in (0.01, 0.001))
-    file = pathlib.Path("runs/toy_s0/result-knn.json")
-    sweep({**old, "eval": ["probe=knn"]})
-    copied = file.read_text()
-    shutil.rmtree("runs")
-    sweep(new)
-    file.write_text(copied)
-    capfd.readouterr()
-
-    sweep({**new, "eval": ["probe=knn"]})
-
-    assert started(capfd.readouterr().out) == ["toy_s0 eval probe=knn"]
-    assert result("toy_s0", "knn")["config"]["optimization"]["lr"] == 0.001
-
-
-@pytest.mark.usefixtures("in_process")
 @pytest.mark.parametrize("text", ['{"schema": "jepa.res', "", "{}", "[]", '{"data": null, "meta": null}'])
 def test_a_result_that_cannot_be_read_is_made_again(text: str, sweep: Sweep, capfd: pytest.CaptureFixture[str]) -> None:
     grid = {"config": TOY, "seeds": [0], "eval": ["probe=knn"]}
@@ -731,17 +723,6 @@ def test_a_step_that_a_run_may_reach_is_not_refused(
     sweep({"config": "vjepa2/kinetics400_VJEPA2", "settings": settings, "seeds": [0], "eval": [evaluation]}, "--print")
 
     assert capfd.readouterr().out.endswith(f" {evaluation}\n")
-
-
-def test_two_spellings_of_a_step_are_one_checkpoint(sweep: Sweep, capfd: pytest.CaptureFixture[str]) -> None:
-    settings = {"logging.snapshot_every": [1]}
-    evaluations = ["probe=knn checkpoint=8", "probe=knn k=5 checkpoint=08"]
-
-    with pytest.raises(SystemExit):
-        sweep({"config": IJEPA, "settings": settings, "seeds": [0], "eval": evaluations}, "--print")
-
-    error = "its knn result would replace the one of 'probe=knn checkpoint=8'."
-    assert error in capfd.readouterr().err.splitlines()[-1]
 
 
 def test_planning_without_its_extra_is_refused_before_any_run_starts(

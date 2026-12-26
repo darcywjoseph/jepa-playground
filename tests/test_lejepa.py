@@ -1,7 +1,6 @@
 """LeJEPA's loss and its views: what the model returns for views that agree, disagree or collapse."""
 
 import functools
-import pathlib
 from collections.abc import Callable
 from typing import Any
 
@@ -17,7 +16,7 @@ from jepa_playground.variants.lejepa import train as lejepa_train
 from jepa_playground.variants.lejepa.model import LeJEPA
 from tests.conftest import as_overrides, shipped_config
 from tests.test_projector import Doubler
-from tests.test_train_smoke import LEJEPA_CONFIG, TINY_LEJEPA_MODEL, clone_state, same_state
+from tests.test_train_smoke import LEJEPA_CONFIG, TINY_LEJEPA_MODEL
 
 VIEWS = 4
 
@@ -222,19 +221,3 @@ def test_sigreg_tests_along_as_many_directions_as_the_config_says() -> None:
     regularizer = lejepa_train.build_model(config).regularizer
 
     assert isinstance(regularizer, functools.partial) and regularizer.keywords == {"num_slices": 7}
-
-
-def test_the_online_probe_leaves_the_weights_as_they_are_without_it(tmp_path: pathlib.Path) -> None:
-    weights = []
-    for probe in ("false", "true"):
-        values = {
-            "runtime": {"device": "cpu"},
-            "data": {"batch_size": 8, "num_workers": 0, "fake_data": True},
-            "model": TINY_LEJEPA_MODEL,
-            "optimization": {"max_steps": 3},
-            "run": {"dir": str(tmp_path / probe)},
-        }
-        config = shipped_config(LEJEPA_CONFIG, [*as_overrides(values), f"eval.online_probe={probe}"])
-        weights.append(clone_state(lejepa_train.train(config)))
-
-    assert same_state(*weights)

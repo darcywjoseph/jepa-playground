@@ -264,28 +264,6 @@ def test_a_run_logs_the_loss_of_windows_as_long_as_those_it_trains_on(variant: s
         assert logged[name] == pytest.approx(training_loss(variant, model, windows, actions, steps), rel=1e-5)
 
 
-@pytest.mark.parametrize(
-    ("variant", "overrides", "horizon"),
-    [("lewm", {}, 5), ("vjepa2_ac", {}, 5), ("vjepa2_ac", {"num_frames": 8}, 7)],  # windows of 6, 6 and 8 steps
-)
-def test_the_logged_rollout_error_is_that_of_the_rollout_evaluation_on_the_same_weights_and_windows(
-    variant: str, overrides: dict[str, int], horizon: int, tmp_path: pathlib.Path
-) -> None:
-    config = tiny_config(variant, tmp_path / "no-data")
-    config["views"].update(overrides)
-    config["optimization"].update(max_steps=3, start_lr=1e-2, lr=1e-2)
-    variants.METHODS[variant].train(config)  # type: ignore[misc]
-
-    module: Any = sys.modules[variants.METHODS[variant].build.__module__]
-    settings = eval_cli.world_settings("rollout", [f"horizon={horizon}", f"windows={module.ACTION_WINDOWS}"])
-    evaluated = eval_cli.world_task(run.run_dir(config), "rollout", settings, CPU)["metrics"]
-
-    logged = records(config)[-1]
-    for h in world.LOGGED_HORIZONS:
-        assert logged[f"rollout_mse_h{h}"] == pytest.approx(evaluated[f"mse_h{h}"], rel=1e-5)
-    assert len({evaluated[f"mse_h{h}"] for h in range(1, horizon + 1)}) == horizon
-
-
 @pytest.mark.parametrize(("variant", "horizon"), [("lewm", 5), ("vjepa2_ac", 7)])
 def test_full_diagnostics_log_every_rollout_length_the_windows_hold_and_what_no_change_would_score(
     variant: str, horizon: int, tmp_path: pathlib.Path

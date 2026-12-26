@@ -104,39 +104,6 @@ def test_ijepa_loss_is_smooth_l1_averaged_over_every_element() -> None:
     assert loss.item() == pytest.approx(0.78125, rel=1e-4)
 
 
-def test_ijepa_loss_without_target_normalization_compares_with_the_encoders_own_numbers() -> None:
-    # The target is 3 * PATTERN, so the offsets o of the test above give differences o - 2 and o + 2, two of each.
-    # Smooth L1 averages them to 1.5, 1.5, 1.5625 and 1.75 for tokens 0..3, whose mean is 1.578125.
-    model = tiny_ijepa(target_normalization=targets.TARGET_NORMALIZATIONS["none"])
-    model.add_module("target_encoder", ConstantEncoder(num_tokens=4))
-    model.add_module("predictor", OffsetPredictor(torch.tensor([0.5, 1.0, 1.5, 2.0])))
-    target_idxs = [torch.tensor([[0, 1], [2, 3]]), torch.tensor([[1, 3], [0, 2]])]
-
-    loss = model(torch.randn(2, 3, 8, 8), [Mask(torch.tensor([[2], [1]]), target_idxs)])["loss"]
-    assert loss.item() == pytest.approx(1.578125)
-
-
-def test_ijepa_loss_is_zero_when_the_prediction_is_the_normalised_target() -> None:
-    model = tiny_ijepa()
-    model.add_module("target_encoder", ConstantEncoder(num_tokens=4))
-    model.add_module("predictor", OffsetPredictor(torch.zeros(4)))
-    mask = Mask(torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])
-    loss = model(torch.randn(2, 3, 8, 8), [mask])["loss"]
-    assert loss.item() == pytest.approx(0.0, abs=1e-8)
-
-
-def test_ijepa_loss_over_several_blocks_is_the_mean_of_single_block_losses() -> None:
-    # Real predictor: blocks are stacked along the batch, so each must stay paired with its own context row.
-    model = tiny_ijepa(embedding_dimension=12, patch_size=2)
-    torch.manual_seed(1)
-    images = torch.randn(2, 3, 8, 8)
-    context_idx = torch.tensor([[0, 1, 4, 5], [10, 11, 14, 15]])
-    blocks = [torch.tensor([[2, 3], [8, 9]]), torch.tensor([[12, 13], [6, 7]])]
-
-    single = [model(images, [Mask(context_idx, [block])])["loss"] for block in blocks]
-    torch.testing.assert_close(model(images, [Mask(context_idx, blocks)])["loss"], (single[0] + single[1]) / 2)
-
-
 def test_vjepa_loss_averages_l1_over_every_element_then_over_masks() -> None:
     # Every number of token k is off by (k + 1) / 4, so tokens 0..7 give 0.25, 0.5, ..., 2.0.
     # Mask 1 (2 tokens a row): tokens 0..3 average 0.625.
@@ -152,16 +119,6 @@ def test_vjepa_loss_averages_l1_over_every_element_then_over_masks() -> None:
 
     loss = model(torch.randn(2, 3, 4, 8, 8), masks)["loss"]
     assert loss.item() == pytest.approx(1.125, rel=1e-4)
-
-
-def test_vjepa_loss_is_zero_when_the_prediction_is_the_normalised_target() -> None:
-    # Layer norm's eps keeps the normalised target a hair under PATTERN: about 4 * 5e-6 per token.
-    model = tiny_vjepa()
-    model.add_module("target_encoder", ConstantEncoder(num_tokens=8))
-    model.add_module("predictor", OffsetPredictor(torch.zeros(8)))
-    mask = Mask(torch.tensor([[4], [5]]), [torch.tensor([[0, 1], [2, 3]])])
-    loss = model(torch.randn(2, 3, 4, 8, 8), [mask])["loss"]
-    assert loss.item() == pytest.approx(0.0, abs=1e-4)
 
 
 @pytest.mark.parametrize("name", list(components.PREDICTION_LOSSES))

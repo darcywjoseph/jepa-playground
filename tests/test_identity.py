@@ -14,19 +14,13 @@ from tests.identity import (
     DATA,
     JOBS,
     NEEDED,
-    NEW,
-    ONLY,
     RUNS,
     ambiguous,
     arguments,
     cases,
     compare_configs,
     compare_runs,
-    lacking,
-    matched,
-    only,
     settings,
-    stale,
 )
 
 LINES = [{"step": 0, "loss": 0.5}, {"step": 1, "loss": 0.25}, {"step": 1, "knn_acc": 0.75}]
@@ -150,30 +144,14 @@ def test_a_setting_both_sides_ship_must_be_equal(branch: dict[str, Any], same: b
     assert result == same and message in "; ".join([line, *alone])
 
 
-def test_a_setting_whose_form_changed_is_listed_and_not_compared_in_the_configs_of_that_method_alone(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setitem(ONLY, "base", {"lejepa": "model.hidden=3 model.depth=2", "ijepa": ""})
-    monkeypatch.setitem(ONLY, "branch", {"lejepa": "model.hidden=[3,3] model.depth=2"})
-
-    def ships(variant: str, hidden: Any, depth: int = 4) -> dict[str, Any]:
-        return {"a/b": {"variant": variant, "model": {"hidden": hidden, "depth": depth}}}
-
-    line = "in another form: a/b model.hidden, 8 on the base and [8, 8] on the branch"
-    same = "same, 2 settings in 1 files"
-    assert compare_configs(ships("lejepa", 8), ships("lejepa", [8, 8])) == (True, same, [line])
-    assert not compare_configs(ships("lejepa", 8), ships("lejepa", [8, 8], depth=5))[0]
-    assert not compare_configs(ships("ijepa", 8), ships("ijepa", [8, 8]))[0]
-
-
 @pytest.mark.parametrize("run", [" ".join(case) for case in cases()])
 def test_no_run_is_refused_or_could_train_the_same_from_the_wrong_setting(run: str) -> None:
     method, name = run.split()
-    path, *overrides = arguments(method, name, "branch", "data")
+    path, *overrides = arguments(method, name, "data")
     config = load_config(path, overrides)
 
     components.check(config, overrides)
-    assert ambiguous(config, [load_config(name) for name in config_files()], NEEDED.get(run, ()), matched(run)) == []
+    assert ambiguous(config, [load_config(name) for name in config_files()], NEEDED.get(run, ())) == []
 
 
 @pytest.mark.parametrize("method", JOBS)
@@ -181,7 +159,7 @@ def test_no_two_switches_agree_in_every_run_of_a_method(method: str) -> None:
     # `ambiguous` cannot ask this of one run: of any three switches two are equal.
     runs = []
     for name in RUNS[method]:
-        path, *overrides = arguments(method, name, "branch", "data")
+        path, *overrides = arguments(method, name, "data")
         # model.pool switches the encoder's class token on and off.
         chosen = {
             key: value == "class_token" if key == "model.pool" else value
@@ -236,31 +214,5 @@ def test_a_setting_of_a_part_the_method_cannot_choose_is_always_used() -> None:
     assert ambiguous(config, [config]) == ["model.projector_hidden is 36, which is 0, 1 or a value that ships"]
 
 
-def test_a_new_key_only_the_branch_sets_is_matched_and_a_renamed_one_is_not(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(ONLY, "base", {"ijepa": "model.width=8"})
-    monkeypatch.setitem(ONLY, "branch", {"ijepa": "model.size=8", "ijepa masks": "model.heads=[4,2]"})
-
-    assert only("ijepa masks", "branch") == ["model.size=8", "model.heads=[4,2]"]
-    assert matched("ijepa masks") == {"model.heads"} and matched("ijepa shipped") == set()
-    config = {"model": {"size": 8, "heads": [4, 2], "depth": 4}}
-    assert ambiguous(config, [config], ["model.size", "model.depth"], {"model.heads"}) == []
-
-
-def test_lacking_names_the_overridden_settings_a_config_does_not_have() -> None:
-    assert lacking(RUN, ["model.depth=3", "model.projector=mlp", "loss.target=ema"]) == ["model.projector"]
-
-
-def test_a_run_listed_as_new_is_stale_once_the_base_has_every_setting_it_overrides(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setitem(ONLY, "base", {})
-    shipped, *_ = arguments("ijepa", "projector", "base")
-    now = load_config(shipped)
-    before = {**now, "model": {key: value for key, value in now["model"].items() if key != "projector"}}
-
-    assert stale({"ijepa projector", "ijepa shipped"}, {shipped: now}) == ["ijepa projector", "ijepa shipped"]
-    assert stale({"ijepa projector", "ijepa shipped"}, {shipped: before}) == ["ijepa shipped"]
-
-
 def test_every_run_named_beside_the_runs_exists() -> None:
-    assert {*DATA, *NEEDED, *NEW} <= {f"{method} {name}" for method, names in RUNS.items() for name in names}
+    assert {*DATA, *NEEDED} <= {f"{method} {name}" for method, names in RUNS.items() for name in names}

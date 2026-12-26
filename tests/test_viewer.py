@@ -334,6 +334,10 @@ def test_a_metric_that_cannot_be_drawn_is_left_out_of_the_curves_and_the_rest_is
         result |= {"config": {"variant": "lejepa"}, "data": {"checkpoint_step": step, "snapshot": True}}
         (path / "snapshots" / str(step) / "result-linear.json").write_text(json.dumps(result))
         (path / f"result-linear{step}.json").write_text(json.dumps(result | {"data": {"step": step}}))
+    # the last snapshot has no metric that can be drawn.
+    (path / "snapshots" / "5").mkdir()
+    result |= {"metrics": {"lr": float("nan")}, "data": {"checkpoint_step": 5, "snapshot": True}}
+    (path / "snapshots" / "5" / "result-linear.json").write_text(json.dumps(result))
 
     curves = get(viewer, "/api/runs/first")["snapshots"]
 
@@ -376,11 +380,9 @@ def test_an_analysis_is_served_and_its_env_listed_once_its_result_is_written(vie
     assert get(viewer, "/api/runs")["runs"][0]["analysis"] == "toy"
 
 
-def test_a_run_is_of_the_kind_its_meta_file_holds_and_older_runs_of_the_kind_of_their_variant(
-    viewer: server.Viewer,
-) -> None:
-    for name, variant, meta in (("new", "my.method", {"kind": "world"}), ("older", "lewm", {}), ("plain", "x", {})):
-        config = {"variant": variant, "run": {"name": name}}
+def test_a_run_is_of_the_kind_its_meta_file_holds(viewer: server.Viewer) -> None:
+    for name, meta in (("latents", {"kind": "world"}), ("plain", {"kind": "image"})):
+        config = {"variant": "my.method", "run": {"name": name}}
         (viewer.root / name).mkdir()
         (viewer.root / name / "config.yaml").write_text(json.dumps(config))
         (viewer.root / name / "meta.json").write_text(json.dumps(meta))
@@ -390,7 +392,7 @@ def test_a_run_is_of_the_kind_its_meta_file_holds_and_older_runs_of_the_kind_of_
     kinds = {run["name"]: run["kind"] for run in get(viewer, "/api/runs")["runs"]}
     models = {row["name"]: row["model"] for row in get(viewer, "/api/results")}
 
-    assert {name: kinds[name] for name in models} == models == {"new": "world", "older": "world", "plain": "image"}
+    assert {name: kinds[name] for name in models} == models == {"latents": "world", "plain": "image"}
 
 
 def test_a_run_directory_is_viewed_from_the_directory_that_holds_it_on_its_own_page(tmp_path: pathlib.Path) -> None:
