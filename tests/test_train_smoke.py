@@ -74,7 +74,7 @@ COLLAPSE = r"epoch \d+ step (\d+) " + " ".join(rf"{name} (\S+)" for name in STAT
 MASKED_SIGNALS = {
     *(prefix + name for prefix in ("", "context_encoder_", "prediction_") for name in STATISTICS),
     *("target_encoder_distance", "encoder_grad_norm", "predictor_grad_norm"),
-    *("target_norm", "normalized_target_norm", "mean_target_loss"),
+    *("target_norm", "mean_target_loss"),
 }
 LOSS_TERMS = ("prediction", "regularizer")
 ACTION_SIGNALS = {"true_action_loss", "shuffled_action_loss", "rollout_mse_h1", "rollout_mse_h3", "rollout_mse_h5"}
@@ -94,7 +94,7 @@ SIGNALS = {
     },
     "vjepa2_ac": {
         *(prefix + name for prefix in ("", "prediction_") for name in STATISTICS),
-        *("predictor_grad_norm", "target_norm", "normalized_target_norm", "mean_target_loss"),
+        *("predictor_grad_norm", "target_norm", "mean_target_loss"),
         *ACTION_SIGNALS,
     },
 }
