@@ -88,7 +88,7 @@ class LeJEPA(nn.Module):
         with torch.set_grad_enabled(self.target.gradient and torch.is_grad_enabled()):
             target = projections.mean(dim=1, keepdim=True)  # [B, 1, P]
             normalized_target = self.target_normalization(target)
-        self.keep_comparison(target, normalized_target)
+        self.comparison = losses.comparison(target, normalized_target, self.prediction_loss)
 
         predictions = self.predictor(projections)
         prediction_loss = self.prediction_loss(predictions, normalized_target.expand_as(predictions))
@@ -96,16 +96,6 @@ class LeJEPA(nn.Module):
         if self.regularizer is not None:
             penalties = [self.regularizer(view, step) for view in projections.unbind(dim=1)]
         return losses.combine([prediction_loss], penalties, self.regularizer_weight)
-
-    def keep_comparison(self, target: torch.Tensor, normalized_target: torch.Tensor) -> None:
-        """Keeps a step's targets [B, 1, P] and what the loss compares with them, for the diagnostics."""
-
-        compared = normalized_target.detach().float()
-        self.comparison = losses.Comparison(
-            target.detach().float(),
-            None if normalized_target is target else compared,
-            lambda prediction: self.prediction_loss(prediction, compared),
-        )
 
     def encode(self, images: torch.Tensor) -> torch.Tensor:
         """Returns the embedding as one token [B, 1, E], the features evaluation uses; the projector is left out."""

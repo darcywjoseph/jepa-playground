@@ -21,7 +21,7 @@ from collections.abc import Collection
 from typing import Any
 
 from jepa_playground import run
-from jepa_playground.config import LOG_SETTINGS, experiment_settings, flatten
+from jepa_playground.config import LOG_SETTINGS, RESUME_MAY_CHANGE, experiment_settings, flatten
 from jepa_playground.sweep import short_key
 
 # two-sided 95% Student t critical values for 1 to 30 degrees of freedom; 1.96 beyond.
@@ -35,14 +35,8 @@ METRIC_COLUMNS = ("kind", "metric", "n", "mean", "std", "±95%")
 # what a result says of the checkpoint, or of the phase, it was measured on, and the columns that show it.
 CHECKPOINT_KEYS = {"snapshot", "checkpoint_epoch", "checkpoint_step", "checkpoint_phase", "phase"}
 STEP_COLUMNS = ("phase", "step")
-# the machine and the logging of a run. If they differ, the lines under the table say so.
-WITHOUT_COLUMN = LOG_SETTINGS | {
-    "runtime.device",
-    "runtime.amp",
-    "runtime.compile",
-    "data.num_workers",
-    "logging.media_every",
-}
+# the machine and the logging of a run, which a resume may change. If they differ, the lines under the table say so.
+WITHOUT_COLUMN = RESUME_MAY_CHANGE - {"data.data_dir"}
 
 
 def load_results(paths: list[pathlib.Path]) -> list[dict[str, Any]]:

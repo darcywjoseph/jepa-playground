@@ -16,6 +16,7 @@ from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.vjepa import train as vjepa_train
 from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from jepa_playground.variants.vjepa2 import train_ac
+from jepa_playground.variants.vjepa2.model_ac import ac_loss
 from jepa_playground.views import Batch, Mask
 from tests.conftest import IJEPA_CONFIG, assert_each_action_matters, randomise, shipped_config
 from tests.test_train_smoke import AC_CONFIG, LEJEPA_CONFIG, LEWM_CONFIG, VJEPA2_CONFIG, VJEPA_CONFIG
@@ -550,7 +551,7 @@ def test_the_two_terms_of_the_action_conditioned_vjepa2_worked_out_by_hand(steps
     frames = r * torch.tensor([[-1.0, 0, 1], [1, -1, 0], [1, 0, -1], [-1, 0, 1]]).view(1, 4, 1, 3)
     actions, states = torch.tensor([[[1.0], [0], [-1]]]), torch.tensor([[[0.0], [1], [0], [9]]])
 
-    teacher, rollout = train_ac.ac_loss(predictor, frames, actions, states, steps)
+    teacher, rollout = ac_loss(predictor, frames, actions, states, steps)
 
     # in units of r, and summed over the three numbers. From the true frames the guesses are (0, 1, -1), 4 off,
     # (2, -3, 1) / sqrt(7), 2 + 2 / sqrt(7) off, and (0, -1, 1), 2 off.

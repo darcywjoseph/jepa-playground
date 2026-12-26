@@ -83,12 +83,6 @@ def train(config: dict[str, Any]) -> JEPA:
     warmup_steps = training.warmup_steps(total_steps, optimiser_config["warmup_fraction"])
     logger.info(f"device {device}, {len(loader)} steps per epoch, {total_steps} steps, {warmup_steps} warmup steps")
 
-    def schedule(step: int) -> tuple[float, float, float]:
-        learning_rate, weight_decay = training.set_cosine_schedule(
-            optimizer, optimiser_config, step, total_steps, warmup_steps
-        )
-        return learning_rate, weight_decay, training.linear_schedule(step, total_steps, *optimiser_config["ema"])
-
     dataset = config["data"]["dataset"]
     if config["logging"]["media_every"]:
         held_out = visualize.held_out(images.load_split(config, "test").dataset).to(device)
@@ -115,7 +109,7 @@ def train(config: dict[str, Any]) -> JEPA:
         num_classes,
         training_step,
         images.load_split,
-        schedule,
+        training.masked_schedule(optimizer, optimiser_config, total_steps, warmup_steps),
         log_media,
     )
     return model

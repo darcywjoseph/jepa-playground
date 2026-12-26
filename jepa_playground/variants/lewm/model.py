@@ -148,24 +148,14 @@ class LeWM(nn.Module):
                 "the history and the step that follows it."
             )
         latents = self.encode(frames)
-        self.keep_comparison(latents[:, 1:])
+        target = latents[:, 1:].detach().float()
+        self.comparison = losses.comparison(target, self.target_normalization(target), self.prediction_loss)
         prediction_loss = self.latent_loss(latents, actions)
         penalties = []
         if self.regularizer is not None:
             penalised = latents if self.regularize_target else latents[:, :-1]
             penalties = [self.regularizer(at_step, step) for at_step in penalised.unbind(dim=1)]
         return losses.combine([prediction_loss], penalties, self.regularizer_weight)
-
-    def keep_comparison(self, target: torch.Tensor) -> None:
-        """Keeps a step's targets [B, T - 1, P] and what the loss compares with them, for the diagnostics."""
-
-        target = target.detach().float()
-        compared = self.target_normalization(target)
-        self.comparison = losses.Comparison(
-            target,
-            None if compared is target else compared,
-            lambda prediction: self.prediction_loss(prediction, compared),
-        )
 
     def rollout(self, latents: torch.Tensor, actions: torch.Tensor, state: torch.Tensor | None = None) -> torch.Tensor:
         """Imagines the latents that follow each action sequence, feeding every prediction back in.

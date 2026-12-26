@@ -27,6 +27,21 @@ class Comparison(NamedTuple):
         return self.target if self.normalized_target is None else self.normalized_target
 
 
+def comparison(
+    target: torch.Tensor,
+    normalized_target: torch.Tensor,
+    prediction_loss: Callable[[torch.Tensor, torch.Tensor], torch.Tensor],
+) -> Comparison:
+    """Returns what a step compared. prediction_loss takes predictions and what they are compared with, in float32."""
+
+    compared = normalized_target.detach().float()
+    return Comparison(
+        target.detach().float(),
+        None if normalized_target is target else compared,
+        lambda prediction: prediction_loss(prediction, compared),
+    )
+
+
 def smooth_l1(prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
     """Smooth L1: quadratic in the difference below 1 and linear above it."""
 
