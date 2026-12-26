@@ -5,8 +5,8 @@ Usage:
     jepa-playground results runs/*/snapshots
 
 The second reads the results of snapshots, which eval writes with checkpoint=, and has a row per training step: the mean
-over the seeds measured at that step, with n saying how many. The result of a finished run given with them is in a row
-of its own, marked (final).
+over the seeds measured at that step, with n saying how many. Without max_steps there is a row per epoch instead, at the
+mean step of its seeds. The result of a finished run given with them is in a row of its own, marked (final).
 """
 
 import argparse
@@ -196,35 +196,40 @@ def _has_max_steps(result: dict[str, Any]) -> bool:
 
 
 def by_step(group: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Averages the seeds of one experiment at each step they were measured at, whatever epoch each was in.
+    """Averages the seeds of one experiment at each step they were measured at or, without max_steps, at each epoch.
 
     Args:
         group: results of one kind that differ only by seed and checkpoint.
 
     Returns:
-        The rows of `aggregate`, each with "phase", "step" and "final", which says that it is of the finished run and
-        not of a snapshot. They are listed by metric, then in the order of training.
+        The rows of `aggregate`, each with "phase", "step", the mean over the seeds of an epoch, and "final", which
+        says that it is of the finished run and not of a snapshot. They are listed by metric, then in the order of
+        training.
     """
 
     phases = list(group[0]["config"].get("phases") or [None])
 
     def position(checkpoint: tuple[str | None, int | None, bool]) -> tuple[int, int, bool]:
-        phase, step, final = checkpoint
-        return phases.index(phase), -1 if step is None else step, final
+        phase, reached, final = checkpoint
+        return phases.index(phase), -1 if reached is None else reached, final
 
     found: dict[tuple[str | None, int | None, bool], list[dict[str, Any]]] = {}
     for result in group:
-        found.setdefault(_checkpoint(result), []).append(result)
+        phase, step, final = _checkpoint(result)
+        reached = step if _has_max_steps(result) else result["data"].get("checkpoint_epoch", step)
+        found.setdefault((phase, reached, final), []).append(result)
     rows = []
-    for phase, step, final in sorted(found, key=position):
-        seeds = found[phase, step, final]
+    for phase, reached, final in sorted(found, key=position):
+        seeds = found[phase, reached, final]
+        steps = [step for _, step, _ in map(_checkpoint, seeds) if step is not None]
+        step = round(statistics.fmean(steps)) if steps else None
         rows += [{**row, "name": _name(group), "phase": phase, "step": step, "final": final} for row in _average(seeds)]
     metrics = list(dict.fromkeys(row["metric"] for row in rows))
     return sorted(rows, key=lambda row: metrics.index(row["metric"]))
 
 
 def curves(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Returns each metric of snapshots against step, averaged over the seeds that have the step, for the viewer.
+    """Returns each metric of snapshots against step, averaged over the seeds as `by_step` does, for the viewer.
 
     Returns:
         One dict per experiment, kind of result, evaluation settings, metric and phase: {"kind", "data", "metric",
@@ -322,7 +327,7 @@ def table(results: list[dict[str, Any]]) -> str:
     The run names are shown only when the settings do not tell the rows apart. The lines under the table name what
     else differs between its rows, since that may explain a difference as well as the settings do.
 
-    If any of the results is of a snapshot, there is a row for each step, in the order of training.
+    If any of the results is of a snapshot, there is a row for each step or epoch, in the order of training.
     """
 
     stepped = any(result["data"].get("snapshot") for result in results)

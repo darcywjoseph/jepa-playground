@@ -531,11 +531,12 @@ def test_seeds_are_averaged_at_each_step_over_those_that_have_it(snapshots: Snap
 def test_seeds_that_reach_a_step_in_different_epochs_are_averaged_there(
     snapshots: Snapshots, rows: Rows, tmp_path: pathlib.Path
 ) -> None:
+    config = {"optimization.max_steps": 1000}
     for seed, (epoch, accuracy) in enumerate([(4, 0.25), (3, 0.5), (4, 0.9)]):
-        path = snapshots([500], seed)
+        path = snapshots([500], seed, config)
         at = {"checkpoint_step": 1000, "checkpoint_epoch": epoch}
-        run.write_result(trained({}, seed, accuracy, **at, snapshot=True), path / "1000" / "result-knn.json")
-        run.write_result(trained({}, seed, accuracy + 0.05, **at), path.parent / "result-knn.json")
+        run.write_result(trained(config, seed, accuracy, **at, snapshot=True), path / "1000" / "result-knn.json")
+        run.write_result(trained(config, seed, accuracy + 0.05, **at), path.parent / "result-knn.json")
 
     found = rows(*(tmp_path / "runs").glob("*/snapshots"), tmp_path / "runs")
 
@@ -544,6 +545,29 @@ def test_seeds_that_reach_a_step_in_different_epochs_are_averaged_there(
         ("1000", "3", "0.55"),
         ("1000 (final)", "3", "0.6"),
     ]
+
+
+def test_seeds_that_end_an_epoch_at_different_steps_are_averaged_there_and_show_the_mean_step(
+    snapshots: Snapshots, rows: Rows, tmp_path: pathlib.Path
+) -> None:
+    config = {"optimization.max_steps": None}
+    for seed, length in enumerate((57, 52, 58)):
+        path = snapshots([], seed, config)
+        for epoch in (0, 1):
+            at = {"checkpoint_step": (epoch + 1) * length, "checkpoint_epoch": epoch}
+            one = trained(config, seed, epoch + seed / 4, **at, snapshot=True)
+            run.write_result(one, path / str(epoch) / "result-knn.json")
+        run.write_result(trained(config, seed, 2 + seed / 4, **at), path.parent / "result-knn.json")
+
+    found = rows(*(tmp_path / "runs").glob("*/snapshots"), tmp_path / "runs")
+
+    assert [(row["step"], row["n"], row["mean"]) for row in found] == [
+        ("56", "3", "0.25"),
+        ("111", "3", "1.25"),
+        ("111 (final)", "3", "2.25"),
+    ]
+    (curve,) = results.curves(results.load_results(list((tmp_path / "runs").glob("*/snapshots/*"))))
+    assert (curve["steps"], curve["values"], curve["n"]) == ([56, 111], [0.25, 1.25], [3, 3])
 
 
 def test_the_phases_of_a_run_come_in_the_order_of_its_config(snapshots: Snapshots, rows: Rows) -> None:

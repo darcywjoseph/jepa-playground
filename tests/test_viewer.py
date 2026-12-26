@@ -282,6 +282,7 @@ def test_the_seeds_compare_averages_are_averaged_at_each_step_as_the_results_com
     seeds = ((4, {500: 0.1, 1000: 0.25}), (3, {500: 0.3, 990: 0.9, 1000: 0.5}), (4, {1000: 0.9}))
     for seed, (epoch, accuracies) in enumerate(seeds):
         config = {"variant": "lewm", "run": {"name": f"lewm_s{seed}", "seed": seed}}
+        config["optimization"] = {"max_steps": 1000}
         (viewer.root / f"lewm_s{seed}").mkdir()
         (viewer.root / f"lewm_s{seed}" / "config.yaml").write_text(json.dumps(config))
         for step, accuracy in accuracies.items():
