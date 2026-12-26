@@ -439,6 +439,7 @@ def collapse_run(variant: str, tmp_path: pathlib.Path, max_steps: int, *override
     [
         *((variant, "") for variant in ("ijepa", "lejepa", "lewm", "vjepa2_ac")),
         ("ijepa", "model.projector=mlp model.projector_dimension=50"),
+        ("ijepa", "model.projector=mlp model.projector_dimension=4"),
     ],
 )
 def test_collapse_is_measured_on_at_least_twice_as_many_inputs_as_the_features_are_wide(
