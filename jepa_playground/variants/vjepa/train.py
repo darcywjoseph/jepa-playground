@@ -148,13 +148,6 @@ def train(config: dict[str, Any]) -> JEPA:
         f"{total_steps} steps, {warmup_steps} warmup steps"
     )
 
-    def schedule(step: int) -> tuple[float, float, float]:
-        learning_rate, weight_decay = training.set_cosine_schedule(
-            optimizer, optimiser_config, step, schedule_steps, warmup_steps
-        )
-        momentum = training.linear_schedule(step, schedule_steps, *optimiser_config["ema"])
-        return learning_rate, weight_decay, momentum
-
     training.train_masked(
         config,
         path,
@@ -166,7 +159,7 @@ def train(config: dict[str, Any]) -> JEPA:
         num_classes,
         training_step,
         load_split,
-        schedule,
+        training.masked_schedule(optimizer, optimiser_config, schedule_steps, warmup_steps),
         functools.partial(log_media, path, config["model"]["tubelet_size"]),
     )
     return model

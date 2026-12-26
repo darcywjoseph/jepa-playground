@@ -168,9 +168,7 @@ class JEPA(nn.Module):
     ) -> None:
         """Keeps a step's targets [B, N, P], of which the loss sees those the masks ask for, for the diagnostics."""
 
-        compared = normalized_target.detach().float()
-
-        def prediction_loss(prediction: torch.Tensor) -> torch.Tensor:
+        def prediction_loss(prediction: torch.Tensor, compared: torch.Tensor) -> torch.Tensor:
             errors = [
                 torch.stack(
                     [
@@ -182,10 +180,7 @@ class JEPA(nn.Module):
             ]
             return torch.stack(errors).mean()
 
-        normalizes = normalized_target is not target_embeddings
-        self.comparison = losses.Comparison(
-            target_embeddings.detach().float(), compared if normalizes else None, prediction_loss
-        )
+        self.comparison = losses.comparison(target_embeddings, normalized_target, prediction_loss)
 
     def update_target_encoder(self, momentum: float) -> None:
         """Moves the target encoder and projector via EMA to the trained ones; does nothing without an EMA copy."""

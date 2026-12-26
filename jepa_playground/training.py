@@ -453,6 +453,21 @@ def set_cosine_schedule(
     return learning_rate, weight_decay
 
 
+def masked_schedule(
+    optimizer: torch.optim.Optimizer, section: dict, total_steps: int, warmup_steps: int
+) -> Callable[[int], tuple[float, float, float]]:
+    """Returns the schedule that I-JEPA and V-JEPA give `train_masked`.
+
+    It is `set_cosine_schedule`, with the momentum of the target encoder going in a line between the two of ema.
+    """
+
+    def schedule(step: int) -> tuple[float, float, float]:
+        learning_rate, weight_decay = set_cosine_schedule(optimizer, section, step, total_steps, warmup_steps)
+        return learning_rate, weight_decay, linear_schedule(step, total_steps, *section["ema"])
+
+    return schedule
+
+
 def set_lr_and_weight_decay(optimizer: torch.optim.Optimizer, learning_rate: float, weight_decay: float) -> None:
     """Sets the learning rate on every parameter group and the weight decay on the groups marked "decay"."""
 
@@ -535,6 +550,13 @@ def optimize(
     return loss, terms
 
 
+def _log(path: pathlib.Path, phase: str | None, line: str, record: dict[str, Any]) -> None:
+    """Logs line and the metrics record, both starting with the phase if there is one."""
+
+    logger.info(line if phase is None else f"[{phase}] {line}")
+    run.log(path, record if phase is None else {"phase": phase, **record})
+
+
 def log_step(
     path: pathlib.Path,
     epoch: int,
@@ -554,16 +576,13 @@ def log_step(
 
     values = {name: value.item() for name, value in terms.items()}
     loss_value = loss.item()
-    prefix = "" if phase is None else f"[{phase}] "
     decay = "" if weight_decay is None else f" wd {weight_decay:.3f}"
-    logger.info(
-        f"{prefix}epoch {epoch} step {step} loss {loss_value:.4f} lr {learning_rate:.2e}{decay}"
-        + "".join(f" {name} {value:.4f}" for name, value in values.items())
-    )
+    line = f"epoch {epoch} step {step} loss {loss_value:.4f} lr {learning_rate:.2e}{decay}"
+    line += "".join(f" {name} {value:.4f}" for name, value in values.items())
     record = {"step": step, "epoch": epoch, "loss": loss_value, "lr": learning_rate}
     if weight_decay is not None:
         record["wd"] = weight_decay
-    run.log(path, {**({} if phase is None else {"phase": phase}), **record, **values})
+    _log(path, phase, line, {**record, **values})
 
 
 def diagnostics_due(logs_config: dict[str, Any], step: int, total_steps: int) -> bool:
@@ -587,10 +606,8 @@ def log_diagnostics(
         pooled: features to log the spectrum of as an image, by prefix, as `diagnostics.collapse_metrics` fills it.
     """
 
-    prefix = "" if phase is None else f"[{phase}] "
     values = "".join(f" {name} {value:.4g}" for name, value in metrics.items())
-    logger.info(f"{prefix}epoch {epoch} step {step}{values}")
-    run.log(path, {**({} if phase is None else {"phase": phase}), "step": step, "epoch": epoch, **metrics})
+    _log(path, phase, f"epoch {epoch} step {step}{values}", {"step": step, "epoch": epoch, **metrics})
     for name, features in (pooled or {}).items():
         folder = "" if phase is None else f"{phase}/"
         visualize.log_spectrum(path, step, features, f"{folder}held_out_{name}spectrum")
@@ -619,10 +636,8 @@ def knn(
         return
     train_data, test_data = (load_split(config, split, phase).dataset for split in SPLITS)
     accuracy = online.knn_check(model, train_data, test_data, batch_size, device)
-    logger.info(f"{'' if phase is None else f'[{phase}] '}epoch {epoch} knn_acc {accuracy:.4f}")
-    run.log(
-        path, {**({} if phase is None else {"phase": phase}), "step": step - 1, "epoch": epoch, "knn_acc": accuracy}
-    )
+    record = {"step": step - 1, "epoch": epoch, "knn_acc": accuracy}
+    _log(path, phase, f"epoch {epoch} knn_acc {accuracy:.4f}", record)
 
 
 def collapse_count(available: int, wanted: int) -> int:
