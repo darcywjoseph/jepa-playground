@@ -1,15 +1,14 @@
-"""The config of a method of your own is refused for a slip in a setting of your own part, as a shipped one's is."""
+"""The config of a method of your own, and the settings that parts of your own take from it."""
 
 import inspect
 import pathlib
-import sys
 from typing import Any
 
 import pytest
 import torch
 import yaml
 
-from jepa_playground import cli, components, new, variants
+from jepa_playground import cli, components, new
 from jepa_playground.config import load_config
 from jepa_playground.example import train as example
 from jepa_playground.predictor import TransformerPredictor
@@ -65,65 +64,10 @@ def write_grid(**settings: list[Any]) -> str:
     return "grid.yaml"
 
 
-@pytest.mark.parametrize(
-    ("section", "key"),
-    [
-        ("loss", "hinge_sdt_margin"),
-        ("loss", "hinge_std_threshold"),
-        ("loss", "sigreg_num_slice"),
-        ("model", "predictor_gat"),
-        ("model", "predictr_gate"),
-    ],
-)
-def test_a_misspelt_setting_of_a_part_is_refused(section: str, key: str, capsys: pytest.CaptureFixture[str]) -> None:
-    path = write("mine.yaml", **{section: {key: 3}})
-    part, settings = {
-        "loss": ("regularizer", "hinge_std_margin, regularizer_input, regularizer_weight, sigreg_num_slices"),
-        "model": (
-            "predictor",
-            "predictor_depth, predictor_dimension, predictor_dropout, predictor_gate, predictor_head_dimension, "
-            "predictor_mlp_dimension, predictor_num_heads, predictor_output_hidden",
-        ),
-    }[section]
-
-    error = (
-        f"error: Unknown config key {section}.{key}. No {part} takes it and no code in {new.EXAMPLE} names it. "
-        f"The settings of a {part} under {section}: {settings}."
-    )
-    assert refusal(capsys, "train", path).endswith(error)
-    assert refusal(capsys, "sweep", write_grid(**{"optimization.lr": [1e-3]})).endswith(error)
-
-
-def test_a_key_the_code_of_the_method_reads_is_kept_however_like_a_setting_it_looks(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    folder = new.copy_example("scheduled_jepa")
-    (folder / "schedule.py").write_text('def every(config):\n    return config["loss"]["sigreg_every"]\n')
-    monkeypatch.syspath_prepend(str(tmp_path))
-    config = yaml.safe_load(pathlib.Path(write("mine.yaml", loss={"regularizer": "sigreg"})).read_text())
-    config["variant"] = "scheduled_jepa.train"
-    config["loss"]["sigreg_every"] = 4
-    pathlib.Path("mine.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
-    # part of a longer name in the code is not the key itself.
-    config["loss"]["sigreg_ever"] = 4
-    pathlib.Path("misspelt.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
-
-    try:
-        assert "Unknown config key loss.sigreg_ever. " in refusal(capsys, "train", "misspelt.yaml")
-        cli.main(["train", "mine.yaml"])
-    finally:
-        variants.METHODS.pop("scheduled_jepa.train", None)
-        for name in [name for name in sys.modules if name.partition(".")[0] == "scheduled_jepa"]:
-            del sys.modules[name]
+def test_a_method_of_your_own_may_have_a_key_that_starts_with_the_name_of_its_regulariser() -> None:
+    cli.main(["train", write("mine.yaml", loss={"regularizer": "sigreg", "sigreg_every": 4})])
 
     assert saved("example_fake")["sigreg_every"] == 4
-
-
-@pytest.mark.parametrize("key", ["variance_weight", "temperature", "covariance_margin"])
-def test_a_key_unlike_any_setting_of_a_part_is_left_to_the_method(key: str) -> None:
-    cli.main(["train", write("mine.yaml", loss={key: 0.5}, model={key: 0.5})])
-
-    assert saved("example_fake")[key] == 0.5
 
 
 @pytest.mark.usefixtures("in_process")

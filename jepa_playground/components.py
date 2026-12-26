@@ -1,13 +1,9 @@
 """The parts a method is built from, each chosen by name in the config."""
 
 import contextlib
-import difflib
 import functools
 import inspect
 import logging
-import pathlib
-import re
-import sys
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, TypeVar, cast
 
@@ -312,19 +308,13 @@ def setting_defaults(arguments: Mapping[str, inspect.Parameter]) -> dict[str, An
     return defaults
 
 
-def shipped_keys(section: str) -> set[str]:
-    """Returns every key that some shipped config has in section."""
-
-    return {key for _, config in shipped_configs().values() for key in config[section]}
-
-
 def predictor_arguments(name: str) -> dict[str, inspect.Parameter]:
     """Returns what the constructor of the predictor called name takes that no shipped config has, by config key.
 
     A setting some shipped methods have stays theirs, or LeWM, which has one token a frame, would accept block_causal.
     """
 
-    shipped = shipped_keys("model")
+    shipped = {key for _, config in shipped_configs().values() for key in config["model"]}
     arguments = constructor_arguments(PREDICTORS[name]).items()
     own = {f"predictor_{key}": argument for key, argument in arguments if key not in PREDICTOR_SIZES}
     return {f"model.{key}": argument for key, argument in own.items() if key not in shipped}
@@ -396,58 +386,14 @@ def check_regularizer_settings(loss_config: dict[str, Any]) -> None:
     """Raises ValueError for a setting that the chosen regulariser needs and lacks."""
 
     name = loss_config["regularizer"]
-    missing = [
-        key
-        for key, argument in regularizer_arguments(name).items()
-        if argument.default is argument.empty and key.removeprefix("loss.") not in loss_config
-    ]
+    taken = regularizer_arguments(name)
+    keys = {f"loss.{key}" for key in loss_config}
+    missing = [key for key, argument in taken.items() if argument.default is argument.empty and key not in keys]
     if missing:
         raise ValueError(
             f"loss.regularizer is {name!r}, which needs {', '.join(missing)}. Set it on the command line or in the "
             "config file."
         )
-
-
-def check_misspelt_settings(config: dict[str, Any]) -> None:
-    """Raises ValueError for a key that looks like a setting of a regulariser or predictor, but that none takes.
-
-    A method of your own may have keys that only it reads, so a key that its code names is not refused.
-    """
-
-    own = own_settings(config)
-    for chooser, _ in OWN_ARGUMENTS:
-        section, name = chooser.split(".")
-        settings = section_of(config, section)
-        if name not in settings:
-            continue
-        shipped = shipped_keys(section)
-        taken = {key for key in shipped if key.startswith(f"{name}_")}
-        taken |= {key.removeprefix(f"{section}.") for key in own if key.startswith(f"{section}.")}
-        for key in sorted(map(str, settings.keys() - shipped - taken)):
-            prefixes = (f"{name}_", f"{settings[name]}_")
-            alike = key.startswith(prefixes) or difflib.get_close_matches(key, taken, cutoff=0.8)
-            folder = method_folder(config)
-            if not alike or (folder is not None and names_word(folder, key)):
-                continue
-            nor_method = "" if folder is None else f" and no code in {folder} names it"
-            raise ValueError(
-                f"Unknown config key {section}.{key}. No {name} takes it{nor_method}. The settings of a {name} under "
-                f"{section}: {', '.join(sorted(taken))}."
-            )
-
-
-def method_folder(config: dict[str, Any]) -> pathlib.Path | None:
-    """Returns the folder of the train module that the config's variant names, or None for a shipped method."""
-
-    module = sys.modules.get(str(config.get("variant")))
-    return None if module is None or module.__file__ is None else pathlib.Path(module.__file__).parent
-
-
-def names_word(folder: pathlib.Path, word: str) -> bool:
-    """Returns whether a Python file in folder, or in a folder within it, has word in its text."""
-
-    pattern = re.compile(rf"\b{re.escape(word)}\b")
-    return any(pattern.search(file.read_text("utf-8", "ignore")) for file in folder.rglob("*.py"))
 
 
 def check_regularizer_input(loss_config: dict[str, Any]) -> None:
@@ -738,7 +684,6 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
         check_views(config["views"])
     if "regularizer" in config.get("loss", {}):
         check_regularizer_settings(config["loss"])
-    check_misspelt_settings(config)
     model = config.get("model", {})
     if "projector" in model:
         check_projector(model["projector"])

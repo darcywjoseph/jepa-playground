@@ -229,20 +229,16 @@ def test_an_argument_without_a_default_must_be_set(
     assert saved("copied")["scaled_scale"] == saved("typed")["scaled_scale"] == 0.5
 
 
-def test_a_new_method_refuses_a_misspelt_argument_in_its_config_and_saves_the_default_of_one_left_out(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
+def test_a_new_method_saves_the_default_of_an_argument_its_config_leaves_out() -> None:
     config = yaml.safe_load((new.EXAMPLE / "config.yaml").read_text())
     config["runtime"]["device"] = "cpu"
     config["model"].update(TINY_IMAGE_MODEL)
     config["optimization"]["max_steps"] = 1
     config["loss"]["regularizer"] = "hinge_std"
-    pathlib.Path("left-out.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
-    config["loss"]["hinge_std_margn"] = 0.5
-    pathlib.Path("misspelt.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
+    pathlib.Path("mine.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
 
-    assert "error: Unknown config key loss.hinge_std_margn. " in refusal(capsys, "train", "misspelt.yaml")
-    cli.main(["train", "left-out.yaml"])
+    cli.main(["train", "mine.yaml"])
+
     assert saved("example_fake")["hinge_std_margin"] == 1.0
 
 
