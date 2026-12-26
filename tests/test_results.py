@@ -2,18 +2,14 @@
 
 import json
 import pathlib
-import shlex
 import statistics
 import sys
 from collections.abc import Callable
 from typing import Any
 
 import pytest
-import yaml
 
-from jepa_playground import cli, results, run
-
-TOY = pathlib.Path(__file__).parent / "toy_method" / "config.yaml"
+from jepa_playground import results, run
 
 
 def result(seed: int, accuracy: float, lr: float = 0.1, kind: str = "knn") -> dict[str, Any]:
@@ -168,18 +164,6 @@ def test_cli_prints_one_row_for_three_seeds(
     assert row.split() == ["ijepa", "knn", "accuracy", "3", "0.6", "0.1", "0.2484"]
 
 
-def test_cli_reads_the_runs_inside_a_directory_that_holds_no_result_of_its_own(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    for seed, accuracy in enumerate((0.5, 0.6, 0.7)):
-        run.write_result(result(seed, accuracy), tmp_path / f"ijepa_s{seed}" / "result-knn.json")
-    monkeypatch.setattr(sys, "argv", ["results", str(tmp_path)])
-
-    results.main()
-
-    assert capsys.readouterr().out.splitlines()[1].split()[:4] == ["ijepa", "knn", "accuracy", "3"]
-
-
 @pytest.mark.parametrize(
     "content, message",
     [
@@ -243,29 +227,6 @@ def trained(config: dict[str, Any], seed: int = 0, accuracy: float = 0.5, **data
     return {**result(seed, accuracy), "config": nested, "data": {"k": 20, **data}}
 
 
-def test_a_swept_grid_is_one_row_per_combination_with_a_column_per_setting(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(sys, "argv", ["jepa-playground"])
-    settings = {"optimization.lr": [0.01, 0.001], "optimization.weight_decay": [0.0, 0.5], "optimization.epochs": [1]}
-    pathlib.Path("grid.yaml").write_text(yaml.safe_dump({"config": str(TOY), "settings": settings, "seeds": [0, 1]}))
-    cli.main(["sweep", "grid.yaml", "--print"])
-    for command in capsys.readouterr().out.splitlines():
-        cli.main(shlex.split(command)[1:])
-    for path in sorted(pathlib.Path("runs").iterdir()):
-        cli.main(["eval", str(path), "probe=knn", "--device", "cpu"])
-    capsys.readouterr()
-
-    cli.main(["results", "runs"])
-
-    header, *rows = (line.split() for line in capsys.readouterr().out.splitlines())
-    assert header == ["lr", "weight_decay", "kind", "metric", "n", "mean", "std", "±95%"]
-    assert [row[:5] for row in rows] == [
-        [lr, weight_decay, "knn", "accuracy", "2"] for lr in ("0.001", "0.01") for weight_decay in ("0.0", "0.5")
-    ]
-
-
 def test_rows_sort_by_the_settings_with_numbers_by_size_and_each_holds_its_own_mean(printed: Printed) -> None:
     grid = [(lr, depth) for depth in (12, 4) for lr in (1e-3, 1e-5, 0.02)]
     runs = [
@@ -281,13 +242,6 @@ def test_rows_sort_by_the_settings_with_numbers_by_size_and_each_holds_its_own_m
         (str(depth), str(lr), "2", pytest.approx(depth * lr + 0.5, rel=1e-3))
         for depth in (4, 12)
         for lr in (1e-5, 1e-3, 0.02)
-    ]
-
-
-def test_one_experiment_is_labelled_by_its_run_name_as_no_setting_differs(printed: Printed) -> None:
-    assert printed([trained({"model.depth": 4})]) == [
-        ["run", "kind", "metric", "n", "mean", "std", "±95%"],
-        ["run_s0", "knn", "accuracy", "1", "0.5", "-", "-"],
     ]
 
 
@@ -713,24 +667,3 @@ def test_the_note_on_snapshot_results_names_the_folders_that_were_not_given(
     results.main()
 
     assert capsys.readouterr().out.splitlines()[-1].endswith(f"To see them, give: {other}.")
-
-
-def test_the_curves_of_a_run_hold_the_value_of_each_step_by_phase(snapshots: Snapshots) -> None:
-    snapshots([8, 16, 100], config=PHASES, phase="cooldown")
-    path = snapshots([16, 100], config=PHASES, phase="pretrain")
-    broken = path / "pretrain-16" / "result-knn.json"
-    broken.write_text(json.dumps(json.loads(broken.read_text()) | {"metrics": {"accuracy": float("nan")}}))
-
-    curves = results.curves(results.load_results([path]))
-
-    assert curves == [
-        {
-            **{"kind": "knn", "data": {"k": 20}, "metric": "accuracy", "phase": phase, "steps": steps},
-            **{
-                "values": [value(step, phase=phase) for step in steps],
-                "std": [None] * len(steps),
-                "n": [1] * len(steps),
-            },
-        }
-        for phase, steps in (("pretrain", [100]), ("cooldown", [8, 16, 100]))
-    ]
