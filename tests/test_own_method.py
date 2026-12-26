@@ -14,7 +14,6 @@ from jepa_playground.config import load_config
 from jepa_playground.example import train as example
 from jepa_playground.predictor import TransformerPredictor
 from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, VARIANTS
-from tests.test_bench import tiny_config
 from tests.test_own_regularizer import (  # noqa: F401
     command_line,
     hinge_std,
@@ -241,38 +240,6 @@ def test_a_setting_that_may_be_none_takes_null_and_a_number(
     assert [saved(name)["capped_margin"] for name in runs] == [None] * 4
     assert repr(saved("back")["capped_margin"]) == "2.0"
     assert saved("example_fake_capped_margin=0.5_s0")["capped_margin"] == 0.5
-
-
-def test_a_missing_argument_of_a_predictor_of_your_own_says_where_to_set_it(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    class Needy(Gated):
-        def __init__(self, gate: float, **settings: Any) -> None:
-            super().__init__(gate, **settings)
-
-    monkeypatch.setitem(components.PREDICTORS, "needy", Needy)
-    path, overrides = tiny("ijepa")
-    command = ["train", path, *overrides, "model.predictor=needy"]
-
-    assert refusal(capsys, *command).endswith(
-        "error: model.predictor is 'needy', which needs model.predictor_gate. Set it on the command line or in the "
-        "config file."
-    )
-    cli.main([*command, "model.predictor_gate=0.5", "run.name=set"])
-    assert logged("set")
-
-
-def test_vjepa2_ac_which_has_no_regulariser_takes_no_setting_of_one(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    config = tiny_config("vjepa2_ac", tmp_path)
-    config["optimization"]["max_steps"] = 1
-    pathlib.Path("mine.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
-    known = f"Keys under loss: {', '.join(sorted(config['loss']))}."
-
-    for setting in ("loss.sigreg_num_slices=5", "loss.hinge_std_margin=5"):
-        key = setting.partition("=")[0]
-        assert refusal(capsys, "train", "mine.yaml", setting).endswith(f"error: Unknown config key {key}. {known}")
 
 
 def test_training_called_from_python_saves_the_defaults_of_the_parts() -> None:

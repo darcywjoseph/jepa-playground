@@ -449,11 +449,7 @@ def check_predictor(model_config: dict[str, Any], provides: str | None) -> None:
         and f"predictor_{argument.name}" not in model_config
     ]
     if missing:
-        own = predictor_arguments(name)
-        hint = ". Set it on the command line or in the config file."
-        if any(key not in own for key in missing):
-            hint = ", not in this method's config."
-        raise ValueError(f"model.predictor is {name!r}, which needs {', '.join(missing)}{hint}")
+        raise ValueError(f"model.predictor is {name!r}, which needs {', '.join(missing)}, not in this method's config.")
 
 
 def check_views(views_config: dict[str, Any]) -> None:
