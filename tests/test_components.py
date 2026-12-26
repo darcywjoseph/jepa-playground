@@ -92,6 +92,11 @@ def test_ijepa_is_not_built_from_a_part_that_is_not_registered(key: str) -> None
         ijepa_train.build_model(config)
 
 
+def test_vjepa_is_not_built_from_a_prediction_loss_that_is_not_registered() -> None:
+    with pytest.raises(ValueError, match=r"^loss\.prediction is 'mystery'; use one of: "):
+        vjepa_train.build_model(shipped_config(VJEPA_CONFIG, ["loss.prediction=mystery"]))
+
+
 # no two values are equal and none is a default, so a builder that reads the wrong key builds the wrong size.
 MODEL = {
     "encoder": "vit",
