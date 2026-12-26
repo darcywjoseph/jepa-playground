@@ -262,7 +262,8 @@ def test_ijepa_trains_max_steps_and_saves_a_checkpoint_that_loads(
     ijepa_train.build_model(config).load_state_dict(checkpoint["model"], strict=True)
     assert_trained_with_ema(model, start=built[0][1], end=checkpoint["model"])
     output = "\n".join(caplog.messages)
-    assert len(logged_steps(output, r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+)$")) == STEPS
+    pattern = r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+) prediction_loss (\S+)$"
+    assert len(logged_steps(output, pattern)) == STEPS
     assert len(logged_steps(output, "^" + COLLAPSE)) == STEPS
     records, collapse = run_records(config)
     assert [record["step"] for record in collapse] == list(range(STEPS))
@@ -658,7 +659,8 @@ def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loa
     assert torch.equal(built[0][1]["predictor.mask_token"], torch.zeros_like(built[0][1]["predictor.mask_token"]))
     assert len(checkpoint["model"]["predictor.mask_token"]) == len(config["views"]["num_target_blocks"]) == 2
     output = "\n".join(caplog.messages)
-    assert len(logged_steps(output, r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+)$")) == STEPS
+    pattern = r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+) prediction_loss (\S+)$"
+    assert len(logged_steps(output, pattern)) == STEPS
     assert len(logged_steps(output, "^" + COLLAPSE)) == STEPS
     records, collapse = run_records(config)
     assert [record["step"] for record in collapse] == list(range(STEPS))
@@ -725,7 +727,7 @@ def test_vjepa2_trains_both_phases_and_the_cooldown_starts_from_the_pretrained_w
         num_frames = config["phases"][phase]["num_frames"]
         phase_config = {**config, "model": {**config["model"], "num_frames": num_frames}}
         vjepa_train.build_model(phase_config).load_state_dict(checkpoint["model"], strict=True)
-        pattern = rf"^\[{phase}\] epoch \d+ step (\d+) loss (\S+) lr (\S+)$"
+        pattern = rf"^\[{phase}\] epoch \d+ step (\d+) loss (\S+) lr (\S+) prediction_loss (\S+)$"
         assert len(logged_steps(vjepa2_run.output, pattern)) == STEPS
         assert len(logged_steps(vjepa2_run.output, rf"^\[{phase}\] " + COLLAPSE)) == STEPS
         checkpoints[phase] = checkpoint["model"]
