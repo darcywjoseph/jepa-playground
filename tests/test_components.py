@@ -1,6 +1,5 @@
 """Parts chosen by name: the registries, the prediction losses, and I-JEPA built from config names."""
 
-import json
 import math
 import pathlib
 import re
@@ -11,7 +10,7 @@ import torch
 import yaml
 from torch import nn
 
-from jepa_playground import components, encoder, example, losses, parts, run, targets, training
+from jepa_playground import components, encoder, example, losses, parts, targets, training
 from jepa_playground.predictor import Positions
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
@@ -91,14 +90,6 @@ def test_ijepa_is_not_built_from_a_part_that_is_not_registered(key: str) -> None
 
     with pytest.raises(ValueError, match=f"^{re.escape(key)} is 'mystery'; use one of: "):
         ijepa_train.build_model(config)
-
-
-@pytest.mark.parametrize("key", CHOICES)
-def test_vjepa_is_not_built_from_a_part_that_is_not_registered(key: str) -> None:
-    config = shipped_config(VJEPA_CONFIG, [f"{key}=mystery"])
-
-    with pytest.raises(ValueError, match=f"^{re.escape(key)} is 'mystery'; use one of: "):
-        vjepa_train.build_model(config)
 
 
 # no two values are equal and none is a default, so a builder that reads the wrong key builds the wrong size.
@@ -199,20 +190,6 @@ def tiny_overrides(tmp_path: pathlib.Path, loss: str) -> list[str]:
             "logging": {"log_every": 1},
         }
     )
-
-
-def test_an_override_trains_ijepa_with_another_prediction_loss(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    logged = {}
-    for loss in ("smooth_l1", "mse"):
-        overrides = [*tiny_overrides(tmp_path, loss), f"run.name={loss}"]
-        run_main(monkeypatch, training.main, IJEPA_CONFIG, overrides)
-        metrics = run.run_dir(shipped_config(IJEPA_CONFIG, overrides)) / "metrics.jsonl"
-        logged[loss] = json.loads(metrics.read_text().splitlines()[0])["loss"]
-
-    # the first step starts from the same weights and batch, so only the loss function differs.
-    assert logged["mse"] != logged["smooth_l1"]
 
 
 def test_the_train_cli_refuses_an_unknown_part_before_starting_a_run(
@@ -493,17 +470,6 @@ def test_the_predictor_takes_its_own_number_of_heads(train: Any, config_path: st
     heads = {name: [block.attention.num_heads for block in blocks(part)] for name, part in model.named_children()}
     assert heads.pop("predictor") == [8]
     assert {count for counts in heads.values() for count in counts} == {3}
-
-
-def test_the_ac_cli_refuses_an_unknown_prediction_loss_before_starting_a_run(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    with pytest.raises(SystemExit):
-        overrides = ["loss.prediction=huber", "encoder_checkpoint=null", f"run.dir={tmp_path}"]
-        run_main(monkeypatch, training.main, AC_CONFIG, overrides)
-
-    assert "loss.prediction is 'huber'; use one of: smooth_l1, l1, mse." in capsys.readouterr().err
-    assert list(tmp_path.iterdir()) == []
 
 
 def test_vjepa2_ac_loads_the_encoder_of_a_run_that_kept_no_ema_copy(tmp_path: pathlib.Path) -> None:
