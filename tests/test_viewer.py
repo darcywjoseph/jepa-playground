@@ -334,6 +334,10 @@ def test_a_metric_that_cannot_be_drawn_is_left_out_of_the_curves_and_the_rest_is
         result |= {"config": {"variant": "lejepa"}, "data": {"checkpoint_step": step, "snapshot": True}}
         (path / "snapshots" / str(step) / "result-linear.json").write_text(json.dumps(result))
         (path / f"result-linear{step}.json").write_text(json.dumps(result | {"data": {"step": step}}))
+    # the last snapshot has no metric that can be drawn.
+    (path / "snapshots" / "5").mkdir()
+    result |= {"metrics": {"lr": float("nan")}, "data": {"checkpoint_step": 5, "snapshot": True}}
+    (path / "snapshots" / "5" / "result-linear.json").write_text(json.dumps(result))
 
     curves = get(viewer, "/api/runs/first")["snapshots"]
 
