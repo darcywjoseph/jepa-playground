@@ -57,10 +57,11 @@ def test_the_gradient_norms_of_the_terms_of_a_loss_worked_out_by_hand() -> None:
         (encoder.first * torch.tensor([3.0, 4.0])).sum() + 12 * encoder.second.sum() + 2 * predictor.first.sum()
     )
     penalty = encoder.first.square().sum()  # its gradient is 2 and 4
+    loss = prediction + 0.5 * penalty
 
     norms = diagnostics.loss_term_gradient_norms(
-        prediction + 0.5 * penalty,
-        {"prediction_loss": prediction, "regularizer_loss": penalty, **unused},
+        loss,
+        {"prediction_loss": prediction, "regularizer_loss": penalty, "whole": loss, **unused},
         {"encoder": encoder, "predictor": predictor, "projector": nn.Identity()},
     )
 
@@ -101,7 +102,7 @@ def test_the_target_metrics_worked_out_by_hand() -> None:
 
     # the mean target is (1.5, 2), which misses every number by 1.5 or 2. Doubled targets are missed by 3 or 4.
     assert plain == pytest.approx({"target_norm": 2.5, "mean_target_loss": 3.125})
-    assert doubled == pytest.approx({"target_norm": 2.5, "normalized_target_norm": 5.0, "mean_target_loss": 12.5})
+    assert doubled == pytest.approx({"target_norm": 2.5, "mean_target_loss": 12.5})
 
 
 def test_the_mean_target_of_a_masked_method_is_scored_only_where_the_loss_looks() -> None:
@@ -352,8 +353,8 @@ def test_the_mean_target_loss_is_what_the_method_gives_a_predictor_that_answers_
     terms = step(model, batch, 0)
 
     assert signals["mean_target_loss"] == pytest.approx(terms.get("prediction_loss", terms["loss"]).item(), rel=1e-5)
-    norm = signals.get("normalized_target_norm", signals["target_norm"])
-    assert norm == pytest.approx(target.square().sum(-1).sqrt().mean().item(), rel=1e-5)
+    if variant == "lewm":  # `encode` gives its targets as they are before any normalisation
+        assert signals["target_norm"] == pytest.approx(target.square().sum(-1).sqrt().mean().item(), rel=1e-5)
 
 
 @pytest.mark.parametrize(("variant", "phase"), RUNS)

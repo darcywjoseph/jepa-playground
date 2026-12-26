@@ -81,10 +81,10 @@ class JEPA(nn.Module):
             step: the optimiser step, passed to the regulariser.
 
         Returns:
-            {"loss": scalar to backpropagate}: the prediction loss between predictions and normalised targets,
-            averaged over every element of a mask's targets, then over masks. With a regulariser, "loss" also holds
-            its weighted penalty, and "prediction_loss" and "regularizer_loss" (unweighted, averaged over what is
-            penalised: each mask's context and, if asked, the whole input) hold the two parts.
+            {"loss": scalar to backpropagate, "prediction_loss": the loss between predictions and normalised targets,
+            averaged over every element of a mask's targets, then over masks}. With a regulariser, "loss" also holds
+            its weighted penalty, and "regularizer_loss" is the penalty (unweighted, averaged over what is penalised:
+            each mask's context and, if asked, the whole input).
         """
 
         with torch.set_grad_enabled(self.target.gradient and torch.is_grad_enabled()):
@@ -196,7 +196,7 @@ class JEPA(nn.Module):
 
 
 def training_step(model: JEPA, batch: Batch, step: int) -> dict[str, torch.Tensor]:
-    """Returns {"loss": the loss to backpropagate, and its parts if regularised} for a batch on the model's device.
+    """Returns {"loss": the loss to backpropagate, and its parts} for a batch on the model's device.
 
     Args:
         step: the optimiser step, which seeds the regulariser.

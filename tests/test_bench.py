@@ -27,6 +27,7 @@ from tests.test_train_smoke import (
     VJEPA_CONFIG,
     assert_trained_with_ema,
     clone_state,
+    record_collapse_inputs,
     same_state,
 )
 
@@ -236,6 +237,18 @@ def test_the_costs_of_logging_and_of_the_diagnostics_are_what_the_methods_own_lo
     ten_steps = 10 * 100 + 2 * 250 + collapse
     assert metrics["log_step_share"] == pytest.approx(2 * 250 / ten_steps)
     assert metrics["diagnostics_share"] == pytest.approx(collapse / ten_steps)
+
+
+@pytest.mark.parametrize(("variant", "phase"), RUNS)
+def test_the_diagnostics_are_timed_on_as_many_inputs_as_a_run_on_real_data_measures(
+    variant: str, phase: str | None, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    measured = record_collapse_inputs(monkeypatch)
+
+    bench.time_log_steps(tiny_config(variant, tmp_path / "no-data"), phase, warmup=0, steps=4, device=CPU)
+
+    [(inputs, width)] = measured
+    assert len(inputs) == 2 * width
 
 
 def test_a_config_with_its_diagnostics_off_has_no_diagnostics_cost(tmp_path: pathlib.Path) -> None:

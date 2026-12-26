@@ -109,8 +109,8 @@ def test_ijepa_adds_the_weighted_penalty_to_the_prediction_loss_and_returns_both
 
     terms = model(torch.ones(2, 3, 8, 8), MASKS, step=1)
 
-    assert plain.keys() == {"loss"}
-    assert torch.equal(terms["prediction_loss"], plain["loss"])
+    assert plain.keys() == {"loss", "prediction_loss"}
+    assert torch.equal(terms["prediction_loss"], plain["loss"]) and torch.equal(plain["prediction_loss"], plain["loss"])
     context = model.context_encoder(torch.ones(2, 3, 8, 8), keep_idx=MASKS[0].context_idx).mean(dim=1)
     assert torch.equal(terms["regularizer_loss"], regularizers.sigreg(context, 1))
     assert torch.equal(terms["loss"], terms["prediction_loss"] + 0.5 * terms["regularizer_loss"])

@@ -153,14 +153,14 @@ def loss_term_gradient_norms(
 
     Args:
         loss: a sum of terms, each times a weight.
-        terms: the terms before their weights. Those the loss does not depend on are left out.
+        terms: the terms before their weights. Those the loss does not depend on are left out, as is the loss itself.
 
     Returns:
         "<term>_<part>_grad_norm", what `gradient_norms` would give if the loss were that term times its weight, for
         each part the term reaches.
     """
 
-    terms = {name: term for name, term in terms.items() if term.requires_grad}
+    terms = {name: term for name, term in terms.items() if term.requires_grad and term is not loss}
     if not terms:
         return {}
     weights = torch.autograd.grad(loss, list(terms.values()), retain_graph=True, allow_unused=True)
@@ -184,18 +184,17 @@ def target_metrics(comparison: losses.Comparison) -> dict[str, float]:
 
     Returns:
         "target_norm": the L2 norm of a target embedding before normalisation, averaged over all of them.
-        "normalized_target_norm": the same after it, missing for a method that does not normalise its targets.
         "mean_target_loss": the prediction loss of answering, at every position, the batch's mean target there. A
             predictor that ignores its input ends near it. The mean is the best such answer only for mse. For l1 that
             is the median, and for smooth_l1 another value, so there one can end slightly below mean_target_loss.
     """
 
-    metrics = {"target_norm": comparison.target.norm(dim=-1).mean().item()}
     target = comparison.compared
-    if comparison.normalized_target is not None:
-        metrics["normalized_target_norm"] = target.norm(dim=-1).mean().item()
     mean = target.mean(dim=0, keepdim=True).expand_as(target)
-    return {**metrics, "mean_target_loss": comparison.prediction_loss(mean).item()}
+    return {
+        "target_norm": comparison.target.norm(dim=-1).mean().item(),
+        "mean_target_loss": comparison.prediction_loss(mean).item(),
+    }
 
 
 @torch.no_grad()

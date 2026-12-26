@@ -74,7 +74,7 @@ COLLAPSE = r"epoch \d+ step (\d+) " + " ".join(rf"{name} (\S+)" for name in STAT
 MASKED_SIGNALS = {
     *(prefix + name for prefix in ("", "context_encoder_", "prediction_") for name in STATISTICS),
     *("target_encoder_distance", "encoder_grad_norm", "predictor_grad_norm"),
-    *("target_norm", "normalized_target_norm", "mean_target_loss"),
+    *("target_norm", "mean_target_loss"),
 }
 LOSS_TERMS = ("prediction", "regularizer")
 ACTION_SIGNALS = {"true_action_loss", "shuffled_action_loss", "rollout_mse_h1", "rollout_mse_h3", "rollout_mse_h5"}
@@ -94,7 +94,7 @@ SIGNALS = {
     },
     "vjepa2_ac": {
         *(prefix + name for prefix in ("", "prediction_") for name in STATISTICS),
-        *("predictor_grad_norm", "target_norm", "normalized_target_norm", "mean_target_loss"),
+        *("predictor_grad_norm", "target_norm", "mean_target_loss"),
         *ACTION_SIGNALS,
     },
 }
@@ -262,7 +262,8 @@ def test_ijepa_trains_max_steps_and_saves_a_checkpoint_that_loads(
     ijepa_train.build_model(config).load_state_dict(checkpoint["model"], strict=True)
     assert_trained_with_ema(model, start=built[0][1], end=checkpoint["model"])
     output = "\n".join(caplog.messages)
-    assert len(logged_steps(output, r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+)$")) == STEPS
+    pattern = r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+) prediction_loss (\S+)$"
+    assert len(logged_steps(output, pattern)) == STEPS
     assert len(logged_steps(output, "^" + COLLAPSE)) == STEPS
     records, collapse = run_records(config)
     assert [record["step"] for record in collapse] == list(range(STEPS))
@@ -407,13 +408,14 @@ COLLAPSE_RUNS: dict[str, tuple[Any, str, dict[str, Any]]] = {
 
 
 def record_collapse_inputs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[torch.Tensor, int]]:
-    """Records the inputs of each collapse measurement and the width of their features."""
+    """Records the inputs of each collapse measurement and the width of the widest features it makes of them."""
 
     measured: list[tuple[torch.Tensor, int]] = []
     collapse_metrics = diagnostics.collapse_metrics
 
     def recording(model: Any, inputs: Sequence[torch.Tensor], *args: Any) -> dict[str, float]:
-        measured.append((inputs[0], model.representations(*(x[:2] for x in inputs))[""].size(-1)))
+        made = model.representations(*(x[:2] for x in inputs)).values()
+        measured.append((inputs[0], max(tokens.size(-1) for tokens in made)))
         return collapse_metrics(model, inputs, *args)
 
     monkeypatch.setattr(diagnostics, "collapse_metrics", recording)
@@ -432,13 +434,20 @@ def collapse_run(variant: str, tmp_path: pathlib.Path, max_steps: int, *override
     return config
 
 
-@pytest.mark.parametrize("variant", ["ijepa", "lejepa", "lewm", "vjepa2_ac"])
+@pytest.mark.parametrize(
+    ("variant", "override"),
+    [
+        *((variant, "") for variant in ("ijepa", "lejepa", "lewm", "vjepa2_ac")),
+        ("ijepa", "model.projector=mlp model.projector_dimension=50"),
+        ("ijepa", "model.projector=mlp model.projector_dimension=4"),
+    ],
+)
 def test_collapse_is_measured_on_at_least_twice_as_many_inputs_as_the_features_are_wide(
-    variant: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    variant: str, override: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     measured = record_collapse_inputs(monkeypatch)
 
-    collapse_run(variant, tmp_path, 1)
+    collapse_run(variant, tmp_path, 1, *override.split())
 
     [(inputs, width)] = measured
     assert len(inputs) >= 2 * width
@@ -651,7 +660,8 @@ def test_vjepa_trains_max_steps_on_fake_kinetics_and_saves_a_checkpoint_that_loa
     assert torch.equal(built[0][1]["predictor.mask_token"], torch.zeros_like(built[0][1]["predictor.mask_token"]))
     assert len(checkpoint["model"]["predictor.mask_token"]) == len(config["views"]["num_target_blocks"]) == 2
     output = "\n".join(caplog.messages)
-    assert len(logged_steps(output, r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+)$")) == STEPS
+    pattern = r"^epoch \d+ step (\d+) loss (\S+) lr (\S+) wd (\S+) prediction_loss (\S+)$"
+    assert len(logged_steps(output, pattern)) == STEPS
     assert len(logged_steps(output, "^" + COLLAPSE)) == STEPS
     records, collapse = run_records(config)
     assert [record["step"] for record in collapse] == list(range(STEPS))
@@ -718,7 +728,7 @@ def test_vjepa2_trains_both_phases_and_the_cooldown_starts_from_the_pretrained_w
         num_frames = config["phases"][phase]["num_frames"]
         phase_config = {**config, "model": {**config["model"], "num_frames": num_frames}}
         vjepa_train.build_model(phase_config).load_state_dict(checkpoint["model"], strict=True)
-        pattern = rf"^\[{phase}\] epoch \d+ step (\d+) loss (\S+) lr (\S+)$"
+        pattern = rf"^\[{phase}\] epoch \d+ step (\d+) loss (\S+) lr (\S+) prediction_loss (\S+)$"
         assert len(logged_steps(vjepa2_run.output, pattern)) == STEPS
         assert len(logged_steps(vjepa2_run.output, rf"^\[{phase}\] " + COLLAPSE)) == STEPS
         checkpoints[phase] = checkpoint["model"]
