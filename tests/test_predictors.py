@@ -66,6 +66,13 @@ def frames_of(values: list[float]) -> torch.Tensor:
     return torch.tensor(values).view(1, -1, 1, 1, 1).expand(-1, -1, 3, -1, -1)
 
 
+def test_lewm_refuses_actions_of_another_width_than_the_one_it_was_built_for() -> None:
+    model = lewm(Recorder())
+
+    with pytest.raises(ValueError, match="each action must hold 2 numbers, not 1"):
+        model.predict(torch.zeros(1, 2, 1), torch.zeros(1, 2, 1))
+
+
 def test_vjepa2_ac_gives_its_predictor_the_action_then_the_state_of_each_frame() -> None:
     recorder = Recorder()
     model = VJEPA2AC(nn.Identity(), recorder, lambda states, actions: states + actions, 2)  # type: ignore[arg-type]
