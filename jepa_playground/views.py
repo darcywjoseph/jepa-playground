@@ -8,8 +8,6 @@ import torch
 from torch import Tensor
 from torch.utils.data import Dataset, default_collate
 
-from jepa_playground.config import outside_code
-
 
 class Mask(NamedTuple):
     """One split of each input's tokens into those the encoder is given and those to predict.
@@ -49,10 +47,10 @@ class ViewMaker(Protocol):
     that make its conditioning, in order). One without num_time_steps is for images alone.
 
     One that provides None also has num_views, the views of each image. A batch must hold all the views of one image
-    before those of the next, which is checked only through its labels. One that provides "conditioning" has num_frames,
-    the frames of a window. Its samples are windows of that many, as `data.episodes.EpisodeDataset` gives them;
-    the pixels of V-JEPA 2-AC's are normalised already, in float32. A window must not cross an episode boundary, which
-    cannot be checked from the batch.
+    before those of the next. This is checked once, before the run, and only through the labels. One that provides
+    "conditioning" has num_frames, the frames of a window. Its samples are windows of that many, as
+    `data.episodes.EpisodeDataset` gives them; the pixels of V-JEPA 2-AC's are normalised already, in float32. A window
+    must not cross an episode boundary, which is not checked.
 
     Attributes:
         provides: what a batch holds besides the inputs, "positions" for masks, "conditioning" or None.
@@ -69,59 +67,6 @@ class ViewMaker(Protocol):
 
     def __call__(self, samples: list) -> Batch:
         """Makes a batch of samples of the dataset, such as (input, label) pairs."""
-
-
-class CheckedViews:
-    """A view maker whose batches a model can train on: one that `check_masks`, `check_augmented` or `check_windows`
-    refuses is never returned.
-
-    `components.build_views` puts every view maker in one, and this is the training loader's collate_fn.
-    """
-
-    def __init__(self, maker: ViewMaker, name: str, tokens_per_input: int, conditioning_dimension: int = 0) -> None:
-        """
-        Args:
-            name: the config's views.type, for the errors.
-            tokens_per_input: how many tokens the encoder makes of an input.
-            conditioning_dimension: C, the width of the conditioning the method takes.
-        """
-
-        self.maker = maker
-        self.name = name
-        self.tokens_per_input = tokens_per_input
-        self.num_masks = maker.num_masks
-        self.num_views = getattr(maker, "num_views", 1)
-        self.num_frames = getattr(maker, "num_frames", 1)
-        self.conditioning_dimension = conditioning_dimension
-
-    def wrap(self, dataset: Dataset) -> Dataset:
-        """Returns the dataset to draw the samples from."""
-
-        with outside_code("views.type", self.name):
-            return self.maker.wrap(dataset)
-
-    def __call__(self, samples: list) -> Batch:
-        """Returns the batch the view maker makes of samples.
-
-        Raises:
-            ValueError: if it is not a `Batch`, `check_masks` refuses its masks, `check_augmented` its views or
-                `check_windows` its windows.
-            OutsideError: if a view maker from outside the package raises an error.
-        """
-
-        with outside_code("views.type", self.name):
-            batch = self.maker(samples)
-        try:
-            if not isinstance(batch, Batch):
-                raise ValueError(f"it must be a views.Batch, not {type(batch).__name__}.")
-            check_masks(batch.masks, self.num_masks, len(batch.inputs), self.tokens_per_input)
-            if self.maker.provides is None:
-                check_augmented(batch, len(samples), self.num_views)
-            elif self.maker.provides == "conditioning":
-                check_windows(batch, len(samples), self.num_frames, self.conditioning_dimension)
-        except ValueError as error:
-            raise ValueError(f"views.type is {self.name!r}, which made a batch that cannot be used: {error}") from None
-        return batch
 
 
 class MaskedViews:
@@ -383,55 +328,22 @@ VIEWS: dict[str, type[ViewMaker]] = {
 }
 
 
-def _form(value: Any) -> str:
-    """Returns the shape of a tensor, or the type of anything else, for an error."""
-
-    return f"shape {list(value.shape)}" if isinstance(value, Tensor) else f"type {type(value).__name__}"
-
-
 def check_augmented(batch: Batch, num_images: int, num_views: int) -> None:
     """Raises ValueError unless batch has num_views views of each of num_images images, an image's next to each other.
 
     The labels tell: those of an image's views are the same.
     """
 
-    inputs, labels = batch.inputs, batch.labels
-    total = num_views * num_images
-    if not isinstance(inputs, Tensor) or inputs.ndim == 0 or len(inputs) != total:
+    if len(batch.inputs) != num_views * num_images:
         raise ValueError(
-            f"its inputs have {_form(inputs)}, but must be a tensor of {total} views: num_views is {num_views}, for "
+            f"it has {len(batch.inputs)} inputs, but must have {num_views * num_images}: num_views is {num_views}, for "
             f"each of {num_images} images."
         )
-    if labels is None:
+    if batch.labels is None:
         return
-    if not isinstance(labels, Tensor) or labels.shape != (total,):
-        raise ValueError(f"its labels have {_form(labels)}, but must be a tensor of {total}, one for each view.")
-    of_image = labels.view(num_images, num_views)
+    of_image = batch.labels.view(num_images, num_views)
     if (of_image != of_image[:, :1]).any():
         raise ValueError("the views of an image must be next to each other, but their labels differ.")
-
-
-def check_windows(batch: Batch, num_windows: int, num_frames: int, conditioning_dimension: int) -> None:
-    """Raises ValueError unless batch has num_windows windows of num_frames frames, and a row of conditioning for each
-    frame but the last.
-    """
-
-    inputs, conditioning = batch.inputs, batch.conditioning
-    if not isinstance(inputs, Tensor) or inputs.ndim != 5 or inputs.shape[:3] != (num_windows, num_frames, 3):
-        raise ValueError(
-            f"its inputs have {_form(inputs)}, but must be a tensor [{num_windows}, {num_frames}, 3, H, W]: num_frames "
-            f"is {num_frames}, for each of {num_windows} windows."
-        )
-    if inputs.dtype not in (torch.uint8, torch.float32):
-        raise ValueError(f"its inputs are {inputs.dtype}, but must be torch.uint8, or torch.float32 if normalised.")
-    expected = (num_windows, num_frames - 1, conditioning_dimension)
-    if not isinstance(conditioning, Tensor) or conditioning.shape != expected:
-        raise ValueError(
-            f"its conditioning has {_form(conditioning)}, but must be a tensor {list(expected)}: for each window, a "
-            f"row of {conditioning_dimension} numbers for every frame but the last."
-        )
-    if conditioning.dtype != torch.float32:
-        raise ValueError(f"its conditioning is {conditioning.dtype}, but must be torch.float32.")
 
 
 def check_masks(masks: Sequence[Mask], num_masks: int, batch_size: int, tokens_per_input: int) -> None:
@@ -458,7 +370,8 @@ def check_masks(masks: Sequence[Mask], num_masks: int, batch_size: int, tokens_p
         sizes = [idx.size(1) for idx in target_idxs]
         if len(set(sizes)) > 1:
             raise ValueError(f"the targets of mask {number} have {sizes} tokens, but must all have the same number.")
-        if _visible(context_idx, target_idxs).all(dim=1).any():
+        shown = torch.zeros(batch_size, tokens_per_input, dtype=torch.bool).scatter_(1, context_idx, True)
+        if shown.gather(1, torch.cat(list(target_idxs), dim=1)).all(dim=1).any():
             raise ValueError(f"mask {number} has an input whose targets are all in its context, so it hides nothing.")
 
 
@@ -482,21 +395,6 @@ def _check_indices(name: str, idx: Tensor, batch_size: int, tokens_per_input: in
         )
     if (ordered[:, 1:] == ordered[:, :-1]).any():
         raise ValueError(f"{name} has a token twice for one input.")
-
-
-def _visible(context_idx: Tensor, target_idxs: Sequence[Tensor]) -> Tensor:
-    """Returns which of the tokens of every target, side by side, are in the context of their input."""
-
-    targets = torch.cat(list(target_idxs), dim=1)
-    size = int(max(context_idx.max(), targets.max())) + 1
-    shown = context_idx.new_zeros(len(context_idx), size, dtype=torch.bool).scatter_(1, context_idx, True)
-    return shown.gather(1, targets)
-
-
-def visible_share(masks: Sequence[Mask]) -> float:
-    """Returns the share of the tokens to predict that the context already shows."""
-
-    return torch.cat([_visible(*mask).flatten() for mask in masks]).float().mean().item()
 
 
 def stack_indices(masks: list[Tensor]) -> Tensor:
