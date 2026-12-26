@@ -98,7 +98,7 @@ def _snapshot_note(paths: list[pathlib.Path]) -> str:
 def _settings(result: dict[str, Any]) -> dict[str, Any]:
     """Returns the config settings the seeds of one experiment share, by dotted key."""
 
-    return flatten(experiment_settings(result["config"]))
+    return experiment_settings(result["config"])
 
 
 def _conditions(result: dict[str, Any]) -> dict[str, Any]:

@@ -245,6 +245,23 @@ def test_runs_that_differ_only_in_settings_that_cannot_change_a_result_share_a_g
     assert groups["here"] == groups["there"]
 
 
+def test_runs_whose_augmentations_are_in_another_order_are_apart_in_the_groups_as_in_the_results(
+    viewer: server.Viewer,
+) -> None:
+    flip, crop = {"flip": {"p": 0.5}}, {"crop": {"scale": 0.3}}
+    for name, both in (("flip_first", {**flip, **crop}), ("crop_first", {**crop, **flip})):
+        config = {"variant": "lejepa", "run": {"name": name}, "data": {"augmentations": both}}
+        result = {"schema": "jepa.result/v1", "kind": "knn", "metrics": {"accuracy": 0.5}, "config": config, "data": {}}
+        (viewer.root / name).mkdir()
+        (viewer.root / name / "config.yaml").write_text(json.dumps(config))
+        (viewer.root / name / "result-knn.json").write_text(json.dumps(result))
+
+    groups = {run["name"]: run["group"] for run in get(viewer, "/api/runs")["runs"]}
+
+    assert [row["n"] for row in get(viewer, "/api/results")] == [1, 1]
+    assert groups["flip_first"] != groups["crop_first"]
+
+
 def test_the_results_of_snapshots_are_served_against_their_steps_and_apart_from_the_finished_runs(
     viewer: server.Viewer,
 ) -> None:
