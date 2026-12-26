@@ -162,6 +162,11 @@ def test_a_failed_run_does_not_stop_the_sweep_but_the_command_ends_in_error(
         (IJEPA, {"model.depth": [4, 6.0]}, ["ijepa_cifar10_depth=4_s0", "ijepa_cifar10_depth=6_s0"]),
         (
             IJEPA,
+            {"optimization.weight_decay": [0.0, 0.05]},
+            ["ijepa_cifar10_weight_decay=0.0_s0", "ijepa_cifar10_weight_decay=0.05_s0"],
+        ),
+        (
+            IJEPA,
             {"optimization.ema": [[0.996, 1.0], [0.99, 1]], "optimization.max_steps": [None]},
             ["ijepa_cifar10_ema=0.996-1.0_s0", "ijepa_cifar10_ema=0.99-1.0_s0"],
         ),
@@ -186,14 +191,20 @@ def test_a_failed_run_does_not_stop_the_sweep_but_the_command_ends_in_error(
             ["lewm_pusht_path=pusht_s0", "lewm_pusht_path=other_s0"],
         ),
     ],
-    ids=["seeds-only", "one-value", "int", "list", "null", "same-last-part", "one-of-same-last-part", "dataset"],
+    ids=["seeds-only", "one-value", "int", "0.0", "list", "null", "same-last-part", "one-of-same-last-part", "dataset"],
 )
 def test_a_run_is_named_after_the_settings_that_vary_and_its_seed(
     config: str, settings: dict[str, Any], names: list[str], sweep: Sweep, capfd: pytest.CaptureFixture[str]
 ) -> None:
     sweep({"config": config, "settings": settings, "seeds": [0]}, "--print")
 
-    assert printed_names(capfd.readouterr().out) == names
+    output = capfd.readouterr().out
+    words = shlex.split(output)
+    for key, values in settings.items():
+        prefix = f"{key}="
+        printed = [yaml.safe_load(word.removeprefix(prefix)) for word in words if word.startswith(prefix)]
+        assert all(value in printed for value in values)
+    assert printed_names(output) == names
 
 
 def test_the_order_of_the_settings_does_not_change_the_names(sweep: Sweep, capfd: pytest.CaptureFixture[str]) -> None:
