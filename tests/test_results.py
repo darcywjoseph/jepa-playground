@@ -646,6 +646,27 @@ def test_experiments_and_evaluations_that_differ_keep_a_curve_each(
     ]
 
 
+def test_a_seed_averaged_in_more_than_once_is_named_below_the_table(printed: Printed) -> None:
+    config, renamed = {"optimization.lr": 0.01}, {"optimization.lr": 0.01, "run.name": "run_lr=0.01_s1"}
+    runs = [trained(config, seed) for seed in (0, 1)] + [trained(renamed, 1), trained({"optimization.lr": 0.1}, 1)]
+
+    _, row, _, *notes = printed(runs)
+
+    assert row[3] == "3"
+    assert notes == [[], ["Counted more than once in n: seed 1 (run_s1, run_lr=0.01_s1)."]]
+
+
+def test_neither_a_benchmark_run_twice_nor_the_steps_of_one_seed_count_as_a_seed_given_twice(
+    printed: Printed, snapshots: Snapshots, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    timed = trained({}) | {"kind": "bench"}
+    assert len(printed([timed, timed])) == 2
+
+    monkeypatch.setattr(sys, "argv", ["results", str(snapshots([8, 16]))])
+    results.main()
+    assert "Counted" not in capsys.readouterr().out
+
+
 def test_the_note_on_snapshot_results_names_the_folders_that_were_not_given(
     snapshots: Snapshots, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

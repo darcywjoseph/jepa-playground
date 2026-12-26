@@ -198,8 +198,9 @@ def short_key(key: str, keys: Collection[str]) -> str:
 def expand(config: str, settings: dict[str, list[Any]], seeds: list[Any]) -> dict[str, list[str]]:
     """Returns {run name: the overrides that train it} for each combination of the settings and seeds.
 
-    A name does not depend on the order of the keys or on the other values listed, so a grid can grow and keep the runs
-    already trained.
+    A name does not depend on the order of the keys, and shows only the settings that have two or more values. A grid
+    keeps the runs already trained when it gains a seed or a third value for a setting. A second value for a setting
+    renames them, and they are trained again.
 
     Raises:
         FileNotFoundError: if there is no such config.

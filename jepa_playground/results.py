@@ -30,6 +30,7 @@ T_95 = (
     *(2.201, 2.179, 2.160, 2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086),
     *(2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042),
 )
+BENCHMARKS = ("bench", "bench-env")
 METRIC_COLUMNS = ("kind", "metric", "n", "mean", "std", "±95%")
 # what a result says of the checkpoint, or of the phase, it was measured on, and the columns that show it.
 CHECKPOINT_KEYS = {"snapshot", "checkpoint_epoch", "checkpoint_step", "checkpoint_phase", "phase"}
@@ -104,7 +105,7 @@ def _settings(result: dict[str, Any]) -> dict[str, Any]:
 def _conditions(result: dict[str, Any]) -> dict[str, Any]:
     """Returns what else the seeds share: how the run was evaluated and, for a benchmark, what was timed on what."""
 
-    if result["kind"] not in ("bench", "bench-env"):
+    if result["kind"] not in BENCHMARKS:
         # seeds that hold out other episodes train for the same epochs in another number of steps.
         unshared = "checkpoint_epoch" if _has_max_steps(result) else "checkpoint_step"
         return {name: value for name, value in result["data"].items() if name != unshared}
@@ -368,7 +369,7 @@ def _step_cell(row: dict[str, Any], column: str) -> str:
 
 
 def _notes(alike: list[list[list[dict[str, Any]]]], columns: list[str], without: Collection[str]) -> list[str]:
-    """Returns what the table has to say about differences that have no column.
+    """Returns what the table has to say about differences that have no column and about seeds averaged in twice.
 
     Args:
         alike: the groups, listed together where they share a kind and the value of every column.
@@ -394,6 +395,15 @@ def _notes(alike: list[list[list[dict[str, Any]]]], columns: list[str], without:
     if apart:
         heading = "Rows with the same settings that were not averaged, and what differs:"
         notes.append("\n".join([heading, *dict.fromkeys(apart)]))
+
+    doubled: dict[str, None] = {}
+    for group in (group for same in alike for group in same if group[0]["kind"] not in BENCHMARKS):
+        names: dict[tuple[Any, ...], list[str]] = {}
+        for result in group:
+            names.setdefault((result["config"]["run"]["seed"], *_checkpoint(result)), []).append(_name([result]))
+        doubled |= {f"seed {seed} ({', '.join(runs)})": None for (seed, *_), runs in names.items() if len(runs) > 1}
+    if doubled:
+        notes.append(f"Counted more than once in n: {', '.join(doubled)}.")
     return notes
 
 
