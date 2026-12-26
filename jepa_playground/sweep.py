@@ -23,7 +23,16 @@ import torch
 import yaml
 
 from jepa_playground import components, envs, run, runtime, training
-from jepa_playground.config import Loader, apply_override, compared, config_file, flatten, load_config, sweep_files
+from jepa_playground.config import (
+    Loader,
+    apply_override,
+    compared,
+    config_file,
+    experiment_settings,
+    flatten,
+    load_config,
+    sweep_files,
+)
 from jepa_playground.eval import __main__ as eval_cli
 
 GRID_KEYS = ("config", "settings", "seeds", "eval")
@@ -198,8 +207,9 @@ def short_key(key: str, keys: Collection[str]) -> str:
 def expand(config: str, settings: dict[str, list[Any]], seeds: list[Any]) -> dict[str, list[str]]:
     """Returns {run name: the overrides that train it} for each combination of the settings and seeds.
 
-    A name does not depend on the order of the keys or on the other values listed, so a grid can grow and keep the runs
-    already trained.
+    A name does not depend on the order of the keys, and shows only the settings that have two or more values. A grid
+    keeps the runs already trained when it gains a seed or a third value for a setting. A second value for a setting
+    renames them, and they are trained again.
 
     Raises:
         FileNotFoundError: if there is no such config.
@@ -366,6 +376,15 @@ def _is_result_of(result: dict[str, Any], settings: dict[str, Any], evaluation: 
     return True
 
 
+def _other_data(config: dict[str, Any]) -> list[str]:
+    """Returns the settings that gave the run of config other data to train on, as "key=old, not new"."""
+
+    saved = yaml.safe_load((run.run_dir(config) / "config.yaml").read_text())
+    had, asked = experiment_settings(saved), experiment_settings(config)
+    keys = ("data.data_dir", "data.path")
+    return [f"{key}={had.get(key)}, not {asked.get(key)}" for key in keys if had.get(key) != asked.get(key)]
+
+
 def _run_command(command: list[str]) -> int:
     """Returns the exit status of command, which a Ctrl-C kills."""
 
@@ -426,6 +445,8 @@ def main() -> None:
         failed: dict[str, list[str]] = {}
         for number, (name, overrides) in enumerate(runs.items(), 1):
             to_train = not training.finished(configs[name])
+            for other in [] if to_train else _other_data(configs[name]):
+                print(f"[{number}/{len(runs)}] {name} was trained with {other}", flush=True)
             # a result found before the training has ended is not of the final weights.
             missing = [each for each in evaluations if to_train or not _evaluated(configs[name], each)]
             if not to_train and not missing:

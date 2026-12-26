@@ -14,8 +14,8 @@ from typing import Any
 
 import yaml
 
-# how often a run logs and how much: this changes what a benchmark measures, but no other result.
-LOG_SETTINGS = {"logging.log_every", "logging.diagnostics_every", "logging.diagnostics"}
+# how often a run logs or saves a snapshot, and how much: this changes what a benchmark measures, but no other result.
+LOG_SETTINGS = {"logging.log_every", "logging.diagnostics_every", "logging.diagnostics", "logging.snapshot_every"}
 # the datasets whose files are the same in any data.data_dir. The folder of any other decides what is in the dataset:
 # Kinetics-400 is as many of its parts as were put there.
 DOWNLOADED_DATASETS = ("cifar10", "cifar100", "imagenette")
@@ -29,7 +29,6 @@ RESUME_MAY_CHANGE = LOG_SETTINGS | {
     "data.data_dir",
     "data.num_workers",
     "logging.media_every",
-    "logging.snapshot_every",
 }
 
 NULL_TYPES: dict[str, type] = {
@@ -91,18 +90,11 @@ def flatten(section: dict[str, Any], prefix: str = "") -> dict[str, Any]:
 
 
 def experiment_settings(config: dict[str, Any]) -> dict[str, Any]:
-    """Returns what the seeds of one experiment share: config without `run`, LOG_SETTINGS and a download's folder."""
+    """Returns what the seeds of one experiment share, by dotted key: not `run`, LOG_SETTINGS or a download's folder."""
 
-    data = config.get("data")
-    downloaded = isinstance(data, dict) and data.get("dataset") in DOWNLOADED_DATASETS
-    ignored = LOG_SETTINGS | ({"data.data_dir"} if downloaded else set())
-    return {
-        section: {name: setting for name, setting in value.items() if f"{section}.{name}" not in ignored}
-        if isinstance(value, dict)
-        else value
-        for section, value in config.items()
-        if section != "run"
-    }
+    flat = flatten({section: value for section, value in config.items() if section != "run"})
+    ignored = LOG_SETTINGS | ({"data.data_dir"} if flat.get("data.dataset") in DOWNLOADED_DATASETS else set())
+    return {key: setting for key, setting in flat.items() if key not in ignored}
 
 
 def load_config(path: str, overrides: Sequence[str] = (), check_shipped: bool = True) -> dict[str, Any]:
