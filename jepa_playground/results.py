@@ -105,7 +105,9 @@ def _conditions(result: dict[str, Any]) -> dict[str, Any]:
     """Returns what else the seeds share: how the run was evaluated and, for a benchmark, what was timed on what."""
 
     if result["kind"] not in ("bench", "bench-env"):
-        return dict(result["data"])
+        # seeds that hold out other episodes train for the same epochs in another number of steps.
+        unshared = "checkpoint_epoch" if _has_max_steps(result) else "checkpoint_step"
+        return {name: value for name, value in result["data"].items() if name != unshared}
     config, meta = flatten(result["config"]), result["meta"]
     return {
         **result["data"],
@@ -183,6 +185,14 @@ def _checkpoint(result: dict[str, Any]) -> tuple[str | None, int | None, bool]:
     # a benchmark has the phase it timed in its meta. The result of a finished run names none, and is of the last.
     phase = data.get("checkpoint_phase") or result.get("meta", {}).get("phase") or phases[-1]
     return phase, data.get("checkpoint_step"), not data.get("snapshot")
+
+
+def _has_max_steps(result: dict[str, Any]) -> bool:
+    """Returns whether the phase a result was measured in sets max_steps, and so not only its epochs."""
+
+    config, (phase, *_) = result["config"], _checkpoint(result)
+    section = (config.get("phases") or {}).get(phase) or config.get("optimization") or {}
+    return section.get("max_steps") is not None
 
 
 def by_step(group: list[dict[str, Any]]) -> list[dict[str, Any]]:

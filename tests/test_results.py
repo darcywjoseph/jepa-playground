@@ -112,6 +112,23 @@ def test_aggregate_keeps_apart_runs_trained_on_different_datasets() -> None:
     assert [row["n"] for row in results.aggregate([first, second, recollected, without])] == [1, 1, 1, 1]
 
 
+@pytest.mark.parametrize(
+    ("max_steps", "ends", "half_trained"),
+    [(None, [(9, 114), (9, 104), (9, 112)], (4, 57)), (100, [(8, 100), (9, 100), (8, 100)], (4, 57))],
+)
+@pytest.mark.parametrize("section", ["optimization", "phases.pretrain"])
+def test_finished_seeds_are_averaged_when_an_epoch_is_another_number_of_steps_for_each(
+    section: str, max_steps: int | None, ends: list[tuple[int, int]], half_trained: tuple[int, int]
+) -> None:
+    config = {f"{section}.epochs": 10, f"{section}.max_steps": max_steps}
+    runs = [
+        trained(config, seed, checkpoint_epoch=epoch, checkpoint_step=step)
+        for seed, (epoch, step) in enumerate([*ends, half_trained])
+    ]
+
+    assert [row["n"] for row in results.aggregate(runs)] == [3, 1]
+
+
 @pytest.mark.parametrize("kind, counts", [("bench", [1, 1]), ("bench-env", [1, 1]), ("knn", [2])])
 def test_aggregate_keeps_apart_bench_results_from_different_hardware_but_not_probes(
     kind: str, counts: list[int]
