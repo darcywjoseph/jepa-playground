@@ -46,7 +46,7 @@ def judged(name: str, start: np.ndarray, goal: np.ndarray) -> tuple[bool, bool]:
 def test_a_start_is_at_its_own_state_and_not_at_that_of_another_episode(name: str) -> None:
     states = []
     for seed, single in enumerate(envs.make(name, 2, seed=0).envs):
-        observation, info = single.reset(seed=seed)  # unseeded, two TwoRoom starts are sometimes near enough.
+        observation, info = single.reset(seed=seed)  # two TwoRoom starts of one seed are the same.
         columns = {**info, **observation} if isinstance(observation, dict) else info
         states.append(np.array(columns[envs.find(name).state_column]))
 
@@ -100,6 +100,49 @@ def test_a_pusht_frame_shows_the_agent_the_t_and_the_outline_where_the_state_has
     }
     for (x, y), colour in expected.items():
         assert tuple(frame[round(y * 224 / 512), round(x * 224 / 512)]) == colour
+
+
+@pytest.mark.parametrize(
+    ("start", "action", "positions"),
+    [
+        # stopped by the wall, from each room.
+        ((90, 150), (1, 0), [(95, 150), (100, 150), (99.5, 150)]),
+        ((130, 150), (-1, 0), [(125, 150), (124.5, 150)]),
+        # held at the wall until it is level with the door, then through it.
+        ((95, 70), (1, -0.2), [(100, 69), (99.5, 68), (99.5, 67), (99.5, 66), (99.5, 65), (104.5, 64)]),
+        # stopped by the outer walls.
+        ((30, 30), (-1, -1), [(25, 25), (21, 21), (21, 21)]),
+        ((200, 200), (1, 1), [(203, 203)]),
+    ],
+)
+def test_a_two_room_agent_stops_at_walls_and_passes_the_door_as_in_stable_worldmodel(
+    start: tuple[float, float], action: tuple[float, float], positions: list[tuple[float, float]]
+) -> None:
+    # the positions its TwoRoom (0.1.1) reaches, which the published episodes were collected in.
+    env: Any = envs.make("tworoom", 1, seed=0).envs[0].unwrapped
+    env._set_state(start)
+
+    reached = [env.step(np.array(action, dtype=np.float32))[0].tolist() for _ in positions]
+    assert reached == [pytest.approx(position) for position in positions]
+
+
+def test_a_two_room_frame_shows_the_agent_the_walls_and_the_door_in_the_published_colours() -> None:
+    env: Any = envs.make("tworoom", 1, seed=0).envs[0].unwrapped
+    env._set_state((60, 112))
+    frame = env.render()
+
+    expected = {
+        (60, 112): (255, 0, 0),  # the agent
+        (67, 112): (255, 100, 100),  # its radius away, where it has faded into the floor
+        (160, 160): (255, 255, 255),  # the floor
+        (112, 150): (0, 0, 0),  # the wall between the rooms
+        (112, 49): (255, 255, 255),  # the door
+        (12, 100): (0, 0, 0),  # the outer wall on the left
+        (100, 211): (0, 0, 0),  # and at the bottom
+        (5, 5): (255, 255, 255),  # outside the outer walls
+    }
+    for (x, y), colour in expected.items():
+        assert tuple(frame[y, x]) == colour
 
 
 def test_no_toy_episode_starts_at_its_goal() -> None:

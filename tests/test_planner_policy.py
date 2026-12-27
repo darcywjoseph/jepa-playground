@@ -128,7 +128,7 @@ def test_an_environment_shows_itself_at_its_goal_and_its_proprioception_and_stay
     np.testing.assert_array_equal(env.proprio(), reported)
     np.testing.assert_array_equal(single.render(), before)
 
-    env._set_state(np.asarray(env.target_position if env_name == "tworoom" else env.goal_state))
+    env._set_state(np.asarray(env.goal_state))
     # PushT takes a small step of its physics when its state is set.
     different = (np.abs(single.render().astype(int) - goal_frame.astype(int)) > 8).mean()  # type: ignore[union-attr]
     assert different < 0.001
