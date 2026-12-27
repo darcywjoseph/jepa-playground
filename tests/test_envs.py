@@ -74,6 +74,17 @@ def test_the_registry_and_step_agree_on_how_near_the_goal_is_near_enough(
     assert judged(name, state, state + np.array(offset, dtype=np.float32)) == (success, success)
 
 
+def test_a_push_moves_the_t_as_far_and_turns_it_as_much_as_in_stable_worldmodel() -> None:
+    # the state its PushT (0.1.1) reaches from this start, which the published episodes were simulated with.
+    env: Any = envs.make("pusht", 1, seed=0).envs[0].unwrapped
+    env._set_state(np.array([150.0, 290.0, 256.0, 256.0, 0.5, 0.0, 0.0]))
+    for _ in range(12):
+        observation = env.step(np.array([0.4, 0.0], dtype=np.float32))[0]
+
+    reached = [340.90593002, 290.0, 394.37795821, 294.47126572, 1.06770243, 148.68489075, 0.0]
+    assert observation["state"] == pytest.approx(reached, abs=1e-6)
+
+
 def test_no_toy_episode_starts_at_its_goal() -> None:
     env: Any = envs.make("toy", 1, seed=0).envs[0].unwrapped
     # without drawing again, about 5 in 100 starts are at the goal.
