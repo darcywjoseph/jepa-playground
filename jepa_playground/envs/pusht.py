@@ -1,8 +1,8 @@
 """A T-shaped block to push to a goal pose: Diffusion Policy's Push-T, with the goal and the actions of DINO-WM."""
 
-# The table, the T and the way they are drawn are those of Diffusion Policy (Chi et al., 2023). The goal state, the
-# relative actions and the success rule are those of DINO-WM (Zhou et al., 2024). Both are MIT: see
-# LICENSE-diffusion-policy and LICENSE-dino-wm in this folder.
+# The table, the T and the way they are drawn are those of Diffusion Policy (Chi et al., 2023), whose drawing follows
+# pymunk's pygame_util. The goal state, the relative actions and the success rule are those of DINO-WM (Zhou et al.,
+# 2024). Both are MIT: see LICENSE-diffusion-policy and LICENSE-dino-wm in this folder.
 
 from collections.abc import Sequence
 from typing import Any
