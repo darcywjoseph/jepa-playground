@@ -5,6 +5,7 @@
 <p align="center">
   <a href="https://github.com/darcywjoseph/jepa-playground/actions/workflows/ci.yml"><img alt="Tests" src="https://github.com/darcywjoseph/jepa-playground/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/darcywjoseph/jepa-playground/actions/workflows/ci.yml"><img alt="Coverage" src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/darcywjoseph/jepa-playground/badges/coverage.json"></a>
+  <a href="https://darcywjoseph.github.io/jepa-playground/"><img alt="Docs" src="https://img.shields.io/badge/docs-online-blue"></a>
   <a href="https://pypi.org/project/jepa-playground/"><img alt="PyPI" src="https://img.shields.io/pypi/v/jepa-playground"></a>
   <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-blue">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green"></a>
@@ -15,8 +16,8 @@
 <p align="center">
   <a href="#installation"><b>Installation</b></a> ·
   <a href="#quick-start"><b>Quick start</b></a> ·
-  <a href="#methods"><b>Methods</b></a> ·
   <a href="#components"><b>Components</b></a> ·
+  <a href="#methods"><b>Methods</b></a> ·
   <a href="#evaluation"><b>Evaluation</b></a> ·
   <a href="#viewer"><b>Viewer</b></a> ·
   <a href="#environments"><b>Environments</b></a> ·
@@ -58,19 +59,6 @@ Training writes everything to `runs/ijepa_cifar10/`: the config, metrics, a chec
 
 `jepa-playground config` lists every shipped config and sweep grid.
 
-## Methods
-
-| Method | Paper | Trains on | Config |
-| --- | --- | --- | --- |
-| I-JEPA | [Assran et al., 2023](https://arxiv.org/abs/2301.08243) | CIFAR-10, CIFAR-100, Imagenette, your own images | `ijepa/cifar10_IJEPA` |
-| V-JEPA | [Bardes et al., 2024](https://arxiv.org/abs/2404.08471) | Kinetics-400 | `vjepa/kinetics400_VJEPA` |
-| V-JEPA 2 | [Assran et al., 2025](https://arxiv.org/abs/2506.09985) | Kinetics-400 | `vjepa2/kinetics400_VJEPA2` |
-| V-JEPA 2-AC | [Assran et al., 2025](https://arxiv.org/abs/2506.09985) | a toy control environment | `vjepa2/toy_VJEPA2_AC` |
-| LeJEPA | [Balestriero & LeCun, 2025](https://arxiv.org/abs/2511.08544) | CIFAR-10, CIFAR-100, Imagenette, your own images | `lejepa/cifar10_LeJEPA`, `lejepa/imagenette_LeJEPA` |
-| LeWM | [Maes et al., 2026](https://arxiv.org/abs/2603.19312) | PushT, TwoRoom, Reacher, Cube and Scene episodes | `lewm/pusht_LeWM` |
-
-Note the shipped configs are sized for one GPU or a laptop, not for the papers' full-scale runs.
-
 ## Components
 
 A config can be used to pick each part of the model. These are the main ones, and `jepa-playground parts` lists them all with the methods each is for.
@@ -92,6 +80,19 @@ jepa-playground train ijepa.yaml run.name=ijepa_sigreg loss.target=stopgrad loss
 `jepa-playground sweep` trains and evaluates every combination of a grid of settings and seeds.
 
 To add a part of your own, write it beside the existing ones and add one line to its registry, which [`components.py`](jepa_playground/components.py) lists by config key. To add a whole method, run `jepa-playground new my_jepa`, which copies a small working JEPA for you to change.
+
+## Methods
+
+| Method | Paper | Trains on | Config |
+| --- | --- | --- | --- |
+| I-JEPA | [Assran et al., 2023](https://arxiv.org/abs/2301.08243) | CIFAR-10, CIFAR-100, Imagenette, your own images | `ijepa/cifar10_IJEPA` |
+| V-JEPA | [Bardes et al., 2024](https://arxiv.org/abs/2404.08471) | Kinetics-400 | `vjepa/kinetics400_VJEPA` |
+| V-JEPA 2 | [Assran et al., 2025](https://arxiv.org/abs/2506.09985) | Kinetics-400 | `vjepa2/kinetics400_VJEPA2` |
+| V-JEPA 2-AC | [Assran et al., 2025](https://arxiv.org/abs/2506.09985) | a toy control environment | `vjepa2/toy_VJEPA2_AC` |
+| LeJEPA | [Balestriero & LeCun, 2025](https://arxiv.org/abs/2511.08544) | CIFAR-10, CIFAR-100, Imagenette, your own images | `lejepa/cifar10_LeJEPA`, `lejepa/imagenette_LeJEPA` |
+| LeWM | [Maes et al., 2026](https://arxiv.org/abs/2603.19312) | PushT, TwoRoom, Reacher, Cube and Scene episodes | `lewm/pusht_LeWM` |
+
+Note the shipped configs are sized for one GPU or a laptop, not for the papers' full-scale runs.
 
 ## Evaluation
 
