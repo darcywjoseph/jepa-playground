@@ -153,7 +153,7 @@ Trains and evaluates every combination of a grid of settings and seeds, one run 
 
 positional arguments:
   grid        a YAML grid file, or the name of a shipped one, e.g.
-              ijepa/sweeps/cifar10_lr_regularizer
+              ijepa/sweeps/cifar10_lr_prediction
 
 options:
   -h, --help  show this help message and exit
@@ -161,17 +161,17 @@ options:
               them, to share the runs between machines; a checkpoint the config takes settings
               from must be on this one
 
-ijepa/sweeps/cifar10_lr_regularizer is an example grid to run as it is or copy and edit:
+ijepa/sweeps/cifar10_lr_prediction is an example grid to run as it is or copy and edit:
 
-  jepa-playground config ijepa/sweeps/cifar10_lr_regularizer > grid.yaml
+  jepa-playground config ijepa/sweeps/cifar10_lr_prediction > grid.yaml
 
-  # 2 learning rates x 2 regularizers x 3 seeds = 12 runs.
+  # 2 learning rates x 2 prediction losses x 3 seeds = 12 runs.
 
   config: ijepa/cifar10_IJEPA
 
   settings:
     optimization.lr: [1.0e-3, 3.0e-4]
-    loss.regularizer: [none, sigreg]
+    loss.prediction: [smooth_l1, mse]
     optimization.epochs: [100] # the same in every run, so not in the run names
 
   seeds: [0, 1, 2]
@@ -181,8 +181,8 @@ ijepa/sweeps/cifar10_lr_regularizer is an example grid to run as it is or copy a
 
 config is a YAML config file or the name of a shipped config. settings, which may be left out, gives a list of values
 for each config key. A run is named after the config's run.name, the settings that vary and the seed, such as
-ijepa_cifar10_regularizer=none_lr=0.001_s0. eval, which may be left out too, lists the evaluations of every run, each
-written as after `jepa-playground eval <run>`, such as plan episodes=50 or probe=knn checkpoint=all.
+ijepa_cifar10_prediction=mse_lr=0.001_s0. eval, which may be left out too, lists the evaluations of every
+run, each written as after `jepa-playground eval <run>`, such as plan episodes=50 or probe=knn checkpoint=all.
 
 Run the command again to go on after an interruption: it skips the finished runs, resumes a half-trained one and
 evaluates a trained one that lacks a result. A run or an evaluation that fails does not stop the ones after it, and the

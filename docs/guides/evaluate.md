@@ -63,21 +63,21 @@ The results go to `snapshots/<step>/` in the run directory, and the table has a 
 
 ## Compare runs
 
-To compare runs, pass their directories to `results`:
+To compare runs, pass their directories to `results`. Here three seeds of I-JEPA are compared with an untrained baseline, the same model stopped after one step with `optimization.max_steps=1`:
 
 ```bash
-jepa-playground results runs/ijepa_cifar10_s*
+jepa-playground results runs/ijepa_cifar10_s* runs/ijepa_cifar10_untrained
 ```
 
 This prints a table with a row for each experiment and metric:
 
 ```text
-regularizer  target    kind    metric        n  mean       std        ±95%
-none         ema       knn     accuracy      3  0.6659     0.007199   0.01788
-none         ema       linear  accuracy      3  0.7169     0.005027   0.01249
+max_steps  kind    metric        n  mean       std        ±95%
+null       knn     accuracy      3  0.6659     0.007199   0.01788
+null       linear  accuracy      3  0.7169     0.005027   0.01249
 ...
-sigreg       stopgrad  knn     accuracy      3  0.2026     0.01753    0.04355
-sigreg       stopgrad  linear  accuracy      3  0.3037     0.00965    0.02397
+1          knn     accuracy      1  0.2776     -          -
+1          linear  accuracy      1  0.3846     -          -
 ...
 ```
 

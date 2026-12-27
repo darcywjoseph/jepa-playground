@@ -42,7 +42,7 @@ The kinds of image, and the methods that log each, are:
 
 A method made with [`new`](guides/add-a-method.md) logs the last two rows. To log a picture of your own, call `run.log_image(path, kind, step, image)`.
 
-The examples are from I-JEPA on CIFAR-10. The first four sections show a run of 6 epochs with SIGReg, the last two a run of 300 epochs without a regulariser.
+The examples are from I-JEPA on CIFAR-10. The first four sections show a run of 6 epochs with SIGReg at `loss.regularizer_weight=0.05`, the last two a run of 300 epochs without a regulariser.
 
 ### Masks
 
@@ -66,7 +66,7 @@ Red, green and blue are the first three principal components of the patch featur
 
 <img src="assets/media-spectrum-collapsed.png" width="48%" alt="Spectrum without a regulariser, its left chart mostly empty"> <img src="assets/media-spectrum.png" width="48%" alt="Spectrum with SIGReg, its left chart filled to the right edge">
 
-The left chart of each image has the singular values, on a log scale of four decades. The right one has the standard deviation of each dimension. Both are sorted and scaled to their largest. Without a regulariser (first image) the singular values run out a quarter of the way across. With SIGReg they reach the edge. RankMe on held-out images was 2.4 and 18.4.
+The left chart of each image has the singular values, on a log scale of four decades. The right one has the standard deviation of each dimension. Both are sorted and scaled to their largest. Without a regulariser (first image) the singular values run out a quarter of the way across. With SIGReg they reach the edge. RankMe on held-out images was 2.4 and 18.4. A full spectrum shows that the features vary, [not that they are useful](metrics.md#collapse).
 
 Note: `spectrum` uses the training batch. In LeWM the projector's batch norm can hide a collapse there, so read `held_out_spectrum` instead.
 

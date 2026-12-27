@@ -35,7 +35,7 @@ V-JEPA 2 also has `phases` and `pretrain_checkpoint`, and V-JEPA 2-AC has `encod
 An override changes one setting from the command line:
 
 ```bash
-jepa-playground train ijepa.yaml run.name=ijepa_sigreg loss.target=stopgrad loss.regularizer=sigreg
+jepa-playground train ijepa.yaml run.name=ijepa_mse loss.prediction=mse
 ```
 
 Each override has the form `section.key=value`. If a key is given twice, the last one wins.
@@ -81,14 +81,14 @@ Note: change `views.type` in the file rather than with an override. An override 
 
 ## Sweep a grid
 
-A sweep trains and evaluates every combination of a grid of settings, for each seed. As an example, `jepa-playground config ijepa/sweeps/cifar10_lr_regularizer > grid.yaml` copies this grid:
+A sweep trains and evaluates every combination of a grid of settings, for each seed. As an example, `jepa-playground config ijepa/sweeps/cifar10_lr_prediction > grid.yaml` copies this grid:
 
 ```yaml
 config: ijepa/cifar10_IJEPA
 
 settings:
   optimization.lr: [1.0e-3, 3.0e-4]
-  loss.regularizer: [none, sigreg]
+  loss.prediction: [smooth_l1, mse]
   optimization.epochs: [100] # the same in every run, so not in the run names
 
 seeds: [0, 1, 2]
@@ -107,7 +107,7 @@ jepa-playground sweep grid.yaml            # train and evaluate them, one after 
 The first line that `--print` gives is:
 
 ```text
-jepa-playground train ijepa/cifar10_IJEPA optimization.lr=0.001 loss.regularizer=none optimization.epochs=100 run.seed=0 run.name=ijepa_cifar10_regularizer=none_lr=0.001_s0 run.resume=true && jepa-playground eval runs/ijepa_cifar10_regularizer=none_lr=0.001_s0 probe=knn,linear
+jepa-playground train ijepa/cifar10_IJEPA optimization.lr=0.001 loss.prediction=smooth_l1 optimization.epochs=100 run.seed=0 run.name=ijepa_cifar10_prediction=smooth_l1_lr=0.001_s0 run.resume=true && jepa-playground eval runs/ijepa_cifar10_prediction=smooth_l1_lr=0.001_s0 probe=knn,linear
 ```
 
 If a sweep is interrupted, run `sweep` again. It skips finished runs and resumes a half-trained one. A failed run does not stop the others.

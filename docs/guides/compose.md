@@ -68,30 +68,27 @@ The first group has no pool. V-JEPA 2-AC freezes its encoder and adds a rollout 
 
 ## Swap parts with overrides
 
-This gives I-JEPA the whole `loss` section of LeWM, on random images:
+This gives I-JEPA the encoder and predictor of V-JEPA 2 and a mean squared error loss, on random images:
 
 ```bash
-jepa-playground train ijepa/cifar10_IJEPA run.name=lewm_loss \
+jepa-playground train ijepa/cifar10_IJEPA run.name=ijepa_rope \
     data.fake_data=true optimization.epochs=50 \
-    loss.prediction=mse loss.target=backprop loss.target_normalization=none \
-    loss.regularizer=sigreg loss.regularizer_input=context_and_target \
-    loss.regularizer_weight=0.09 loss.sigreg_num_slices=1024
+    model.encoder=vit_rope model.predictor=transformer_rope \
+    loss.prediction=mse
 ```
 
-Without the last four overrides it also trains, and collapses. The [diagnostics](../metrics.md#collapse) show it:
+A swap can also train and collapse. With `loss.target=backprop` as well, which drops the EMA copy and lets the gradient reach the target, the loss at step 50 is 0.0007 in place of 0.34. The [diagnostics](../metrics.md#collapse) show why:
 
 | Run | `rankme`, step 0 | `rankme`, step 99 | `feature_std`, step 99 |
 | --- | --- | --- | --- |
-| with SIGReg | 5.0 | 38.7 | 0.0323 |
-| without | 4.5 | 1.1 | 0.0011 |
+| as above | 64.0 | 14.9 | 0.0925 |
+| with `loss.target=backprop` | 59.8 | 1.1 | 0.0026 |
+
+Note: `rankme` of the first run is that of the EMA copy, which lags the encoder being trained. `context_encoder_rankme` gives the trained encoder, 3.4 at step 99.
 
 The checks refuse what cannot run. Other example swaps include:
 
 ```bash
-# SIGReg in place of the EMA copy
-jepa-playground train ijepa/cifar10_IJEPA run.name=ijepa_sigreg \
-    loss.target=stopgrad loss.regularizer=sigreg
-
 # two views of each image, with VICReg's variance and covariance terms
 jepa-playground train lejepa/cifar10_LeJEPA run.name=lejepa_vicreg \
     views.num_views=2 loss.regularizer=vicreg
