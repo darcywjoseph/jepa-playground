@@ -32,10 +32,6 @@ class Env(NamedTuple):
     at_goal: Callable[[Any], bool] = operator.methodcaller("_at_goal")
 
 
-def _two_room_at_goal(env: Any) -> bool:
-    return float((env.agent_position - env.target_position).norm()) < 16.0  # the distance written in its step
-
-
 ARM_JOINTS = ("shoulder_pan", "shoulder_lift", "elbow", "wrist_1", "wrist_2", "wrist_3")
 CUBE_STATE = (
     *ARM_JOINTS,
@@ -84,10 +80,9 @@ ENVS = {
     "toy": Env("jepa_playground.envs.toy", "ToyEnv", "state", ("x", "y")),
     "tworoom": Env(
         "jepa_playground.envs.two_room",
-        "TwoRoomEnv",
+        "TwoRoom",
         "proprio",
         ("agent_x", "agent_y"),
-        at_goal=_two_room_at_goal,
     ),
 }
 # the extra that installs each package an environment may lack.

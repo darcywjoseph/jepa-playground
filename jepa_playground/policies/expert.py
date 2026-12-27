@@ -105,15 +105,17 @@ def _toy(env: Any) -> np.ndarray:
 def _two_room(env: Any) -> np.ndarray:
     """Moves straight at the goal, or at the door while the goal is in the other room."""
 
-    position, goal = env.agent_position.numpy(), env.target_position.numpy()
-    speed = env.variation_space["agent"]["speed"].value.item()  # pixels an action of length 1 moves
+    # imported here because it needs a package of the envs extra.
+    from jepa_playground.envs import two_room
+
+    position, goal = env.position, env.goal_state
     waypoint = goal
-    if (position[0] < env.wall_pos) != (goal[0] < env.wall_pos):
+    if (position[0] < two_room.WALL_X) != (goal[0] < two_room.WALL_X):
         # a step beyond the middle of the wall: turning to the goal any earlier runs into the side of the door.
-        beyond = speed if goal[0] > position[0] else -speed
-        waypoint = np.array([env.wall_pos + beyond, env.door_positions[0]])
+        beyond = two_room.SPEED if goal[0] > position[0] else -two_room.SPEED
+        waypoint = np.array([two_room.WALL_X + beyond, two_room.DOOR_Y])
     move = waypoint - position
-    return move / max(speed, np.linalg.norm(move))
+    return move / max(two_room.SPEED, np.linalg.norm(move))
 
 
 EXPERTS: dict[str, Callable[[Any], np.ndarray]] = {

@@ -70,7 +70,7 @@ dev = [
 
 [tool.ruff]
 line-length = 120
-extend-exclude = ["reference", "jepa_playground/envs/two_room.py", "jepa_playground/envs/spaces.py"]
+extend-exclude = ["reference"]
 target-version = "py311"
 
 [tool.ruff.lint]
@@ -81,10 +81,6 @@ python_version = "3.12"
 files = ["jepa_playground", "tests"]
 ignore_missing_imports = true
 disallow_untyped_defs = true
-
-[[tool.mypy.overrides]]
-module = ["jepa_playground.envs.two_room", "jepa_playground.envs.spaces"]
-ignore_errors = true
 
 [tool.coverage.run]
 source = ["jepa_playground"]
