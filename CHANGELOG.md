@@ -5,15 +5,87 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.2.0]
+
+### Breaking
+
+- PyTorch 2.14 and torchvision 0.29 are the oldest versions supported, up from 2.12 and 0.27. Earlier PyTorch computes
+  layer norm wrongly on Apple silicon.
+- Configs written for 0.1.0 are refused, because settings were renamed and added. Print the shipped config again with
+  `jepa-playground config <name>` and carry your changes over with the table below.
+- Runs trained with 0.1.0 cannot be resumed or evaluated with this version. Keep 0.1.0 installed for those. The viewer
+  and `results` still read them.
+
+| Method | 0.1.0 | Now |
+| --- | --- | --- |
+| I-JEPA, V-JEPA, V-JEPA 2 | `mask` section | `views` section, with a `views.type` |
+| V-JEPA, V-JEPA 2 | `mask.num_blocks`, `mask.aspect_ratio` | `views.num_target_blocks`, `views.target_aspect_ratio` |
+| I-JEPA, V-JEPA, V-JEPA 2 | `loss.target: none` | `loss.target: backprop` |
+| I-JEPA, V-JEPA, V-JEPA 2, V-JEPA 2-AC | `model.num_heads` for encoder and predictor | `model.predictor_num_heads` for the predictor |
+| V-JEPA 2-AC | `data.num_frames`, `loss.auto_steps` | `views.num_frames`, `loss.rollout_steps` |
+| LeJEPA | `data.num_views` | `views.num_views` |
+| LeJEPA | `model.class_token: true` or `false` | `model.pool: class_token` or `mean` |
+| LeJEPA | `model.head_dimension` | `model.linear_head_dimension` |
+| LeJEPA | `model.projector_hidden: 2048` | `model.projector_hidden: [2048, 2048]` |
+| LeWM | `model.history_size: 3` | `views.num_frames: 4`, one more than the history |
+| LeWM | `model.projector_hidden: 2048` | `model.projector_hidden: [2048]`, and `model.predictor_output_hidden: 2048` |
+| LeWM | `model.predictor_heads` | `model.predictor_num_heads` |
+| LeJEPA, LeWM | `loss.sigreg_projections` | `loss.sigreg_num_slices` |
+
+- `metrics.jsonl` has `feature_std`, `feature_std_min` and `rankme` in place of `emb_std`, `emb_std_min` and `emb_rank`.
+  They are measured on fixed held-out inputs instead of the training batch, in records of their own every
+  `logging.diagnostics_every` steps, so the values do not compare with 0.1.0's.
+- A method of your own that trains with `training.train_masked` needs a loader of `views.Batch` instead of tuples, and a
+  model with `representations`, `trained_parts` and `comparison`, which a subclass of `jepa.JEPA` has. `log_media` gets
+  the targets as one more argument, and `training.log_step` no longer takes `emb`. A method with a loader and a loop
+  of its own needs no change otherwise.
+- `predictor.Predictor` is now `predictor.TransformerPredictor`. The `jepa_playground.masking` package is replaced by
+  `jepa_playground.views`, and the `model` modules of I-JEPA and V-JEPA by `jepa_playground.jepa`.
+- The PushT and TwoRoom environments have no constructor arguments, variation space or human render mode, and
+  `TwoRoomEnv` is now `TwoRoom`. A TwoRoom observation is the agent's position, `[2]`, without the goal and the doors.
+  PushT's reward is always 0, as TwoRoom's was. A seed draws other starts and goals than in 0.1.0. The columns of
+  collected episodes are the same.
+
+### Added
+
+- `jepa-playground sweep` trains and evaluates every combination of a grid of settings and seeds. Run it again after an
+  interruption to go on. `--print` lists the commands, to share them between machines.
+- `jepa-playground new <name>` copies a small working JEPA to start a method of your own from.
+- `jepa-playground parts` lists the choices for each part and the methods that take them.
+- Snapshots: `logging.snapshot_every` keeps the weights every so many epochs. `eval <run> checkpoint=<step>` or
+  `checkpoint=all` evaluates them, and `results runs/*/snapshots` and the viewer show the results by step.
+- `views.type` picks how a batch is masked, augmented or cut into windows. It also takes a class of your own, as
+  `module.Class`.
+- `model.projector`, `loss.target_normalization`, `loss.regularizer_input` and `loss.sigreg_num_slices` for I-JEPA,
+  V-JEPA and V-JEPA 2.
+- `loss.prediction`, `loss.target`, `loss.target_normalization`, `model.pool` and `model.projector` for LeJEPA and LeWM,
+  and `loss.regularizer_input` for LeWM. `model.predictor=none` trains LeWM without a predictor.
+- The arguments of a regulariser or predictor you register are settings in the config.
+- Training logs collapse diagnostics for every method, of the predictions and the encoder being trained too, with the
+  gradient norm of each part, the norm of the targets and the loss of always predicting the mean target.
+  `logging.diagnostics=full` adds norms by block and by loss term, and images of the spectra.
+- LeWM and V-JEPA 2-AC log their loss with the true and with shuffled actions, and the error of rollouts of 1, 3 and 5
+  steps.
+- `bench` reports what a log step and the diagnostics cost.
+- A [documentation site](https://darcywjoseph.github.io/jepa-playground/).
+
+### Changed
+
+- The PushT and TwoRoom environments are rewritten for this package. PushT follows Diffusion Policy and DINO-WM.
+- `results` has a column for each setting that differs between runs. Lines under the table name what else differs and
+  the runs without results.
+- `loss.regularizer_weight` is 0.005 in the I-JEPA config, down from 0.05. It has no effect until a regulariser is on.
+- `prediction_loss` is logged without a regulariser too, except by V-JEPA 2-AC.
+- More settings that cannot work are refused before the run directory is made, such as a `model.image_size` that is not
+  a multiple of `model.patch_size`.
+
 ### Fixed
 
-- A config file that leaves out a key of its variant's shipped config is refused when it is read. It used to fail
-  when training first needed the key, which could be after an epoch.
-- I-JEPA and V-JEPA masks cut to the smallest in the batch keep a random subset of their tokens. They used to keep
-  the first ones, so the context came mostly from the top rows and the first frames. Runs train on different masks
-  than before.
-- A new run is refused in a directory that holds a checkpoint but no `config.yaml`, where it used to continue from that
-  checkpoint.
+- `loss.prediction=smooth_l1` no longer fails on Apple silicon in V-JEPA 2-AC.
+- `results` and the viewer average seeds that ran for the same epochs but, holding out different episodes, in different
+  numbers of steps. Runs on your own images or Kinetics-400 from different `data.data_dir` folders are no longer
+  averaged.
+- A new run in the directory of one that never saved a checkpoint deletes the results and features left there.
 
 ## [0.1.0]
 
@@ -30,5 +102,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A benchmark of the model step and the data loader.
 - The `jepa-playground` command: `config`, `train`, `eval`, `bench`, `results` and `view`.
 
-[Unreleased]: https://github.com/darcywjoseph/jepa-playground/compare/v0.1.0...HEAD
+### Fixed
+
+- A config file that leaves out a key of its variant's shipped config is refused when it is read. It used to fail
+  when training first needed the key, which could be after an epoch.
+- I-JEPA and V-JEPA masks cut to the smallest in the batch keep a random subset of their tokens. They used to keep
+  the first ones, so the context came mostly from the top rows and the first frames. Runs train on different masks
+  than before.
+- A new run is refused in a directory that holds a checkpoint but no `config.yaml`, where it used to continue from that
+  checkpoint.
+
+[Unreleased]: https://github.com/darcywjoseph/jepa-playground/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/darcywjoseph/jepa-playground/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/darcywjoseph/jepa-playground/releases/tag/v0.1.0
