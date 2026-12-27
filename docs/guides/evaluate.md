@@ -43,7 +43,7 @@ jepa-playground eval runs/lewm_pusht plan planner=random
 This will print the below:
 
 ```text
-plan: success_rate 0.86, solved_at_start 0, success_rate_unsolved 0.86, wrote runs/lewm_pusht/result-plan.json
+plan: success_rate 0.96, solved_at_start 0, success_rate_unsolved 0.96, wrote runs/lewm_pusht/result-plan.json
 plan: success_rate 0, solved_at_start 0, success_rate_unsolved 0, wrote runs/lewm_pusht/result-plan-random.json
 ```
 

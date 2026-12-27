@@ -73,7 +73,7 @@ For example, two PushT runs with different learning rate schedules:
 
 | Run | `success_rate` | `mse_h1` | `copy_mse_h1` | `surprise_auc` | `smoothness` |
 | --- | --- | --- | --- | --- | --- |
-| `lewm_pusht` | 90% | 0.004 | 0.151 | 1.00 | 0.91 |
+| `lewm_pusht` | 96% | 0.004 | 0.157 | 1.00 | 0.91 |
 | `lewm_pusht_epoch_lr` | 4% | 0.227 | 0.242 | 0.64 | 0.84 |
 
 ## Latent analysis
@@ -82,7 +82,7 @@ For example, two PushT runs with different learning rate schedules:
 
 | Key | What it is | Caveat |
 | --- | --- | --- |
-| `r2`, `r2_<name>` | The state probe, and each state entry. | The mean hides entries. `lewm_pusht` has 0.70, but 0.97 for `agent_x` and 0.10 for `agent_vx`. |
+| `r2`, `r2_<name>` | The state probe, and each state entry. | The mean hides entries. `lewm_pusht` has 0.71, but 0.95 for `agent_x` and 0.12 for `agent_vx`. |
 | `rollout_r2_h<h>`, `rollout_r2_drop_h<h>` | The probe on latents rolled out `h` steps, and the R² lost. | The first varies with the frames drawn. |
 | `surprise_auc` | How often a wrong action costs more than the true one. 0.5 is chance. | It ignores the size of the gap. |
 | `distance_alignment` | Spearman correlation of latent and state distance to a goal, over the 25 rows before it. | Angles that wrap around count as far. |
