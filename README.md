@@ -8,7 +8,7 @@
   <a href="https://darcywjoseph.github.io/jepa-playground/"><img alt="Docs" src="https://img.shields.io/badge/docs-online-blue"></a>
   <a href="https://pypi.org/project/jepa-playground/"><img alt="PyPI" src="https://img.shields.io/pypi/v/jepa-playground"></a>
   <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-blue">
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green"></a>
+  <a href="https://github.com/darcywjoseph/jepa-playground/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green"></a>
   <a href="https://pytorch.org"><img alt="PyTorch" src="https://img.shields.io/badge/PyTorch-ee4c2c?logo=pytorch&logoColor=white"></a>
   <a href="https://github.com/astral-sh/ruff"><img alt="Ruff" src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json"></a>
 </p>
@@ -79,7 +79,7 @@ jepa-playground train ijepa.yaml run.name=ijepa_mse loss.prediction=mse
 
 `jepa-playground sweep` trains and evaluates every combination of a grid of settings and seeds.
 
-To add a part of your own, write it beside the existing ones and add one line to its registry, which [`components.py`](jepa_playground/components.py) lists by config key. To add a whole method, run `jepa-playground new my_jepa`, which copies a small working JEPA for you to change.
+To add a part of your own, write it beside the existing ones and add one line to its registry, which [`components.py`](https://github.com/darcywjoseph/jepa-playground/blob/main/jepa_playground/components.py) lists by config key. To add a whole method, run `jepa-playground new my_jepa`, which copies a small working JEPA for you to change.
 
 ## Methods
 
@@ -130,7 +130,7 @@ jepa-playground view runs/
 ```
 
 <p align="center">
-  <img src="docs/assets/viewer-compare.png" alt="The viewer's Compare screen with I-JEPA averaged over three seeds" width="100%">
+  <img src="https://raw.githubusercontent.com/darcywjoseph/jepa-playground/main/docs/assets/viewer-compare.png" alt="The viewer's Compare screen with I-JEPA averaged over three seeds" width="100%">
 </p>
 
 ```view``` command launches an html page for the run directory. It also follows a run while it trains.
@@ -147,13 +147,13 @@ jepa-playground view runs/
 <div align="center">
 <table>
 <tr>
-<td align="center"><img src="docs/assets/pusht.gif" width="200"/><br><code>pusht</code></td>
-<td align="center"><img src="docs/assets/tworoom.gif" width="200"/><br><code>tworoom</code></td>
-<td align="center"><img src="docs/assets/reacher.gif" width="200"/><br><code>reacher</code></td>
+<td align="center"><img src="https://raw.githubusercontent.com/darcywjoseph/jepa-playground/main/docs/assets/pusht.gif" width="200"/><br><code>pusht</code></td>
+<td align="center"><img src="https://raw.githubusercontent.com/darcywjoseph/jepa-playground/main/docs/assets/tworoom.gif" width="200"/><br><code>tworoom</code></td>
+<td align="center"><img src="https://raw.githubusercontent.com/darcywjoseph/jepa-playground/main/docs/assets/reacher.gif" width="200"/><br><code>reacher</code></td>
 </tr>
 <tr>
-<td align="center"><img src="docs/assets/cube.gif" width="200"/><br><code>cube</code></td>
-<td align="center"><img src="docs/assets/scene.gif" width="200"/><br><code>scene</code></td>
+<td align="center"><img src="https://raw.githubusercontent.com/darcywjoseph/jepa-playground/main/docs/assets/cube.gif" width="200"/><br><code>cube</code></td>
+<td align="center"><img src="https://raw.githubusercontent.com/darcywjoseph/jepa-playground/main/docs/assets/scene.gif" width="200"/><br><code>scene</code></td>
 <td></td>
 </tr>
 </table>
