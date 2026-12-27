@@ -8,7 +8,8 @@ from typing import Any
 import numpy as np
 import shapely
 
-AGENT_RADIUS = 15.0
+from jepa_playground.envs.pusht import ACTION_SCALE, AGENT_RADIUS
+
 OUTLINE = np.array([(-60, 0), (60, 0), (60, 30), (15, 30), (15, 120), (-15, 120), (-15, 30), (-60, 30)], dtype=float)
 TEE = shapely.Polygon(OUTLINE)
 GAP = 1.0  # between the agent and the face it is about to push
@@ -61,7 +62,7 @@ def act(env: Any) -> np.ndarray:
     else:
         shift = block_goal + _rotation(turn) @ centre - centre
         target = _next_push(agent, shift, turn, centre, np.sqrt(block.moment / block.mass))
-    return np.clip(to_world @ (target - agent) / env.action_scale, -1, 1)
+    return np.clip(to_world @ (target - agent) / ACTION_SCALE, -1, 1)
 
 
 def _next_push(agent: np.ndarray, shift: np.ndarray, turn: float, centre: np.ndarray, gyration: float) -> np.ndarray:

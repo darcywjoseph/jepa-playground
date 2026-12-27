@@ -32,10 +32,6 @@ class Env(NamedTuple):
     at_goal: Callable[[Any], bool] = operator.methodcaller("_at_goal")
 
 
-def _pusht_at_goal(env: Any) -> bool:
-    return bool(env.eval_state(env.goal_state, env._get_obs())[0])
-
-
 def _two_room_at_goal(env: Any) -> bool:
     return float((env.agent_position - env.target_position).norm()) < 16.0  # the distance written in its step
 
@@ -65,7 +61,6 @@ ENVS = {
         200,
         # the T on the green outline the frames show, and the agent below it.
         (256.0, 400.0, 256.0, 256.0, math.pi / 4, 0.0, 0.0),
-        at_goal=_pusht_at_goal,
     ),
     "reacher": Env(
         "jepa_playground.envs.reacher",

@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "A toolkit for training and evaluating joint-embedding predictive architectures (JEPA)."
 readme = "README.md"
 license = "MIT"
-license-files = ["LICENSE", "jepa_playground/envs/LICENSE-stable-worldmodel"]
+license-files = ["LICENSE", "jepa_playground/envs/LICENSE-*"]
 authors = [{ name = "Darcy Joseph" }]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -70,7 +70,7 @@ dev = [
 
 [tool.ruff]
 line-length = 120
-extend-exclude = ["reference", "jepa_playground/envs/pusht.py", "jepa_playground/envs/two_room.py", "jepa_playground/envs/spaces.py", "jepa_playground/envs/utils.py"]
+extend-exclude = ["reference", "jepa_playground/envs/two_room.py", "jepa_playground/envs/spaces.py"]
 target-version = "py311"
 
 [tool.ruff.lint]
@@ -83,7 +83,7 @@ ignore_missing_imports = true
 disallow_untyped_defs = true
 
 [[tool.mypy.overrides]]
-module = ["jepa_playground.envs.pusht", "jepa_playground.envs.two_room", "jepa_playground.envs.spaces", "jepa_playground.envs.utils"]
+module = ["jepa_playground.envs.two_room", "jepa_playground.envs.spaces"]
 ignore_errors = true
 
 [tool.coverage.run]
