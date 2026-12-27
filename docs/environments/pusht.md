@@ -46,13 +46,13 @@ jepa-playground collect env=pusht policy=expert episodes=1000 out=data/pusht.lan
 
 ## Speed
 
-Environment steps per second, counted over all copies, on one CPU: Apple M5. Each number is the median of 3 runs at commit `970e3f6`.
+Environment steps per second, counted over all copies, on one CPU: Apple M5. Each number is the median of 3 runs at commit `7131919`.
 
 | Copies | Without rendering | With an image of each step |
 | --- | --- | --- |
-| 1 | 20,000 | 1,360 |
-| 16 | 22,000 | 1,400 |
-| 256 | 22,400 | 1,390 |
+| 1 | 27,700 | 1,360 |
+| 16 | 32,000 | 1,380 |
+| 256 | 32,200 | 1,370 |
 
 Measure it on your machine:
 

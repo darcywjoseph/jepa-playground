@@ -15,7 +15,7 @@ into account.
 | --- | --- |
 | Action space | [2], each from -1 to 1 |
 | Action | The move of the agent along x and y. 1 is 5 pixels |
-| Observation | [10]: the agent, the goal and the centres of up to three doors, with zeros for the doors that are not there |
+| Observation | [2] |
 | State in a collected episode | `proprio` [2] |
 | Image | 224 x 224 pixels, RGB |
 | Goal | Drawn at each reset |
@@ -46,13 +46,13 @@ jepa-playground collect env=tworoom policy=expert episodes=1000 out=data/tworoom
 
 ## Speed
 
-Environment steps per second, counted over all copies, on one CPU: Apple M5. Each number is the median of 3 runs at commit `970e3f6`.
+Environment steps per second, counted over all copies, on one CPU: Apple M5. Each number is the median of 3 runs at commit `7131919`.
 
 | Copies | Without rendering | With an image of each step |
 | --- | --- | --- |
-| 1 | 47,000 | 1,180 |
-| 16 | 60,600 | 1,200 |
-| 256 | 61,400 | 1,200 |
+| 1 | 132,000 | 2,360 |
+| 16 | 207,000 | 2,420 |
+| 256 | 209,000 | 2,410 |
 
 Measure it on your machine:
 

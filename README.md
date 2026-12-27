@@ -163,8 +163,8 @@ Steps per second on one CPU core, without and with rendering each step's image:
 
 | Environment | RTX 5090*<br>[no rendering] | RTX 5090*<br>[rendering] | Apple M5<br>[no rendering] | Apple M5<br>[rendering] |
 |---|---|---|---|---|
-| `pusht` | 5,300 | 450 | 22,000 | 1,400 |
-| `tworoom` | 10,300 | 530 | 60,600 | 1,200 |
+| `pusht` | 5,300 | 450 | 32,000 | 1,380 |
+| `tworoom` | 10,300 | 530 | 207,000 | 2,420 |
 | `reacher` | 35,600 | 2,900 | 118,500 | 1,900 |
 | `cube` | 1,200 | 770 | 3,900 | 230 |
 | `scene` | 870 | 560 | 2,600 | 210 |
