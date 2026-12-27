@@ -1,0 +1,72 @@
+site_name: jepa-playground
+site_description: A toolkit for training and evaluating joint-embedding predictive architectures.
+site_url: https://darcywjoseph.github.io/jepa-playground/
+repo_url: https://github.com/darcywjoseph/jepa-playground
+repo_name: darcywjoseph/jepa-playground
+use_directory_urls: false
+exclude_docs: |
+  *.py
+  __pycache__/
+
+theme:
+  features:
+    - content.code.copy
+    - navigation.sections
+    - navigation.footer
+    - search.highlight
+  palette:
+    - scheme: default
+      primary: black
+      toggle:
+        icon: lucide/moon
+        name: Dark
+    - scheme: slate
+      primary: black
+      toggle:
+        icon: lucide/sun
+        name: Light
+
+markdown_extensions:
+  - tables
+  - attr_list
+  - md_in_html
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences
+
+nav:
+  - Home: index.md
+  - Quick start: quickstart.md
+  - Build:
+      - Compose a model from parts: guides/compose.md
+      - Add a part: guides/add-a-part.md
+      - Add a method: guides/add-a-method.md
+  - Analyse:
+      - Analysis tools: analysis.md
+      - The viewer: guides/viewer.md
+      - Evaluate and compare runs: guides/evaluate.md
+      - Reading the metrics: metrics.md
+  - Run:
+      - Configs and overrides: guides/configs.md
+      - Runs: guides/runs.md
+      - Data: guides/data.md
+  - Environments:
+      - PushT: environments/pusht.md
+      - TwoRoom: environments/tworoom.md
+      - Reacher: environments/reacher.md
+      - Cube: environments/cube.md
+      - Scene: environments/scene.md
+      - Toy: environments/toy.md
+  - Shipped methods:
+      - I-JEPA: methods/ijepa.md
+      - V-JEPA: methods/vjepa.md
+      - V-JEPA 2: methods/vjepa2.md
+      - V-JEPA 2-AC: methods/vjepa2-ac.md
+      - LeJEPA: methods/lejepa.md
+      - LeWM: methods/lewm.md
+  - Reference:
+      - Commands: reference/commands.md
+      - Parts: reference/parts.md
+      - Shipped configs: reference/configs.md
+      - Result files: reference/result-files.md

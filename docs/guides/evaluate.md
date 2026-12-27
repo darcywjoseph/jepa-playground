@@ -1,0 +1,88 @@
+# Evaluate and compare runs
+
+`jepa-playground eval <run> <task>` evaluates the run's `ckpt.pt` and writes a [result file](../reference/result-files.md) into the run directory. For what each metric means, read [Reading the metrics](../metrics.md).
+
+This page lists the tasks and their settings, then covers planning, evaluating snapshots and comparing runs.
+
+## Tasks
+
+The tasks, and the methods each can evaluate, are:
+
+| Task | Methods | Result file |
+| --- | --- | --- |
+| `probe=knn,linear` (default) | I-JEPA, LeJEPA, V-JEPA, V-JEPA 2 | `result-knn.json`, `result-linear.json` |
+| `plan` | LeWM with a predictor, V-JEPA 2-AC | `result-plan.json` |
+| `rollout` | LeWM, V-JEPA 2-AC | `result-rollout.json` |
+| `state_probe` | LeWM, V-JEPA 2-AC | `result-state_probe.json` |
+| `analysis` | LeWM, V-JEPA 2-AC | `result-analysis.json`, `analysis.json` |
+
+Settings follow the task as `key=value`. The main ones and their defaults are:
+
+| Task | Settings |
+| --- | --- |
+| `knn` | `k=20 temperature=0.07` |
+| `linear` | `epochs=100 batch_size=1024 val_fraction=0.1 seed=0` |
+| `plan` | `planner=cem episodes=50 horizon=5 receding_horizon=5 goal_offset_steps=25 eval_budget=50 action_prior=dataset seed=42` |
+| `rollout` | `horizon=5 windows=500 seed=0` |
+| `state_probe` | `windows=2000 test_fraction=0.2 ridge=1.0 seed=0` |
+| `analysis` | `episodes=200 test_fraction=0.2 frames=2000 horizons=1,8,16 windows=500 goal_offset=25 ridge=1.0 seed=0` |
+
+The last four tasks use episodes held out of training, so the dataset of a LeWM run must still be at its `data.path`. If that file name does not contain the name of exactly one environment, add `env=` to every task except `rollout`.
+
+Note: V-JEPA and V-JEPA 2 can be probed only if they trained with `data.test_fraction` above 0.
+
+## Planning
+
+To evaluate a world model by planning, with the default planner and then with random plans:
+
+```bash
+jepa-playground eval runs/lewm_pusht plan
+jepa-playground eval runs/lewm_pusht plan planner=random
+```
+
+This will print the below:
+
+```text
+plan: success_rate 0.86, solved_at_start 0, success_rate_unsolved 0.86, wrote runs/lewm_pusht/result-plan.json
+plan: success_rate 0, solved_at_start 0, success_rate_unsolved 0, wrote runs/lewm_pusht/result-plan-random.json
+```
+
+`goal_offset_steps` and `eval_budget` count environment steps. `horizon` and `receding_horizon` count model actions, each of which is `data.frameskip` environment steps in LeWM. [The planners](../reference/parts.md#planner) add settings of their own, such as `samples=300 iterations=30 topk=30` for `cem`. `grad` keeps the gradients of every candidate, so lower `samples` or `episodes` if it runs out of memory.
+
+## Snapshots
+
+Train with `logging.snapshot_every=1` to keep the weights after every epoch. Then evaluate one step, or all of them, with any task:
+
+```bash
+jepa-playground eval runs/ijepa_cifar10 checkpoint=195
+jepa-playground eval runs/ijepa_cifar10 probe=knn checkpoint=all
+jepa-playground results runs/*/snapshots
+```
+
+The results go to `snapshots/<step>/` in the run directory, and the table has a row for each snapshot. V-JEPA 2 trains in two phases and counts steps from 0 in each. `phase=` picks one.
+
+## Compare runs
+
+To compare runs, pass their directories to `results`:
+
+```bash
+jepa-playground results runs/ijepa_cifar10_s*
+```
+
+This prints a table with a row for each experiment and metric:
+
+```text
+regularizer  target    kind    metric        n  mean       std        ±95%
+none         ema       knn     accuracy      3  0.6659     0.007199   0.01788
+none         ema       linear  accuracy      3  0.7169     0.005027   0.01249
+...
+sigreg       stopgrad  knn     accuracy      3  0.2026     0.01753    0.04355
+sigreg       stopgrad  linear  accuracy      3  0.3037     0.00965    0.02397
+...
+```
+
+Runs are averaged if they count as [seeds of one experiment](viewer.md#seeds) and were evaluated after the same epoch with the same settings. If the config sets `max_steps`, they must have the same step instead. `n` counts them, `std` is their sample standard deviation and `±95%` the half-width of a 95% Student t interval. Each setting that differs between rows of one method gets a column. Settings of the machine, such as `runtime.device`, are named under the table instead.
+
+## The viewer
+
+To see the training curves, results, rollouts and latents of runs in a browser, read [The viewer](viewer.md).

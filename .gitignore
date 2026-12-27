@@ -35,5 +35,9 @@ benchmarks/
 # Reference PDFs / papers
 reference/*.pdf
 
+# Built docs site
+/site/
+/.cache/
+
 # OS
 .DS_Store
