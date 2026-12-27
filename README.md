@@ -130,7 +130,7 @@ jepa-playground view runs/
 ```
 
 <p align="center">
-  <img src="docs/assets/viewer-compare.png" alt="The viewer's Compare screen with two I-JEPA experiments averaged over three seeds" width="100%">
+  <img src="docs/assets/viewer-compare.png" alt="The viewer's Compare screen with I-JEPA averaged over three seeds" width="100%">
 </p>
 
 ```view``` command launches an html page for the run directory. It also follows a run while it trains.
