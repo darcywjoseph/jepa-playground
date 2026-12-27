@@ -46,7 +46,7 @@ def judged(name: str, start: np.ndarray, goal: np.ndarray) -> tuple[bool, bool]:
 def test_a_start_is_at_its_own_state_and_not_at_that_of_another_episode(name: str) -> None:
     states = []
     for seed, single in enumerate(envs.make(name, 2, seed=0).envs):
-        observation, info = single.reset(seed=seed)  # unseeded, two TwoRoom starts are sometimes near enough.
+        observation, info = single.reset(seed=seed)  # two TwoRoom starts of one seed are the same.
         columns = {**info, **observation} if isinstance(observation, dict) else info
         states.append(np.array(columns[envs.find(name).state_column]))
 

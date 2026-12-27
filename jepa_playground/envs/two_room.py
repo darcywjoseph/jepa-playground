@@ -55,7 +55,7 @@ class TwoRoom(gymnasium.Env):
     def reset(
         self, *, seed: int | None = None, options: dict[str, Any] | None = None
     ) -> tuple[np.ndarray, dict[str, Any]]:
-        """Draws a start clear of the wall and a goal anywhere in the image, both from seed."""
+        """Draws a start clear of the wall and a goal anywhere inside the outer walls, both from seed."""
 
         super().reset(seed=seed)
         clear = WALL_HALF_WIDTH + AGENT_RADIUS

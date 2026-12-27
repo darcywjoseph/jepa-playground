@@ -75,10 +75,7 @@ FACTS = {
     "reacher": Facts(
         lambda env: "The torque of the shoulder's motor and of the wrist's, as shares of the largest",
         # envs/reacher.py, _at_goal
-        lambda env: (
-            f"Both joints are within {importlib.import_module(type(env).__module__).SUCCESS_ANGLE:g} radians of the "
-            "goal pose"
-        ),
+        lambda env: f"Both joints are within {_module(env).SUCCESS_ANGLE:g} radians of the goal pose",
         "Angles are in radians.",
     ),
     "scene": Facts(
