@@ -66,7 +66,7 @@ The results go to `snapshots/<step>/` in the run directory, and the table has a 
 To compare runs, pass their directories to `results`. Here three seeds of I-JEPA are compared with an untrained baseline, the same model stopped after one step with `optimization.max_steps=1`:
 
 ```bash
-jepa-playground results runs/ijepa_cifar10_s* runs/ijepa_cifar10_untrained
+jepa-playground results runs/ijepa_cifar10_s? runs/ijepa_cifar10_untrained
 ```
 
 This prints a table with a row for each experiment and metric:
