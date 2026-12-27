@@ -52,7 +52,7 @@ loss:
   target_normalization: layer_norm # layer_norm (each target token to mean 0 and spread 1) | none
   regularizer: none # none | sigreg | vicreg (a penalty on the embeddings against collapse)
   regularizer_input: context # context | context_and_target (also the whole image, which needs target: backprop)
-  regularizer_weight: 0.05
+  regularizer_weight: 0.005
   sigreg_num_slices: 256 # random directions SIGReg tests along
 
 optimization:
