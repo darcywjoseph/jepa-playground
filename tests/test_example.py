@@ -130,7 +130,12 @@ def test_the_same_settings_build_what_i_jepa_trains() -> None:
         "runtime": {"device": "cpu"},
         "data": {"batch_size": 16, "num_workers": 0, "fake_data": True},
         "model": {**TINY_IMAGE_MODEL, "projector": "mlp", "projector_hidden": [20], "projector_dimension": 24},
-        "loss": {"target": "backprop", "regularizer": "sigreg", "regularizer_input": "context_and_target"},
+        "loss": {
+            "target": "backprop",
+            "regularizer": "sigreg",
+            "regularizer_input": "context_and_target",
+            "regularizer_weight": 0.005,
+        },
     }
     batches, steps, gradients = [], [], []
     for path in (CONFIG, "ijepa/cifar10_IJEPA"):
