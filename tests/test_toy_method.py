@@ -45,7 +45,7 @@ CASES = {
         ),
         "jepa_playground.example.train",
         8,
-        7_968,
+        446_096,
         (512, 16),
         10,
     ),
