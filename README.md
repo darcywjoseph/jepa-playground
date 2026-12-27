@@ -74,7 +74,7 @@ A config can be used to pick each part of the model. These are the main ones, an
 They can be changed with an override. For example, this trains I-JEPA with no EMA target encoder and SIGReg against collapse:
 
 ```bash
-jepa-playground train ijepa.yaml run.name=ijepa_sigreg loss.target=stopgrad loss.regularizer=sigreg
+jepa-playground train ijepa.yaml run.name=ijepa_sigreg loss.target=stopgrad loss.regularizer=sigreg model.projector=mlp
 ```
 
 `jepa-playground sweep` trains and evaluates every combination of a grid of settings and seeds.
