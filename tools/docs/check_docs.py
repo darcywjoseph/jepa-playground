@@ -7,7 +7,7 @@ import sys
 
 import yaml
 
-from jepa_playground import cli
+from jepa_playground import cli, components
 from jepa_playground.config import Loader, config_files, load_config, sweep_files
 
 DOCS = pathlib.Path(__file__).resolve().parent.parent.parent / "docs"
@@ -33,7 +33,8 @@ def check_command(line: str, copies: dict[str, str]) -> str | None:
         if name not in SHIPPED:
             return None if name.endswith((".yaml", ".yml")) else f"no shipped config named {name!r}"
         try:
-            load_config(name, [word for word in rest[1:] if "=" in word])
+            overrides = [word for word in rest[1:] if "=" in word]
+            components.check(load_config(name, overrides), overrides)
         except (ValueError, KeyError) as error:
             return f"{type(error).__name__}: {error}"
     return None

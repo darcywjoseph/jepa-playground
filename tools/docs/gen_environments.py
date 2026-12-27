@@ -238,6 +238,7 @@ def speed(name: str) -> str | None:
         if result.get("kind") == "bench-env" and result["config"]["env"] == name:
             runs.setdefault((result["meta"]["device_name"], result["meta"]["git_commit"]), []).append(result)
     if not runs:
+        print(f"no benchmark of {name} under benchmarks/, leaving out its speed")
         return None
     (machine, commit), newest = max(runs.items(), key=lambda item: max(result["meta"]["time"] for result in item[1]))
 
