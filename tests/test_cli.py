@@ -41,7 +41,7 @@ def test_config_lists_every_shipped_config_and_grid_and_prints_the_one_named(
     cli.main(["config", "ijepa/cifar10_IJEPA"])
 
     configs = sorted(f"{path.parts[-3]}/{path.stem}" for path in VARIANTS.glob("*/configs/*.yaml"))
-    assert names == [*configs, "ijepa/sweeps/cifar10_lr_regularizer"]
+    assert names == [*configs, "ijepa/sweeps/cifar10_lr_prediction"]
     assert "ijepa/cifar10_IJEPA" in names and "vjepa2/toy_VJEPA2_AC" in names
     assert capsys.readouterr().out == (VARIANTS / IJEPA_CONFIG).read_text()
 
@@ -51,7 +51,7 @@ def test_the_example_grid_expands_to_its_runs_by_name_and_as_a_copy(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "argv", ["jepa-playground"])
-    example = "ijepa/sweeps/cifar10_lr_regularizer"
+    example = "ijepa/sweeps/cifar10_lr_prediction"
 
     cli.main(["sweep", example, "--print"])
     printed = capsys.readouterr().out
@@ -63,15 +63,14 @@ def test_the_example_grid_expands_to_its_runs_by_name_and_as_a_copy(
     assert [shlex.split(line) for line in printed.splitlines()] == [
         [
             *("jepa-playground", "train", "ijepa/cifar10_IJEPA"),
-            *(f"optimization.lr={lr}", f"loss.regularizer_weight={weight}", "loss.regularizer=sigreg"),
-            *("model.projector=mlp", "optimization.epochs=100", f"run.seed={seed}"),
-            f"run.name=ijepa_cifar10_regularizer_weight={weight}_lr={lr}_s{seed}",
+            *(f"optimization.lr={lr}", f"loss.prediction={loss}", "optimization.epochs=100"),
+            *(f"run.seed={seed}", f"run.name=ijepa_cifar10_prediction={loss}_lr={lr}_s{seed}"),
             *("run.resume=true", "&&", "jepa-playground", "eval"),
-            *(f"runs/ijepa_cifar10_regularizer_weight={weight}_lr={lr}_s{seed}", "probe=knn,linear"),
+            *(f"runs/ijepa_cifar10_prediction={loss}_lr={lr}_s{seed}", "probe=knn,linear"),
         ]
         for seed in (0, 1, 2)
         for lr in (0.001, 0.0003)
-        for weight in (0.005, 0.05)
+        for loss in ("smooth_l1", "mse")
     ]
 
 

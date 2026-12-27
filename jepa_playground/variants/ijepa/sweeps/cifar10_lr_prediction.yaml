@@ -1,0 +1,13 @@
+# 2 learning rates x 2 prediction losses x 3 seeds = 12 runs.
+
+config: ijepa/cifar10_IJEPA
+
+settings:
+  optimization.lr: [1.0e-3, 3.0e-4]
+  loss.prediction: [smooth_l1, mse]
+  optimization.epochs: [100] # the same in every run, so not in the run names
+
+seeds: [0, 1, 2]
+
+eval: # what to write after `jepa-playground eval <run>`
+  - probe=knn,linear

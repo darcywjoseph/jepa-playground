@@ -38,7 +38,7 @@ from jepa_playground.eval import __main__ as eval_cli
 GRID_KEYS = ("config", "settings", "seeds", "eval")
 SET_BY_SWEEP = ("run.name", "run.seed", "run.resume")
 
-EXAMPLE = "ijepa/sweeps/cifar10_lr_regularizer"
+EXAMPLE = "ijepa/sweeps/cifar10_lr_prediction"
 COPY_EXAMPLE = f"jepa-playground config {EXAMPLE} > grid.yaml"
 
 GRID_HELP = """\
@@ -49,7 +49,7 @@ GRID_HELP = """\
 {grid}
 config is a YAML config file or the name of a shipped config. settings, which may be left out, gives a list of values
 for each config key. A run is named after the config's run.name, the settings that vary and the seed, such as
-ijepa_cifar10_regularizer_weight=0.005_lr=0.001_s0. eval, which may be left out too, lists the evaluations of every
+ijepa_cifar10_prediction=mse_lr=0.001_s0. eval, which may be left out too, lists the evaluations of every
 run, each written as after `jepa-playground eval <run>`, such as plan episodes=50 or probe=knn checkpoint=all.
 
 Run the command again to go on after an interruption: it skips the finished runs, resumes a half-trained one and

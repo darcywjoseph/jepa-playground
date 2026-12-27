@@ -161,7 +161,7 @@ def config_files() -> dict[str, pathlib.Path]:
 
 
 def sweep_files() -> dict[str, pathlib.Path]:
-    """Returns each shipped sweep grid by its short name, e.g. ijepa/sweeps/cifar10_lr_regularizer."""
+    """Returns each shipped sweep grid by its short name, e.g. ijepa/sweeps/cifar10_lr_prediction."""
 
     package = pathlib.Path(__file__).parent
     return {f"{path.parts[-3]}/sweeps/{path.stem}": path for path in sorted(package.glob("variants/*/sweeps/*.yaml"))}
