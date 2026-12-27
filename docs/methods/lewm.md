@@ -1,0 +1,92 @@
+# LeWM
+
+Paper: [Maes et al., 2026](https://arxiv.org/abs/2603.19312)
+
+LeWM is a world model whose encoder and predictor are trained together from pixels and actions. The encoder makes one
+latent of each frame, and the predictor guesses the next frame's latent from the latents and actions so far. There is no
+EMA copy and no stop-gradient. SIGReg keeps the latents from collapsing. It is a penalty on how far the latents of a
+batch are from a standard normal, measured along random directions.
+
+The episodes are not downloaded for you. The [data guide](../guides/data.md) says where to get them and how to record
+your own. Set `data.path` to the dataset you have.
+
+Keep the name of the environment in the name of the dataset. `plan`, `state_probe` and `analysis` read it from there,
+and otherwise need `env=`.
+
+Training needs the `data` extra. Planning also needs `envs`, and `mujoco` too for Reacher, Cube and Scene.
+
+## Train and evaluate
+
+LeWM on the Cube episodes its authors publish, with the settings of their code and paper.
+
+```bash
+jepa-playground train lewm/cube_LeWM
+jepa-playground eval runs/lewm_cube plan
+```
+
+LeWM on the PushT episodes its authors publish, with the settings of their code and paper.
+
+```bash
+jepa-playground train lewm/pusht_LeWM
+jepa-playground eval runs/lewm_pusht plan
+```
+
+LeWM on the Reacher episodes its authors publish, with the settings of their code and paper.
+
+```bash
+jepa-playground train lewm/reacher_LeWM
+jepa-playground eval runs/lewm_reacher plan
+```
+
+LeWM on the Scene episodes published with stable-worldmodel, with the settings of the Cube config.
+
+```bash
+jepa-playground train lewm/scene_LeWM
+jepa-playground eval runs/lewm_scene plan
+```
+
+LeWM on the TwoRoom episodes its authors publish, with the settings of their code and paper.
+
+```bash
+jepa-playground train lewm/tworoom_LeWM
+jepa-playground eval runs/lewm_tworoom plan
+```
+
+`plan` searches with `planner=cem`. The other planners are `icem`, `mppi`, `grad` and `random`. In place of `plan`, `eval` also takes `rollout`, `state_probe` or `analysis`. For the settings of each, read [Evaluate and compare runs](../guides/evaluate.md).
+
+## Parts
+
+A choice after "With" needs that setting changed too. For what each one does, read [Parts](../reference/parts.md).
+
+| Config key | Shipped | Choices |
+| --- | --- | --- |
+| `views.type` | `windows` | `windows` |
+| `model.encoder` | `vit` | `vit`, `vit_rope` |
+| `model.pool` | `class_token` | `class_token`, `mean` |
+| `model.projector` | `mlp` | `none`, `mlp` |
+| `model.projector_activation` | `gelu` | `relu`, `gelu` |
+| `model.predictor` | `causal_adaln` | `none`, `causal_adaln` |
+| `loss.prediction` | `mse` | `smooth_l1`, `l1`, `mse` |
+| `loss.target` | `backprop` | `stopgrad`, `backprop` |
+| `loss.target_normalization` | `none` | `layer_norm`, `none` |
+| `loss.regularizer` | `sigreg` | `none`, `sigreg`, `vicreg` |
+| `loss.regularizer_input` | `context_and_target` | `context`, `context_and_target` |
+
+`views.type` also takes a class of your own, as `module.Class`. Each choice has settings of its own, so change it in a config file, not on the command line.
+
+## Differences from the official code
+
+The official code is [github.com/lucas-maes/le-wm](https://github.com/lucas-maes/le-wm).
+
+- Ten epochs, as the paper says; the official config trains for 100.
+- A tenth of the episodes are held out of training and evaluation starts from those. The official code holds out a tenth of the windows, for a validation loss, and evaluates from states of the whole file.
+- Actions are normalised inside the model, which stores their mean and spread, not in the data pipeline.
+- A window may end on the last row of its episode, with NaN for the actions past it. The official data code leaves those windows out, up to frameskip - 1 per episode.
+
+## Shipped configs
+
+- [`lewm/cube_LeWM`](../reference/configs.md#lewmcube_lewm)
+- [`lewm/pusht_LeWM`](../reference/configs.md#lewmpusht_lewm)
+- [`lewm/reacher_LeWM`](../reference/configs.md#lewmreacher_lewm)
+- [`lewm/scene_LeWM`](../reference/configs.md#lewmscene_lewm)
+- [`lewm/tworoom_LeWM`](../reference/configs.md#lewmtworoom_lewm)

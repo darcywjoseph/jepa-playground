@@ -40,6 +40,11 @@ jobs:
       - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends libegl1 libegl-mesa0 libgl1
       - run: .venv/bin/mypy jepa_playground tests
       - run: .venv/bin/pytest -q --cov --cov-report=term --cov-report="json:$RUNNER_TEMP/coverage.json"
+      - name: Check the commands the docs show and build the site
+        if: matrix.python == '3.12'
+        run: |
+          .venv/bin/python tools/docs/check_docs.py
+          uvx zensical==0.1.8 build --strict
       - name: Publish the coverage of main as the README's badge
         if: github.event_name == 'push' && matrix.python == '3.12'
         run: |
