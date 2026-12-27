@@ -5,9 +5,9 @@ config: ijepa/cifar10_IJEPA
 settings:
   optimization.lr: [1.0e-3, 3.0e-4]
   loss.regularizer_weight: [0.005, 0.05]
-  # one value is the same in every run, so not in the run names
+  # the same in every run, so not in the run names
   loss.regularizer: [sigreg]
-  model.projector: [mlp] # SIGReg straight on the encoder's output takes it over
+  model.projector: [mlp] # without it SIGReg at 0.05 sends kNN accuracy down as it trains
   optimization.epochs: [100]
 
 seeds: [0, 1, 2]

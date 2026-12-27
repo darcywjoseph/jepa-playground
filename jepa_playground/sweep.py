@@ -49,8 +49,8 @@ GRID_HELP = """\
 {grid}
 config is a YAML config file or the name of a shipped config. settings, which may be left out, gives a list of values
 for each config key. A run is named after the config's run.name, the settings that vary and the seed, such as
-ijepa_cifar10_regularizer=none_lr=0.001_s0. eval, which may be left out too, lists the evaluations of every run, each
-written as after `jepa-playground eval <run>`, such as plan episodes=50 or probe=knn checkpoint=all.
+ijepa_cifar10_regularizer_weight=0.005_lr=0.001_s0. eval, which may be left out too, lists the evaluations of every
+run, each written as after `jepa-playground eval <run>`, such as plan episodes=50 or probe=knn checkpoint=all.
 
 Run the command again to go on after an interruption: it skips the finished runs, resumes a half-trained one and
 evaluates a trained one that lacks a result. A run or an evaluation that fails does not stop the ones after it, and the
