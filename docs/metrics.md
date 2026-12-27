@@ -28,7 +28,7 @@ Training measures these every `logging.diagnostics_every` steps on fixed held-ou
 | `token_rankme` | RankMe of all tokens. | Differences between positions raise it. |
 | `target_encoder_distance` | Distance from trained to EMA weights, over the trained weights' norm. | It measures a difference in weights, which need not match the difference in outputs. |
 
-For example, in the three runs below, spread and rank put the last run well above the untrained encoder, while both probes put it below. The first two columns use 384 test images.
+For example, in the three runs below, spread and rank put the last run well above the untrained encoder, while both probes put it below. The last run has `loss.target=stopgrad`, `loss.regularizer=sigreg` and `loss.regularizer_weight=0.05`, without a projector. The first two columns use 384 test images.
 
 | Run | `feature_std` | `rankme` | kNN | Linear |
 | --- | --- | --- | --- | --- |

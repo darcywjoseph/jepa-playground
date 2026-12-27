@@ -48,7 +48,7 @@ If you evaluated [snapshots](evaluate.md#snapshots), this page and Compare chart
 
 Click a column heading to enlarge that metric. Untick a run to leave it out.
 
-"Config differences" lists every key that differs between the experiments shown. Check that it holds only the part you swapped. "Results" gives the mean and 95% interval of each evaluation. Here SIGReg raised RankMe, but the intervals of both probes overlap.
+"Config differences" lists every key that differs between the experiments shown. Check that it holds only the part you swapped. "Results" gives the mean and 95% interval of each evaluation. Here the second experiment ends with a far higher RankMe, but the intervals of both probes overlap, so these runs do not show that the swap helps.
 
 ### Seeds
 

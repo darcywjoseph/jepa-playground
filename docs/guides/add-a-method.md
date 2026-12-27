@@ -59,13 +59,13 @@ jepa-playground eval runs/my_jepa_fake
 This will print the below:
 
 ```text
-epoch 0 step 0 loss 6.7953 lr 1.00e-04 wd 0.040 prediction_loss 1.4192 regularizer_loss 107.5224
+epoch 0 step 0 loss 1.6972 lr 1.00e-04 wd 0.040 prediction_loss 1.4436 regularizer_loss 50.7189
 ...
-epoch 3 step 15 loss 1.1923 lr 1.62e-04 wd 0.347 prediction_loss 0.3242 regularizer_loss 17.3636
+epoch 3 step 15 loss 0.6682 lr 1.62e-04 wd 0.347 prediction_loss 0.5910 regularizer_loss 15.4372
 ...
 saved runs/my_jepa_fake/ckpt.pt
-knn: accuracy 0.3379, wrote runs/my_jepa_fake/result-knn.json
-linear: accuracy 0.3555, val_accuracy 0.03922, lr 0.03, weight_decay 0, wrote runs/my_jepa_fake/result-linear.json
+knn: accuracy 0.3398, wrote runs/my_jepa_fake/result-knn.json
+linear: accuracy 0.3477, val_accuracy 0.03922, lr 0.01, weight_decay 0, wrote runs/my_jepa_fake/result-linear.json
 ```
 
 Note: these accuracies mean nothing, as the random training and test images are the same.

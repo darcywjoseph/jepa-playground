@@ -59,7 +59,7 @@ loss:
   target_normalization: layer_norm # layer_norm (each target token to mean 0 and spread 1) | none
   regularizer: none # none | sigreg | vicreg (a penalty on the embeddings against collapse)
   regularizer_input: context # context | context_and_target (also the whole image, which needs target: backprop)
-  regularizer_weight: 0.05
+  regularizer_weight: 0.005
   sigreg_num_slices: 256 # random directions SIGReg tests along
 
 optimization:
@@ -900,16 +900,16 @@ logging:
   snapshot_every: null # save the weights under snapshots/ every this many epochs and at the last, null for never
 ```
 
-## ijepa/sweeps/cifar10_lr_regularizer
+## ijepa/sweeps/cifar10_lr_prediction
 
 ```yaml
-# 2 learning rates x 2 regularizers x 3 seeds = 12 runs.
+# 2 learning rates x 2 prediction losses x 3 seeds = 12 runs.
 
 config: ijepa/cifar10_IJEPA
 
 settings:
   optimization.lr: [1.0e-3, 3.0e-4]
-  loss.regularizer: [none, sigreg]
+  loss.prediction: [smooth_l1, mse]
   optimization.epochs: [100] # the same in every run, so not in the run names
 
 seeds: [0, 1, 2]
