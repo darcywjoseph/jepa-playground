@@ -292,7 +292,10 @@ def test_the_table_says_what_the_interval_of_one_planning_run_covers(printed: Pr
     assert ["ijepa_s0", "plan", "success_rate_unsolved", "1", "0.7", "-", "0.5625", "0.809"] in lines
     assert ["ijepa_s0", "plan", "solved_at_start", "1", "0.1667", "-", "-", "-"] in lines
     assert ["ijepa_s0", "plan", "seconds", "1", "3", "-", "-", "-"] in lines
-    note = ["The interval of a row with n = 1 covers the episodes drawn, not another training seed."]
+    note = [
+        "The interval of a row with n = 1 covers the episodes drawn, not another training seed or another draw of the "
+        "planner's noise."
+    ]
     assert lines[-1] == note
     assert note not in printed([planned(0, SIXTY), planned(1, SIXTY)])
 

@@ -374,7 +374,10 @@ def table(results: list[dict[str, Any]]) -> str:
             at = [_step_cell(row, column) for column in shown]
             lines.append([*name, *cells, row["kind"], row["metric"], *at, str(row["n"]), *numbers])
             if row["episodes"] is not None:
-                notes = ["The interval of a row with n = 1 covers the episodes drawn, not another training seed."]
+                notes = [
+                    "The interval of a row with n = 1 covers the episodes drawn, not another training seed or another "
+                    "draw of the planner's noise."
+                ]
     notes += _notes(list(alike.values()), columns, CHECKPOINT_KEYS if stepped else ())
     return "\n\n".join([_align(lines), *notes])
 
