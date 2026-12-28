@@ -27,6 +27,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   of their success rates with a 95% interval, how many episodes each solved alone and the exact McNemar p value.
 - `eval <run> analysis` reports how close the latents of held-out frames are to a standard normal, as
   `gaussian_distance`, and how evenly their variance is spread, as `isotropy`.
+- `eval <run> analysis` reports how well single latent dimensions follow the environment's factors of variation, as
+  `matched_pearson`. `analysis.json` lists the dimension matched to each factor under `matched`.
 
 ## [0.2.0]
 
