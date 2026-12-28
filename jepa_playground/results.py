@@ -133,9 +133,10 @@ def aggregate(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
     Returns:
         One row per group and metric: {"name", "kind", "metric", "n", "mean", "std", "low", "high", "episodes"}. n
-        counts the results that record the metric and std is their sample standard deviation, None for n = 1. low and
-        high are the 95% Student t interval of the mean or, for n = 1 and a rate over planned episodes, the 95% Wilson
-        interval over that many "episodes". "episodes" is None for any other row, and low and high too for n = 1.
+        counts the results that record the metric and std is their sample standard deviation, None for n = 1. For
+        several seeds, low and high are the 95% Student t interval of the mean and episodes is None. For one run of
+        plan, they are the 95% Wilson interval of the rate and episodes is the number of episodes it is taken over.
+        For any other single run, all three are None.
     """
 
     return [row for group in _group(results) for row in _average(group)]
