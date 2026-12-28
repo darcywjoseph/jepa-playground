@@ -69,17 +69,17 @@ The keys in the result file of each `eval` task are:
 | `rollout`: `mse_h<h>`, `copy_mse_h<h>` | Mean squared latent error after `h` predicted steps, and of predicting no change. | Shrinking the latents shrinks both, so compare the ratio. |
 | `state_probe`: `r2` | Mean R² of a ridge regression from one frame's latent to each state entry. | One frame shows no velocity. |
 
-The three rates of `plan` come with a 95% interval, and what it covers depends on the number of runs:
-
-- For one run it is a Wilson interval over the episodes planned. 48 successes in 50 episodes give 86.5% to 98.9%. It covers which episodes were drawn, not how much training varies.
-- For several seeds it is a Student t interval over the rate of each seed, which covers how much training varies. The episodes of different seeds are not pooled.
-
 For example, two PushT runs with different learning rate schedules:
 
 | Run | `success_rate` | `mse_h1` | `copy_mse_h1` | `surprise_auc` | `smoothness` |
 | --- | --- | --- | --- | --- | --- |
 | `lewm_pusht` | 96% | 0.004 | 0.157 | 1.00 | 0.91 |
 | `lewm_pusht_epoch_lr` | 4% | 0.227 | 0.242 | 0.64 | 0.84 |
+
+The rates of `plan` are measured on a limited number of episodes, so they are shown with a 95% interval. It is not in the result file. `results` shows it for all three rates, and the viewer shows it for `success_rate`. `eval` prints it after the `success_rate` of the run it evaluates. What the interval covers depends on the number of runs:
+
+- For one run it is a Wilson interval over the episodes planned. 48 successes in 50 episodes give 86.5% to 98.9%. It covers which episodes were drawn, not how much training varies.
+- For several seeds it is a Student t interval over the rate of each seed, which covers how much training varies. The episodes of different seeds are not pooled.
 
 ## Latent analysis
 

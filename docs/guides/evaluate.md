@@ -40,10 +40,10 @@ jepa-playground eval runs/lewm_pusht plan
 jepa-playground eval runs/lewm_pusht plan planner=random
 ```
 
-On an Apple M5 this will print the below:
+This will print the below:
 
 ```text
-plan: success_rate 0.86 (95% interval 0.7381 to 0.9305), solved_at_start 0, success_rate_unsolved 0.86, wrote runs/lewm_pusht/result-plan.json
+plan: success_rate 0.96 (95% interval 0.8654 to 0.989), solved_at_start 0, success_rate_unsolved 0.96, wrote runs/lewm_pusht/result-plan.json
 plan: success_rate 0 (95% interval 0 to 0.07135), solved_at_start 0, success_rate_unsolved 0, wrote runs/lewm_pusht/result-plan-random.json
 ```
 
