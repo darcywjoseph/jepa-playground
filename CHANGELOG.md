@@ -20,6 +20,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The result file of `plan` lists the episodes it planned, each with its start and whether it succeeded.
 - The rates of a single planning run have a 95% Wilson interval, which covers the episodes drawn and not another
   training seed. `eval <run> plan` prints that of `success_rate`, and `results` and the viewer show it too.
+- `jepa-playground results --paired <a> <b>` compares two planning results episode by episode. It prints the difference of
+  their success rates with a 95% interval, how many episodes each solved alone and the exact McNemar p value.
 
 ## [0.2.0]
 

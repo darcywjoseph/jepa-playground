@@ -87,6 +87,34 @@ Runs are averaged if they count as [seeds of one experiment](viewer.md#seeds) an
 
 A single run has no interval over seeds, so most of its rows show a dash. The rates of `plan` are the exception. Their `low` and `high` are the Wilson interval over the episodes planned, and a line under the table says so.
 
+## Compare two planning results
+
+Two models evaluated on the same data with the same `seed` plan from the same starts to the same goals. Comparing them episode by episode is a stronger test than asking whether their intervals overlap, because an easy or a hard start counts for both.
+
+To compare them this way, pass the two result files of `plan` to `results --paired`. The planner may differ too. Here one small LeWM, trained for 10 epochs on 600 random episodes of [Toy](../environments/toy.md), is planned with the default planner and with random plans:
+
+```bash
+jepa-playground results --paired runs/lewm_toy/result-plan.json runs/lewm_toy/result-plan-random.json
+```
+
+This prints the success rate of each, how many episodes it solved that the other did not, and the difference:
+
+```text
+   result                                 success_rate  solved alone
+a  runs/lewm_toy/result-plan.json         0.58          8
+b  runs/lewm_toy/result-plan-random.json  0.56          7
+
+a - b: 0.02 (95% interval -0.1321 to 0.1706)
+p = 1 (exact McNemar test, 50 episodes)
+
+This compares these two trained models on these starts. To compare two recipes, train several seeds of each and
+read the table that results prints without --paired.
+```
+
+The 95% interval is Newcombe's for paired rates. `p` is the chance of a split at least as uneven as 8 against 7 if neither were better. Here it is 1, so these 50 episodes give no sign that the default planner beats random plans with this model. That does not show the two are equal, since the interval still allows a difference of 13 points one way and 17 the other.
+
+The two files must have the same starts, `env`, `goal_offset_steps` and `eval_budget`. If they do not, the command says which differ and stops.
+
 ## The viewer
 
 To see the training curves, results, rollouts and latents of runs in a browser, read [The viewer](viewer.md).
