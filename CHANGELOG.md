@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- The result file of `plan` lists the episodes it planned, each with its start and whether it succeeded.
 - `eval <run> analysis` reports how close the latents of held-out frames are to a standard normal, as
   `gaussian_distance`, and how evenly their variance is spread, as `isotropy`.
 

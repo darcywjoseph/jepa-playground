@@ -408,8 +408,9 @@ def world_task(
     if task == "plan":
         dataset = held_out_episodes(config, settings["goal_offset_steps"] + 1, 1)
         shown_in = run_dir if name == "ckpt.pt" else None  # the viewer shows the planning logged last
-        metrics = world.plan_episodes(model, dataset, settings, planner_settings, device, shown_in)
-    elif task == "rollout":
+        metrics, planned = world.plan_episodes(model, dataset, settings, planner_settings, device, shown_in)
+        return {**result(metrics), "episodes": planned}
+    if task == "rollout":
         dataset = held_out_episodes(config, settings["horizon"] + 1, model.action_block)
         metrics = world.rollout_error(model, dataset, settings, device)
     else:
