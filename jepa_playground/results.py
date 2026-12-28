@@ -9,7 +9,7 @@ The second reads the results of snapshots, which eval writes with checkpoint=, a
 over the seeds measured at that step, with n saying how many. Without max_steps there is a row per epoch instead, at the
 mean step of its seeds. The result of a finished run given with them is in a row of its own, marked (final).
 
-The third compares two planning results on the starts they share, episode by episode, in place of the table.
+The third compares two planning results from the same starts, episode by episode, in place of the table.
 """
 
 import argparse
