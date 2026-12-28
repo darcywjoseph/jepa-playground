@@ -22,7 +22,7 @@ class Env(NamedTuple):
     goal_state is the goal a collected episode plays to, for an environment that would otherwise draw one it does
     not show. at_goal tells whether an unwrapped environment is at its goal now, as `step` would judge its state.
     factors names the state entries that are factors of variation, each of which a single frame shows, and angles
-    those of them that are in radians and wrap.
+    those of them that are angles in radians, whose sine and cosine hold all that a frame shows of them.
     """
 
     module: str

@@ -19,7 +19,7 @@ The scene is from [OGBench](https://github.com/seohongpark/ogbench).
 | Action | A move of the gripper from where it is: along x, y and z (1 is 0.05 m), a turn about the vertical (1 is 0.3 radians), and closing (above 0) or opening (below 0) |
 | Observation | [40] |
 | State in a collected episode | `observation` [40], `proprio` [19] |
-| Factors of variation in a frame | `gripper_x`, `gripper_y`, `gripper_z`, `gripper_closed`, `cube_x`, `cube_y`, `cube_z`, `drawer`, `window` |
+| Named factors of variation | `gripper_x`, `gripper_y`, `gripper_z`, `gripper_closed`, `cube_x`, `cube_y`, `cube_z`, `drawer`, `window` |
 | Image | 224 x 224 pixels, RGB |
 | Goal | Drawn at each reset |
 | Success | The centre of the cube is within 0.04 m of its goal, the drawer and the window are each within the same distance of theirs, and both locks are as in the goal state |

@@ -20,7 +20,7 @@ it.
 | Action | The torque of the shoulder's motor and of the wrist's, as shares of the largest |
 | Observation | [6] |
 | State in a collected episode | `observation` [6], `proprio` [4] |
-| Factors of variation in a frame | `shoulder` (wraps at 2π), `wrist` (wraps at 2π) |
+| Named factors of variation | `shoulder` (an angle), `wrist` (an angle) |
 | Image | 224 x 224 pixels, RGB |
 | Goal | Drawn at each reset |
 | Success | Both joints are within 0.05 radians of the goal pose |

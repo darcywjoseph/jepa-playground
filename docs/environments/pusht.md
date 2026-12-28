@@ -17,7 +17,7 @@ does not show it.
 | Action | The place the agent steers to, relative to where it is. 1 is 100 pixels of a window 512 pixels wide |
 | Observation | `proprio` [4], `state` [7] |
 | State in a collected episode | `state` [7], `proprio` [4] |
-| Factors of variation in a frame | `agent_x`, `agent_y`, `block_x`, `block_y`, `block_angle` (wraps at 2π) |
+| Named factors of variation | `agent_x`, `agent_y`, `block_x`, `block_y`, `block_angle` (an angle) |
 | Image | 224 x 224 pixels, RGB |
 | Goal | The same in every collected episode: `agent_x` 256, `agent_y` 400, `block_x` 256, `block_y` 256, `block_angle` 0.7854, `agent_vx` 0, `agent_vy` 0 |
 | Success | `agent_x`, `agent_y`, `block_x` and `block_y`, taken as one vector, are less than 20 pixels of the window from the goal, and `block_angle` is less than 20 degrees from it |
