@@ -12,6 +12,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   `eval` or `run.resume` accept it. The 0 is right for a run trained with `run.seed: 0`. For any other run, use its
   `run.seed` instead, or episodes it trained on count as held out, and resume it with `data.split_seed=` set to the same.
 
+### Added
+
+- The result file of `plan` lists the episodes it planned, each with its start and whether it succeeded.
+
 ## [0.2.0]
 
 ### Breaking
