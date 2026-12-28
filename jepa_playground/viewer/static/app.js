@@ -574,7 +574,9 @@ function renderAnalysis(el, data, chosen) {
         ['straightness', m => m.data.metrics.straightness, r2f, 'Mean cosine between successive steps of an episode. 1 is a straight path, about -0.5 frames in random order.'],
         ['smoothness', m => m.data.metrics.smoothness, r2f, 'Near 1 when the latent barely moves between steps. A collapsed latent scores near 1 too, so higher is not always better.'],
         ['effective rank', m => m.data.metrics.effective_rank, fmt, 'How many directions the latents spread over. A low number is a sign of collapse.'],
-        ['variance in first 3 components', m => m.data.metrics.top3_variance, pct, 'Share of the variance on the first three principal components.']]
+        ['variance in first 3 components', m => m.data.metrics.top3_variance, pct, 'Share of the variance on the first three principal components.'],
+        ['distance from a standard normal', m => m.data.metrics.gaussian_distance, fmt, 'The SIGReg statistic of held-out frames, without its factor of the batch size. 0 is a standard normal, 0.40 a latent collapsed to 0. A finite sample never reaches 0.'],
+        ['isotropy', m => m.data.metrics.isotropy, r2f, 'How evenly the variance is spread over the dimensions. 1 is the same in every direction. It does not see how large the variance is.']]
         .map(([name, get, f, why]) => `<tr><td>${name}</td>${P.models.map(m => { const v = get(m); return v == null ? '<td class="n miss">none</td>' : `<td class="n">${f(v)}</td>`; }).join('')}<td class="why">${why}</td></tr>`).join('')}</tbody></table></section>`;
 
   const index = k => names.indexOf(k), pick = row => row && A.axes.map(k => k ? row[index(k)] : 0);

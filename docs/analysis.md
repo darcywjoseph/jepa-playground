@@ -19,7 +19,7 @@ The tools are:
 | Planning | share of goals reached, and every episode's frames | `eval <run> plan` | terminal, result file, Rollouts |
 | Rollout error | latent error by number of steps predicted | `eval <run> rollout` | terminal, result file, Compare |
 | State probe | how well a linear map reads the state from a latent | `eval <run> state_probe` | terminal, result file, viewer |
-| Latent analysis | state probe, dynamics and principal components of the latents | `eval <run> analysis` | terminal, `analysis.json`, Latent analysis |
+| Latent analysis | state probe, dynamics and principal components of the latents, and how close they are to a standard normal | `eval <run> analysis` | terminal, `analysis.json`, Latent analysis |
 | Snapshots | an evaluation at each saved step | `eval <run> checkpoint=all` | terminal, page of the run, Compare |
 | Results table | mean and 95% interval over seeds, or over the episodes of one planning run | `results runs/` | terminal |
 | [Viewer](guides/viewer.md) | Runs, Compare, Rollouts and Latent analysis screens | `view runs/` | browser |
