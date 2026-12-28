@@ -204,9 +204,10 @@ class Viewer(ThreadingHTTPServer):
         optimization = config.get("optimization") or {}
         epochs, max_steps = optimization.get("epochs"), optimization.get("max_steps")
         log_every = (config.get("logging") or {}).get("log_every") or 1
-        # shortcut: a run with phases, or with no metrics, counts as finished once it has a result file.
+        # shortcut: a run with phases counts as finished once it has a result file. One with no metrics, such as
+        # imported weights, also does once it has a checkpoint.
         if step is None or config.get("phases"):
-            finished = bool(results)
+            finished = bool(results) or (step is None and saved)
         else:
             at_end = (epochs and epoch is not None and epoch + 1 >= epochs) or (
                 max_steps and step + log_every >= max_steps

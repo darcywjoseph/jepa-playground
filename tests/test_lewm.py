@@ -1,5 +1,6 @@
 """LeWM: what its loss and rollout compute, and a tiny run trained and evaluated through the commands."""
 
+import dataclasses
 import functools
 import json
 import math
@@ -10,7 +11,7 @@ import sys
 import pytest
 import torch
 
-from jepa_playground import results, training
+from jepa_playground import import_weights, results, run, training, variants
 from jepa_playground.config import load_config
 from jepa_playground.data import normalised
 from jepa_playground.data.episodes import Episodes, append_episodes, split_episodes
@@ -18,8 +19,9 @@ from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.eval import visualize, world
 from jepa_playground.variants.lewm import train as lewm_train
 from jepa_playground.variants.lewm.model import from_official
+from jepa_playground.viewer import server
 from jepa_playground.world_model import WorldModel
-from tests.conftest import VARIANTS, assert_each_action_matters, randomise, shipped_config
+from tests.conftest import VARIANTS, assert_each_action_matters, randomise, run_cli, shipped_config
 from tests.test_bench import tiny_config
 from tests.test_resume import lewm_overrides
 from tests.test_train_smoke import LEWM_CONFIG, run_main, run_records
@@ -324,6 +326,125 @@ def test_weights_under_the_published_names_load_into_the_model_and_predict_the_s
     latents = model.encode(frames)[:, :3]
     assert_each_action_matters(lambda taken: model.predict(latents, taken), actions)
     torch.testing.assert_close(fresh.predict(latents, actions), model.predict(latents, actions))
+
+
+def import_published(tmp_path: pathlib.Path, *overrides: str) -> tuple[pathlib.Path, dict[str, torch.Tensor]]:
+    """Imports a tiny model under its published names with the import command.
+
+    Returns the directory of the run and the state of the model.
+    """
+
+    torch.manual_seed(1)
+    model = lewm_train.build_model(shipped_config(LEWM_CONFIG, lewm_overrides(tmp_path)))
+    randomise(model)
+    state = model.state_dict()
+    state["predictor.output_projection.mlp.1.num_batches_tracked"].fill_(70)
+    state["projector.mlp.1.num_batches_tracked"].fill_(70)
+    folder = tmp_path / "downloads" / "lewm-tiny"
+    folder.mkdir(parents=True)
+    torch.save(as_published(state), folder / "weights.pt")
+    settings = [*lewm_overrides(tmp_path), "run.name=published", *overrides]
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        run_cli(monkeypatch, import_weights.main, "lewm/pusht_LeWM", str(folder), *settings)
+    return tmp_path / "runs" / "published", state
+
+
+def test_an_imported_run_gives_the_latents_and_predictions_of_the_published_model(
+    lewm_run: pathlib.Path, tmp_path: pathlib.Path
+) -> None:
+    run_dir, state = import_published(tmp_path)
+
+    config, checkpoint = run.load_trained(run_dir)
+    imported = lewm_train.load_world_model(config, checkpoint, CPU)
+
+    # weights.pt holds no action statistics. A run trained on the same episodes has the right ones.
+    trained = torch.load(lewm_run / "ckpt.pt")["model"]
+    statistics = {key: trained[key] for key in ("action_mean", "action_std")}
+    assert all(torch.equal(checkpoint["model"][key], value) for key, value in statistics.items())
+    original = lewm_train.build_model(config).eval()
+    original.load_state_dict({**state, **statistics})
+    generator = torch.Generator().manual_seed(0)
+    frames = torch.randint(0, 256, (2, 3, 3, 28, 28), dtype=torch.uint8, generator=generator)
+    actions = torch.randn(2, 3, 10, generator=generator)
+    latents = original.encode(frames)
+    torch.testing.assert_close(imported.encode(frames), latents, atol=1e-4, rtol=0)
+    assert_each_action_matters(lambda taken: imported.predict(latents, taken), actions)
+    torch.testing.assert_close(imported.predict(latents, actions), original.predict(latents, actions))
+
+
+def test_an_imported_run_records_where_it_came_from_and_the_steps_its_weights_count(tmp_path: pathlib.Path) -> None:
+    run_dir, _ = import_published(tmp_path)
+
+    config, checkpoint = run.load_trained(run_dir)
+    meta = json.loads((run_dir / "meta.json").read_text())
+
+    assert config["imported_from"] == checkpoint["config"]["imported_from"] == "lewm-tiny"
+    assert (checkpoint["epoch"], checkpoint["step"]) == (None, 70)
+    assert meta["kind"] == "world" and meta["trained_on_held_out_episodes"] is True
+
+
+def test_an_imported_run_says_nothing_of_held_out_episodes_if_its_method_does_not(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    silent = dataclasses.replace(variants.METHODS["lewm"], imported_weights_saw_held_out_episodes=False)
+    monkeypatch.setitem(variants.METHODS, "lewm", silent)
+
+    run_dir, _ = import_published(tmp_path)
+
+    assert "trained_on_held_out_episodes" not in json.loads((run_dir / "meta.json").read_text())
+
+
+def test_weights_of_another_patch_size_are_refused_in_one_line_before_a_run_is_made(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        import_published(tmp_path, "model.patch_size=7")
+
+    error = capsys.readouterr().err.splitlines()[-1]
+    assert "encoder.position_embedding is [1, 4, 16] in the file, [1, 16, 16] in the model" in error
+    assert not (tmp_path / "runs").exists()
+
+
+def test_a_method_that_cannot_import_is_refused_in_one_line(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        run_cli(monkeypatch, import_weights.main, "ijepa/cifar10_IJEPA", str(tmp_path))
+
+    assert "variant 'ijepa' has no import_weights" in capsys.readouterr().err.splitlines()[-1]
+
+
+def test_the_viewer_lists_an_imported_run_as_finished_and_apart_from_a_trained_one_of_its_config(
+    lewm_run: pathlib.Path, tmp_path: pathlib.Path
+) -> None:
+    run_dir, _ = import_published(tmp_path)
+    shutil.copytree(lewm_run, run_dir.parent / lewm_run.name)
+    viewer = server.Viewer(("127.0.0.1", 0), run_dir.parent)
+    try:
+        trained, imported = [viewer.summary(name) for name in viewer.names()]
+    finally:
+        viewer.server_close()
+
+    assert (imported["name"], imported["kind"], imported["status"]) == ("published", "world", "finished")
+    assert imported["group"] != trained["group"]
+
+
+def test_results_shows_an_imported_run_and_a_trained_one_of_its_config_in_two_rows(
+    lewm_run_dir: pathlib.Path,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    run_dir, _ = import_published(tmp_path)
+    for path in (lewm_run_dir, run_dir):
+        run_cli(monkeypatch, eval_cli.main, str(path), "rollout", "windows=4", "--device", "cpu")
+    capsys.readouterr()
+
+    run_cli(monkeypatch, results.main, str(lewm_run_dir), str(run_dir))
+
+    lines = [line.split() for line in capsys.readouterr().out.splitlines()]
+    assert lines[0][:4] == ["imported_from", "kind", "metric", "n"]
+    assert {(line[0], line[3]) for line in lines if "rollout" in line} == {("-", "1"), ("lewm-tiny", "1")}
 
 
 @pytest.mark.parametrize(

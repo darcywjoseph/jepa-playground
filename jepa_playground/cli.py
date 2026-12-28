@@ -1,4 +1,4 @@
-"""The command line: config, parts, collect, convert, new, train, sweep, eval, bench, bench-env, results and view."""
+"""The commands: config, parts, collect, convert, new, train, sweep, import, eval, bench, bench-env, results, view."""
 
 import argparse
 import importlib
@@ -17,6 +17,7 @@ COMMANDS = {
     "new": ("copy a small JEPA here, to write a method of your own from", "jepa_playground.new"),
     "train": ("train the method the config's variant key names", "jepa_playground.training"),
     "sweep": ("train every combination of a grid of settings and seeds", "jepa_playground.sweep"),
+    "import": ("turn published weights into a run, without training", "jepa_playground.import_weights"),
     "eval": ("evaluate a run: probes, planning, rollouts, latent analysis", "jepa_playground.eval.__main__"),
     "bench": ("time the model step, a log step and the data loader", "jepa_playground.bench"),
     "bench-env": ("time environment steps, with and without rendering", "jepa_playground.envs.bench"),
