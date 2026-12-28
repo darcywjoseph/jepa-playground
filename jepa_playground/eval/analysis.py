@@ -43,9 +43,9 @@ def analyse(
     factor_names: tuple[str, ...] = (),
     angles: tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    """Fits state probes on train frames, scores them, dynamics and geometry on test frames and runs PCA on all.
+    """Fits on train frames and scores on test frames, but effective rank, neighbourhoods and PCA read both.
 
-    `geometry.neighbourhoods` fits nothing, so it reads the episodes of both.
+    `geometry.neighbourhoods` reads the train frames too, as it fits nothing and more frames give a finer score.
 
     Args:
         columns: output of `latents.run_latents`.

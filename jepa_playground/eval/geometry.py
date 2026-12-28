@@ -63,9 +63,8 @@ def isotropy(latents: Tensor) -> float:
 def trustworthiness(space: Tensor, embedding: Tensor) -> float:
     """Returns how far the NEIGHBOURS nearest rows of each row of embedding are also its nearest in space.
 
-    A neighbour costs the number of places by which it misses the nearest in space (Venna and Kaski 2001,
-    "Neighborhood preservation in nonlinear projection methods", as scikit-learn computes it). With the arguments
-    swapped this is the continuity.
+    A neighbour costs the number of places by which it misses the nearest in space (scikit-learn's formula,
+    which it takes from Venna and Kaski 2001). With the arguments swapped this is the continuity.
 
     Args:
         space: [N, K], the true positions.
@@ -101,7 +100,8 @@ def neighbourhoods(latents: Tensor, factors: Tensor, angles: list[bool], episode
         episode: [F], the rows of an episode contiguous and in time order.
 
     Returns:
-        1 and 1 if both spaces have the same neighbours, about 0.5 for unrelated latents. NaN with 20 frames or fewer.
+        1 and 1 if both spaces have the same neighbours, about 0.5 for unrelated latents. NaN if EPISODE_FRAMES
+        frames of each episode come to 2 * NEIGHBOURS or fewer.
     """
 
     lengths = episode.unique_consecutive(return_counts=True)[1][:, None]

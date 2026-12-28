@@ -578,8 +578,8 @@ function renderAnalysis(el, data, chosen) {
         ['variance in first 3 components', m => m.data.metrics.top3_variance, pct, 'Share of the variance on the first three principal components.'],
         ['distance from a standard normal', m => m.data.metrics.gaussian_distance, fmt, 'The SIGReg statistic of held-out frames, without its factor of the batch size. 0 is a standard normal, 0.40 a latent collapsed to 0. A finite sample never reaches 0.'],
         ['isotropy', m => m.data.metrics.isotropy, r2f, 'How evenly the variance is spread over the dimensions. 1 is the same in every direction. It does not see how large the variance is.'],
-        ['trustworthiness', m => m.data.metrics.trustworthiness, r2f, 'Whether frames that are close in the latents are close in the factors of variation. 1 is always, about 0.5 is chance.'],
-        ['continuity', m => m.data.metrics.continuity, r2f, 'Whether frames that are close in the factors of variation are close in the latents. 1 is always, about 0.5 is chance.']]
+        ['trustworthiness', m => m.data.metrics.trustworthiness, r2f, 'Whether frames that are close in the latents are close in the factors of variation. 1 if they always are, about 0.5 if the two are unrelated.'],
+        ['continuity', m => m.data.metrics.continuity, r2f, 'Whether frames that are close in the factors of variation are close in the latents. 1 if they always are, about 0.5 if the two are unrelated.']]
         .map(([name, get, f, why]) => `<tr><td>${name}</td>${P.models.map(m => { const v = get(m); return v == null ? '<td class="n miss">none</td>' : `<td class="n">${f(v)}</td>`; }).join('')}<td class="why">${why}</td></tr>`).join('')}</tbody></table></section>`;
 
   const index = k => names.indexOf(k), pick = row => row && A.axes.map(k => k ? row[index(k)] : 0);
