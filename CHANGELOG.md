@@ -21,8 +21,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The `success_rate` and `success_rate_unsolved` of a single planning run have a 95% Wilson interval, which covers the
   episodes drawn and not another training seed or another draw of the planner's noise. `results` shows both, and
   `eval <run> plan` and the viewer show that of `success_rate`.
-- `jepa-playground results --paired <a> <b>` compares two planning results episode by episode. It prints the difference of
-  their success rates with a 95% interval, how many episodes each solved alone and the exact McNemar p value.
+- `jepa-playground results --paired <a> <b>` compares two planning results episode by episode. It prints the difference
+  of their success rates with a 95% interval, how many episodes each solved alone and the exact McNemar p value.
 
 ## [0.2.0]
 
