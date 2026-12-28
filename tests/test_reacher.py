@@ -56,6 +56,25 @@ def test_a_frame_shows_the_arm_but_not_the_target_or_the_speed(env: Any) -> None
     assert not np.array_equal(frame(*STATE), frame(STATE[0] + 0.1, *STATE[1:]))
 
 
+@pytest.mark.parametrize("joint", ["shoulder", "wrist"])
+def test_a_full_turn_of_a_joint_changes_neither_its_sine_and_cosine_nor_the_frame(env: Any, joint: str) -> None:
+    entry = envs.find("reacher")
+    index = entry.state_names.index(joint)
+    angles, frames = [], []
+    for turn in (0, 2 * np.pi):
+        state = STATE.astype(np.float64)
+        state[index] += turn
+        env._set_state(state)
+        angles.append(env._info()["observation"][index])
+        frames.append(env.render())
+
+    assert joint in entry.angles
+    assert angles[1] - angles[0] == pytest.approx(2 * np.pi)
+    np.testing.assert_allclose(np.sin(angles[1]), np.sin(angles[0]), atol=1e-6)
+    np.testing.assert_allclose(np.cos(angles[1]), np.cos(angles[0]), atol=1e-6)
+    assert np.array_equal(*frames)
+
+
 def test_another_thread_draws_the_same_frame(env: Any) -> None:
     # each thread has a canvas of its own, so a user's thread draws what the main one does.
     frames = [env.render()]
