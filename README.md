@@ -104,9 +104,10 @@ Note the shipped configs are sized for one GPU or a laptop, not for the papers' 
 | `plan` | how often planning reaches a goal taken from held-out episodes |
 | `rollout` | error of imagined latents at each horizon, beside a no-change baseline |
 | `state_probe` | R² of a ridge regression from latent to environment state |
-| `analysis` | state probes and PCA of the latents, for the viewer |
+| `analysis` | state probes and PCA of the latents, how close they are to a standard normal, and how well they match the environment's state, for the viewer |
+| `agreement other=<run>` | how far the latents of two runs agree on the same held-out frames, up to the order and sign of dimensions, a rotation or a linear map |
 
-The last four tasks need a world model (i.e. LeWM or V-JEPA 2-AC). `plan` can use any of these planners:
+The last five tasks need a world model (i.e. LeWM or V-JEPA 2-AC). `plan` can use any of these planners:
 
 | Planner | Type |
 | --- | --- |
