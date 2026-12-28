@@ -17,7 +17,9 @@ def gaussian_distance(latents: Tensor) -> float:
     The Epps-Pulley statistic averaged over random directions (Balestriero and LeCun 2025, "LeJEPA"). A mean off 0, a
     spread off 1 and a shape that is not Gaussian all raise it, and it does not say which. N independent standard
     normal rows score about 1.06 / N and not 0 (their Theorem 6), and frames of an episode are alike, which raises that
-    floor. So compare runs on the same frames.
+    floor. So compare runs on the same frames. A random direction averages many dimensions, so a low value does not show
+    that each dimension is Gaussian. The latent of a method with tokens is their average, which its loss never asked to
+    be Gaussian.
 
     Args:
         latents: [F, D].
