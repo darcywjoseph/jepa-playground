@@ -33,6 +33,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   `matched_pearson`. `analysis.json` lists the dimension matched to each factor under `matched`.
 - `eval <run> analysis` reports whether frames that are close in the latents are close in the environment's factors of
   variation, as `trustworthiness`, and the other way round, as `continuity`.
+- `eval <run> agreement other=<run>` compares the latents of two runs on the same held-out frames, and reports whether
+  they agree up to the order and sign of their dimensions, a rotation or a linear map.
 
 ## [0.2.0]
 

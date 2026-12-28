@@ -664,6 +664,7 @@ def test_an_evaluation_that_cannot_be_run_is_refused_before_any_run_starts(
         ),
         ("lewm/pusht_LeWM", {}, "rollout samples=5", "Unknown config key samples. Keys at the top level: horizon, "),
         ("lewm/pusht_LeWM", {}, "probe=knn", "variant 'lewm' has no feature extraction"),
+        ("lewm/pusht_LeWM", {}, "agreement", "agreement compares two runs; give other=<run_dir>."),
         ("lewm/pusht_LeWM", {"data.path": ["mine.lance"]}, "plan", "the run's config does not name its environment; "),
         (
             "vjepa2/kinetics400_VJEPA2",

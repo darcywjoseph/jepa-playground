@@ -68,6 +68,10 @@ The keys in the result file of each `eval` task are:
 | `plan`: `solved_at_start`, `success_rate_unsolved` | Share that start at the goal, and success among the rest. | The rest are fewer episodes. |
 | `rollout`: `mse_h<h>`, `copy_mse_h<h>` | Mean squared latent error after `h` predicted steps, and of predicting no change. | Shrinking the latents shrinks both, so compare the ratio. |
 | `state_probe`: `r2` | Mean R² of a ridge regression from one frame's latent to each state entry. | One frame shows no velocity. |
+| `agreement`: `matched_pearson` | Mean Pearson correlation of each latent dimension of the other run with the dimension of this run matched to it, a different one for each. 1 means the runs agree up to the order, sign and scale of their dimensions. | LeWM's loss is the same for rotated latents, so a low value is expected of two seeds. |
+| `agreement`: `procrustes_r2` | R² of the other run's latents from this run's after the best rotation, reflections included, and one scale for all dimensions. | One direction that is stretched in one run and not in the other lowers it. It goes from this run to the other, and the opposite direction can score differently. |
+| `agreement`: `linear_r2` | The same after a ridge regression, so 1 means agreement up to a linear map. | It goes from this run to the other, and the opposite direction can score differently. The ridge penalty keeps it a little below 1 even for a run compared with itself. |
+| `agreement`: `linear_cka` | [Linear CKA](https://arxiv.org/abs/1905.00414), a similarity from 0 to 1. 1 means agreement up to a rotation and one scale. | Unrelated latents do not score 0. With `D` independent dimensions of equal variance and `N` independent test rows they score about `D`/(`N` + `D`), which for 192 dimensions is 0.09 at 2,000 rows and 0.01 at 20,000. Latents that vary mostly in a few directions score lower. Frames of an episode are alike, which can raise the score of unrelated runs well above `D`/(`N` + `D`). |
 
 For example, two PushT runs with different learning rate schedules:
 
@@ -75,6 +79,8 @@ For example, two PushT runs with different learning rate schedules:
 | --- | --- | --- | --- | --- | --- |
 | `lewm_pusht` | 96% | 0.004 | 0.157 | 1.00 | 0.91 |
 | `lewm_pusht_epoch_lr` | 4% | 0.227 | 0.242 | 0.64 | 0.84 |
+
+The first three keys of `agreement` go from the strictest kind of agreement to the loosest, so read them together. A low `matched_pearson` beside a high `procrustes_r2` means that two runs found the same latent space with other axes. The matching, the rotation and the regression are fitted on the train episodes and scored on the test episodes, so for unrelated latents `matched_pearson` is about 0 and both R² are about 0 or below. A rotation or a linear map of many dimensions takes many episodes to fit, so a low R² can also mean too few of them. Raise `episodes` to see whether it rises. `linear_cka` fits nothing and uses the test episodes. If the latents of the two runs differ in width, only `linear_r2` and `linear_cka` are reported. V-JEPA 2-AC trains only its predictor, so two of its runs with the same encoder score 1, or just below it for `linear_r2`.
 
 The success rates of `plan` are measured on a limited number of episodes, so they are shown with a 95% interval. It is not in the result file. `results` shows it for `success_rate` and `success_rate_unsolved`, and the viewer shows it for `success_rate`. `eval` prints it after the `success_rate` of the run it evaluates. What the interval covers depends on the number of runs:
 

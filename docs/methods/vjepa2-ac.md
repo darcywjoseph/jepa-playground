@@ -26,7 +26,7 @@ jepa-playground train vjepa2/toy_VJEPA2_AC
 jepa-playground eval runs/vjepa2_ac_toy plan
 ```
 
-`plan` searches with `planner=cem`. The other planners are `icem`, `mppi`, `grad` and `random`. In place of `plan`, `eval` also takes `rollout`, `state_probe` or `analysis`. For the settings of each, read [Evaluate and compare runs](../guides/evaluate.md).
+`plan` searches with `planner=cem`. The other planners are `icem`, `mppi`, `grad` and `random`. In place of `plan`, `eval` also takes `rollout`, `state_probe`, `analysis` or `agreement`. For the settings of each, read [Evaluate and compare runs](../guides/evaluate.md).
 
 ## Parts
 

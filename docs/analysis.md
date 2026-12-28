@@ -20,6 +20,7 @@ The tools are:
 | Rollout error | latent error by number of steps predicted | `eval <run> rollout` | terminal, result file, Compare |
 | State probe | how well a linear map reads the state from a latent | `eval <run> state_probe` | terminal, result file, viewer |
 | Latent analysis | state probe, dynamics and principal components of the latents, whether each factor of variation has a dimension of its own, how close the latents are to a standard normal, and whether frames that are close in the latents are close in the state and the other way round | `eval <run> analysis` | terminal, `analysis.json`, Latent analysis |
+| Agreement of two runs | whether the latents of two runs are the same up to reordering, rotation or a linear map | `eval <run> agreement other=<run>` | terminal, result file |
 | Snapshots | an evaluation at each saved step | `eval <run> checkpoint=all` | terminal, page of the run, Compare |
 | Results table | mean and 95% interval over seeds, or over the episodes of one planning run | `results runs/` | terminal |
 | [Viewer](guides/viewer.md) | Runs, Compare, Rollouts and Latent analysis screens | `view runs/` | browser |
