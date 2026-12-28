@@ -36,6 +36,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `eval <run> agreement other=<run>` compares the latents of two runs on the same held-out frames, and reports whether
   they agree up to the order and sign of their dimensions, a rotation or a linear map.
 
+### Changed
+
+- `eval <run> plan` plans 200 episodes by default, up from 50, and takes about four times as long. `episodes=50` gives
+  the old count, and a run whose held-out episodes have fewer than 200 starting points needs a lower `episodes=`.
+
 ## [0.2.0]
 
 ### Breaking

@@ -2,7 +2,7 @@
 
 Usage:
     jepa-playground eval <run_dir> [probe=knn,linear [k=20 epochs=100 ...]] [--device auto|cuda|mps|cpu]
-    jepa-playground eval <run_dir> plan [planner=cem episodes=50 samples=300 env=pusht ...]
+    jepa-playground eval <run_dir> plan [planner=cem episodes=200 samples=300 env=pusht ...]
     jepa-playground eval <run_dir> rollout [horizon=5 ...]
     jepa-playground eval <run_dir> state_probe [ridge=1.0 env=pusht ...]
     jepa-playground eval <run_dir> analysis [episodes=200 frames=2000 env=pusht ...]
@@ -50,11 +50,11 @@ SETTINGS: dict[str, dict[str, Any]] = {
         "val_fraction": 0.1,
         "seed": 0,
     },
-    # the LeWM evaluation's settings (its config/eval/pusht.yaml and tworoom.yaml).
+    # the LeWM evaluation's settings (its config/eval/pusht.yaml and tworoom.yaml), but for episodes.
     "plan": {
         "env": None,
         **planning.SETTINGS,
-        "episodes": 50,
+        "episodes": 200,  # official: 50
         "goal_offset_steps": 25,
         "eval_budget": 50,
         "seed": 42,

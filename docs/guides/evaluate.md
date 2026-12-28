@@ -23,7 +23,7 @@ Settings follow the task as `key=value`. The main ones and their defaults are:
 | --- | --- |
 | `knn` | `k=20 temperature=0.07` |
 | `linear` | `epochs=100 batch_size=1024 val_fraction=0.1 seed=0` |
-| `plan` | `planner=cem episodes=50 horizon=5 receding_horizon=5 goal_offset_steps=25 eval_budget=50 action_prior=dataset seed=42` |
+| `plan` | `planner=cem episodes=200 horizon=5 receding_horizon=5 goal_offset_steps=25 eval_budget=50 action_prior=dataset seed=42` |
 | `rollout` | `horizon=5 windows=500 seed=0` |
 | `state_probe` | `windows=2000 test_fraction=0.2 ridge=1.0 seed=0` |
 | `analysis` | `episodes=200 test_fraction=0.2 frames=2000 horizons=1,8,16 windows=500 goal_offset=25 ridge=1.0 seed=0` |
@@ -45,11 +45,11 @@ Note: V-JEPA and V-JEPA 2 can be probed only if they trained with `data.test_fra
 
 ## Planning
 
-To evaluate a world model by planning, run the below, with the default planner and then with random plans. Both commands plan 200 episodes, because the default of 50 leaves a wide interval:
+To evaluate a world model by planning, with the default planner and then with random plans:
 
 ```bash
-jepa-playground eval runs/lewm_pusht plan episodes=200
-jepa-playground eval runs/lewm_pusht plan planner=random episodes=200
+jepa-playground eval runs/lewm_pusht plan
+jepa-playground eval runs/lewm_pusht plan planner=random
 ```
 
 This will print the below:
@@ -59,7 +59,7 @@ plan: success_rate 0.915 (95% interval 0.8681 to 0.9463), solved_at_start 0.005,
 plan: success_rate 0.06 (95% interval 0.03465 to 0.1019), solved_at_start 0.005, success_rate_unsolved 0.05528, wrote runs/lewm_pusht/result-plan-random.json
 ```
 
-The interval after `success_rate` is a 95% Wilson interval. It says how far the rate could move with other episodes, and nothing about a model trained with another seed or another draw of the planner's noise. More episodes narrow it. These two lines are from 200 held-out starts of the LeWM authors' PushT data, in the copy with PNG frames, with `seed=42` on an Apple M5 (`mps`). The first ran at commit `c630dab` and the second with the code of `31ccc6b`.
+The interval after `success_rate` is a 95% Wilson interval. It says how far the rate could move with other episodes, and nothing about a model trained with another seed or another draw of the planner's noise. More episodes narrow it, for example `episodes=500`. The LeWM authors plan 50, which is `episodes=50`. These two lines are from 200 held-out starts of the LeWM authors' PushT data, in the copy with PNG frames, with `seed=42` on an Apple M5 (`mps`). The first ran at commit `c630dab` and the second with the code of `31ccc6b`.
 
 `goal_offset_steps` and `eval_budget` count environment steps. `horizon` and `receding_horizon` count model actions, each of which is `data.frameskip` environment steps in LeWM. [The planners](../reference/parts.md#planner) add settings of their own, such as `samples=300 iterations=30 topk=30` for `cem`. `grad` keeps the gradients of every candidate, so lower `samples` or `episodes` if it runs out of memory.
 
@@ -103,7 +103,7 @@ A single run has no interval over seeds, so most of its rows show a dash. The `s
 
 Two models evaluated on the same data with the same `seed` plan from the same starts to the same goals. Comparing them episode by episode is a stronger test than asking whether their intervals overlap, because an easy or a hard start counts for both.
 
-To compare them this way, pass the two result files of `plan` to `results --paired`. The planner may differ too. Here one small LeWM, trained for 10 epochs on 600 random episodes of [Toy](../environments/toy.md), is planned with the default planner and with random plans:
+To compare them this way, pass the two result files of `plan` to `results --paired`. The planner may differ too. Here one small LeWM, trained for 10 epochs on 600 random episodes of [Toy](../environments/toy.md), is planned with the default planner and with random plans, both with `episodes=50`:
 
 ```bash
 jepa-playground results --paired runs/lewm_toy/result-plan.json runs/lewm_toy/result-plan-random.json
