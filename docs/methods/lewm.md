@@ -10,6 +10,9 @@ batch are from a standard normal, measured along random directions.
 The episodes are not downloaded for you. The [data guide](../guides/data.md) says where to get them and how to record
 your own. Set `data.path` to the dataset you have.
 
+`data.split_seed` picks the episodes held out of training. Leave it the same for every `run.seed`, so that all seeds are
+evaluated on the same episodes.
+
 Keep the name of the environment in the name of the dataset. `plan`, `state_probe` and `analysis` read it from there,
 and otherwise need `env=`.
 

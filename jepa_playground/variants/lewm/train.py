@@ -69,14 +69,15 @@ def all_episodes(config: dict[str, Any], num_steps: int, frameskip: int, keys: S
 
 
 def split(config: dict[str, Any], episodes: Episodes) -> tuple[EpisodeSubset, EpisodeSubset]:
-    """Returns the training windows and the held-out ones, split by episode with the run's seed.
+    """Returns the training windows and the held-out ones, split by episode with data.split_seed.
 
     Of fake data, whose few episodes hold out too little for the diagnostics of a large model, the held-out windows
     may be of more episodes, made for the purpose. The training windows are the same either way.
     """
 
-    training_windows, held_out = split_episodes(episodes, config["data"]["test_fraction"], config["run"]["seed"])
-    if config["data"]["fake_data"] and len(held_out.episodes):
+    data_config = config["data"]
+    training_windows, held_out = split_episodes(episodes, data_config["test_fraction"], data_config["split_seed"])
+    if data_config["fake_data"] and len(held_out.episodes):
         needed = max(2, math.ceil(collapse_frames(config) / FAKE_LENGTH))
         if len(held_out.episodes) < needed:
             fake = fake_episodes(config, needed, seed=1)
