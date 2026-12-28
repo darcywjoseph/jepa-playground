@@ -36,6 +36,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `eval <run> agreement other=<run>` compares the latents of two runs on the same held-out frames, and reports whether
   they agree up to the order and sign of their dimensions, a rotation or a linear map.
 
+### Fixed
+
+- `lewm/tworoom_LeWM` trains on windows of 4 frames, as the authors' code does. It had windows of 2, so the predictor of
+  a model trained with it before sees one frame and not three.
+
 ## [0.2.0]
 
 ### Breaking

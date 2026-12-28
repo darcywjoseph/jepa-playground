@@ -170,11 +170,10 @@ DATA = {
 }
 KINETICS_VIDEOS = 24
 
-# Exempt from `ambiguous`. The data fixes image_size and action_dimension, windows of 2 frames ship for TwoRoom, and
-# the CIFAR-10 run is too short for a second epoch, so kNN has to run on the first.
+# Exempt from `ambiguous`. The data fixes image_size and action_dimension, and the CIFAR-10 run is too short for a
+# second epoch, so kNN has to run on the first.
 NEEDED = {
     "ijepa cifar10": {"eval.knn_every"},
-    "lewm vicreg": {"views.num_frames"},
     "lewm pusht": {"model.image_size", "model.action_dimension"},
     "lewm tworoom": {"model.image_size", "model.action_dimension"},
     "vjepa2_ac shipped": {"model.image_size"},
