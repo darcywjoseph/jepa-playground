@@ -38,8 +38,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
-- `lewm/tworoom_LeWM` trains on windows of 4 frames, as the authors' code does. It had windows of 2, so the predictor of
-  a model trained with it before sees one frame and not three.
+- `lewm/tworoom_LeWM` trains on windows of 4 frames, as the authors' code and published weights do. It had windows of
+  2, the paper's value for TwoRoom, so the predictor of a model trained with it before sees one frame and not three.
 
 ## [0.2.0]
 
