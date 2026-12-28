@@ -80,3 +80,22 @@ The paper reports 96.0 ± 2.83 on PushT, over three training seeds. The authors'
 the whole file. From the starts it draws with its seed of 42, the published weights scored 90% to 98% here, over six
 draws of the planner's noise on the CPU of the same Apple M5. These too came from a script around the same planning
 code.
+
+## Scores on TwoRoom
+
+The published TwoRoom weights planned from 200 held-out starts, with the default planner and then with random plans.
+The table below has 95% intervals in brackets. 21 of the 200 starts are at the goal already, and the last column leaves
+them out.
+
+| Planner | Solved | Solved, of the starts not at the goal |
+| --- | --- | --- |
+| `cem` | 84% (78.3 to 88.4) | 82% (75.9 to 87.0) |
+| `random` | 32% (25.9 to 38.8) | 24% (18.4 to 30.8) |
+
+The difference is 52 points (44.4 to 58.5). The published weights trained on these episodes, so 84% is a score on seen
+data. It is also one draw of the planner's noise.
+
+Both rows are from `eval <run> plan episodes=200 --device mps` on an Apple M5 at commit `31ccc6b`, the second with
+`planner=random`. The other settings were the defaults: a goal 25 steps ahead, a budget of 50 steps, `seed=42`, and for
+`cem` 300 samples and 30 iterations. The authors' evaluation config for TwoRoom has the same goal, budget and search.
+The paper gives a goal 100 steps ahead, a budget of 150 steps and 10 iterations, so the 87% it reports is not comparable.
