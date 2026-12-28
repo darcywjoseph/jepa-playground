@@ -230,7 +230,20 @@ def test_runs_that_differ_only_by_seed_share_a_group_and_their_results_are_avera
 
     assert groups["second"] == groups["third"] != groups["other"]
     assert (rows["second"]["n"], rows["second"]["mean"], rows["second"]["model"]) == (2, pytest.approx(0.6), "image")
-    assert (rows["other"]["n"], rows["other"]["half_width"]) == (1, None)
+    assert (rows["other"]["n"], rows["other"]["low"], rows["other"]["high"]) == (1, None, None)
+
+
+def test_one_planning_run_has_the_interval_of_its_episodes(viewer: server.Viewer) -> None:
+    episodes = [{"episode": i, "step": 0, "solved_at_start": False, "success": i < 48} for i in range(50)]
+    result = {"schema": "jepa.result/v1", "kind": "plan", "metrics": {"success_rate": 0.96}, "episodes": episodes}
+    config = {"variant": "lewm", "run": {"name": "first", "seed": 3}}
+    (viewer.root / "first" / "result-plan.json").write_text(json.dumps(result | {"config": config, "data": {}}))
+
+    (row,) = get(viewer, "/api/results")
+
+    assert "half_width" not in row
+    assert (row["n"], row["std"], row["episodes"]) == (1, None, 50)
+    assert (row["low"], row["high"]) == (pytest.approx(0.865, abs=5e-4), pytest.approx(0.989, abs=5e-4))
 
 
 def test_runs_that_differ_only_in_settings_that_cannot_change_a_result_share_a_group(viewer: server.Viewer) -> None:

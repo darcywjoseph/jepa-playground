@@ -106,6 +106,23 @@ def test_the_rates_of_planning_are_those_of_the_episodes_it_lists() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("successes", "n", "low", "high"),
+    [(48, 50, 86.5, 98.9), (184, 200, 87.4, 95.0), (35, 50, 56.2, 80.9), (50, 50, 92.9, 100.0), (0, 50, 0.0, 7.1)],
+)
+def test_the_wilson_interval_is_that_of_scipy(successes: int, n: int, low: float, high: float) -> None:
+    interval = world.wilson(successes, n)
+
+    assert [round(100 * bound, 1) for bound in interval] == [low, high]
+    assert 0 <= interval[0] < interval[1] <= 1
+
+
+def test_the_wilson_interval_ends_exactly_at_0_and_1() -> None:
+    # 14 is an n where rounding moves both ends.
+    assert world.wilson(0, 14)[0] == 0.0
+    assert world.wilson(14, 14)[1] == 1.0
+
+
 def test_two_planners_start_from_the_same_rows_of_the_dataset(tmp_path: pathlib.Path) -> None:
     made = [toy_world.episodes(1, 26 + 4 * index, seed=index)[0] for index in range(6)]
     held_out = EpisodeSubset(Episodes.from_episodes(made, 26), torch.tensor([1, 3, 4]))
@@ -331,6 +348,9 @@ def test_the_eval_command_writes_results_the_table_can_read(
         assert ("episodes" in result) == result["kind"].startswith("plan")
     rows = results.aggregate(results.load_results([path]))
     assert {row["kind"] for row in rows} == {"plan", "plan-random", "rollout", "state_probe"}
+    for row in (row for row in rows if row["metric"] == "success_rate"):
+        interval = f"success_rate {row['mean']:.4g} (95% interval {row['low']:.4g} to {row['high']:.4g}),"
+        assert any(interval in line and f"result-{row['kind']}.json" in line for line in printed.splitlines())
     assert (path / "result-plan-random.json").is_file()
     plan_data = next(r["data"] for r in results.load_results([path]) if r["kind"] == "plan")
     assert plan_data["samples"] == 4 and plan_data["goal_offset_steps"] == 2 and plan_data["env"] == "toy"

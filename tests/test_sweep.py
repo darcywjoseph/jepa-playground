@@ -358,7 +358,7 @@ def test_a_sweep_then_results_gives_the_table_of_evaluating_each_run_by_hand(
 
     swept = table(capfd)
     header, *rows = (line.split() for line in swept.splitlines())
-    assert header == ["lr", "kind", "metric", "n", "mean", "std", "±95%"]
+    assert header == ["lr", "kind", "metric", "n", "mean", "std", "low", "high"]
     assert {(lr, kind, n) for lr, kind, _, n, *_ in rows} == {
         (lr, kind, "2") for lr in ("0.001", "0.01") for kind in ("knn", "linear")
     }
