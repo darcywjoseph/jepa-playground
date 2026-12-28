@@ -18,6 +18,7 @@ options:
   new        copy a small JEPA here, to write a method of your own from
   train      train the method the config's variant key names
   sweep      train every combination of a grid of settings and seeds
+  import     turn published weights into a run, without training
   eval       evaluate a run: probes, planning, rollouts, latent analysis
   bench      time the model step, a log step and the data loader
   bench-env  time environment steps, with and without rendering
@@ -187,6 +188,23 @@ run, each written as after `jepa-playground eval <run>`, such as plan episodes=5
 Run the command again to go on after an interruption: it skips the finished runs, resumes a half-trained one and
 evaluates a trained one that lacks a result. A run or an evaluation that fails does not stop the ones after it, and the
 command then exits with status 1.
+```
+
+## import
+
+```text
+usage: jepa-playground import [-h] config folder [overrides ...]
+
+Turns weights that the authors of a method publish into a run that eval, results and view read as
+a finished one.
+
+positional arguments:
+  config      a YAML config file, or the name of a shipped config, e.g. lewm/pusht_LeWM
+  folder      the folder with the authors' weights.pt, e.g. downloads/lewm-pusht
+  overrides   config values to replace, as section.key=value, e.g. run.name=lewm_published
+
+options:
+  -h, --help  show this help message and exit
 ```
 
 ## eval
