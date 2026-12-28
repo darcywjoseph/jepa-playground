@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- The result file of `plan` lists the episodes it planned, each with its start and whether it succeeded.
+
 ## [0.2.0]
 
 ### Breaking

@@ -9,7 +9,7 @@ import torch
 from torchvision.io import read_image
 
 from jepa_playground import envs, planning, results, run
-from jepa_playground.data.episodes import Episodes
+from jepa_playground.data.episodes import Episodes, EpisodeSubset
 from jepa_playground.envs import toy_world
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.eval import world
@@ -54,8 +54,8 @@ def episodes(num_steps: int) -> Episodes:
 
 def test_planning_with_an_exact_model_reaches_goals_that_a_model_blind_to_actions_does_not() -> None:
     plan, settings = {**PLAN, "episodes": 16}, {"samples": 64, "topk": 8, "iterations": 5}
-    exact = world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU)
-    blind = world.plan_episodes(ExactToyModel(moves=False), episodes(26), plan, settings, CPU)
+    exact, _ = world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU)
+    blind, _ = world.plan_episodes(ExactToyModel(moves=False), episodes(26), plan, settings, CPU)
     assert exact["success_rate"] == exact["success_rate_unsolved"] == 1.0
     # a disc moved at random for 50 steps still passes within reach of many goals.
     assert blind["success_rate"] < 1.0
@@ -80,7 +80,48 @@ def test_planning_that_never_moves_succeeds_only_where_the_start_is_at_the_goal(
         episode["state"][-1] = episode["state"][0]
 
     plan = {**PLAN, "eval_budget": 3}
-    assert world.plan_episodes(ExactToyModel(), Episodes.from_episodes(made, 26), plan, {}, CPU) == expected
+    metrics, planned = world.plan_episodes(ExactToyModel(), Episodes.from_episodes(made, 26), plan, {}, CPU)
+    assert metrics == expected
+    assert planned == [
+        {"episode": index, "step": 0, "solved_at_start": index < at_goal, "success": index < at_goal}
+        for index in range(8)
+    ]
+
+
+def test_the_rates_of_planning_are_those_of_the_episodes_it_lists() -> None:
+    made = toy_world.episodes(8, 26, seed=1)
+    for episode in made[:2]:
+        episode["state"][-1] = episode["state"][0]
+    # too few steps to reach every goal, even with an exact model.
+    plan, settings = {**PLAN, "eval_budget": 6}, {"samples": 64, "topk": 8, "iterations": 5}
+    metrics, planned = world.plan_episodes(ExactToyModel(), Episodes.from_episodes(made, 26), plan, settings, CPU)
+
+    others = [episode["success"] for episode in planned if not episode["solved_at_start"]]
+    assert [episode["solved_at_start"] for episode in planned] == [True] * 2 + [False] * 6
+    assert 0 < sum(others) < 6
+    assert metrics == {
+        "success_rate": sum(episode["success"] for episode in planned) / 8,
+        "solved_at_start": 2 / 8,
+        "success_rate_unsolved": sum(others) / 6,
+    }
+
+
+def test_two_planners_start_from_the_same_rows_of_the_dataset(tmp_path: pathlib.Path) -> None:
+    made = [toy_world.episodes(1, 26 + 4 * index, seed=index)[0] for index in range(6)]
+    held_out = EpisodeSubset(Episodes.from_episodes(made, 26), torch.tensor([1, 3, 4]))
+    plan = {**PLAN, "horizon": 1, "receding_horizon": 1, "eval_budget": 1}
+    _, searched = world.plan_episodes(
+        ExactToyModel(), held_out, plan, {"samples": 4, "topk": 2, "iterations": 1}, CPU, tmp_path
+    )
+    _, drawn = world.plan_episodes(ExactToyModel(), held_out, {**plan, "planner": "random"}, {"std": None}, CPU)
+
+    starts = [(episode["episode"], episode["step"]) for episode in searched]
+    assert starts == [(episode["episode"], episode["step"]) for episode in drawn]
+    assert {episode for episode, _ in starts} == {1, 3, 4}
+    # the first image logged is the frame each episode starts from, side by side.
+    first = next(line for line in read_jsonl(tmp_path / "media.jsonl") if line["kind"] == "plan")
+    frames = torch.cat([made[episode]["pixels"][step] for episode, step in starts], dim=1)
+    assert torch.equal(read_image(str(tmp_path / first["path"])), frames.movedim(-1, 0))
 
 
 def test_planning_logs_each_step_of_every_episode_for_the_viewer_without_changing_the_result(
@@ -88,11 +129,11 @@ def test_planning_logs_each_step_of_every_episode_for_the_viewer_without_changin
 ) -> None:
     plan = {**PLAN, "episodes": 12, "horizon": 3, "receding_horizon": 3, "eval_budget": 7}
     settings = {"samples": 16, "topk": 4, "iterations": 5}
-    logged = world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU, tmp_path)
+    logged, planned = world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU, tmp_path)
     lines = read_jsonl(tmp_path / "media.jsonl")
     goal, steps = lines[0], lines[1:]
 
-    assert logged == world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU)
+    assert (logged, planned) == world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU)
     assert (goal["kind"], goal["meta"]["episodes"], goal["meta"]["columns"]) == ("plan_goal", 12, world.SHEET_COLUMNS)
     assert sum(goal["meta"]["solved"]) / 12 == logged["solved_at_start"]
     assert [(line["kind"], line["step"]) for line in steps] == [("plan", step) for step in range(8)]
@@ -150,8 +191,8 @@ def test_planning_repeats_itself_and_leaves_the_global_random_state_alone() -> N
 
 def test_a_random_policy_reaches_fewer_goals_than_planning_with_an_exact_model() -> None:
     plan, settings = {**PLAN, "episodes": 16}, {"samples": 64, "topk": 8, "iterations": 5}
-    exact = world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU)
-    chance = world.plan_episodes(ExactToyModel(), episodes(26), {**plan, "planner": "random"}, {"std": None}, CPU)
+    exact, _ = world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU)
+    chance, _ = world.plan_episodes(ExactToyModel(), episodes(26), {**plan, "planner": "random"}, {"std": None}, CPU)
     assert exact["success_rate"] == 1.0 and chance["success_rate"] < 1.0
 
 
@@ -180,7 +221,7 @@ def test_planning_refuses_data_with_too_few_starting_points() -> None:
 def test_planning_starts_from_every_starting_point_when_there_are_as_many_as_episodes() -> None:
     eight = Episodes.from_episodes(toy_world.episodes(8, 26, seed=1), 26)
     settings = {"samples": 64, "topk": 8, "iterations": 5}
-    assert world.plan_episodes(ExactToyModel(), eight, PLAN, settings, CPU)["success_rate"] == 1.0
+    assert world.plan_episodes(ExactToyModel(), eight, PLAN, settings, CPU)[0]["success_rate"] == 1.0
 
 
 def test_each_replan_starts_its_new_steps_at_the_mean_of_the_data_actions(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -235,8 +276,10 @@ def test_the_state_probe_reads_the_state_column_of_its_environment() -> None:
     assert world.state_probe(ExactToyModel(), Episodes.from_episodes(two_room, 1), settings, CPU)["r2"] > 0.99
 
 
-def tiny_run(tmp_path: pathlib.Path) -> pathlib.Path:
+def tiny_run(tmp_path: pathlib.Path, seed: int = 0) -> pathlib.Path:
     config = tiny_config("vjepa2_ac", tmp_path)
+    config["run"]["seed"] = seed
+    torch.manual_seed(seed)
     path = run.start_run(config, CPU)
     model = train_ac.build(config, CPU)[0]
     state = {"predictor": model.predictor.state_dict(), "encoder": model.encoder.state_dict()}
@@ -285,11 +328,26 @@ def test_the_eval_command_writes_results_the_table_can_read(
     for result in results.load_results([path]):
         assert all(f"{key} {value:.4g}" in printed for key, value in result["metrics"].items())
         assert ("solved_at_start" in result["metrics"]) == result["kind"].startswith("plan")
+        assert ("episodes" in result) == result["kind"].startswith("plan")
     rows = results.aggregate(results.load_results([path]))
     assert {row["kind"] for row in rows} == {"plan", "plan-random", "rollout", "state_probe"}
     assert (path / "result-plan-random.json").is_file()
     plan_data = next(r["data"] for r in results.load_results([path]) if r["kind"] == "plan")
     assert plan_data["samples"] == 4 and plan_data["goal_offset_steps"] == 2 and plan_data["env"] == "toy"
+
+
+def test_planning_results_of_two_seeds_are_averaged_though_other_episodes_succeed(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paths = [tiny_run(tmp_path / f"seed{seed}" / "data", seed) for seed in (0, 1)]
+    task = "plan episodes=20 horizon=1 receding_horizon=1 goal_offset_steps=10 eval_budget=10 samples=4 topk=2"
+    for path in paths:
+        monkeypatch.setattr(sys, "argv", ["eval", str(path), *task.split(), "iterations=1", "--device", "cpu"])
+        eval_cli.main()
+
+    first, second = results.load_results(paths)
+    assert first["episodes"] != second["episodes"]
+    assert {row["n"] for row in results.aggregate([first, second])} == {2}
 
 
 @pytest.mark.parametrize(
