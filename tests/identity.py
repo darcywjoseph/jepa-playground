@@ -73,7 +73,7 @@ JOBS = {
         model.drop_path=0.3
         optimization.epochs=4 eval.knn_every=2""",
     "lewm": f"""lewm/pusht_LeWM {COMMON} {FAKE_DATA} {SCHEDULE}
-        data.frameskip=6 data.test_fraction=0.31 data.batch_size=28 views.num_frames=3
+        data.frameskip=6 data.test_fraction=0.31 data.split_seed=23 data.batch_size=28 views.num_frames=3
         model.image_size=33 model.patch_size=11 model.embedding_dimension=24 model.depth=4 model.num_heads=8
         model.norm_eps=1e-3 model.action_dimension=14
         optimization.epochs=12""",

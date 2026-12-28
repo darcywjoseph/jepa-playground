@@ -12,7 +12,7 @@ import torch
 from jepa_playground import results, training
 from jepa_playground.config import load_config
 from jepa_playground.data import normalised
-from jepa_playground.data.episodes import append_episodes, split_episodes
+from jepa_playground.data.episodes import Episodes, append_episodes, split_episodes
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.eval import visualize, world
 from jepa_playground.variants.lewm import train as lewm_train
@@ -160,10 +160,27 @@ def test_fake_data_gives_the_diagnostics_as_much_as_a_shipped_run_and_trains_on_
     assert not caplog.messages
     episodes = lewm_train.all_episodes(config, steps, frameskip, None)
     training_windows, held_out = lewm_train.split(config, episodes)
-    alone, _ = split_episodes(episodes, config["data"]["test_fraction"], config["run"]["seed"])
+    alone, _ = split_episodes(episodes, config["data"]["test_fraction"], config["data"]["split_seed"])
     assert training_windows.indices == alone.indices and len(training_windows.episodes) == 5
     trained_on = episodes.columns["pixels"].flatten(1)
     assert not (held_out[0]["pixels"].flatten(1)[:, None] == trained_on).all(dim=-1).any()
+
+
+def held_out_of_forty(*overrides: str) -> list[int]:
+    episodes = Episodes.from_episodes([{"action": torch.zeros(2, 2)} for _ in range(40)], 1, 1)
+    return lewm_train.split(shipped_config(LEWM_CONFIG, [*overrides]), episodes)[1].episodes.tolist()
+
+
+def test_every_run_seed_holds_out_the_same_episodes() -> None:
+    assert held_out_of_forty("run.seed=0") == held_out_of_forty("run.seed=1")
+
+
+def test_another_split_seed_holds_out_other_episodes() -> None:
+    assert set(held_out_of_forty("data.split_seed=0")) != set(held_out_of_forty("data.split_seed=1"))
+
+
+def test_split_seed_0_holds_out_what_run_seed_0_did_before_there_was_a_split_seed() -> None:
+    assert held_out_of_forty("data.split_seed=0") == [4, 16, 21, 5]
 
 
 def test_the_patches_drawn_of_an_encoder_without_a_class_token_are_all_of_them(tmp_path: pathlib.Path) -> None:
