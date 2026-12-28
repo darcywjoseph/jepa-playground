@@ -12,6 +12,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   `eval` or `run.resume` accept it. The 0 is right for a run trained with `run.seed: 0`. For any other run, use its
   `run.seed` instead, or episodes it trained on count as held out, and resume it with `data.split_seed=` set to the same.
 
+### Added
+
+- `eval <run> analysis` reports how close the latents of held-out frames are to a standard normal, as
+  `gaussian_distance` and `gaussian_shape_distance`, and how evenly their variance is spread, as `isotropy`.
+
 ## [0.2.0]
 
 ### Breaking

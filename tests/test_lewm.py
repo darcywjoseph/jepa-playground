@@ -1,6 +1,7 @@
 """LeWM: what its loss and rollout compute, and a tiny run trained and evaluated through the commands."""
 
 import functools
+import json
 import math
 import pathlib
 import shutil
@@ -226,6 +227,21 @@ def test_the_eval_command_scores_rollouts_and_the_state_probe_of_a_lewm_run(
 
     kinds = {row["kind"]: row for row in results.aggregate(results.load_results([lewm_run_dir]))}
     assert set(kinds) == {"rollout", "state_probe"}
+
+
+def test_a_run_without_a_regulariser_ends_further_from_a_standard_normal_than_one_with_sigreg(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    longer = ["data.batch_size=16", "optimization.epochs=15", "optimization.lr=1e-3"]
+    distance = {}
+    for regularizer in ("sigreg", "none"):
+        path = train_tiny_run(tmp_path / regularizer, *longer, f"loss.regularizer={regularizer}")
+        task = "analysis env=pusht test_fraction=0.5 horizons=1"
+        monkeypatch.setattr(sys, "argv", ["eval", str(path), *task.split(), "--device", "cpu"])
+        eval_cli.main()
+        distance[regularizer] = json.loads((path / "analysis.json").read_text())["metrics"]["gaussian_distance"]
+
+    assert distance["sigreg"] < distance["none"] - 0.05
 
 
 def test_a_lewm_run_names_its_environment_only_when_its_file_name_names_exactly_one(

@@ -81,6 +81,24 @@ def test_a_latent_that_is_the_state_scores_one_and_the_kept_frames_are_test_fram
     assert not {"linear_dynamics_r2", "inverse_dynamics_r2"} & found["metrics"].keys()
 
 
+def test_the_geometry_of_the_latents_is_that_of_the_test_frames_alone() -> None:
+    made = columns(torch.rand(200, 2, generator=torch.Generator().manual_seed(0)))
+    made["latents"] = torch.randn(200, 2, generator=torch.Generator().manual_seed(1))
+    made["latents"][~made["test"]] *= torch.tensor([100.0, 1.0])
+    found = analysis.analyse(made, "state", ("x", "y"), ridge=1.0, frames=40, stride=1, goal_offset=5)["metrics"]
+
+    assert found["gaussian_distance"] < 0.05 and found["gaussian_shape_distance"] < 0.05 and found["isotropy"] > 0.9
+
+
+def test_collapsed_latents_are_far_from_gaussian_and_have_no_shape_or_isotropy_to_report() -> None:
+    made = columns(torch.rand(200, 2, generator=torch.Generator().manual_seed(0)))
+    made["latents"] = torch.zeros(200, 2)
+    found = analysis.analyse(made, "state", ("x", "y"), ridge=1.0, frames=40, stride=1, goal_offset=5)["metrics"]
+
+    assert found["gaussian_distance"] == pytest.approx(0.402, abs=1e-3)
+    assert not {"gaussian_shape_distance", "isotropy"} & found.keys()
+
+
 def test_names_that_do_not_fit_the_state_are_replaced_and_a_constant_entry_has_no_score() -> None:
     state = torch.cat([torch.rand(200, 1), torch.full((200, 1), 3.0)], dim=1)
     found = analysis.analyse(columns(state), "state", ("a", "b", "c"), ridge=1.0, frames=1000, stride=1, goal_offset=5)

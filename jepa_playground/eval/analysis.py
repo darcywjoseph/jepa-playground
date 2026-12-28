@@ -1,4 +1,4 @@
-"""State probes, dynamics, surprise and PCA of a world model's latents, written to analysis.json for the viewer."""
+"""State probes, dynamics, geometry, surprise and PCA of a world model's latents, written to analysis.json."""
 
 import json
 import logging
@@ -11,7 +11,7 @@ from torch import Tensor
 
 from jepa_playground import envs, run, variants
 from jepa_playground.data.episodes import EpisodeDataset, EpisodeSubset
-from jepa_playground.eval import diagnostics, dynamics, latents, world
+from jepa_playground.eval import diagnostics, dynamics, geometry, latents, world
 from jepa_playground.eval.dynamics import fit_probe, r_squared
 from jepa_playground.world_model import BATCH_SIZE, WorldModel, encode
 
@@ -41,7 +41,7 @@ def analyse(
     stride: int,
     goal_offset: int,
 ) -> dict[str, Any]:
-    """Fits state probes on train frames, scores them and the dynamics metrics on test frames and runs PCA on all.
+    """Fits state probes on train frames, scores them, dynamics and geometry on test frames and runs PCA on all.
 
     Args:
         columns: output of `latents.run_latents`.
@@ -54,9 +54,10 @@ def analyse(
     Returns:
         "column", "names", "r2" (per name, None if constant), "metrics" ("r2" mean, "r2_<name>",
         "effective_rank", "top3_variance", "distance_alignment", "linear_dynamics_r2", "inverse_dynamics_r2",
-        "straightness", "smoothness"; a dynamics metric is left out where it cannot be computed, the action ones
-        without an "action" column), "variance" (ratio per component) and "frames" ("episode", "step", "state",
-        "predicted", "components" per returned frame).
+        "straightness", "smoothness", "gaussian_distance", "gaussian_shape_distance", "isotropy"; a metric of
+        `dynamics` or `geometry` is left out where it cannot be computed, the action ones without an "action"
+        column), "variance" (ratio per component) and "frames" ("episode", "step", "state", "predicted",
+        "components" per returned frame).
 
     Raises:
         ValueError: if every state entry is constant on the test frames.
@@ -90,6 +91,9 @@ def analyse(
         found["inverse_dynamics_r2"] = dynamics.inverse_dynamics(features, action, episode, test, stride, ridge)
     found["straightness"] = dynamics.straightness(features, episode, test, stride)
     found["smoothness"] = dynamics.smoothness(features, episode, test, stride)
+    found["gaussian_distance"] = geometry.gaussian_distance(features[test])
+    found["gaussian_shape_distance"] = geometry.gaussian_shape_distance(features[test])
+    found["isotropy"] = geometry.isotropy(features[test])
     metrics |= {key: value for key, value in found.items() if not math.isnan(value)}
     return {
         "column": column,
