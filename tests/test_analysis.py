@@ -13,7 +13,7 @@ from jepa_playground import results, run
 from jepa_playground.data.episodes import Episodes, EpisodeSubset
 from jepa_playground.envs import toy_world
 from jepa_playground.eval import __main__ as eval_cli
-from jepa_playground.eval import analysis, diagnostics, latents
+from jepa_playground.eval import analysis, diagnostics, geometry, latents
 from tests.test_world_eval import ExactToyModel, tiny_run
 
 CPU = torch.device("cpu")
@@ -112,6 +112,8 @@ def test_each_named_factor_is_matched_to_the_latent_that_follows_it_on_the_test_
         "angle": {"latent": 0, "pearson": pytest.approx(1.0)},
     }
     assert found["metrics"]["matched_pearson"] == pytest.approx(1.0)
+    scores = geometry.neighbourhoods(made["latents"], state[:, [0, 2]], [False, True], made["episode"])
+    assert (found["metrics"]["trustworthiness"], found["metrics"]["continuity"]) == scores
 
 
 @pytest.mark.parametrize("held_out", [False, True])
@@ -123,7 +125,7 @@ def test_a_factor_that_does_not_vary_on_one_side_is_named_and_left_out(
     found = analysis.analyse(made, "state", ("x", "y"), 1.0, 40, 1, 5, factor_names=("x", "y"))
 
     assert found["matched"].keys() == {"x"} and found["metrics"]["matched_pearson"] == pytest.approx(1.0)
-    assert "matching no latent to y:" in caplog.text
+    assert "leaving out factors y:" in caplog.text
 
 
 def test_names_that_do_not_fit_the_state_are_replaced_and_a_constant_entry_has_no_score() -> None:
@@ -132,7 +134,8 @@ def test_names_that_do_not_fit_the_state_are_replaced_and_a_constant_entry_has_n
     assert found["names"] == ["state_0", "state_1"] and found["r2"]["state_1"] is None
     assert "r2_state_1" not in found["metrics"]
     # which entry the factor was is unknown.
-    assert found["matched"] == {} and "matched_pearson" not in found["metrics"]
+    assert found["matched"] == {}
+    assert not {"matched_pearson", "trustworthiness", "continuity"} & found["metrics"].keys()
 
 
 def test_a_state_that_never_varies_is_refused() -> None:

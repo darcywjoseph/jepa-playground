@@ -48,6 +48,12 @@ def _correlation(a: Tensor, b: Tensor) -> Tensor:
     return F.cosine_similarity(a - a.mean(dim=0), b - b.mean(dim=0), dim=0)
 
 
+def coordinates(factor: Tensor, angle: bool) -> Tensor:
+    """Returns a factor [F] as one column, or an angle in radians as two, its sine and cosine."""
+
+    return torch.stack([factor.sin(), factor.cos()] if angle else [factor], dim=1)
+
+
 def match(latents: Tensor, factors: Tensor, angles: list[bool], test: Tensor) -> list[tuple[int, float]]:
     """Matches each factor to a latent dimension of its own and returns their Pearson correlation on the test rows.
 
@@ -71,7 +77,7 @@ def match(latents: Tensor, factors: Tensor, angles: list[bool], test: Tensor) ->
     z = latents.double()
     fitted, scored = [], []
     for factor, angle in zip(factors.double().T, angles, strict=True):
-        basis = torch.stack([factor.sin(), factor.cos()] if angle else [factor], dim=1)
+        basis = coordinates(factor, angle)
         basis = basis - basis[~test].mean(dim=0)
         # the least squares fit fixes the sign on the fitted rows.
         projected = basis @ (torch.linalg.pinv(basis[~test]) @ z[~test])  # [F, D]

@@ -43,7 +43,9 @@ def analyse(
     factor_names: tuple[str, ...] = (),
     angles: tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    """Fits state probes on train frames, scores them, dynamics and geometry on test frames and runs PCA on all.
+    """Fits on train frames and scores on test frames, but effective rank, neighbourhoods and PCA read both.
+
+    `geometry.neighbourhoods` reads the train frames too, as it fits nothing and more frames give a finer score.
 
     Args:
         columns: output of `latents.run_latents`.
@@ -52,17 +54,18 @@ def analyse(
         frames: max test frames to return, taken at a fixed stride so episodes stay in order.
         stride: rows per model step, for the dynamics metrics.
         goal_offset: how many rows before a goal `dynamics.distance_alignment` looks.
-        factor_names: the state entries `factors.match` finds a latent for. One that does not vary on the train or on
-            the test frames is left out with a warning.
+        factor_names: the state entries that `factors.match` and `geometry.neighbourhoods` read. One that does not
+            vary on the train or on the test frames is left out with a warning.
         angles: those of factor_names that are angles in radians.
 
     Returns:
         "column", "names", "r2" (per name, None if constant), "metrics" ("r2" mean, "r2_<name>", "matched_pearson"
         mean, "effective_rank", "top3_variance", "distance_alignment", "linear_dynamics_r2", "inverse_dynamics_r2",
-        "straightness", "smoothness", "gaussian_distance", "isotropy"; a metric of `factors`, `dynamics` or `geometry`
-        is left out where it cannot be computed, the action ones without an "action" column), "matched" (per factor,
-        the "latent" matched to it, counted from 0, and their "pearson"), "variance" (ratio per component) and
-        "frames" ("episode", "step", "state", "predicted", "components" per returned frame).
+        "straightness", "smoothness", "gaussian_distance", "isotropy", "trustworthiness", "continuity"; a metric of
+        `factors`, `dynamics` or `geometry` is left out where it cannot be computed, the action ones without an
+        "action" column), "matched" (per factor, the "latent" matched to it, counted from 0, and their "pearson"),
+        "variance" (ratio per component) and "frames" ("episode", "step", "state", "predicted", "components" per
+        returned frame).
 
     Raises:
         ValueError: if every state entry is constant on the test frames.
@@ -93,9 +96,9 @@ def analyse(
     varies = (state[test] != state[test][0]).any(dim=0) & (state[~test] != state[~test][0]).any(dim=0)
     kept = [name for name in factor_names if varies[names.index(name)]]
     if constant := [name for name in factor_names if name not in kept]:
-        logger.warning(f"matching no latent to {', '.join(constant)}: constant on the train frames or the test frames")
-    entries = [names.index(name) for name in kept]
-    pairs = factors.match(features, state[:, entries], [name in angles for name in kept], test)
+        logger.warning(f"leaving out factors {', '.join(constant)}: constant on the train frames or the test frames")
+    truth, wraps = state[:, [names.index(name) for name in kept]], [name in angles for name in kept]
+    pairs = factors.match(features, truth, wraps, test)
     if pairs:
         metrics["matched_pearson"] = sum(pearson for _, pearson in pairs) / len(pairs)
     episode, action = columns["episode"], columns.get("action")
@@ -107,6 +110,8 @@ def analyse(
     found["smoothness"] = dynamics.smoothness(features, episode, test, stride)
     found["gaussian_distance"] = geometry.gaussian_distance(features[test])
     found["isotropy"] = geometry.isotropy(features[test])
+    if kept:
+        found["trustworthiness"], found["continuity"] = geometry.neighbourhoods(features, truth, wraps, episode)
     metrics |= {key: value for key, value in found.items() if not math.isnan(value)}
     return {
         "column": column,
