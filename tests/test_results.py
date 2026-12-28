@@ -338,7 +338,9 @@ def test_swapping_two_planning_results_flips_the_sign_and_keeps_p(compared: Comp
     "change, message",
     [
         ({"episodes": None}, "b.json lists no planned episodes."),
-        ({"start": 3}, "their episodes start from different places."),
+        ({"start": 3}, "planned with a different `episodes` or `seed`."),
+        ({"without_one": "a"}, "their episodes start from different places."),
+        ({"without_one": "b"}, "their episodes start from different places."),
         ({"env": "pusht"}, "they differ in env (toy and pusht)."),
         ({"goal_offset_steps": 50}, "they differ in goal_offset_steps (25 and 50)."),
         ({"eval_budget": 100}, "they differ in eval_budget (50 and 100)."),
@@ -352,6 +354,8 @@ def test_planning_results_that_do_not_share_their_starts_and_goals_are_refused_i
         del b["episodes"]
     elif "start" in change:
         b["episodes"][0]["step"] = change["start"]
+    elif "without_one" in change:
+        {"a": a, "b": b}[change["without_one"]]["episodes"].pop()
     else:
         b["data"] |= change
 
