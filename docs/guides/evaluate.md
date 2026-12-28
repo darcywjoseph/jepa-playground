@@ -113,7 +113,7 @@ To compare two recipes, train several seeds of each and read the table that resu
 
 The 95% interval is Newcombe's for paired rates. `p` is the chance of a split at least as uneven as 8 against 7 if neither were better. Here it is 1, so these 50 episodes give no sign that the default planner beats random plans with this model. That does not show the two are equal, since the interval still allows a difference of 13 points one way and 17 the other.
 
-The two files must have the same starts, `env`, `goal_offset_steps` and `eval_budget`. If they do not, the command says which differ and stops.
+The two files must have the same starts, `env`, `goal_offset_steps` and `eval_budget`. If they do not, the command says which differ and stops. To get the same starts, plan both with the same `episodes` and `seed`.
 
 ## The viewer
 

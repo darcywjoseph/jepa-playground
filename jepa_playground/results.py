@@ -518,7 +518,10 @@ def _paired_text(files: list[pathlib.Path]) -> str:
 
     a, b = (sorted(result["episodes"], key=start) for result in results)
     if list(map(start, a)) != list(map(start, b)):
-        raise ValueError("the two results cannot be paired, because their episodes start from different places.")
+        raise ValueError(
+            "the two results cannot be paired, because their episodes start from different places. They were probably "
+            "planned with a different `episodes` or `seed`."
+        )
 
     found = paired(a, b)
     lines = [["", "result", "success_rate", "solved alone"]]
