@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Breaking
+
+- LeWM holds out the same episodes for every `run.seed`. The new `data.split_seed` picks them, and a LeWM config of your
+  own needs it. A run trained with 0.2.0 needs the line `split_seed: 0` under `data` in its saved `config.yaml` before
+  `eval` or `run.resume` accept it. The 0 is right for a run trained with `run.seed: 0`. For any other run, use its
+  `run.seed` instead, or episodes it trained on count as held out, and resume it with `data.split_seed=` set to the same.
+
 ## [0.2.0]
 
 ### Breaking

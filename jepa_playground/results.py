@@ -99,7 +99,7 @@ def _conditions(result: dict[str, Any]) -> dict[str, Any]:
     """Returns what else the seeds share: how the run was evaluated and, for a benchmark, what was timed on what."""
 
     if result["kind"] not in BENCHMARKS:
-        # seeds that hold out other episodes train for the same epochs in another number of steps.
+        # a method of your own may hold out other data for each seed, so the same epochs take another number of steps.
         unshared = "checkpoint_epoch" if _has_max_steps(result) else "checkpoint_step"
         return {name: value for name, value in result["data"].items() if name != unshared}
     config, meta = flatten(result["config"]), result["meta"]
