@@ -21,10 +21,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The rates of a single planning run have a 95% Wilson interval, which covers the episodes drawn and not another
   training seed. `eval <run> plan` prints that of `success_rate`, and `results` and the viewer show it too.
 
-### Added
-
-- The result file of `plan` lists the episodes it planned, each with its start and whether it succeeded.
-
 ## [0.2.0]
 
 ### Breaking
