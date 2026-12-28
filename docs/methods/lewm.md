@@ -35,6 +35,10 @@ These weights have seen the held-out episodes. The authors hold out a tenth of t
 they trained on windows of every episode. `eval` still uses the episodes that `data.split_seed` picks, so its scores for
 these weights are scores on seen data. Say so wherever you show them beside a run trained here.
 
+`import` checks the weights against the config by their shapes. It cannot notice a changed `model.num_heads`,
+`model.norm_eps` or `model.projector_activation`, which change no shape, and the scores would then be wrong. The shipped
+`lewm/pusht_LeWM` has the same values for these as the authors' code.
+
 The published TwoRoom weights predict from three frames, and the shipped config from one. Import them with a window of
 four:
 
