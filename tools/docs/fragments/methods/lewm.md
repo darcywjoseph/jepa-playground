@@ -83,9 +83,9 @@ code.
 
 ## Scores on TwoRoom
 
-The published TwoRoom weights planned from 200 held-out starts, with the default planner and then with random plans.
-The table below has 95% intervals in brackets. 21 of the 200 starts are at the goal already, and the last column leaves
-them out.
+The published TwoRoom weights planned from 200 held-out starts in the episodes that the LeWM authors publish, with the
+default planner and then with random plans. The table below has 95% intervals in brackets. 21 of the 200 starts are at
+the goal already, and the last column leaves them out.
 
 | Planner | Solved | Solved, of the starts not at the goal |
 | --- | --- | --- |
@@ -98,4 +98,5 @@ data. It is also one draw of the planner's noise.
 Both rows are from `eval <run> plan episodes=200 --device mps` on an Apple M5 at commit `31ccc6b`, the second with
 `planner=random`. The other settings were the defaults: a goal 25 steps ahead, a budget of 50 steps, `seed=42`, and for
 `cem` 300 samples and 30 iterations. The authors' evaluation config for TwoRoom has the same goal, budget and search.
-The paper gives a goal 100 steps ahead, a budget of 150 steps and 10 iterations, so the 87% it reports is not comparable.
+The paper gives a goal 100 steps ahead, a budget of 150 steps and 10 iterations, so the 87% it reports is not
+comparable.

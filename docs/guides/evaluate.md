@@ -45,7 +45,7 @@ Note: V-JEPA and V-JEPA 2 can be probed only if they trained with `data.test_fra
 
 ## Planning
 
-To evaluate a world model by planning, with the default planner and then with random plans. This plans 200 episodes, because the default of 50 leaves a wide interval:
+To evaluate a world model by planning, run the below, with the default planner and then with random plans. Both commands plan 200 episodes, because the default of 50 leaves a wide interval:
 
 ```bash
 jepa-playground eval runs/lewm_pusht plan episodes=200
