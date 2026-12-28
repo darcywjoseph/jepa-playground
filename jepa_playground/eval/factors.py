@@ -52,8 +52,8 @@ def match(latents: Tensor, factors: Tensor, angles: Tensor, test: Tensor) -> lis
 
     The mean correlation coefficient of identifiability work, as in Wang and Gao 2026, "Resolving Rotational Ambiguity
     in JEPA World Models with Anisotropic Predictors". An angle is one factor, the projection of its sine and cosine
-    that fits the latent best (Liu et al. 2026, "I Act Therefore I Am"). Both papers match and score on the same rows
-    and take absolute correlations, which finds a match in any large latent whose frames are alike. Here the pairs,
+    that fits the latent best (Liu et al. 2026, "I Act Therefore I Am"). Wang and Gao's LeWM numbers match and score
+    on the same rows, and both papers take absolute correlations, which finds a match in any large latent whose frames are alike. Here the pairs,
     their signs and the projections are fixed on the other rows, so unrelated latents score about 0 and can score below
     it. A low score does not show that the latents lack the factor: a loss that is the same for rotated latents, such
     as LeWM's, does not give a factor a dimension of its own.
