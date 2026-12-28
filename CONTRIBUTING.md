@@ -35,5 +35,7 @@ Add a line under `## [Unreleased]` in `CHANGELOG.md` for any change a user would
    git push origin v<version>
    ```
 
-The Release workflow checks that the tag matches `pyproject.toml` and that the changelog has a section for it,
-publishes to PyPI through trusted publishing, and creates the GitHub release with that section as its notes.
+   The Release workflow checks that the tag matches `pyproject.toml` and that the changelog has a section for it,
+   publishes to PyPI through trusted publishing, and creates the GitHub release with that section as its notes.
+5. Once the release is out, set `main` to the next development version with `uv version <version>`, such as
+   `0.4.0.dev0` after `0.3.0`, so an install from source does not report the released version.
