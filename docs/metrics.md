@@ -64,7 +64,7 @@ The keys in the result file of each `eval` task are:
 | --- | --- | --- |
 | `knn`: `accuracy` | Vote of the 20 most cosine-similar training features, weighted by exp(similarity / 0.07). | It cannot see feature norms. |
 | `linear`: `accuracy`, `val_accuracy`, `lr`, `weight_decay` | The best of 24 linear heads, chosen on 10% of the training rows. | It standardises features, which hides tiny variance. |
-| `plan`: `success_rate` | Share of episodes that reach the goal within `eval_budget` steps. | Goals can be easy. `lewm_tworoom` scores 90%, random plans 24%. |
+| `plan`: `success_rate` | Share of episodes that reach the goal within `eval_budget` steps. | Goals can be easy. On TwoRoom, random plans score 32% (25.9 to 38.8) and the weights that the LeWM authors publish 84% (78.3 to 88.4). Without the starts already at the goal, 24% and 82%. |
 | `plan`: `solved_at_start`, `success_rate_unsolved` | Share that start at the goal, and success among the rest. | The rest are fewer episodes. |
 | `rollout`: `mse_h<h>`, `copy_mse_h<h>` | Mean squared latent error after `h` predicted steps, and of predicting no change. | Shrinking the latents shrinks both, so compare the ratio. |
 | `state_probe`: `r2` | Mean R² of a ridge regression from one frame's latent to each state entry. | One frame shows no velocity. |
@@ -73,12 +73,16 @@ The keys in the result file of each `eval` task are:
 | `agreement`: `linear_r2` | The same after a ridge regression, so 1 means agreement up to a linear map. | It goes from this run to the other, and the opposite direction can score differently. The ridge penalty keeps it a little below 1 even for a run compared with itself. |
 | `agreement`: `linear_cka` | [Linear CKA](https://arxiv.org/abs/1905.00414), a similarity from 0 to 1. 1 means agreement up to a rotation and one scale. | Unrelated latents do not score 0. With `D` independent dimensions of equal variance and `N` independent test rows they score about `D`/(`N` + `D`), which for 192 dimensions is 0.09 at 2,000 rows and 0.01 at 20,000. Latents that vary mostly in a few directions score lower. Frames of an episode are alike, which can raise the score of unrelated runs well above `D`/(`N` + `D`). |
 
-For example, two PushT runs with different learning rate schedules:
+The two TwoRoom scores in the `plan` row have 95% intervals in brackets. Both were measured from the same 200 held-out starts in the episodes that the LeWM authors publish, on an Apple M5 (`mps`) at commit `31ccc6b`. Apart from `episodes=200` the settings were the defaults, and the paper gives other settings for TwoRoom, so its score is not this one. The defaults are a goal 25 steps ahead, a budget of 50 steps and `seed=42`. The published weights planned with `cem`, 300 samples and 30 iterations, and the other score used `planner=random`. 21 of the 200 starts are at the goal already. The published weights trained on these episodes, so 84% is a score on seen data.
+
+For example, a PushT model trained with `lewm/pusht_LeWM`, and below it the [PushT weights that the authors publish](methods/lewm.md#import-the-published-weights):
 
 | Run | `success_rate` | `mse_h1` | `copy_mse_h1` | `surprise_auc` | `smoothness` |
 | --- | --- | --- | --- | --- | --- |
-| `lewm_pusht` | 96% | 0.004 | 0.157 | 1.00 | 0.91 |
-| `lewm_pusht_epoch_lr` | 4% | 0.227 | 0.242 | 0.64 | 0.84 |
+| `lewm_pusht` | 91.5% | 0.004 | 0.157 | 1.00 | 0.91 |
+| `lewm_pusht_published` | 87% | 0.007 | 0.167 | 0.99 | 0.90 |
+
+Both success rates are from the same 200 held-out starts on an Apple M5 (`mps`) at commit `c630dab`, with the default `cem` settings above and `seed=42`. Their 95% intervals are 86.8% to 94.6% for `lewm_pusht` and 81.6% to 91.0% for the published weights, and [Scores on PushT](methods/lewm.md#scores-on-pusht) gives their paired difference, 4.5 points with an interval of -0.9 to 10.1. The other four columns are from `rollout` and `analysis` on the M5 at commit `31ccc6b`, with their default settings and `seed=0`. Every figure is from the held-out episodes of the authors' PushT data, in the copy with PNG frames. The published weights trained on those episodes, and `lewm_pusht` did not.
 
 The first three keys of `agreement` go from the strictest kind of agreement to the loosest, so read them together. A low `matched_pearson` beside a high `procrustes_r2` means that two runs found the same latent space with other axes. The matching, the rotation and the regression are fitted on the train episodes and scored on the test episodes, so for unrelated latents `matched_pearson` is about 0 and both R² are about 0 or below. A rotation or a linear map of many dimensions takes many episodes to fit, so a low R² can also mean too few of them. Raise `episodes` to see whether it rises. `linear_cka` fits nothing and uses the test episodes. If the latents of the two runs differ in width, only `linear_r2` and `linear_cka` are reported. V-JEPA 2-AC trains only its predictor, so two of its runs with the same encoder score 1, or just below it for `linear_r2`.
 
@@ -93,7 +97,7 @@ The success rates of `plan` are measured on a limited number of episodes, so the
 
 | Key | What it is | Caveat |
 | --- | --- | --- |
-| `r2`, `r2_<name>` | The state probe, and each state entry. | The mean hides entries. `lewm_pusht` has 0.71, but 0.95 for `agent_x` and 0.12 for `agent_vx`. |
+| `r2`, `r2_<name>` | The state probe, and each state entry. | The mean hides entries. `lewm_pusht` has 0.71, but 0.95 for `agent_x` and 0.13 for `agent_vx`. |
 | `matched_pearson` | Mean Pearson correlation of each factor of variation with the latent dimension matched to it, a different dimension for each. The page of each environment lists its factors. An angle is one factor, the projection of its sine and cosine that fits the dimension best. The pairs, their signs and the projections are chosen on the train episodes and scored on the test episodes, so unrelated latents score about 0. `matched` in `analysis.json` lists the pairs. | LeWM's loss is the same for rotated latents, so it cannot fix the axes, and a low value is expected. Read it beside the `r2_<name>` of the factors, which stays high when the latents hold a factor spread over many dimensions. For an angle `r2_<name>` reads the plain number, which can differ by whole turns between poses that look the same, so it can be low too. The numbers for LeWM in [Wang and Gao 2026](https://arxiv.org/abs/2612.24874) are not comparable. They match on the frames they score, take absolute correlations and match sine and cosine to separate dimensions. |
 | `rollout_r2_h<h>`, `rollout_r2_drop_h<h>` | The probe on latents rolled out `h` steps, and the R² lost. | The first varies with the frames drawn. |
 | `surprise_auc` | How often a wrong action costs more than the true one. 0.5 is chance. | It ignores the size of the gap. |
