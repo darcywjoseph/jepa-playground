@@ -88,7 +88,7 @@ The directory holds `config.yaml`, `meta.json` and `ckpt.pt`. There is no `metri
 | File | Entry | Holds |
 | --- | --- | --- |
 | `config.yaml` | `imported_from` | the name of the folder the weights came from. It keeps `results` from averaging the import with a run trained on the same settings |
-| `meta.json` | `trained_on_held_out_episodes` | `true`, because the weights were trained on episodes that `eval` holds out |
+| `meta.json` | `trained_on_held_out_episodes` | `true` if the weights were trained on episodes that `eval` holds out, absent otherwise |
 | `ckpt.pt` | `epoch` | `null`, because the weights do not say how many epochs they were trained for |
 | `ckpt.pt` | `step` | the training steps that the batch norm of the weights counted |
 
