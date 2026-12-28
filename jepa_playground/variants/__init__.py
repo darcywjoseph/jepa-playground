@@ -38,7 +38,7 @@ class Method:
         train: train(config) runs the whole training, for the train command; None if the method has no such loop.
         import_weights: import_weights(config, folder) returns the state of the model config builds, with the weights
             its authors publish, read from folder, for the import command; None if the method cannot read them.
-        trained_on_held_out_episodes: whether the weights that import_weights reads saw the held-out episodes.
+        imported_weights_saw_held_out_episodes: whether the weights import_weights reads saw the held-out episodes.
         errors: what train may raise, beyond a missing file or a taken run directory, that is the config's fault.
     """
 
@@ -52,7 +52,7 @@ class Method:
     env: Callable[[dict[str, Any]], str | None] = lambda config: None
     train: Callable[[dict[str, Any]], object] | None = None
     import_weights: Callable[[dict[str, Any], pathlib.Path], dict[str, torch.Tensor]] | None = None
-    trained_on_held_out_episodes: bool = False
+    imported_weights_saw_held_out_episodes: bool = False
     errors: tuple[type[Exception], ...] = ()
 
 

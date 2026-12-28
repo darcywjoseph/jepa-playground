@@ -35,7 +35,7 @@ def main() -> None:
     except (ImportError, OSError, ValueError, RuntimeError) as error:
         parser.error(str(error))
 
-    if method.trained_on_held_out_episodes:
+    if method.imported_weights_saw_held_out_episodes:
         meta = json.loads((path / "meta.json").read_text())
         run.write_text(path / "meta.json", json.dumps({**meta, "trained_on_held_out_episodes": True}, indent=2) + "\n")
     # published weights do not say their epoch. Batch norm counts the steps.

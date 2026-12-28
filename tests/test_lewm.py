@@ -371,7 +371,7 @@ def test_an_imported_run_records_where_it_came_from_and_the_steps_its_weights_co
 def test_an_imported_run_says_nothing_of_held_out_episodes_if_its_method_does_not(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    silent = dataclasses.replace(variants.METHODS["lewm"], trained_on_held_out_episodes=False)
+    silent = dataclasses.replace(variants.METHODS["lewm"], imported_weights_saw_held_out_episodes=False)
     monkeypatch.setitem(variants.METHODS, "lewm", silent)
 
     run_dir, _ = import_published(tmp_path)
