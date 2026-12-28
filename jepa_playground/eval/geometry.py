@@ -1,4 +1,4 @@
-"""Metrics of how a latent space is spread, read from cached latents of frames."""
+"""Metrics of how a latent space is spread and which frames are close in it, read from cached latents of frames."""
 
 import math
 
@@ -7,8 +7,11 @@ from torch import Tensor
 from torch.nn import functional as F
 
 from jepa_playground import regularizers
+from jepa_playground.eval.factors import coordinates
 
 DIRECTIONS = 1024
+NEIGHBOURS = 10
+EPISODE_FRAMES = 5
 
 
 def gaussian_distance(latents: Tensor) -> float:
@@ -55,3 +58,56 @@ def isotropy(latents: Tensor) -> float:
     centred = latents.double() - latents.double().mean(dim=0)
     covariance = centred.T @ centred  # times F, which cancels
     return float(covariance.trace().square() / covariance.square().sum() / latents.size(1))
+
+
+def trustworthiness(space: Tensor, embedding: Tensor) -> float:
+    """Returns how far the NEIGHBOURS nearest rows of each row of embedding are also its nearest in space.
+
+    A neighbour costs the number of places by which it misses the nearest in space (scikit-learn's formula,
+    which it takes from Venna and Kaski 2001). With the arguments swapped this is the continuity.
+
+    Args:
+        space: [N, K], the true positions.
+        embedding: [N, D], the same rows elsewhere.
+
+    Returns:
+        1 if every neighbour is a true one, about 0.5 for unrelated rows. NaN without more than 2 * NEIGHBOURS rows,
+        which the scale needs.
+    """
+
+    n, k = len(space), NEIGHBOURS
+    if n <= 2 * k:
+        return math.nan
+    # the diagonal puts each row first in its own order, so its nearest neighbour has rank 1.
+    near, found = (torch.cdist(rows, rows).fill_diagonal_(-1).argsort() for rows in (space, embedding))
+    ranks = near.argsort().gather(1, found[:, 1 : k + 1])
+    return float(1 - 2 * (ranks - k).clamp(min=0).sum() / (n * k * (2 * n - 3 * k - 1)))
+
+
+def neighbourhoods(latents: Tensor, factors: Tensor, angles: list[bool], episode: Tensor) -> tuple[float, float]:
+    """Returns the trustworthiness and the continuity of the latents as an embedding of the factors.
+
+    The first falls when the latents put far states next to each other, the second when they pull near states apart.
+    Both read EPISODE_FRAMES frames spread evenly over each episode, because the nearest frames of all are the ones
+    just before and after, whatever the model. Frames of an episode are still alike, so latents that tell only the
+    episodes apart score above 0.5.
+
+    Args:
+        latents: [F, D].
+        factors: [F, K], each varying. Each is divided by its standard deviation, an angle as its sine and cosine
+            by the one they share.
+        angles: per factor, whether it is an angle in radians.
+        episode: [F], the rows of an episode contiguous and in time order.
+
+    Returns:
+        1 and 1 if both spaces have the same neighbours, about 0.5 for unrelated latents. NaN if EPISODE_FRAMES
+        frames of each episode come to 2 * NEIGHBOURS or fewer.
+    """
+
+    lengths = episode.unique_consecutive(return_counts=True)[1][:, None]
+    steps = torch.arange(EPISODE_FRAMES) * (lengths - 1) // (EPISODE_FRAMES - 1)
+    rows = (lengths.cumsum(dim=0) - lengths + steps).unique()  # an episode of fewer frames repeats some
+    columns = [coordinates(factor, angle) for factor, angle in zip(factors.double().T, angles, strict=True)]
+    state = torch.cat([column / column.var(dim=0).sum().sqrt() for column in columns], dim=1)[rows]
+    z = latents.double()[rows]
+    return trustworthiness(state, z), trustworthiness(z, state)

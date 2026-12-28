@@ -1,9 +1,10 @@
-"""How Gaussian and how isotropic latents are, on latents whose true value is known by construction."""
+"""The spread and the neighbourhoods of latents, on latents whose true value is known by construction."""
 
 import math
 
 import pytest
 import torch
+from sklearn import manifold
 
 from jepa_playground import regularizers
 from jepa_playground.eval import geometry
@@ -68,6 +69,46 @@ def test_rows_that_are_all_the_same_have_a_distance_but_no_isotropy(latents: tor
     assert math.isnan(geometry.isotropy(latents))
 
 
-def test_no_rows_give_nan() -> None:
+def test_too_few_rows_give_nan() -> None:
     for metric in (geometry.gaussian_distance, geometry.isotropy):
         assert math.isnan(metric(torch.empty(0, 4)))
+    assert math.isnan(geometry.trustworthiness(normal_rows(20, 2), normal_rows(20, 2)))
+
+
+def test_trustworthiness_is_one_for_an_isometry_and_that_of_scikit_learn_otherwise() -> None:
+    rows = normal_rows(300, 5).double()
+    state, latents = rows[:, :2], rows[:, 1:]
+    rotation = torch.linalg.qr(normal_rows(6, 2).double()).Q.T
+
+    assert geometry.trustworthiness(state, 3 * state @ rotation + 1) == 1
+    for pair in ((state, latents), (latents, state)):
+        assert geometry.trustworthiness(*pair) == pytest.approx(manifold.trustworthiness(*pair, n_neighbors=10))
+
+
+def test_folding_the_state_costs_trustworthiness_and_cutting_it_costs_continuity() -> None:
+    state = normal_rows(1000, 2)
+    x, y = state.T
+    folded, cut = torch.stack([x.abs(), y], dim=1), torch.stack([x + 10 * (x > 0), y], dim=1)
+
+    trustworthiness, continuity = geometry.neighbourhoods(folded, state, [False, False], torch.arange(1000))
+    assert trustworthiness < 0.9 and continuity > 0.99
+    trustworthiness, continuity = geometry.neighbourhoods(cut, state, [False, False], torch.arange(1000))
+    assert continuity < 0.99 and trustworthiness > 0.999
+
+
+def test_unrelated_latents_score_a_half_even_if_both_hold_still_for_some_frames() -> None:
+    # with every frame read, the neighbours would be the 9 others of the same pose.
+    rows = normal_rows(1000, 4).repeat_interleave(10, dim=0)
+    episode = torch.arange(200).repeat_interleave(50)
+    found = geometry.neighbourhoods(rows[:, 2:], rows[:, :2], [False, False], episode)
+    assert found == pytest.approx((0.5, 0.5), abs=0.02)
+
+
+def test_neighbourhoods_wrap_an_angle_and_ignore_the_unit_of_a_factor() -> None:
+    uniform = torch.rand(1000, 2, generator=torch.Generator().manual_seed(0))
+    # a narrow angle on both sides of 0, so its cosine varies far less than its sine.
+    turn, position = 0.6 * (uniform[:, 0] - 0.5), uniform[:, 1]
+    latents = torch.stack([turn / 0.6, position], dim=1)
+    factors = torch.stack([turn % (2 * math.pi), 500 * position], dim=1)
+    found = geometry.neighbourhoods(latents, factors, [True, False], episode=torch.arange(1000))
+    assert found == pytest.approx((1, 1), abs=1e-3)
