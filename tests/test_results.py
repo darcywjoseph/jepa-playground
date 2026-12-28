@@ -62,19 +62,20 @@ def planned(seed: int, outcomes: list[tuple[bool, bool]]) -> dict[str, Any]:
 SIXTY = [(True, True)] * 10 + [(False, True)] * 35 + [(False, False)] * 15
 
 
-def test_the_rates_of_one_planning_run_have_the_wilson_interval_of_their_episodes() -> None:
+def test_the_success_rates_of_one_planning_run_have_the_wilson_interval_of_their_episodes() -> None:
     rows = {row["metric"]: row for row in results.aggregate([planned(0, SIXTY)])}
 
     assert {metric: row["episodes"] for metric, row in rows.items()} == {
         "success_rate": 60,
-        "solved_at_start": 60,
+        "solved_at_start": None,
         "success_rate_unsolved": 50,
         "seconds": None,
     }
-    for metric, successes in (("success_rate", 45), ("solved_at_start", 10), ("success_rate_unsolved", 35)):
+    for metric, successes in (("success_rate", 45), ("success_rate_unsolved", 35)):
         assert (rows[metric]["low"], rows[metric]["high"]) == wilson(successes, rows[metric]["episodes"])
     assert rows["success_rate_unsolved"]["low"] == pytest.approx(0.562, abs=5e-4)
-    assert (rows["seconds"]["low"], rows["seconds"]["high"]) == (None, None)
+    for metric in ("solved_at_start", "seconds"):
+        assert (rows[metric]["low"], rows[metric]["high"]) == (None, None)
 
 
 def test_one_planning_run_that_does_not_list_its_episodes_has_no_interval() -> None:
@@ -397,8 +398,12 @@ def test_the_table_says_what_the_interval_of_one_planning_run_covers(printed: Pr
 
     assert lines[0] == ["run", "kind", "metric", "n", "mean", "std", "low", "high"]
     assert ["ijepa_s0", "plan", "success_rate_unsolved", "1", "0.7", "-", "0.5625", "0.809"] in lines
+    assert ["ijepa_s0", "plan", "solved_at_start", "1", "0.1667", "-", "-", "-"] in lines
     assert ["ijepa_s0", "plan", "seconds", "1", "3", "-", "-", "-"] in lines
-    note = ["The interval of a row with n = 1 covers the episodes drawn, not another training seed."]
+    note = [
+        "The interval of a row with n = 1 covers the episodes drawn, not another training seed or another draw of the "
+        "planner's noise."
+    ]
     assert lines[-1] == note
     assert note not in printed([planned(0, SIXTY), planned(1, SIXTY)])
 
