@@ -14,8 +14,8 @@ a random frozen encoder, which is a baseline and not the method.
 The episodes are random actions in the [toy environment](../environments/toy.md), generated as the run reads them, so
 there is nothing to download.
 
-Planning needs the `envs` extra. `plan` scores 300 candidate plans for every episode in one batch. With 50 episodes that
-did not fit in 30 GB on an Apple GPU, and the default is 200. Lower `episodes=` or `samples=` if memory runs out.
+Planning needs the `envs` extra. `plan` scores 300 candidate plans for every episode in one batch, and 50 episodes
+did not fit in 30 GB on an Apple GPU. The default is 200 episodes, so set a lower `episodes=` for this method.
 
 ## Train and evaluate
 

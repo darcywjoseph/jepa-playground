@@ -50,7 +50,7 @@ SETTINGS: dict[str, dict[str, Any]] = {
         "val_fraction": 0.1,
         "seed": 0,
     },
-    # the LeWM evaluation's settings (its config/eval/pusht.yaml and tworoom.yaml), but for episodes.
+    # the LeWM evaluation's settings (its config/eval/pusht.yaml and tworoom.yaml), except episodes.
     "plan": {
         "env": None,
         **planning.SETTINGS,
