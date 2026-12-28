@@ -11,9 +11,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   own needs it. A run trained with 0.2.0 needs the line `split_seed: 0` under `data` in its saved `config.yaml` before
   `eval` or `run.resume` accept it. The 0 is right for a run trained with `run.seed: 0`. For any other run, use its
   `run.seed` instead, or episodes it trained on count as held out, and resume it with `data.split_seed=` set to the same.
+- The table of `results` has the ends of the 95% interval in columns `low` and `high`, in place of its half-width in
+  `±95%`. The rows of `results.aggregate` and of the viewer's `/api/results` have `low`, `high` and `episodes` in place
+  of `half_width`.
 
 ### Added
 
+- The result file of `plan` lists the episodes it planned, each with its start and whether it succeeded.
+- The `success_rate` and `success_rate_unsolved` of a single planning run have a 95% Wilson interval, which covers the
+  episodes drawn and not another training seed or another draw of the planner's noise. `results` shows both, and
+  `eval <run> plan` and the viewer show that of `success_rate`.
 - Each environment in `jepa_playground.envs.ENVS` names the entries of its state that are factors of variation, in
   `factors`, and those of them that are angles, in `angles`. The environment pages list them.
 

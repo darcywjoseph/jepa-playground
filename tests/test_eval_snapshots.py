@@ -360,4 +360,4 @@ def test_the_results_of_snapshots_are_never_shown_as_or_averaged_with_the_finish
     run_cli(monkeypatch, results.main, str(path), str(path / "snapshots"))
     lines = capsys.readouterr().out.splitlines()
     pretrain, cooldown = [["pretrain", "4"], ["pretrain", "8"]], [["cooldown", "4"], ["cooldown", "8"]]
-    assert [line.split()[3:-4] for line in lines[1:]] == [*pretrain, *cooldown, ["cooldown", "8", "(final)"]]
+    assert [line.split()[3:-5] for line in lines[1:]] == [*pretrain, *cooldown, ["cooldown", "8", "(final)"]]

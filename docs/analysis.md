@@ -21,7 +21,7 @@ The tools are:
 | State probe | how well a linear map reads the state from a latent | `eval <run> state_probe` | terminal, result file, viewer |
 | Latent analysis | state probe, dynamics and principal components of the latents | `eval <run> analysis` | terminal, `analysis.json`, Latent analysis |
 | Snapshots | an evaluation at each saved step | `eval <run> checkpoint=all` | terminal, page of the run, Compare |
-| Results table | mean and 95% interval over seeds | `results runs/` | terminal |
+| Results table | mean and 95% interval over seeds, or over the episodes of one planning run | `results runs/` | terminal |
 | [Viewer](guides/viewer.md) | Runs, Compare, Rollouts and Latent analysis screens | `view runs/` | browser |
 
 For what each metric means, read [Reading the metrics](metrics.md). For the methods each task can evaluate, read [Evaluate and compare runs](guides/evaluate.md).

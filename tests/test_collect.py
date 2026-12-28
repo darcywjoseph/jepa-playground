@@ -243,8 +243,8 @@ def test_planning_is_evaluated_on_a_collected_dataset(tmp_path: pathlib.Path, mo
     windows = episodes.load_episodes(out, num_steps=6)
     settings = {**PLAN, "episodes": 4, "goal_offset_steps": 5, "eval_budget": 10}
 
-    result = world.plan_episodes(
+    metrics, _ = world.plan_episodes(
         ExactToyModel(), windows, settings, {"samples": 64, "topk": 8, "iterations": 5}, torch.device("cpu")
     )
 
-    assert result["success_rate"] == 1.0
+    assert metrics["success_rate"] == 1.0

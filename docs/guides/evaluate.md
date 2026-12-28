@@ -43,9 +43,11 @@ jepa-playground eval runs/lewm_pusht plan planner=random
 This will print the below:
 
 ```text
-plan: success_rate 0.96, solved_at_start 0, success_rate_unsolved 0.96, wrote runs/lewm_pusht/result-plan.json
-plan: success_rate 0, solved_at_start 0, success_rate_unsolved 0, wrote runs/lewm_pusht/result-plan-random.json
+plan: success_rate 0.96 (95% interval 0.8654 to 0.989), solved_at_start 0, success_rate_unsolved 0.96, wrote runs/lewm_pusht/result-plan.json
+plan: success_rate 0 (95% interval 0 to 0.07135), solved_at_start 0, success_rate_unsolved 0, wrote runs/lewm_pusht/result-plan-random.json
 ```
+
+The interval after `success_rate` is a 95% Wilson interval. It says how far the rate could move with other episodes, and nothing about a model trained with another seed or another draw of the planner's noise. To narrow it, plan more episodes with `episodes=200`.
 
 `goal_offset_steps` and `eval_budget` count environment steps. `horizon` and `receding_horizon` count model actions, each of which is `data.frameskip` environment steps in LeWM. [The planners](../reference/parts.md#planner) add settings of their own, such as `samples=300 iterations=30 topk=30` for `cem`. `grad` keeps the gradients of every candidate, so lower `samples` or `episodes` if it runs out of memory.
 
@@ -72,16 +74,18 @@ jepa-playground results runs/ijepa_cifar10_s? runs/ijepa_cifar10_untrained
 This prints a table with a row for each experiment and metric:
 
 ```text
-max_steps  kind    metric        n  mean       std        ±95%
-null       knn     accuracy      3  0.6659     0.007199   0.01788
-null       linear  accuracy      3  0.7169     0.005027   0.01249
+max_steps  kind    metric        n  mean       std        low         high
+null       knn     accuracy      3  0.6659     0.007199   0.648       0.6838
+null       linear  accuracy      3  0.7169     0.005027   0.7044      0.7294
 ...
-1          knn     accuracy      1  0.2776     -          -
-1          linear  accuracy      1  0.3846     -          -
+1          knn     accuracy      1  0.2776     -          -           -
+1          linear  accuracy      1  0.3846     -          -           -
 ...
 ```
 
-Runs are averaged if they count as [seeds of one experiment](viewer.md#seeds) and were evaluated after the same epoch with the same settings. If the config sets `max_steps`, they must have the same step instead. `n` counts them, `std` is their sample standard deviation and `±95%` the half-width of a 95% Student t interval. Each setting that differs between rows of one method gets a column. Settings of the machine, such as `runtime.device`, are named under the table instead.
+Runs are averaged if they count as [seeds of one experiment](viewer.md#seeds) and were evaluated after the same epoch with the same settings. If the config sets `max_steps`, they must have the same step instead. `n` counts them, `std` is their sample standard deviation, and `low` and `high` are the ends of a 95% Student t interval of the mean. With few seeds that interval is wide, and for a rate it can pass 100%. Each setting that differs between rows of one method gets a column. Settings of the machine, such as `runtime.device`, are named under the table instead.
+
+A single run has no interval over seeds, so most of its rows show a dash. The `success_rate` and `success_rate_unsolved` of `plan` are the exception. Their `low` and `high` are the Wilson interval over the episodes planned, and a line under the table says what it covers.
 
 ## The viewer
 

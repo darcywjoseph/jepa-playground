@@ -22,6 +22,7 @@ from typing import Any
 
 from jepa_playground import run
 from jepa_playground.config import LOG_SETTINGS, RESUME_MAY_CHANGE, experiment_settings, flatten
+from jepa_playground.eval.world import wilson
 from jepa_playground.sweep import short_key
 
 # two-sided 95% Student t critical values for 1 to 30 degrees of freedom; 1.96 beyond.
@@ -31,7 +32,7 @@ T_95 = (
     *(2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042),
 )
 BENCHMARKS = ("bench", "bench-env")
-METRIC_COLUMNS = ("kind", "metric", "n", "mean", "std", "±95%")
+METRIC_COLUMNS = ("kind", "metric", "n", "mean", "std", "low", "high")
 # what a result says of the checkpoint, or of the phase, it was measured on, and the columns that show it.
 CHECKPOINT_KEYS = {"snapshot", "checkpoint_epoch", "checkpoint_step", "checkpoint_phase", "phase"}
 STEP_COLUMNS = ("phase", "step")
@@ -131,9 +132,11 @@ def aggregate(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Groups the results that are seeds of one experiment and averages each metric.
 
     Returns:
-        One row per group and metric: {"name", "kind", "metric", "n", "mean", "std", "half_width"}. n counts the
-        results that record the metric, std is their sample standard deviation and half_width the 95% confidence
-        half-width; both are None for n = 1.
+        One row per group and metric: {"name", "kind", "metric", "n", "mean", "std", "low", "high", "episodes"}. n
+        counts the results that record the metric and std is their sample standard deviation, None for n = 1. For
+        several seeds, low and high are the 95% Student t interval of the mean and episodes is None. For the
+        success_rate and success_rate_unsolved of one run of plan, they are the 95% Wilson interval of the rate and
+        episodes is the number of episodes it is taken over. For any other metric of one run, all three are None.
     """
 
     return [row for group in _group(results) for row in _average(group)]
@@ -149,24 +152,43 @@ def _name(group: list[dict[str, Any]]) -> str:
     return prefix.rstrip("_-.") or names[0]
 
 
+def _outcomes(result: dict[str, Any], metric: str) -> list[bool]:
+    """Returns whether each episode that metric is the success rate of succeeded, or [] for any other metric."""
+
+    episodes = result.get("episodes", [])
+    return {
+        "success_rate": [episode["success"] for episode in episodes],
+        "success_rate_unsolved": [episode["success"] for episode in episodes if not episode["solved_at_start"]],
+    }.get(metric, [])
+
+
 def _average(group: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Returns the rows of `aggregate` for one group."""
 
     rows = []
     for metric in dict.fromkeys(metric for result in group for metric in result["metrics"]):
-        values = [result["metrics"][metric] for result in group if metric in result["metrics"]]
-        n = len(values)
-        std = statistics.stdev(values) if n > 1 else None
-        critical = T_95[n - 2] if 1 < n <= len(T_95) + 1 else 1.96
+        found = [result for result in group if metric in result["metrics"]]
+        values = [result["metrics"][metric] for result in found]
+        n, mean = len(values), statistics.fmean(values)
+        std = low = high = episodes = None
+        if n > 1:
+            std = statistics.stdev(values)
+            half = (T_95[n - 2] if n <= len(T_95) + 1 else 1.96) * std / n**0.5
+            low, high = mean - half, mean + half
+        elif outcomes := _outcomes(found[0], metric):
+            episodes = len(outcomes)
+            low, high = wilson(sum(outcomes), episodes)
         rows.append(
             {
                 "name": _name(group),
                 "kind": group[0]["kind"],
                 "metric": metric,
                 "n": n,
-                "mean": statistics.fmean(values),
+                "mean": mean,
                 "std": std,
-                "half_width": None if std is None else critical * std / n**0.5,
+                "low": low,
+                "high": high,
+                "episodes": episodes,
             }
         )
     return rows
@@ -344,13 +366,20 @@ def table(results: list[dict[str, Any]]) -> str:
     shown = STEP_COLUMNS[0 if phased else 1 :] if stepped else ()
     header = [short_key(key, {*keys, "run", *METRIC_COLUMNS, *shown}) for key in columns]
     lines = [[*(["run"] if named else []), *header, *METRIC_COLUMNS[:2], *shown, *METRIC_COLUMNS[2:]]]
+    notes: list[str] = []
     for (_, *cells), same in alike.items():
         for row in (row for group in same for row in (by_step(group) if stepped else _average(group))):
-            numbers = ("-" if row[name] is None else f"{row[name]:.4g}" for name in ("mean", "std", "half_width"))
+            numbers = ("-" if row[name] is None else f"{row[name]:.4g}" for name in ("mean", "std", "low", "high"))
             name = [row["name"]] if named else []
             at = [_step_cell(row, column) for column in shown]
             lines.append([*name, *cells, row["kind"], row["metric"], *at, str(row["n"]), *numbers])
-    return "\n\n".join([_align(lines), *_notes(list(alike.values()), columns, CHECKPOINT_KEYS if stepped else ())])
+            if row["episodes"] is not None:
+                notes = [
+                    "The interval of a row with n = 1 covers the episodes drawn, not another training seed or another "
+                    "draw of the planner's noise."
+                ]
+    notes += _notes(list(alike.values()), columns, CHECKPOINT_KEYS if stepped else ())
+    return "\n\n".join([_align(lines), *notes])
 
 
 def _step_cell(row: dict[str, Any], column: str) -> str:

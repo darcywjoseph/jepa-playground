@@ -61,12 +61,12 @@ jepa-playground results runs/smooth_l1 runs/mse
 ```
 
 ```text
-prediction  kind    metric        n  mean     std  ±95%
-mse         knn     accuracy      1  0.332    -    -
-mse         linear  accuracy      1  0.3496   -    -
+prediction  kind    metric        n  mean     std  low  high
+mse         knn     accuracy      1  0.332    -    -    -
+mse         linear  accuracy      1  0.3496   -    -    -
 ...
-smooth_l1   knn     accuracy      1  0.334    -    -
-smooth_l1   linear  accuracy      1  0.3496   -    -
+smooth_l1   knn     accuracy      1  0.334    -    -    -
+smooth_l1   linear  accuracy      1  0.3496   -    -    -
 ...
 ```
 

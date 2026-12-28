@@ -1,6 +1,7 @@
 """World-model evaluation: planning success, rollout error, a probe of the state, and what a run logs as it trains."""
 
 import logging
+import math
 import pathlib
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -55,7 +56,7 @@ def plan_episodes(
     planner_settings: dict[str, Any],
     device: torch.device,
     run_dir: pathlib.Path | None = None,
-) -> dict[str, float]:
+) -> tuple[dict[str, float], list[dict[str, Any]]]:
     """Plans from dataset states to the frame goal_offset_steps later, as the LeWM evaluation does.
 
     Every `receding_horizon * model.action_block` environment steps, all unfinished episodes are planned for in one
@@ -76,9 +77,12 @@ def plan_episodes(
             planner made, which is empty for an episode that had succeeded, since no plan is made for it.
 
     Returns:
-        {"success_rate", "solved_at_start", "success_rate_unsolved"}: the fraction of the episodes that succeed, the
-        fraction whose start is at the goal already, and the fraction of the others that succeed, which is left out
-        when there are no others. An episode at the goal at its start still has to be there after a step to succeed.
+        metrics: {"success_rate", "solved_at_start", "success_rate_unsolved"}: the fraction of the episodes that
+            succeed, the fraction whose start is at the goal already, and the fraction of the others that succeed,
+            which is left out when there are no others. An episode at the goal at its start still has to be there
+            after a step to succeed.
+        planned: {"episode", "step", "solved_at_start", "success"} of each episode, in the order drawn. "episode" is
+            its place in the dataset and "step" the row of the start within it.
     """
 
     episodes = settings["episodes"]
@@ -149,7 +153,25 @@ def plan_episodes(
     metrics = {"success_rate": float(success.mean()), "solved_at_start": float(solved.mean())}
     if not solved.all():
         metrics["success_rate_unsolved"] = float(success[~solved].mean())
-    return metrics
+    planned = []
+    for index, at_goal, reached in zip(starts, solved, success, strict=True):
+        episode = dataset.episode_ids[index]
+        # a window starts at every row, so the row of a start is the number of windows before it in its episode.
+        step = int((dataset.episode_ids[:index] == episode).sum())
+        planned.append(
+            {"episode": int(episode), "step": step, "solved_at_start": bool(at_goal), "success": bool(reached)}
+        )
+    return metrics, planned
+
+
+def wilson(successes: int, n: int) -> tuple[float, float]:
+    """Returns the 95% Wilson score interval of a rate of successes out of n."""
+
+    z, rate = 1.959964, successes / n
+    centre = (rate + z**2 / (2 * n)) / (1 + z**2 / n)
+    half = z * math.sqrt(rate * (1 - rate) / n + z**2 / (4 * n**2)) / (1 + z**2 / n)
+    # exact at the ends, where rounding would leave a bound just off 0 or 1.
+    return 0.0 if successes == 0 else centre - half, 1.0 if successes == n else centre + half
 
 
 @torch.no_grad()
