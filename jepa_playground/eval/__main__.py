@@ -261,7 +261,12 @@ def write(result: dict[str, Any], run_dir: pathlib.Path, name: str, label: str) 
     old.unlink(missing_ok=True)
     if name != "ckpt.pt":
         label = f"{snapshot_label(name)} {label}"
-    print(f"{label}: {', '.join(f'{key} {value:.4g}' for key, value in result['metrics'].items())}, wrote {path}")
+    metrics = {key: f"{key} {value:.4g}" for key, value in result["metrics"].items()}
+    if "episodes" in result:
+        successes = [episode["success"] for episode in result["episodes"]]
+        low, high = world.wilson(sum(successes), len(successes))
+        metrics["success_rate"] += f" (95% interval {low:.4g} to {high:.4g})"
+    print(f"{label}: {', '.join(metrics.values())}, wrote {path}")
 
 
 def probe(

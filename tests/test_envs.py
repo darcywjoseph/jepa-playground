@@ -33,6 +33,20 @@ def test_the_same_seed_gives_the_same_episodes(name: str) -> None:
     assert not np.array_equal(frames(0), frames(1))
 
 
+@pytest.mark.parametrize("name", sorted(envs.ENVS))
+def test_every_factor_is_a_state_entry_and_every_angle_a_factor(name: str) -> None:
+    entry = envs.find(name)
+
+    assert entry.factors
+    assert set(entry.factors) <= set(entry.state_names)
+    assert set(entry.angles) <= set(entry.factors)
+
+
+def test_only_the_t_of_pusht_and_the_joints_of_reacher_are_angles() -> None:
+    angles = {name: entry.angles for name, entry in envs.ENVS.items() if entry.angles}
+    assert angles == {"pusht": ("block_angle",), "reacher": ("shoulder", "wrist")}
+
+
 def judged(name: str, start: np.ndarray, goal: np.ndarray) -> tuple[bool, bool]:
     """Returns whether a start is at a goal by the registry, then by a step that asks for no movement."""
 

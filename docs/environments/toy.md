@@ -19,6 +19,7 @@ it makes itself.
 | Action | The move of the disc along x and y, as a share of the image's width |
 | Observation | [2] |
 | State in a collected episode | `state` [2], `proprio` [2] |
+| Named factors of variation | `x`, `y` |
 | Image | 64 x 64 pixels, RGB |
 | Goal | Drawn at each reset |
 | Success | The disc is within 0.1 of the image's width of the goal |
