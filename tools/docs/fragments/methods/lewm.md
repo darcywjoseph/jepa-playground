@@ -64,18 +64,19 @@ published weights solved, and p is from the exact McNemar test on them.
 | JPEG | `mps` | 93% (88.6 to 95.8) | 90.5% (85.6 to 93.8) | 2.5 (-2.2 to 7.4) | 13 and 8 | 0.38 |
 | PNG | `cpu` | 95% (91.0 to 97.3) | 88% (82.8 to 91.8) | 7 (2.2 to 12.2) | 19 and 5 | 0.007 |
 
-Our model did better in all three, but only the last difference is clear of zero. It is also one training seed, which
-says little about the two recipes.
+Our model did better in all three, but only the last difference is clear of zero. Our model is also a single training
+seed, which says little about the two recipes.
 
-The `mps` rows are from `eval <run> plan episodes=200` at commit `c630dab`, with otherwise the default settings: a goal
-25 steps ahead, a budget of 50 steps, `seed=42`, and `cem` with 300 samples and 30 iterations. The `cpu` row has the
-same settings, but a script that calls the same planning code produced it. On 50 episodes of our model, the script and
-`eval --device cpu` solved and failed the same ones. All three were run on an Apple M5. Our model was trained on an RTX
-3090 with the training code of commit `c9b0aa6`.
+The `mps` rows are from `eval <run> plan episodes=200 --device mps` at commit `c630dab`, with otherwise the default
+settings: a goal 25 steps ahead, a budget of 50 steps, `seed=42`, and `cem` with 300 samples and 30 iterations. The
+`cpu` row has the same settings, but a script that calls the same planning code produced it. On 50 episodes of our
+model, the script and `eval --device cpu` solved and failed the same ones. All three were run on an Apple M5. Our model
+was trained on an RTX 3090 with the training code of commit `c9b0aa6`.
 
 The authors' evaluation config for PushT has the same goal, budget and search. For other environments the paper gives
 other settings, such as 10 iterations.
 
-The paper reports 96.0 ± 2.83 on PushT. The authors' code plans 50 episodes, with starts from the whole file. From the
-starts it draws with its seed of 42, the published weights scored 90% to 98% here, over six draws of the planner's noise
-on the CPU of the same Apple M5. These too came from a script around the same planning code.
+The paper reports 96.0 ± 2.83 on PushT, over three training seeds. The authors' code plans 50 episodes, with starts from
+the whole file. From the starts it draws with its seed of 42, the published weights scored 90% to 98% here, over six
+draws of the planner's noise on the CPU of the same Apple M5. These too came from a script around the same planning
+code.
