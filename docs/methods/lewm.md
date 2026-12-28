@@ -40,12 +40,11 @@ shape the same, such as a changed `model.num_heads`, `model.norm_eps` or `model.
 `model.predictor_num_heads` and `model.predictor_head_dimension` with the same product, and the scores would then be
 wrong. The shipped `lewm/pusht_LeWM` has the same values for these as the authors' code.
 
-The published TwoRoom weights predict from three frames, and the shipped config from one. Import them with a window of
-four:
+The published TwoRoom weights are imported the same way:
 
 ```bash
 hf download quentinll/lewm-tworooms weights.pt --local-dir downloads/lewm-tworooms
-jepa-playground import lewm/tworoom_LeWM downloads/lewm-tworooms views.num_frames=4 run.name=lewm_tworoom_published
+jepa-playground import lewm/tworoom_LeWM downloads/lewm-tworooms run.name=lewm_tworoom_published
 ```
 
 The published Cube weights are refused, because their action encoder has another width.

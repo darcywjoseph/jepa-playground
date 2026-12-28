@@ -453,7 +453,7 @@ def test_results_shows_an_imported_run_and_a_trained_one_of_its_config_in_two_ro
         ("cube", {"model": {"action_dimension": 5}}),
         ("reacher", {}),
         ("scene", {"model": {"action_dimension": 5}}),
-        ("tworoom", {"views": {"num_frames": 2}}),
+        ("tworoom", {}),
     ],
 )
 def test_a_lewm_config_differs_from_the_pusht_one_only_in_its_run_its_data_and_what_its_environment_needs(

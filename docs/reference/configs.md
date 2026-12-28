@@ -281,7 +281,7 @@ data:
 
 views:
   type: windows # a key of VIEWS in jepa_playground.views
-  num_frames: 4 # frames of a window; the predictor sees all but the last. official: 4 (2 for TwoRoom)
+  num_frames: 4 # frames of a window; the predictor sees all but the last. official code: 4
 
 model:
   encoder: vit # a key of ENCODERS in jepa_playground.components
@@ -361,7 +361,7 @@ data:
 
 views:
   type: windows # a key of VIEWS in jepa_playground.views
-  num_frames: 4 # frames of a window; the predictor sees all but the last. official: 4 (2 for TwoRoom)
+  num_frames: 4 # frames of a window; the predictor sees all but the last. official code: 4
 
 model:
   encoder: vit # a key of ENCODERS in jepa_playground.components
@@ -441,7 +441,7 @@ data:
 
 views:
   type: windows # a key of VIEWS in jepa_playground.views
-  num_frames: 4 # frames of a window; the predictor sees all but the last. official: 4 (2 for TwoRoom)
+  num_frames: 4 # frames of a window; the predictor sees all but the last. official code: 4
 
 model:
   encoder: vit # a key of ENCODERS in jepa_playground.components
@@ -521,7 +521,7 @@ data:
 
 views:
   type: windows # a key of VIEWS in jepa_playground.views
-  num_frames: 4 # frames of a window; the predictor sees all but the last. official: 4 (2 for TwoRoom)
+  num_frames: 4 # frames of a window; the predictor sees all but the last. official code: 4
 
 model:
   encoder: vit # a key of ENCODERS in jepa_playground.components
@@ -601,7 +601,7 @@ data:
 
 views:
   type: windows # a key of VIEWS in jepa_playground.views
-  num_frames: 2 # frames of a window; the predictor sees all but the last. official: 2 for TwoRoom, 4 elsewhere
+  num_frames: 4 # frames of a window; the predictor sees all but the last. official code: 4; paper: 2 for TwoRoom
 
 model:
   encoder: vit # a key of ENCODERS in jepa_playground.components
