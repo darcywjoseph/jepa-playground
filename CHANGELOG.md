@@ -15,7 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - `eval <run> analysis` reports how close the latents of held-out frames are to a standard normal, as
-  `gaussian_distance` and `gaussian_shape_distance`, and how evenly their variance is spread, as `isotropy`.
+  `gaussian_distance`, and how evenly their variance is spread, as `isotropy`.
 
 ## [0.2.0]
 

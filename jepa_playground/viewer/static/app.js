@@ -576,7 +576,6 @@ function renderAnalysis(el, data, chosen) {
         ['effective rank', m => m.data.metrics.effective_rank, fmt, 'How many directions the latents spread over. A low number is a sign of collapse.'],
         ['variance in first 3 components', m => m.data.metrics.top3_variance, pct, 'Share of the variance on the first three principal components.'],
         ['distance from a Gaussian', m => m.data.metrics.gaussian_distance, fmt, 'The SIGReg statistic of held-out frames, without its factor of the batch size. 0 is a standard normal, 0.40 a latent collapsed to 0. A finite sample never reaches 0.'],
-        ['distance in shape alone', m => m.data.metrics.gaussian_shape_distance, fmt, 'The same once every direction has mean 0 and spread 1. A low number is weak evidence, as a mix of many dimensions looks Gaussian anyway.'],
         ['isotropy', m => m.data.metrics.isotropy, r2f, 'How evenly the variance is spread over the dimensions. 1 is the same in every direction. It does not see how large the variance is.']]
         .map(([name, get, f, why]) => `<tr><td>${name}</td>${P.models.map(m => { const v = get(m); return v == null ? '<td class="n miss">none</td>' : `<td class="n">${f(v)}</td>`; }).join('')}<td class="why">${why}</td></tr>`).join('')}</tbody></table></section>`;
 

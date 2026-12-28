@@ -87,16 +87,16 @@ def test_the_geometry_of_the_latents_is_that_of_the_test_frames_alone() -> None:
     made["latents"][~made["test"]] *= torch.tensor([100.0, 1.0])
     found = analysis.analyse(made, "state", ("x", "y"), ridge=1.0, frames=40, stride=1, goal_offset=5)["metrics"]
 
-    assert found["gaussian_distance"] < 0.05 and found["gaussian_shape_distance"] < 0.05 and found["isotropy"] > 0.9
+    assert found["gaussian_distance"] < 0.05 and found["isotropy"] > 0.9
 
 
-def test_collapsed_latents_are_far_from_gaussian_and_have_no_shape_or_isotropy_to_report() -> None:
+def test_collapsed_latents_are_far_from_a_standard_normal_and_have_no_isotropy_to_report() -> None:
     made = columns(torch.rand(200, 2, generator=torch.Generator().manual_seed(0)))
     made["latents"] = torch.zeros(200, 2)
     found = analysis.analyse(made, "state", ("x", "y"), ridge=1.0, frames=40, stride=1, goal_offset=5)["metrics"]
 
     assert found["gaussian_distance"] == pytest.approx(0.402, abs=1e-3)
-    assert not {"gaussian_shape_distance", "isotropy"} & found.keys()
+    assert "isotropy" not in found
 
 
 def test_names_that_do_not_fit_the_state_are_replaced_and_a_constant_entry_has_no_score() -> None:

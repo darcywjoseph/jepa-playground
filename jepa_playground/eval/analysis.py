@@ -54,10 +54,9 @@ def analyse(
     Returns:
         "column", "names", "r2" (per name, None if constant), "metrics" ("r2" mean, "r2_<name>",
         "effective_rank", "top3_variance", "distance_alignment", "linear_dynamics_r2", "inverse_dynamics_r2",
-        "straightness", "smoothness", "gaussian_distance", "gaussian_shape_distance", "isotropy"; a metric of
-        `dynamics` or `geometry` is left out where it cannot be computed, the action ones without an "action"
-        column), "variance" (ratio per component) and "frames" ("episode", "step", "state", "predicted",
-        "components" per returned frame).
+        "straightness", "smoothness", "gaussian_distance", "isotropy"; a metric of `dynamics` or `geometry` is left
+        out where it cannot be computed, the action ones without an "action" column), "variance" (ratio per
+        component) and "frames" ("episode", "step", "state", "predicted", "components" per returned frame).
 
     Raises:
         ValueError: if every state entry is constant on the test frames.
@@ -92,7 +91,6 @@ def analyse(
     found["straightness"] = dynamics.straightness(features, episode, test, stride)
     found["smoothness"] = dynamics.smoothness(features, episode, test, stride)
     found["gaussian_distance"] = geometry.gaussian_distance(features[test])
-    found["gaussian_shape_distance"] = geometry.gaussian_shape_distance(features[test])
     found["isotropy"] = geometry.isotropy(features[test])
     metrics |= {key: value for key, value in found.items() if not math.isnan(value)}
     return {
