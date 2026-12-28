@@ -335,6 +335,7 @@ variants.register(
         env=env,
         train=train,
         import_weights=import_weights,
+        trained_on_held_out_episodes=True,  # the authors hold out windows, not episodes.
         errors=(ImportError, ValueError),
     ),
 )

@@ -1,5 +1,6 @@
 """LeWM: what its loss and rollout compute, and a tiny run trained and evaluated through the commands."""
 
+import dataclasses
 import functools
 import json
 import math
@@ -10,7 +11,7 @@ import sys
 import pytest
 import torch
 
-from jepa_playground import import_weights, results, run, training
+from jepa_playground import import_weights, results, run, training, variants
 from jepa_playground.config import load_config
 from jepa_playground.data import normalised
 from jepa_playground.data.episodes import Episodes, append_episodes, split_episodes
@@ -365,6 +366,17 @@ def test_an_imported_run_records_where_it_came_from_and_the_steps_its_weights_co
     assert config["imported_from"] == checkpoint["config"]["imported_from"] == "lewm-tiny"
     assert (checkpoint["epoch"], checkpoint["step"]) == (None, 70)
     assert meta["kind"] == "world" and meta["trained_on_held_out_episodes"] is True
+
+
+def test_an_imported_run_says_nothing_of_held_out_episodes_if_its_method_does_not(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    silent = dataclasses.replace(variants.METHODS["lewm"], trained_on_held_out_episodes=False)
+    monkeypatch.setitem(variants.METHODS, "lewm", silent)
+
+    run_dir, _ = import_published(tmp_path)
+
+    assert "trained_on_held_out_episodes" not in json.loads((run_dir / "meta.json").read_text())
 
 
 def test_weights_of_another_patch_size_are_refused_in_one_line_before_a_run_is_made(
