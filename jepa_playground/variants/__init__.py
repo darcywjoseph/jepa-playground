@@ -3,6 +3,7 @@
 import dataclasses
 import functools
 import importlib
+import pathlib
 import pkgutil
 from collections.abc import Callable
 from typing import Any
@@ -35,6 +36,8 @@ class Method:
         env: env(config) returns the name of the environment the config's episodes come from, which the evaluation
             then need not be told; None if the config does not say.
         train: train(config) runs the whole training, for the train command; None if the method has no such loop.
+        import_weights: import_weights(config, folder) returns the state of the model config builds, with the weights
+            its authors publish, read from folder, for the import command; None if the method cannot read them.
         errors: what train may raise, beyond a missing file or a taken run directory, that is the config's fault.
     """
 
@@ -47,6 +50,7 @@ class Method:
     check: Callable[[dict[str, Any]], None] = lambda config: None
     env: Callable[[dict[str, Any]], str | None] = lambda config: None
     train: Callable[[dict[str, Any]], object] | None = None
+    import_weights: Callable[[dict[str, Any], pathlib.Path], dict[str, torch.Tensor]] | None = None
     errors: tuple[type[Exception], ...] = ()
 
 

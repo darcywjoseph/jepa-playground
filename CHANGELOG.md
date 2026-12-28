@@ -23,6 +23,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   `eval <run> plan` and the viewer show that of `success_rate`.
 - Each environment in `jepa_playground.envs.ENVS` names the entries of its state that are factors of variation, in
   `factors`, and those of them that are angles, in `angles`. The environment pages list them.
+- `import` turns the weights the LeWM authors publish into a run that `eval`, `results` and `view` read, without
+  training. A method of your own can have it too, through the new `import_weights` of `Method`.
 
 ## [0.2.0]
 

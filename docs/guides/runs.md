@@ -73,6 +73,27 @@ jepa-playground results runs/ijepa_cifar10/snapshots      # the results by step
 
 The results of a snapshot go to `snapshots/<step>/`.
 
+## Imported weights
+
+`import` makes a run directory from weights that the authors of a method publish, without training. LeWM is the only shipped method that has it:
+
+```bash
+jepa-playground import lewm/pusht_LeWM downloads/lewm-pusht run.name=lewm_pusht_published
+```
+
+[LeWM](../methods/lewm.md#import-the-published-weights) says where to get the weights and which episodes they were trained on.
+
+The directory holds `config.yaml`, `meta.json` and `ckpt.pt`. There is no `metrics.jsonl` and no optimiser state, so training cannot continue from it. The following entries differ from those of a trained run:
+
+| File | Entry | Holds |
+| --- | --- | --- |
+| `config.yaml` | `imported_from` | the name of the folder the weights came from. It keeps `results` from averaging the import with a run trained on the same settings |
+| `meta.json` | `trained_on_held_out_episodes` | `true`, because the weights were trained on episodes that `eval` holds out |
+| `ckpt.pt` | `epoch` | `null`, because the weights do not say how many epochs they were trained for |
+| `ckpt.pt` | `step` | the training steps that the batch norm of the weights counted |
+
+The `optimization` section of `config.yaml` is that of the config you gave. It does not say how the weights were trained.
+
 ## Commit and versions
 
 Each run records its code version and machine in `meta.json`. Part of one:

@@ -36,7 +36,7 @@ from jepa_playground.data.episodes import (
     split_episodes,
 )
 from jepa_playground.eval import diagnostics, online, visualize, world
-from jepa_playground.variants.lewm.model import LeWM
+from jepa_playground.variants.lewm.model import LeWM, from_official
 from jepa_playground.views import Batch
 
 logger = logging.getLogger(__name__)
@@ -175,6 +175,29 @@ def load_world_model(config: dict[str, Any], checkpoint: dict[str, Any], device:
     return model.requires_grad_(False).eval()
 
 
+def import_weights(config: dict[str, Any], folder: pathlib.Path) -> dict[str, torch.Tensor]:
+    """Returns the state of the config's model with the authors' weights.pt in folder and the actions of data.path.
+
+    Raises:
+        ValueError: in one line, for weights of a model of another shape.
+    """
+
+    model = build_model(config)
+    episodes = all_episodes(config, model.history_size + 1, config["data"]["frameskip"], ["action"])
+    model.action_mean.copy_(episodes.action_mean)
+    model.action_std.copy_(episodes.action_std)
+
+    file, expected = folder / "weights.pt", model.state_dict()
+    weights = from_official(torch.load(file, map_location="cpu", weights_only=True))
+    weights |= {name: expected[name] for name in ("action_mean", "action_std")}
+    for name in [*expected, *weights]:
+        found, wanted = (list(each[name].shape) if name in each else "missing" for each in (weights, expected))
+        if found != wanted:
+            raise ValueError(f"{file} does not fit the config: {name} is {found} in the file, {wanted} in the model.")
+    model.load_state_dict(weights)
+    return model.state_dict()
+
+
 def training_step(model: LeWM, batch: Batch, step: int) -> dict[str, torch.Tensor]:
     """Returns {"loss": the loss to backpropagate, and its parts} for a batch on the model's device.
 
@@ -311,6 +334,7 @@ variants.register(
         check=check,
         env=env,
         train=train,
+        import_weights=import_weights,
         errors=(ImportError, ValueError),
     ),
 )

@@ -13,3 +13,30 @@ Keep the name of the environment in the name of the dataset. `plan`, `state_prob
 and otherwise need `env=`.
 
 Training needs the `data` extra. Planning also needs `envs`, and `mujoco` too for Reacher, Cube and Scene.
+
+## Import the published weights
+
+The LeWM authors publish their weights on Hugging Face. `import` turns a `weights.pt` of theirs into a run that `eval`,
+`results` and `view` read like one you trained. It downloads nothing, so get the weights with `hf` first. It also reads
+the episodes at `data.path`, because `weights.pt` does not hold the mean and spread of their actions. For example, for
+PushT:
+
+```bash
+hf download quentinll/lewm-pusht weights.pt --local-dir downloads/lewm-pusht
+jepa-playground import lewm/pusht_LeWM downloads/lewm-pusht run.name=lewm_pusht_published
+jepa-playground eval runs/lewm_pusht_published plan
+```
+
+These weights have seen the held-out episodes. The authors hold out a tenth of the windows and not of the episodes, so
+they trained on windows of every episode. `eval` still uses the episodes that `data.split_seed` picks, so its scores for
+these weights are scores on seen data. Say so wherever you show them beside a run trained here.
+
+The published TwoRoom weights predict from three frames, and the shipped config from one. Import them with a window of
+four:
+
+```bash
+hf download quentinll/lewm-tworooms weights.pt --local-dir downloads/lewm-tworooms
+jepa-playground import lewm/tworoom_LeWM downloads/lewm-tworooms views.num_frames=4 run.name=lewm_tworoom_published
+```
+
+The published Cube weights are refused, because their action encoder has another width.

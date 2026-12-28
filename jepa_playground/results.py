@@ -430,7 +430,7 @@ def _notes(alike: list[list[list[dict[str, Any]]]], columns: list[str], without:
     ranges = []
     for group in (group for same in alike for group in same if not without):
         for unit in ("step", "epoch"):
-            ends = [result["data"].get(f"checkpoint_{unit}", 0) for result in group]
+            ends = [result["data"].get(f"checkpoint_{unit}") or 0 for result in group]
             if min(ends) < max(ends):
                 ranges.append(f"Final {unit} differs within a row: {min(ends)} to {max(ends)} ({_name(group)}).")
     return [*notes, "\n".join(ranges)] if ranges else notes
