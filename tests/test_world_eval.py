@@ -382,6 +382,7 @@ def test_planning_results_of_two_seeds_are_averaged_though_other_episodes_succee
             "Unknown config key samples. Keys at the top level: horizon, seed, windows.",
         ),
         ("agreement", "agreement compares two runs; give other=<run_dir>."),
+        ("agreement other=", "agreement compares two runs; give other=<run_dir>."),
         (
             "agreement other=runs/b checkpoint=all",
             "agreement compares the final checkpoints of two runs, so it takes no checkpoint= or phase=.",

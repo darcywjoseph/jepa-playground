@@ -103,7 +103,8 @@ def world_settings(task: str, overrides: list[str]) -> tuple[str, dict[str, Any]
         settings, planner_settings = planning.read_settings(settings, overrides)
     else:
         for override in overrides:
-            apply_override(settings, override)
+            # YAML reads an empty value as null, so it is quoted to reach the refusal of a missing other= below.
+            apply_override(settings, 'other=""' if override == "other=" else override)
     if settings.get("env") is not None and settings["env"] not in envs.ENVS:
         raise ValueError(f"env is {settings['env']!r}; give env= one of: {', '.join(envs.ENVS)}.")
     if settings.get("other") == "":
