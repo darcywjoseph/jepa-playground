@@ -39,6 +39,8 @@ jepa-playground eval runs/lewm_pusht_s0 agreement other=runs/lewm_pusht_s1
 
 Both runs must hold out the same frames. For LeWM that means the same dataset, `data.split_seed` and `data.test_fraction`.
 
+In a [sweep](configs.md#sweep-a-grid), name a run that is already trained and is not one of the sweep's own, or `results` averages in a run compared with itself.
+
 Note: V-JEPA and V-JEPA 2 can be probed only if they trained with `data.test_fraction` above 0.
 
 ## Planning
