@@ -26,12 +26,34 @@ CONTEXT = RegularizerInput("Penalises the embeddings the predictor is given.", i
 CONTEXT_AND_TARGET = RegularizerInput("Penalises the target's embeddings too.", includes_target=True)
 
 
+def epps_pulley(projections: torch.Tensor) -> torch.Tensor:
+    """Epps-Pulley statistic of each column against a standard normal, without its factor N.
+
+    The integral of |empirical characteristic function - exp(-t^2 / 2)|^2 * exp(-t^2 / 2), by the trapezoid rule at 17
+    points on [0, 3], doubled for the negative half.
+
+    Args:
+        projections: [N, S] float32.
+
+    Returns:
+        [S], 0 for a standard normal.
+    """
+
+    t = torch.linspace(0, 3, 17, device=projections.device)
+    dt = t[1] - t[0]
+    normal = torch.exp(-t.square() / 2)  # characteristic function of a standard normal
+    weights = torch.full_like(t, 2) * dt * normal
+    weights[[0, -1]] /= 2
+
+    x_t = projections.unsqueeze(-1) * t  # [N, S, 17]
+    error = (x_t.cos().mean(dim=0) - normal).square() + x_t.sin().mean(dim=0).square()  # [S, 17]
+    return error @ weights
+
+
 def sigreg(embeddings: torch.Tensor, step: int, num_slices: int = 256) -> torch.Tensor:
     """SIGReg: how far the embeddings are from a standard normal along random directions.
 
-    Projects onto random unit directions and averages the Epps-Pulley statistic of each slice:
-    N times the integral of |empirical characteristic function - exp(-t^2 / 2)|^2 * exp(-t^2 / 2), by the trapezoid
-    rule at 17 points on [0, 3], doubled for the negative half.
+    Projects onto random unit directions and averages N times the Epps-Pulley statistic of each slice.
 
     Args:
         step: seeds the directions, so they change every step and a rerun draws the same ones.
@@ -44,16 +66,7 @@ def sigreg(embeddings: torch.Tensor, step: int, num_slices: int = 256) -> torch.
         generator = torch.Generator().manual_seed(step)
         directions = torch.randn(x.size(1), num_slices, generator=generator).to(x.device)
         directions = directions / directions.norm(dim=0)
-
-        t = torch.linspace(0, 3, 17, device=x.device)
-        dt = t[1] - t[0]
-        normal = torch.exp(-t.square() / 2)  # characteristic function of a standard normal
-        weights = torch.full_like(t, 2) * dt * normal
-        weights[[0, -1]] /= 2
-
-        x_t = (x @ directions).unsqueeze(-1) * t  # [N, S, 17]
-        error = (x_t.cos().mean(dim=0) - normal).square() + x_t.sin().mean(dim=0).square()  # [S, 17]
-        return ((error @ weights) * x.size(0)).mean()
+        return (epps_pulley(x @ directions) * x.size(0)).mean()
 
 
 def variance_term(embeddings: torch.Tensor) -> torch.Tensor:
