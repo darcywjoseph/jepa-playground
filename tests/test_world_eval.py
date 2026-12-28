@@ -117,6 +117,12 @@ def test_the_wilson_interval_is_that_of_scipy(successes: int, n: int, low: float
     assert 0 <= interval[0] < interval[1] <= 1
 
 
+def test_the_wilson_interval_ends_exactly_at_0_and_1() -> None:
+    # 14 is an n where rounding moves both ends.
+    assert world.wilson(0, 14)[0] == 0.0
+    assert world.wilson(14, 14)[1] == 1.0
+
+
 def test_two_planners_start_from_the_same_rows_of_the_dataset(tmp_path: pathlib.Path) -> None:
     made = [toy_world.episodes(1, 26 + 4 * index, seed=index)[0] for index in range(6)]
     held_out = EpisodeSubset(Episodes.from_episodes(made, 26), torch.tensor([1, 3, 4]))
