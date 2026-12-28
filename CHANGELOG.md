@@ -23,6 +23,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   `eval <run> plan` and the viewer show that of `success_rate`.
 - Each environment in `jepa_playground.envs.ENVS` names the entries of its state that are factors of variation, in
   `factors`, and those of them that are angles, in `angles`. The environment pages list them.
+- `jepa-playground results --paired <a> <b>` compares two planning results episode by episode. It prints the difference
+  of their success rates with a 95% interval, how many episodes each solved alone and the exact McNemar p value.
 - `eval <run> analysis` reports how close the latents of held-out frames are to a standard normal, as
   `gaussian_distance`, and how evenly their variance is spread, as `isotropy`.
 

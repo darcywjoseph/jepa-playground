@@ -254,6 +254,118 @@ def test_cli_exits_with_one_line_without_usable_results(
     assert capsys.readouterr().err.endswith(message + "\n")
 
 
+def outcomes(both: int, only_a: int, only_b: int, neither: int) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Returns the results of two planners on the same starts, the second with its episodes in another order."""
+
+    pairs = [(True, True)] * both + [(True, False)] * only_a + [(False, True)] * only_b + [(False, False)] * neither
+    a, b = (planned(0, [(False, pair[side]) for pair in pairs]) for side in (0, 1))
+    shared = {"env": "toy", "goal_offset_steps": 25, "eval_budget": 50}
+    a["data"], b["data"] = {**shared, "planner": "cem"}, {**shared, "planner": "random"}
+    b["episodes"].reverse()
+    return a, b
+
+
+Compared = Callable[[dict[str, Any], dict[str, Any]], str]
+
+
+@pytest.fixture
+def compared(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> Compared:
+    """Writes two results to files and returns what the command prints when it compares them."""
+
+    def command(a: dict[str, Any], b: dict[str, Any]) -> str:
+        files = [tmp_path / "a.json", tmp_path / "b.json"]
+        for one, file in zip((a, b), files, strict=True):
+            run.write_result(one, file)
+        monkeypatch.setattr(sys, "argv", ["results", "--paired", *map(str, files)])
+        results.main()
+        return capsys.readouterr().out
+
+    return command
+
+
+@pytest.mark.parametrize("only_a, only_b, p", [(5, 3, "0.7266"), (10, 1, "0.01172")])
+def test_two_planning_results_are_compared_by_the_episodes_only_one_of_them_solves(
+    only_a: int, only_b: int, p: str, compared: Compared, tmp_path: pathlib.Path
+) -> None:
+    text = compared(*outcomes(20, only_a, only_b, 60 - only_a - only_b))
+
+    rows = [line.split() for line in text.splitlines()]
+    assert ["a", str(tmp_path / "a.json"), f"{(20 + only_a) / 80:.4g}", str(only_a)] in rows
+    assert ["b", str(tmp_path / "b.json"), f"{(20 + only_b) / 80:.4g}", str(only_b)] in rows
+    assert f"a - b: {(only_a - only_b) / 80:.4g} (95% interval " in text
+    assert f"p = {p} (exact McNemar test, 80 episodes)" in text
+    assert "the two results on these starts, with one draw of the planner's noise, since `seed` sets both." in text
+
+
+def test_a_planning_result_does_not_differ_from_itself(compared: Compared) -> None:
+    one, _ = outcomes(30, 6, 0, 14)
+
+    text = compared(one, one)
+
+    assert "a - b: 0 (95% interval -" in text
+    assert "p = 1 (" in text
+
+
+@pytest.mark.parametrize(
+    "counts, low, high",
+    [
+        ((36, 12, 2, 0), 0.0569, 0.3404),
+        ((20, 12, 2, 16), 0.0562, 0.3292),
+        ((54, 0, 0, 0), -0.0664, 0.0664),
+        ((27, 0, 0, 27), -0.0351, 0.0351),
+    ],
+)
+def test_the_interval_of_a_paired_difference_is_that_of_the_paper(
+    counts: tuple[int, int, int, int], low: float, high: float
+) -> None:
+    """Method 10 in Table III of Newcombe (1998), whose e, f, g and h are both, only a, only b and neither."""
+
+    a, b = outcomes(*counts)
+
+    found = results.paired(a["episodes"], b["episodes"][::-1])
+
+    assert (found["low"], found["high"]) == (pytest.approx(low, abs=5e-5), pytest.approx(high, abs=5e-5))
+
+
+def test_swapping_two_planning_results_flips_the_sign_and_keeps_p(compared: Compared) -> None:
+    a, b = outcomes(36, 12, 2, 0)
+
+    assert "a - b: 0.2 (95% interval 0.05693 to 0.3404)\np = 0.01294 (" in compared(a, b)
+    assert "a - b: -0.2 (95% interval -0.3404 to -0.05693)\np = 0.01294 (" in compared(b, a)
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        ({"episodes": None}, "b.json lists no planned episodes."),
+        ({"start": 3}, "planned with a different `episodes` or `seed`, or on different held-out data."),
+        ({"without_one": "a"}, "their episodes start from different places."),
+        ({"without_one": "b"}, "their episodes start from different places."),
+        ({"env": "pusht"}, "they differ in env (toy and pusht)."),
+        ({"goal_offset_steps": 50}, "they differ in goal_offset_steps (25 and 50)."),
+        ({"eval_budget": 100}, "they differ in eval_budget (50 and 100)."),
+    ],
+)
+def test_planning_results_that_do_not_share_their_starts_and_goals_are_refused_in_one_line(
+    change: dict[str, Any], message: str, compared: Compared, capsys: pytest.CaptureFixture[str]
+) -> None:
+    a, b = outcomes(5, 3, 2, 10)
+    if "episodes" in change:
+        del b["episodes"]
+    elif "start" in change:
+        b["episodes"][0]["step"] = change["start"]
+    elif "without_one" in change:
+        {"a": a, "b": b}[change["without_one"]]["episodes"].pop()
+    else:
+        b["data"] |= change
+
+    with pytest.raises(SystemExit) as exit_info:
+        compared(a, b)
+
+    assert exit_info.value.code == 2
+    assert message in capsys.readouterr().err.splitlines()[-1]
+
+
 Printed = Callable[[list[dict[str, Any]]], list[list[str]]]
 
 
