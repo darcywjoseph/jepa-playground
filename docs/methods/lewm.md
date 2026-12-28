@@ -50,6 +50,32 @@ jepa-playground import lewm/tworoom_LeWM downloads/lewm-tworooms views.num_frame
 
 The published Cube weights are refused, because their action encoder has another width.
 
+## Scores on PushT
+
+The table below compares the published PushT weights with a model trained here with `lewm/pusht_LeWM`, for 10 epochs and
+with one seed. Both planned from the same 200 starts, all in episodes that our model did not train on. The published
+weights did, as explained above.
+
+| Weights | Trained on these episodes | Success rate | 95% interval |
+| --- | --- | --- | --- |
+| Published | yes | 87% | 81.6% to 91.0% |
+| Our model | no | 91.5% | 86.8% to 94.6% |
+
+Our model solved 19 episodes that the published weights did not, and they solved 10 that it did not (exact McNemar
+p = 0.14). These numbers move with the planner's noise, which each device draws differently from the same seed. With
+`--device cpu` the same 200 starts gave 95% for our model and 88% for the published weights, with 19 and 5 solved alone
+(p = 0.007). Our model did better in both, but it is one training seed, which says little about the two recipes.
+
+Both were scored with `eval <run> plan episodes=200` and otherwise the default settings: a goal 25 steps ahead, a budget
+of 50 steps, `seed=42`, and `cem` with 300 samples and 30 iterations. The authors' evaluation config for PushT has the
+same goal, budget and search. For other environments the paper gives other settings, such as 10 iterations. The dataset
+is the authors' HDF5 file after `convert`. The scores were measured on the GPU of an Apple M5 at commit `c630dab`. Our
+model was trained on an RTX 3090 at commit `3daede1`.
+
+The paper reports 96% on PushT. The authors' code plans 50 episodes, with starts from the whole file. From the starts it
+draws with its seed of 42, the published weights scored 90% to 98% here, over six draws of the planner's noise on the
+CPU of the same Apple M5.
+
 ## Train and evaluate
 
 LeWM on the Cube episodes its authors publish, with the settings of their code and paper.
