@@ -29,6 +29,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   `gaussian_distance`, and how evenly their variance is spread, as `isotropy`.
 - `import` turns the weights the LeWM authors publish into a run that `eval`, `results` and `view` read, without
   training. A method of your own can have it too, through the new `import_weights` of `Method`.
+- `eval <run> analysis` reports how well single latent dimensions follow the environment's factors of variation, as
+  `matched_pearson`. `analysis.json` lists the dimension matched to each factor under `matched`.
 
 ## [0.2.0]
 

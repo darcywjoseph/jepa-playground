@@ -564,6 +564,7 @@ function renderAnalysis(el, data, chosen) {
     <section class="tool"><h2>Numbers</h2><table class="nums"><thead><tr><th></th>${P.models.map(m => `<th class="n"><i class="key" style="background:${colour(m.name)}"></i> ${esc(m.name)}</th>`).join('')}<th>What it measures</th></tr></thead>
       <tbody>${[...planRows(P.models.map(m => m.run)).map(([name, get, why]) => [esc(name), m => get(m.run), pct, why]),
         ['state probe R²', m => m.data.metrics.r2, r2f, 'How well a linear map reads the state from the latent of a held-out frame. 1 is exact.'],
+        ['matched Pearson', m => m.data.metrics.matched_pearson, r2f, 'How closely one latent dimension follows each factor of variation, a different one for each. 1 is one factor per dimension. Low beside a high state probe R² means the factors are mixed, which is expected of LeWM.'],
         ...horizons.flatMap(h => { const n = `${h} step${h === 1 ? '' : 's'}`; return [
           [`state probe R² after ${n}`, m => m.data.metrics['rollout_r2_h' + h], r2f, `The same probe on latents rolled out ${n}. It moves with the frames scored, so read the row below.`],
           [`R² lost after ${n}`, m => m.data.metrics['rollout_r2_drop_h' + h], r2f, 'The R² from the true latents of those frames, less the row above. 0 means the rollout lost nothing.']]; }),

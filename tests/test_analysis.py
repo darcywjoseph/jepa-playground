@@ -99,11 +99,40 @@ def test_collapsed_latents_are_far_from_a_standard_normal_and_have_no_isotropy_t
     assert "isotropy" not in found
 
 
+def test_each_named_factor_is_matched_to_the_latent_that_follows_it_on_the_test_frames() -> None:
+    state = torch.rand(200, 3, generator=torch.Generator().manual_seed(0)) * torch.tensor([1.0, 1.0, 2 * math.pi])
+    made = columns(state)
+    # the angle, then y with its sign flipped; no latent follows the speed, which is not a factor.
+    made["latents"] = torch.stack([(state[:, 2] - 1).cos(), -state[:, 0]], dim=1)
+    names = ("y", "speed", "angle")
+    found = analysis.analyse(made, "state", names, 1.0, 40, 1, 5, factor_names=("y", "angle"), angles=("angle",))
+
+    assert found["matched"] == {
+        "y": {"latent": 1, "pearson": pytest.approx(1.0)},
+        "angle": {"latent": 0, "pearson": pytest.approx(1.0)},
+    }
+    assert found["metrics"]["matched_pearson"] == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("held_out", [False, True])
+def test_a_factor_that_does_not_vary_on_one_side_is_named_and_left_out(
+    held_out: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    made = columns(torch.rand(200, 2, generator=torch.Generator().manual_seed(0)))
+    made["state"][made["test"] == held_out, 1] = 0.3
+    found = analysis.analyse(made, "state", ("x", "y"), 1.0, 40, 1, 5, factor_names=("x", "y"))
+
+    assert found["matched"].keys() == {"x"} and found["metrics"]["matched_pearson"] == pytest.approx(1.0)
+    assert "matching no latent to y:" in caplog.text
+
+
 def test_names_that_do_not_fit_the_state_are_replaced_and_a_constant_entry_has_no_score() -> None:
     state = torch.cat([torch.rand(200, 1), torch.full((200, 1), 3.0)], dim=1)
-    found = analysis.analyse(columns(state), "state", ("a", "b", "c"), ridge=1.0, frames=1000, stride=1, goal_offset=5)
+    found = analysis.analyse(columns(state), "state", ("a", "b", "c"), 1.0, 1000, 1, 5, factor_names=("a",))
     assert found["names"] == ["state_0", "state_1"] and found["r2"]["state_1"] is None
     assert "r2_state_1" not in found["metrics"]
+    # which entry the factor was is unknown.
+    assert found["matched"] == {} and "matched_pearson" not in found["metrics"]
 
 
 def test_a_state_that_never_varies_is_refused() -> None:
@@ -199,6 +228,9 @@ def test_the_eval_command_writes_the_analysis_and_a_result(
     assert 0 < len(written["frames"]["episode"]) <= 10
     assert written["settings"]["stride"] == 1  # read from the toy world model's action_block
     assert {"distance_alignment", "linear_dynamics_r2", "smoothness"} <= written["metrics"].keys()
+    pearsons = [pair["pearson"] for pair in written["matched"].values()]
+    assert written["matched"].keys() == {"x", "y"}  # the factors of the toy environment
+    assert written["metrics"]["matched_pearson"] == pytest.approx(sum(pearsons) / 2)
     # no held-out toy episode is long enough to roll out 1000 steps.
     assert {"rollout_r2_h1", "rollout_r2_drop_h1"} <= set(written["metrics"])
     assert "rollout_r2_h1000" not in written["metrics"]

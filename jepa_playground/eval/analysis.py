@@ -1,4 +1,4 @@
-"""State probes, dynamics, geometry, surprise and PCA of a world model's latents, written to analysis.json."""
+"""State probes, matched factors, dynamics, geometry, surprise and PCA of a world model, written to analysis.json."""
 
 import json
 import logging
@@ -11,7 +11,7 @@ from torch import Tensor
 
 from jepa_playground import envs, run, variants
 from jepa_playground.data.episodes import EpisodeDataset, EpisodeSubset
-from jepa_playground.eval import diagnostics, dynamics, geometry, latents, world
+from jepa_playground.eval import diagnostics, dynamics, factors, geometry, latents, world
 from jepa_playground.eval.dynamics import fit_probe, r_squared
 from jepa_playground.world_model import BATCH_SIZE, WorldModel, encode
 
@@ -40,6 +40,8 @@ def analyse(
     frames: int,
     stride: int,
     goal_offset: int,
+    factor_names: tuple[str, ...] = (),
+    angles: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Fits state probes on train frames, scores them, dynamics and geometry on test frames and runs PCA on all.
 
@@ -50,13 +52,17 @@ def analyse(
         frames: max test frames to return, taken at a fixed stride so episodes stay in order.
         stride: rows per model step, for the dynamics metrics.
         goal_offset: how many rows before a goal `dynamics.distance_alignment` looks.
+        factor_names: the state entries `factors.match` finds a latent for. One that does not vary on the train or on
+            the test frames is left out with a warning.
+        angles: those of factor_names that are angles in radians.
 
     Returns:
-        "column", "names", "r2" (per name, None if constant), "metrics" ("r2" mean, "r2_<name>",
-        "effective_rank", "top3_variance", "distance_alignment", "linear_dynamics_r2", "inverse_dynamics_r2",
-        "straightness", "smoothness", "gaussian_distance", "isotropy"; a metric of `dynamics` or `geometry` is left
-        out where it cannot be computed, the action ones without an "action" column), "variance" (ratio per
-        component) and "frames" ("episode", "step", "state", "predicted", "components" per returned frame).
+        "column", "names", "r2" (per name, None if constant), "metrics" ("r2" mean, "r2_<name>", "matched_pearson"
+        mean, "effective_rank", "top3_variance", "distance_alignment", "linear_dynamics_r2", "inverse_dynamics_r2",
+        "straightness", "smoothness", "gaussian_distance", "isotropy"; a metric of `factors`, `dynamics` or `geometry`
+        is left out where it cannot be computed, the action ones without an "action" column), "matched" (per factor,
+        the "latent" matched to it, counted from 0, and their "pearson"), "variance" (ratio per component) and
+        "frames" ("episode", "step", "state", "predicted", "components" per returned frame).
 
     Raises:
         ValueError: if every state entry is constant on the test frames.
@@ -65,6 +71,7 @@ def analyse(
     features, test, state = columns["latents"], columns["test"], columns[column].float()
     if len(names) != state.size(1):
         names = tuple(f"{column}_{index}" for index in range(state.size(1)))
+        factor_names = ()
     predicted = fit_probe(features, state, ~test, ridge)
     scores = {
         name: None if score.isnan() else float(score)
@@ -83,6 +90,14 @@ def analyse(
         "effective_rank": diagnostics.effective_rank(features),
         "top3_variance": float(shares[:3].sum()),
     }
+    varies = (state[test] != state[test][0]).any(dim=0) & (state[~test] != state[~test][0]).any(dim=0)
+    kept = [name for name in factor_names if varies[names.index(name)]]
+    if constant := [name for name in factor_names if name not in kept]:
+        logger.warning(f"matching no latent to {', '.join(constant)}: constant on the train frames or the test frames")
+    entries = [names.index(name) for name in kept]
+    pairs = factors.match(features, state[:, entries], [name in angles for name in kept], test)
+    if pairs:
+        metrics["matched_pearson"] = sum(pearson for _, pearson in pairs) / len(pairs)
     episode, action = columns["episode"], columns.get("action")
     found = {"distance_alignment": dynamics.distance_alignment(features, state, episode, test, goal_offset)}
     if action is not None:
@@ -98,6 +113,7 @@ def analyse(
         "names": list(names),
         "r2": scores,
         "metrics": metrics,
+        "matched": {name: {"latent": pair[0], "pearson": pair[1]} for name, pair in zip(kept, pairs, strict=False)},
         "variance": world.rounded(shares),
         "frames": {
             "episode": columns["episode"][rows].tolist(),
@@ -266,6 +282,8 @@ def run_analysis(
         settings["frames"],
         settings["stride"],
         settings["goal_offset"],
+        env.factors,
+        env.angles,
     )
 
     kept, test_episodes = sorted(set(horizons)), columns["episode"][columns["test"]].unique()
