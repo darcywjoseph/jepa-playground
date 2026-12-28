@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from jepa_playground import results, run
+from jepa_playground.eval.world import wilson
 
 
 def result(seed: int, accuracy: float, lr: float = 0.1, kind: str = "knn") -> dict[str, Any]:
@@ -29,14 +30,70 @@ def test_aggregate_averages_the_seeds_of_one_experiment() -> None:
     assert (row["name"], row["kind"], row["metric"], row["n"]) == ("ijepa", "knn", "accuracy", 3)
     assert row["mean"] == pytest.approx(0.6)
     assert row["std"] == pytest.approx(0.1)
-    assert row["half_width"] == pytest.approx(4.303 * 0.1 / 3**0.5)
+    half = 4.303 * 0.1 / 3**0.5
+    assert (row["low"], row["high"], row["episodes"]) == (pytest.approx(0.6 - half), pytest.approx(0.6 + half), None)
 
 
 def test_aggregate_keeps_apart_results_that_differ_in_more_than_the_run_section() -> None:
     rows = results.aggregate([result(0, 0.5), result(1, 0.6, lr=0.2), result(2, 0.7, kind="linear")])
 
     assert [row["n"] for row in rows] == [1, 1, 1]
-    assert all(row["std"] is None and row["half_width"] is None for row in rows)
+    assert all(row["std"] is None and row["low"] is None and row["high"] is None for row in rows)
+
+
+def planned(seed: int, outcomes: list[tuple[bool, bool]]) -> dict[str, Any]:
+    """Returns the result of planning episodes, each given as (whether it starts at its goal, whether it succeeds)."""
+
+    others = [success for solved, success in outcomes if not solved]
+    metrics = {
+        "success_rate": statistics.fmean(success for _, success in outcomes),
+        "solved_at_start": statistics.fmean(solved for solved, _ in outcomes),
+        "success_rate_unsolved": statistics.fmean(others),
+        "seconds": 3.0,
+    }
+    episodes = [
+        {"episode": index, "step": 0, "solved_at_start": solved, "success": success}
+        for index, (solved, success) in enumerate(outcomes)
+    ]
+    return {**result(seed, 0.0, kind="plan"), "metrics": metrics, "episodes": episodes}
+
+
+# 10 of 60 episodes start at their goal, and all of those and 35 of the others succeed.
+SIXTY = [(True, True)] * 10 + [(False, True)] * 35 + [(False, False)] * 15
+
+
+def test_the_rates_of_one_planning_run_have_the_wilson_interval_of_their_episodes() -> None:
+    rows = {row["metric"]: row for row in results.aggregate([planned(0, SIXTY)])}
+
+    assert {metric: row["episodes"] for metric, row in rows.items()} == {
+        "success_rate": 60,
+        "solved_at_start": 60,
+        "success_rate_unsolved": 50,
+        "seconds": None,
+    }
+    for metric, successes in (("success_rate", 45), ("solved_at_start", 10), ("success_rate_unsolved", 35)):
+        assert (rows[metric]["low"], rows[metric]["high"]) == wilson(successes, rows[metric]["episodes"])
+    assert rows["success_rate_unsolved"]["low"] == pytest.approx(0.562, abs=5e-4)
+    assert (rows["seconds"]["low"], rows["seconds"]["high"]) == (None, None)
+
+
+def test_one_planning_run_that_does_not_list_its_episodes_has_no_interval() -> None:
+    one = planned(0, SIXTY)
+    del one["episodes"]
+
+    rows = results.aggregate([one])
+
+    assert all((row["low"], row["high"], row["episodes"]) == (None, None, None) for row in rows)
+
+
+def test_the_interval_of_several_planning_runs_is_over_their_seeds_and_may_pass_one() -> None:
+    all_but_one = [(False, True)] * 49 + [(False, False)]
+    rows = results.aggregate([planned(0, all_but_one), planned(1, [(False, True)] * 50)])
+
+    row = next(row for row in rows if row["metric"] == "success_rate")
+    half = 12.706 * statistics.stdev([0.98, 1.0]) / 2**0.5
+    assert (row["low"], row["high"], row["episodes"]) == (pytest.approx(0.99 - half), pytest.approx(0.99 + half), None)
+    assert row["high"] > 1
 
 
 @pytest.mark.parametrize(
@@ -160,8 +217,8 @@ def test_cli_prints_one_row_for_three_seeds(
     results.main()
 
     header, row = capsys.readouterr().out.splitlines()
-    assert header.split() == ["run", "kind", "metric", "n", "mean", "std", "±95%"]
-    assert row.split() == ["ijepa", "knn", "accuracy", "3", "0.6", "0.1", "0.2484"]
+    assert header.split() == ["run", "kind", "metric", "n", "mean", "std", "low", "high"]
+    assert row.split() == ["ijepa", "knn", "accuracy", "3", "0.6", "0.1", "0.3516", "0.8484"]
 
 
 @pytest.mark.parametrize(
@@ -225,6 +282,17 @@ def trained(config: dict[str, Any], seed: int = 0, accuracy: float = 0.5, **data
             section = section.setdefault(part, {})
         section[name] = value
     return {**result(seed, accuracy), "config": nested, "data": {"k": 20, **data}}
+
+
+def test_the_table_says_what_the_interval_of_one_planning_run_covers(printed: Printed) -> None:
+    lines = printed([planned(0, SIXTY)])
+
+    assert lines[0] == ["run", "kind", "metric", "n", "mean", "std", "low", "high"]
+    assert ["ijepa_s0", "plan", "success_rate_unsolved", "1", "0.7", "-", "0.5625", "0.809"] in lines
+    assert ["ijepa_s0", "plan", "seconds", "1", "3", "-", "-", "-"] in lines
+    note = ["The interval of a row with n = 1 covers the episodes drawn, not another training seed."]
+    assert lines[-1] == note
+    assert note not in printed([planned(0, SIXTY), planned(1, SIXTY)])
 
 
 def test_rows_sort_by_the_settings_with_numbers_by_size_and_each_holds_its_own_mean(printed: Printed) -> None:
@@ -460,7 +528,7 @@ def test_each_kind_of_snapshot_result_shows_its_own_steps_by_size(snapshots: Sna
 
     found = rows(path)
 
-    assert list(found[0]) == ["run", "kind", "metric", "step", "n", "mean", "std", "±95%"]
+    assert list(found[0]) == ["run", "kind", "metric", "step", "n", "mean", "std", "low", "high"]
     assert [(row["kind"], row["step"], float(row["mean"])) for row in found] == [
         *(("knn", str(step), value(step)) for step in (8, 16, 100)),
         ("linear", "16", value(16, kind="linear")),
@@ -606,7 +674,7 @@ def test_experiments_and_evaluations_that_differ_keep_a_curve_each(
 
     table, *notes = capsys.readouterr().out.split("\n\n")
     header, *lines = (line.split() for line in table.splitlines())
-    assert header == ["run", "lr", "kind", "metric", "step", "n", "mean", "std", "±95%"]
+    assert header == ["run", "lr", "kind", "metric", "step", "n", "mean", "std", "low", "high"]
     assert [(line[1], line[4], line[5]) for line in lines] == [
         *(("0.1", "8", "2"), ("0.1", "100", "2"), ("0.2", "8", "1")),
         *(("0.2", "8", "1"), ("0.2", "100", "1")),

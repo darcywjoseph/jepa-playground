@@ -5,9 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Breaking
+
+- The table of `results` has the ends of the 95% interval in columns `low` and `high`, in place of its half-width in
+  `±95%`. The rows of `results.aggregate` and of the viewer's `/api/results` have `low`, `high` and `episodes` in place
+  of `half_width`.
+
 ### Added
 
 - The result file of `plan` lists the episodes it planned, each with its start and whether it succeeded.
+- The rates of a single planning run have a 95% Wilson interval, which covers the episodes drawn and not another
+  training seed. `eval <run> plan` prints that of `success_rate`, and `results` and the viewer show it too.
 
 ## [0.2.0]
 

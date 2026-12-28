@@ -1,6 +1,7 @@
 """World-model evaluation: planning success, rollout error, a probe of the state, and what a run logs as it trains."""
 
 import logging
+import math
 import pathlib
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -161,6 +162,16 @@ def plan_episodes(
             {"episode": int(episode), "step": step, "solved_at_start": bool(at_goal), "success": bool(reached)}
         )
     return metrics, planned
+
+
+def wilson(successes: int, n: int) -> tuple[float, float]:
+    """Returns the 95% Wilson score interval of a rate of successes out of n."""
+
+    z, rate = 1.959964, successes / n
+    centre = (rate + z**2 / (2 * n)) / (1 + z**2 / n)
+    half = z * math.sqrt(rate * (1 - rate) / n + z**2 / (4 * n**2)) / (1 + z**2 / n)
+    # exact at the ends, where rounding would leave a bound just off 0 or 1.
+    return 0.0 if successes == 0 else centre - half, 1.0 if successes == n else centre + half
 
 
 @torch.no_grad()
