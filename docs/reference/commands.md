@@ -220,17 +220,18 @@ Usage:
     jepa-playground eval <run_dir> rollout [horizon=5 ...]
     jepa-playground eval <run_dir> state_probe [ridge=1.0 env=pusht ...]
     jepa-playground eval <run_dir> analysis [episodes=200 frames=2000 env=pusht ...]
+    jepa-playground eval <run_dir> agreement other=<run_dir> [episodes=200 ridge=1.0 ...]
 
 The first runs kNN and linear probes on frozen features. The others need a world model: plan measures how often
 planning reaches a goal taken from held-out episodes and how many starts are there already, rollout the error of
 imagined latents by horizon, and state_probe how well a linear map reads the state from a latent. analysis writes state
-probes and PCA of the latents for the viewer. Any setting of the task or of its planner can be replaced. env= is needed
-only when the run's config does not name its environment. A planner other than the default writes
-result-plan-<planner>.json. planner=grad keeps the gradients of every candidate in memory, so lower samples= or
-episodes= if it runs out.
+probes and PCA of the latents for the viewer. agreement compares the latents of the run with those of the run in other=
+on the same held-out frames. Any setting of the task or of its planner can be replaced. env= is needed only when the
+run's config does not name its environment. A planner other than the default writes result-plan-<planner>.json.
+planner=grad keeps the gradients of every candidate in memory, so lower samples= or episodes= if it runs out.
 
-checkpoint=<step> with any of these evaluates the snapshot at that step, and checkpoint=all every snapshot of the run,
-where logging.snapshot_every kept some. If a V-JEPA 2 run has the step in both phases, phase= says which; with
+checkpoint=<step> with any task but agreement evaluates the snapshot at that step, and checkpoint=all every snapshot of
+the run, where logging.snapshot_every kept some. If a V-JEPA 2 run has the step in both phases, phase= says which; with
 checkpoint=all it keeps to one. The result goes to snapshots/<step>/result-<kind>.json, or snapshots/<phase>-<step>/,
 and its checkpoint_step is the step. The images for the viewer are only made without checkpoint=. A snapshot that
 fails does not stop checkpoint=all: the others are still evaluated, and the command ends with an error that names it. A
@@ -238,8 +239,8 @@ result the chosen snapshots had before is moved to result-<kind>.json.old until 
 
 positional arguments:
   run_dir               a run directory, e.g. runs/ijepa_cifar10
-  task                  probe=knn,linear (default), or plan, rollout, state_probe or analysis,
-                        each followed by settings as key=value; checkpoint=<step> or
+  task                  probe=knn,linear (default), or plan, rollout, state_probe, analysis or
+                        agreement, each followed by settings as key=value; checkpoint=<step> or
                         checkpoint=all evaluates snapshots, phase= those of one phase
 
 options:

@@ -5,7 +5,7 @@
 | Field | Holds |
 | --- | --- |
 | `schema` | `SCHEMA` |
-| `kind` | what was measured: `knn`, `linear`, `plan`, `rollout`, `state_probe`, `analysis`, `bench` or `bench-env` |
+| `kind` | what was measured: `knn`, `linear`, `plan`, `rollout`, `state_probe`, `analysis`, `agreement`, `bench` or `bench-env` |
 | `metrics` | the numbers measured |
 | `config` | the config of the run, in full |
 | `data` | the settings of the evaluation, and the checkpoint it read |

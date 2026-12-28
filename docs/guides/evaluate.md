@@ -15,6 +15,7 @@ The tasks, and the methods each can evaluate, are:
 | `rollout` | LeWM, V-JEPA 2-AC | `result-rollout.json` |
 | `state_probe` | LeWM, V-JEPA 2-AC | `result-state_probe.json` |
 | `analysis` | LeWM, V-JEPA 2-AC | `result-analysis.json`, `analysis.json` |
+| `agreement` | LeWM, V-JEPA 2-AC | `result-agreement.json` |
 
 Settings follow the task as `key=value`. The main ones and their defaults are:
 
@@ -26,8 +27,17 @@ Settings follow the task as `key=value`. The main ones and their defaults are:
 | `rollout` | `horizon=5 windows=500 seed=0` |
 | `state_probe` | `windows=2000 test_fraction=0.2 ridge=1.0 seed=0` |
 | `analysis` | `episodes=200 test_fraction=0.2 frames=2000 horizons=1,8,16 windows=500 goal_offset=25 ridge=1.0 seed=0` |
+| `agreement` | `other=<run> episodes=200 test_fraction=0.2 ridge=1.0 seed=0` |
 
-The last four tasks use episodes held out of training, so the dataset of a LeWM run must still be at its `data.path`. If that file name does not contain the name of exactly one environment, add `env=` to every task except `rollout`.
+The last five tasks use episodes held out of training, so the dataset of a LeWM run must still be at its `data.path`. If that file name does not contain the name of exactly one environment, add `env=` to every task except `rollout` and `agreement`.
+
+`agreement` compares the latents of two runs on the same held-out frames, and `other=` names the second run. For example, to see how alike two seeds of LeWM are:
+
+```bash
+jepa-playground eval runs/lewm_pusht_s0 agreement other=runs/lewm_pusht_s1
+```
+
+Both runs must hold out the same frames. For LeWM that means the same dataset, `data.split_seed` and `data.test_fraction`.
 
 Note: V-JEPA and V-JEPA 2 can be probed only if they trained with `data.test_fraction` above 0.
 
@@ -53,7 +63,7 @@ The interval after `success_rate` is a 95% Wilson interval. It says how far the 
 
 ## Snapshots
 
-Train with `logging.snapshot_every=1` to keep the weights after every epoch. Then evaluate one step, or all of them, with any task:
+Train with `logging.snapshot_every=1` to keep the weights after every epoch. Then evaluate one step, or all of them, with any task except `agreement`:
 
 ```bash
 jepa-playground eval runs/ijepa_cifar10 checkpoint=195
