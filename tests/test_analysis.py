@@ -114,23 +114,16 @@ def test_each_named_factor_is_matched_to_the_latent_that_follows_it_on_the_test_
     assert found["metrics"]["matched_pearson"] == pytest.approx(1.0)
 
 
-@pytest.mark.parametrize("side", ["train", "test"])
+@pytest.mark.parametrize("held_out", [False, True])
 def test_a_factor_that_does_not_vary_on_one_side_is_named_and_left_out(
-    side: str, caplog: pytest.LogCaptureFixture
+    held_out: bool, caplog: pytest.LogCaptureFixture
 ) -> None:
     made = columns(torch.rand(200, 2, generator=torch.Generator().manual_seed(0)))
-    made["state"] = made["state"].clone()
-    made["state"][made["test"] if side == "test" else ~made["test"], 1] = 0.3
+    made["state"][made["test"] == held_out, 1] = 0.3
     found = analysis.analyse(made, "state", ("x", "y"), 1.0, 40, 1, 5, factor_names=("x", "y"))
 
     assert found["matched"].keys() == {"x"} and found["metrics"]["matched_pearson"] == pytest.approx(1.0)
     assert "matching no latent to y:" in caplog.text
-
-
-def test_an_environment_without_factors_has_no_matching_metric() -> None:
-    state = torch.rand(200, 2, generator=torch.Generator().manual_seed(0))
-    found = analysis.analyse(columns(state), "state", ("x", "y"), ridge=1.0, frames=40, stride=1, goal_offset=5)
-    assert found["matched"] == {} and "matched_pearson" not in found["metrics"]
 
 
 def test_names_that_do_not_fit_the_state_are_replaced_and_a_constant_entry_has_no_score() -> None:
@@ -138,7 +131,8 @@ def test_names_that_do_not_fit_the_state_are_replaced_and_a_constant_entry_has_n
     found = analysis.analyse(columns(state), "state", ("a", "b", "c"), 1.0, 1000, 1, 5, factor_names=("a",))
     assert found["names"] == ["state_0", "state_1"] and found["r2"]["state_1"] is None
     assert "r2_state_1" not in found["metrics"]
-    assert found["matched"] == {}  # which entry the factor was is unknown
+    # which entry the factor was is unknown.
+    assert found["matched"] == {} and "matched_pearson" not in found["metrics"]
 
 
 def test_a_state_that_never_varies_is_refused() -> None:
