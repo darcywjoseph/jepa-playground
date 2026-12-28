@@ -48,18 +48,18 @@ Note: V-JEPA and V-JEPA 2 can be probed only if they trained with `data.test_fra
 To evaluate a world model by planning, with the default planner and then with random plans:
 
 ```bash
-jepa-playground eval runs/lewm_pusht plan
-jepa-playground eval runs/lewm_pusht plan planner=random
+jepa-playground eval runs/lewm_pusht plan episodes=200
+jepa-playground eval runs/lewm_pusht plan planner=random episodes=200
 ```
 
 This will print the below:
 
 ```text
-plan: success_rate 0.96 (95% interval 0.8654 to 0.989), solved_at_start 0, success_rate_unsolved 0.96, wrote runs/lewm_pusht/result-plan.json
-plan: success_rate 0 (95% interval 0 to 0.07135), solved_at_start 0, success_rate_unsolved 0, wrote runs/lewm_pusht/result-plan-random.json
+plan: success_rate 0.915 (95% interval 0.8681 to 0.9463), solved_at_start 0.005, success_rate_unsolved 0.9146, wrote runs/lewm_pusht/result-plan.json
+plan: success_rate 0.06 (95% interval 0.03465 to 0.1019), solved_at_start 0.005, success_rate_unsolved 0.05528, wrote runs/lewm_pusht/result-plan-random.json
 ```
 
-The interval after `success_rate` is a 95% Wilson interval. It says how far the rate could move with other episodes, and nothing about a model trained with another seed or another draw of the planner's noise. To narrow it, plan more episodes with `episodes=200`.
+The interval after `success_rate` is a 95% Wilson interval. It says how far the rate could move with other episodes, and nothing about a model trained with another seed or another draw of the planner's noise. `episodes` is 50 by default, and more episodes narrow it. These two lines are from 200 held-out starts of the authors' PushT data with `seed=42`, on an Apple M5 (`mps`), the first at commit `c630dab` and the second at `caa4b68`.
 
 `goal_offset_steps` and `eval_budget` count environment steps. `horizon` and `receding_horizon` count model actions, each of which is `data.frameskip` environment steps in LeWM. [The planners](../reference/parts.md#planner) add settings of their own, such as `samples=300 iterations=30 topk=30` for `cem`. `grad` keeps the gradients of every candidate, so lower `samples` or `episodes` if it runs out of memory.
 
