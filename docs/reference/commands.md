@@ -22,7 +22,7 @@ options:
   eval       evaluate a run: probes, planning, rollouts, latent analysis
   bench      time the model step, a log step and the data loader
   bench-env  time environment steps, with and without rendering
-  results    print the table of result files
+  results    print the table of result files, or compare two planning results
   view       open the web viewer on a directory of runs
 ```
 
@@ -321,24 +321,28 @@ options:
 ## results
 
 ```text
-usage: jepa-playground results [-h] paths [paths ...]
+usage: jepa-playground results [-h] [--paired a b] [paths ...]
 
 A table of result files, averaged over the runs that differ only by seed, with a column per setting that differs.
 
 Usage:
     jepa-playground results runs/
     jepa-playground results runs/*/snapshots
+    jepa-playground results --paired runs/a/result-plan.json runs/b/result-plan.json
 
 The second reads the results of snapshots, which eval writes with checkpoint=, and has a row per training step: the mean
 over the seeds measured at that step, with n saying how many. Without max_steps there is a row per epoch instead, at the
 mean step of its seeds. The result of a finished run given with them is in a row of its own, marked (final).
 
+The third compares two planning results from the same starts, episode by episode, in place of the table.
+
 positional arguments:
-  paths       run directories, the directory that holds them, or result files, e.g. runs/; for the
-              results at each step, the snapshots folders of runs, e.g. runs/*/snapshots
+  paths         run directories, the directory that holds them, or result files, e.g. runs/; for
+                the results at each step, the snapshots folders of runs, e.g. runs/*/snapshots
 
 options:
-  -h, --help  show this help message and exit
+  -h, --help    show this help message and exit
+  --paired a b  two result files of plan with the same starts, to compare episode by episode
 ```
 
 ## view
