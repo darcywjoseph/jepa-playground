@@ -48,26 +48,34 @@ The published Cube weights are refused, because their action encoder has another
 
 ## Scores on PushT
 
-The table below compares the published PushT weights with a model trained here with `lewm/pusht_LeWM`, for 10 epochs and
-with one seed. Both planned from the same 200 starts, all in episodes that our model did not train on. The published
-weights did, as explained above.
+The published PushT weights are compared here with a model trained with `lewm/pusht_LeWM`, for 10 epochs and with one
+seed. Both planned from the same 200 starts, all in episodes that our model did not train on. The published weights did,
+as explained above.
 
-| Weights | Trained on these episodes | Success rate | 95% interval |
-| --- | --- | --- | --- |
-| Published | yes | 87% | 81.6% to 91.0% |
-| Our model | no | 91.5% | 86.8% to 94.6% |
+There are two copies of the dataset. The file that the [data guide](../guides/data.md) downloads holds JPEG frames. The
+authors' HDF5 file after `convert` holds PNG frames, and our model was trained on that one. The planner's noise also
+moves the scores, and each device draws it differently from the same seed. The table below has one comparison per row,
+with 95% intervals in brackets. "Solved alone" counts the episodes that only our model solved, then those that only the
+published weights solved, and p is from the exact McNemar test on them.
 
-Our model solved 19 episodes that the published weights did not, and they solved 10 that it did not (exact McNemar
-p = 0.14). These numbers move with the planner's noise, which each device draws differently from the same seed. With
-`--device cpu` the same 200 starts gave 95% for our model and 88% for the published weights, with 19 and 5 solved alone
-(p = 0.007). Our model did better in both, but it is one training seed, which says little about the two recipes.
+| Frames | Device | Our model | Published | Difference in points | Solved alone | p |
+| --- | --- | --- | --- | --- | --- | --- |
+| PNG | `mps` | 91.5% (86.8 to 94.6) | 87% (81.6 to 91.0) | 4.5 (-0.9 to 10.1) | 19 and 10 | 0.14 |
+| JPEG | `mps` | 93% (88.6 to 95.8) | 90.5% (85.6 to 93.8) | 2.5 (-2.2 to 7.4) | 13 and 8 | 0.38 |
+| PNG | `cpu` | 95% (91.0 to 97.3) | 88% (82.8 to 91.8) | 7 (2.2 to 12.2) | 19 and 5 | 0.007 |
 
-Both were scored with `eval <run> plan episodes=200` and otherwise the default settings: a goal 25 steps ahead, a budget
-of 50 steps, `seed=42`, and `cem` with 300 samples and 30 iterations. The authors' evaluation config for PushT has the
-same goal, budget and search. For other environments the paper gives other settings, such as 10 iterations. The dataset
-is the authors' HDF5 file after `convert`. The scores were measured on the GPU of an Apple M5 at commit `c630dab`. Our
-model was trained on an RTX 3090 at commit `3daede1`.
+Our model did better in all three, but only the last difference is clear of zero. It is also one training seed, which
+says little about the two recipes.
 
-The paper reports 96% on PushT. The authors' code plans 50 episodes, with starts from the whole file. From the starts it
-draws with its seed of 42, the published weights scored 90% to 98% here, over six draws of the planner's noise on the
-CPU of the same Apple M5.
+The `mps` rows are from `eval <run> plan episodes=200` at commit `c630dab`, with otherwise the default settings: a goal
+25 steps ahead, a budget of 50 steps, `seed=42`, and `cem` with 300 samples and 30 iterations. The `cpu` row has the
+same settings, but a script that calls the same planning code produced it. On 50 episodes of our model, the script and
+`eval --device cpu` solved and failed the same ones. All three were run on an Apple M5. Our model was trained on an RTX
+3090 with the training code of commit `c9b0aa6`.
+
+The authors' evaluation config for PushT has the same goal, budget and search. For other environments the paper gives
+other settings, such as 10 iterations.
+
+The paper reports 96.0 ± 2.83 on PushT. The authors' code plans 50 episodes, with starts from the whole file. From the
+starts it draws with its seed of 42, the published weights scored 90% to 98% here, over six draws of the planner's noise
+on the CPU of the same Apple M5. These too came from a script around the same planning code.
