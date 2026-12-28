@@ -520,7 +520,7 @@ def _paired_text(files: list[pathlib.Path]) -> str:
     if list(map(start, a)) != list(map(start, b)):
         raise ValueError(
             "the two results cannot be paired, because their episodes start from different places. They were probably "
-            "planned with a different `episodes` or `seed`."
+            "planned with a different `episodes` or `seed`, or on different held-out data."
         )
 
     found = paired(a, b)

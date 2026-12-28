@@ -338,7 +338,7 @@ def test_swapping_two_planning_results_flips_the_sign_and_keeps_p(compared: Comp
     "change, message",
     [
         ({"episodes": None}, "b.json lists no planned episodes."),
-        ({"start": 3}, "planned with a different `episodes` or `seed`."),
+        ({"start": 3}, "planned with a different `episodes` or `seed`, or on different held-out data."),
         ({"without_one": "a"}, "their episodes start from different places."),
         ({"without_one": "b"}, "their episodes start from different places."),
         ({"env": "pusht"}, "they differ in env (toy and pusht)."),
