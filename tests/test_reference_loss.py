@@ -305,7 +305,7 @@ NO_LEWM_PROJECTOR = [each for each in LEWM_SIZES if not each.startswith("model.p
 FEW_SLICES = "loss.sigreg_num_slices=5"
 LEWM_SETTINGS = {
     "shipped": [*LEWM_SIZES, FEW_SLICES],
-    "tworoom": [*LEWM_SIZES, FEW_SLICES, "views.num_frames=2"],
+    "two-frames": [*LEWM_SIZES, FEW_SLICES, "views.num_frames=2"],
     "context": [*LEWM_SIZES, FEW_SLICES, "loss.regularizer_input=context"],
     "stopgrad": [*LEWM_SIZES, "loss.regularizer=vicreg", "loss.target=stopgrad", "loss.prediction=l1"],
     "normalized": [
