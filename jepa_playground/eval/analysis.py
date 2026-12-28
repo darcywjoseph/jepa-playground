@@ -82,13 +82,6 @@ def analyse(
         raise ValueError(f"the {column} column is constant on the test frames.")
     components, shares = diagnostics.principal_components(features, COMPONENTS)
 
-    varies = (state[test] != state[test][0]).any(dim=0) & (state[~test] != state[~test][0]).any(dim=0)
-    kept = [name for name in factor_names if varies[names.index(name)]]
-    if constant := [name for name in factor_names if name not in kept]:
-        logger.warning(f"matching no latent to {', '.join(constant)}: constant on the train frames or the test frames")
-    entries, angular = [names.index(name) for name in kept], torch.tensor([name in angles for name in kept])
-    pairs = factors.match(features, state[:, entries], angular, test)
-
     rows = test.nonzero().flatten()
     rows = rows[:: max(1, math.ceil(len(rows) / frames))]
     metrics = {
@@ -97,6 +90,12 @@ def analyse(
         "effective_rank": diagnostics.effective_rank(features),
         "top3_variance": float(shares[:3].sum()),
     }
+    varies = (state[test] != state[test][0]).any(dim=0) & (state[~test] != state[~test][0]).any(dim=0)
+    kept = [name for name in factor_names if varies[names.index(name)]]
+    if constant := [name for name in factor_names if name not in kept]:
+        logger.warning(f"matching no latent to {', '.join(constant)}: constant on the train frames or the test frames")
+    entries = [names.index(name) for name in kept]
+    pairs = factors.match(features, state[:, entries], [name in angles for name in kept], test)
     if pairs:
         metrics["matched_pearson"] = sum(pearson for _, pearson in pairs) / len(pairs)
     episode, action = columns["episode"], columns.get("action")
