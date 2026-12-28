@@ -134,9 +134,9 @@ def aggregate(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     Returns:
         One row per group and metric: {"name", "kind", "metric", "n", "mean", "std", "low", "high", "episodes"}. n
         counts the results that record the metric and std is their sample standard deviation, None for n = 1. For
-        several seeds, low and high are the 95% Student t interval of the mean and episodes is None. For one run of
-        plan, they are the 95% Wilson interval of the rate and episodes is the number of episodes it is taken over.
-        For any other single run, all three are None.
+        several seeds, low and high are the 95% Student t interval of the mean and episodes is None. For the
+        success_rate and success_rate_unsolved of one run of plan, they are the 95% Wilson interval of the rate and
+        episodes is the number of episodes it is taken over. For any other metric of one run, all three are None.
     """
 
     return [row for group in _group(results) for row in _average(group)]
@@ -153,12 +153,11 @@ def _name(group: list[dict[str, Any]]) -> str:
 
 
 def _outcomes(result: dict[str, Any], metric: str) -> list[bool]:
-    """Returns the outcomes of the planned episodes that metric is the rate of, or [] for any other metric."""
+    """Returns whether each episode that metric is the success rate of succeeded, or [] for any other metric."""
 
     episodes = result.get("episodes", [])
     return {
         "success_rate": [episode["success"] for episode in episodes],
-        "solved_at_start": [episode["solved_at_start"] for episode in episodes],
         "success_rate_unsolved": [episode["success"] for episode in episodes if not episode["solved_at_start"]],
     }.get(metric, [])
 
