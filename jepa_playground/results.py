@@ -3,13 +3,17 @@
 Usage:
     jepa-playground results runs/
     jepa-playground results runs/*/snapshots
+    jepa-playground results --paired runs/a/result-plan.json runs/b/result-plan.json
 
 The second reads the results of snapshots, which eval writes with checkpoint=, and has a row per training step: the mean
 over the seeds measured at that step, with n saying how many. Without max_steps there is a row per epoch instead, at the
 mean step of its seeds. The result of a finished run given with them is in a row of its own, marked (final).
+
+The third compares two planning results from the same starts, episode by episode, in place of the table.
 """
 
 import argparse
+import collections
 import itertools
 import json
 import math
@@ -38,6 +42,20 @@ CHECKPOINT_KEYS = {"snapshot", "checkpoint_epoch", "checkpoint_step", "checkpoin
 STEP_COLUMNS = ("phase", "step")
 # the machine and the logging of a run, which a resume may change. If they differ, the lines under the table say so.
 WITHOUT_COLUMN = RESUME_MAY_CHANGE - {"data.data_dir"}
+# what two planning results must share to be compared episode by episode; the model and the planner may differ.
+PAIRED_SETTINGS = ("env", "goal_offset_steps", "eval_budget")
+
+
+def _load(file: pathlib.Path) -> dict[str, Any]:
+    """Returns the result in file, refused as `load_results` says."""
+
+    result = json.loads(file.read_text())
+    if not isinstance(result, dict) or result.get("schema") != run.SCHEMA:
+        raise ValueError(f"{file} is not a {run.SCHEMA} result file.")
+    wrong = [name for name, value in result["metrics"].items() if not isinstance(value, int | float)]
+    if wrong:
+        raise ValueError(f"{file} has a metric that is not a number: {', '.join(wrong)}.")
+    return result
 
 
 def load_results(paths: list[pathlib.Path]) -> list[dict[str, Any]]:
@@ -54,16 +72,7 @@ def load_results(paths: list[pathlib.Path]) -> list[dict[str, Any]]:
             files += sorted(path.glob("result-*.json")) or sorted(path.glob("*/result-*.json"))
         else:
             files.append(path)
-    results = []
-    for file in files:
-        result = json.loads(file.read_text())
-        if not isinstance(result, dict) or result.get("schema") != run.SCHEMA:
-            raise ValueError(f"{file} is not a {run.SCHEMA} result file.")
-        wrong = [name for name, value in result["metrics"].items() if not isinstance(value, int | float)]
-        if wrong:
-            raise ValueError(f"{file} has a metric that is not a number: {', '.join(wrong)}.")
-        results.append(result)
-    return results
+    return [_load(file) for file in files]
 
 
 def _runs_without_results(paths: list[pathlib.Path]) -> list[pathlib.Path]:
@@ -436,20 +445,126 @@ def _notes(alike: list[list[list[dict[str, Any]]]], columns: list[str], without:
     return [*notes, "\n".join(ranges)] if ranges else notes
 
 
+def paired(a: list[dict[str, Any]], b: list[dict[str, Any]]) -> dict[str, float]:
+    """Compares two planning results on the same starts, by the episodes that only one of them solves.
+
+    The p value is that of the two-sided exact McNemar test. The interval is method 10 of "Improved confidence intervals
+    for the difference between binomial proportions based on paired data" (Newcombe, 1998).
+
+    Both take the trained models and the planner's noise as given, so a small p does not say that one recipe beats the
+    other: another training seed or another draw of the noise can turn it around. A large p may only mean that few
+    episodes tell the two apart.
+
+    Args:
+        a: the "episodes" of one result.
+        b: those of the other, in the same order.
+
+    Returns:
+        {"rate_a", "rate_b", "difference", "low", "high", "only_a", "only_b", "n", "p"}. difference is rate_a - rate_b,
+        low and high are the ends of its 95% interval, and only_a and only_b count the episodes solved by one alone.
+    """
+
+    n = len(a)
+    counts = collections.Counter((one["success"], other["success"]) for one, other in zip(a, b, strict=True))
+    both, only_a, only_b, neither = (counts[x, y] for x, y in itertools.product((True, False), repeat=2))
+    solved_a, solved_b = both + only_a, both + only_b
+    rate_a, rate_b, difference = solved_a / n, solved_b / n, (only_a - only_b) / n
+    (low_a, high_a), (low_b, high_b) = wilson(solved_a, n), wilson(solved_b, n)
+
+    # the correlation of the two outcomes, with the paper's continuity correction where it is positive.
+    covariance: float = both * neither - only_a * only_b
+    if covariance > 0:
+        covariance = max(covariance - n / 2, 0)
+    scale = math.sqrt(solved_a * (n - solved_a) * solved_b * (n - solved_b))
+    phi = covariance / scale if scale else 0.0
+
+    def combined(x: float, y: float) -> float:
+        return math.sqrt(x**2 - 2 * phi * x * y + y**2)
+
+    alone = only_a + only_b
+    tail = sum(math.comb(alone, k) for k in range(min(only_a, only_b) + 1)) / 2**alone
+    return {
+        "rate_a": rate_a,
+        "rate_b": rate_b,
+        "difference": difference,
+        "low": difference - combined(rate_a - low_a, high_b - rate_b),
+        "high": difference + combined(high_a - rate_a, rate_b - low_b),
+        "only_a": only_a,
+        "only_b": only_b,
+        "n": n,
+        "p": min(1.0, 2 * tail),
+    }
+
+
+def _paired_text(files: list[pathlib.Path]) -> str:
+    """Returns what `paired` finds for two result files of plan, as text.
+
+    Raises:
+        ValueError: if a file lists no episodes, or the two differ in their starts or in PAIRED_SETTINGS.
+    """
+
+    results = [_load(file) for file in files]
+    for file, result in zip(files, results, strict=True):
+        if not result.get("episodes"):
+            raise ValueError(f"{file} lists no planned episodes. `eval <run> plan` writes a result that does.")
+    first, second = (result["data"] for result in results)
+    differing = [key for key in PAIRED_SETTINGS if first[key] != second[key]]
+    if differing:
+        values = ", ".join(f"{key} ({first[key]} and {second[key]})" for key in differing)
+        raise ValueError(f"the two results cannot be paired, because they differ in {values}.")
+
+    def start(episode: dict[str, Any]) -> tuple[int, int]:
+        return episode["episode"], episode["step"]
+
+    a, b = (sorted(result["episodes"], key=start) for result in results)
+    if list(map(start, a)) != list(map(start, b)):
+        raise ValueError(
+            "the two results cannot be paired, because their episodes start from different places. They were probably "
+            "planned with a different `episodes` or `seed`, or on different held-out data."
+        )
+
+    found = paired(a, b)
+    lines = [["", "result", "success_rate", "solved alone"]]
+    for name, file in zip("ab", files, strict=True):
+        lines.append([name, str(file), f"{found[f'rate_{name}']:.4g}", str(found[f"only_{name}"])])
+    return "\n\n".join(
+        [
+            _align(lines),
+            f"a - b: {found['difference']:.4g} (95% interval {found['low']:.4g} to {found['high']:.4g})\n"
+            f"p = {found['p']:.4g} (exact McNemar test, {found['n']} episodes)",
+            "This compares the two results on these starts, with one draw of the planner's noise, since `seed` sets "
+            "both.\nTo compare two recipes, train several seeds of each and read the table that results prints without "
+            "--paired.",
+        ]
+    )
+
+
 def main() -> None:
-    """Prints the table of the result files in the given run directories."""
+    """Prints the table of the result files in the given run directories, or the comparison of two of them."""
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument(
+    given = parser.add_mutually_exclusive_group(required=True)
+    given.add_argument(
         "paths",
-        nargs="+",
+        nargs="*",
+        default=[],
         type=pathlib.Path,
         help="run directories, the directory that holds them, or result files, e.g. runs/; for the results at each "
         "step, the snapshots folders of runs, e.g. runs/*/snapshots",
     )
+    given.add_argument(
+        "--paired",
+        nargs=2,
+        type=pathlib.Path,
+        metavar=("a", "b"),
+        help="two result files of plan with the same starts, to compare episode by episode",
+    )
     args = parser.parse_args()
 
     try:
+        if args.paired:
+            print(_paired_text(args.paired))
+            return
         results = load_results(args.paths)
     except (OSError, ValueError) as error:
         parser.error(str(error))
