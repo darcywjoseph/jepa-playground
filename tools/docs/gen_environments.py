@@ -127,11 +127,14 @@ def specification(name: str, env: Any) -> str:
         values = zip(entry.state_names, entry.goal_state, strict=True)
         goal = "The same in every collected episode: " + ", ".join(f"`{key}` {value:.4g}" for key, value in values)
 
+    factors = (f"`{key}`" + " (wraps at 2π)" * (key in entry.angles) for key in entry.factors)
+
     rows = {
         "Action space": f"{shape(space)}, each from {low:g} to {high:g}",
         "Action": facts.action(env),
         "Observation": observed,
         "State in a collected episode": stored,
+        "Factors of variation in a frame": ", ".join(factors),
         "Image": f"{width} x {height} pixels, RGB",
         "Goal": goal,
         "Success": facts.success(env),

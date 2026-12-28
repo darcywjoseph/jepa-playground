@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Each environment in `jepa_playground.envs.ENVS` names the entries of its state that are factors of variation, in
+  `factors`, and those of them that are angles, in `angles`. The environment pages list them.
+
 ## [0.2.0]
 
 ### Breaking

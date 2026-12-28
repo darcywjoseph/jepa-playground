@@ -21,6 +21,8 @@ class Env(NamedTuple):
 
     goal_state is the goal a collected episode plays to, for an environment that would otherwise draw one it does
     not show. at_goal tells whether an unwrapped environment is at its goal now, as `step` would judge its state.
+    factors names the state entries that are factors of variation, each of which a single frame shows, and angles
+    those of them that are in radians and wrap.
     """
 
     module: str
@@ -30,6 +32,8 @@ class Env(NamedTuple):
     max_steps: int = 100
     goal_state: tuple[float, ...] | None = None
     at_goal: Callable[[Any], bool] = operator.methodcaller("_at_goal")
+    factors: tuple[str, ...] = ()
+    angles: tuple[str, ...] = ()
 
 
 ARM_JOINTS = ("shoulder_pan", "shoulder_lift", "elbow", "wrist_1", "wrist_2", "wrist_3")
@@ -41,6 +45,7 @@ CUBE_STATE = (
     *("cube_x", "cube_y", "cube_z", "cube_quaternion_w", "cube_quaternion_x", "cube_quaternion_y"),
     *("cube_quaternion_z", "cube_yaw_cos", "cube_yaw_sin"),
 )
+CUBE_FACTORS = ("gripper_x", "gripper_y", "gripper_z", "gripper_closed", "cube_x", "cube_y", "cube_z")
 ENVS = {
     "cube": Env(
         "jepa_playground.envs.cube",
@@ -48,6 +53,7 @@ ENVS = {
         "observation",
         CUBE_STATE,
         200,
+        factors=CUBE_FACTORS,
     ),
     "pusht": Env(
         "jepa_playground.envs.pusht",
@@ -57,6 +63,8 @@ ENVS = {
         200,
         # the T on the green outline the frames show, and the agent below it.
         (256.0, 400.0, 256.0, 256.0, math.pi / 4, 0.0, 0.0),
+        factors=("agent_x", "agent_y", "block_x", "block_y", "block_angle"),
+        angles=("block_angle",),
     ),
     "reacher": Env(
         "jepa_playground.envs.reacher",
@@ -64,6 +72,8 @@ ENVS = {
         "observation",
         ("shoulder", "wrist", "to_target_x", "to_target_y", "shoulder_velocity", "wrist_velocity"),
         200,
+        factors=("shoulder", "wrist"),
+        angles=("shoulder", "wrist"),
     ),
     "scene": Env(
         "jepa_playground.envs.scene",
@@ -76,13 +86,15 @@ ENVS = {
             *("drawer", "drawer_velocity", "window", "window_velocity"),
         ),
         300,
+        factors=(*CUBE_FACTORS, "drawer", "window"),
     ),
-    "toy": Env("jepa_playground.envs.toy", "ToyEnv", "state", ("x", "y")),
+    "toy": Env("jepa_playground.envs.toy", "ToyEnv", "state", ("x", "y"), factors=("x", "y")),
     "tworoom": Env(
         "jepa_playground.envs.two_room",
         "TwoRoom",
         "proprio",
         ("agent_x", "agent_y"),
+        factors=("agent_x", "agent_y"),
     ),
 }
 # the extra that installs each package an environment may lack.

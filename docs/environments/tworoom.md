@@ -17,6 +17,7 @@ into account.
 | Action | The move of the agent along x and y. 1 is 5 pixels |
 | Observation | [2] |
 | State in a collected episode | `proprio` [2] |
+| Factors of variation in a frame | `agent_x`, `agent_y` |
 | Image | 224 x 224 pixels, RGB |
 | Goal | Drawn at each reset |
 | Success | The agent is within 16 pixels of the goal |
