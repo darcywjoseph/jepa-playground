@@ -451,8 +451,9 @@ def paired(a: list[dict[str, Any]], b: list[dict[str, Any]]) -> dict[str, float]
     The p value is that of the two-sided exact McNemar test. The interval is method 10 of "Improved confidence intervals
     for the difference between binomial proportions based on paired data" (Newcombe, 1998).
 
-    Both take the two trained models as given, so a small p does not say that one recipe beats the other: another
-    training seed can turn it around. A large p may only mean that few episodes tell the two apart.
+    Both take the trained models and the planner's noise as given, so a small p does not say that one recipe beats the
+    other: another training seed or another draw of the noise can turn it around. A large p may only mean that few
+    episodes tell the two apart.
 
     Args:
         a: the "episodes" of one result.
@@ -528,8 +529,9 @@ def _paired_text(files: list[pathlib.Path]) -> str:
             _align(lines),
             f"a - b: {found['difference']:.4g} (95% interval {found['low']:.4g} to {found['high']:.4g})\n"
             f"p = {found['p']:.4g} (exact McNemar test, {found['n']} episodes)",
-            "This compares these two trained models on these starts. To compare two recipes, train several seeds of "
-            "each and\nread the table that results prints without --paired.",
+            "This compares the two results on these starts, with one draw of the planner's noise, since `seed` sets "
+            "both.\nTo compare two recipes, train several seeds of each and read the table that results prints without "
+            "--paired.",
         ]
     )
 

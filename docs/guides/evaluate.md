@@ -107,8 +107,8 @@ b  runs/lewm_toy/result-plan-random.json  0.56          7
 a - b: 0.02 (95% interval -0.1321 to 0.1706)
 p = 1 (exact McNemar test, 50 episodes)
 
-This compares these two trained models on these starts. To compare two recipes, train several seeds of each and
-read the table that results prints without --paired.
+This compares the two results on these starts, with one draw of the planner's noise, since `seed` sets both.
+To compare two recipes, train several seeds of each and read the table that results prints without --paired.
 ```
 
 The 95% interval is Newcombe's for paired rates. `p` is the chance of a split at least as uneven as 8 against 7 if neither were better. Here it is 1, so these 50 episodes give no sign that the default planner beats random plans with this model. That does not show the two are equal, since the interval still allows a difference of 13 points one way and 17 the other.

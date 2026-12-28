@@ -294,7 +294,7 @@ def test_two_planning_results_are_compared_by_the_episodes_only_one_of_them_solv
     assert ["b", str(tmp_path / "b.json"), f"{(20 + only_b) / 80:.4g}", str(only_b)] in rows
     assert f"a - b: {(only_a - only_b) / 80:.4g} (95% interval " in text
     assert f"p = {p} (exact McNemar test, 80 episodes)" in text
-    assert "these two trained models on these starts" in text
+    assert "the two results on these starts, with one draw of the planner's noise, since `seed` sets both." in text
 
 
 def test_a_planning_result_does_not_differ_from_itself(compared: Compared) -> None:
