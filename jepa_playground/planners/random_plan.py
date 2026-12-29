@@ -1,6 +1,6 @@
 """A random policy: plans drawn without looking at their cost."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import torch
 from torch import Tensor
@@ -14,8 +14,8 @@ def plan(
     horizon: int,
     action_low: Tensor,
     action_high: Tensor,
-    init: Tensor | None = None,
-    generator: common.Generators = None,
+    init: Tensor | None,
+    generators: Sequence[torch.Generator],
     *,
     num_envs: int = 1,
     std: float | Tensor | None = None,
@@ -26,8 +26,8 @@ def plan(
         cost_fn: unused; taken so the policy is called as every planner is.
         horizon: actions per plan, H.
         action_low, action_high: the action range, [A]; the plan is clamped to it. Infinite for no limit.
-        init: the centre of the draw, [B, H0, A] with H0 <= H.
-        generator: draws the plan, one for all environments or one each; the global one when omitted.
+        init: the centre of the draw, [B, H0, A] with H0 <= H, or None.
+        generators: one for each environment, to draw its plan with.
         num_envs: B when there is no init.
         std: the spread of the draw; half the action range when omitted.
 
@@ -37,5 +37,5 @@ def plan(
 
     mean = common.initial_plan(horizon, action_low, action_high, init, num_envs)
     spread = common.initial_std(action_low, action_high, std).expand_as(mean)
-    noise = common.noise(mean.shape, generator, mean.device)
+    noise = common.noise(mean.shape[1:], generators, mean.device)
     return (mean + spread * noise).clamp(action_low, action_high)

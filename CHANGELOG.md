@@ -14,6 +14,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The table of `results` has the ends of the 95% interval in columns `low` and `high`, in place of its half-width in
   `±95%`. The rows of `results.aggregate` and of the viewer's `/api/results` have `low`, `high` and `episodes` in place
   of `half_width`.
+- A planner of your own in `PLANNERS` receives a list of `torch.Generator`, one per episode, where `eval <run> plan`
+  passed a single one before. Draw the random numbers of each episode with its own generator.
 
 ### Added
 
@@ -38,6 +40,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- `eval <run> plan` gives another score for the same `seed` than 0.2.0 did, because it draws other starts and other
+  random numbers for the planner. Plan with a run again before you compare it with a new one. A result written before
+  this change records the same settings as a new one, so a sweep skips a run that has one, and `results` averages old
+  and new results together.
+- An episode of `plan` no longer depends on the others planned with it. The first 50 episodes of `episodes=200` are
+  those of `episodes=50`, with the same starts and the same random numbers.
+- The GPU memory of `eval <run> plan` no longer grows with `episodes`, nor that of `collect policy=planner` with
+  `num_envs`, because they search for a group of episodes at a time. The new setting `batch_tokens` sizes the group.
+  Lower it if memory runs out.
 - `eval <run> plan` plans 200 episodes by default, up from 50, and takes about four times as long. `episodes=50` gives
   the old count, and a run whose held-out episodes have fewer than 200 starting points needs a lower `episodes=`.
 

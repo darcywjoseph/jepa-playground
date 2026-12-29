@@ -29,13 +29,13 @@ def quadratic(plans: Tensor) -> Tensor:
     return (plans - TARGETS[:, None]).square().sum(dim=(-1, -2))
 
 
-def seeded() -> torch.Generator:
-    return torch.Generator().manual_seed(0)
+def seeded(count: int, first: int = 0) -> list[torch.Generator]:
+    return [torch.Generator().manual_seed(first + index) for index in range(count)]
 
 
 @pytest.mark.parametrize("name", SEARCHES)
 def test_a_planner_finds_the_minimum_of_a_quadratic_cost_inside_the_action_range(name: str) -> None:
-    plan = PLANNERS[name](quadratic, 3, LOW, HIGH, generator=seeded(), num_envs=3, **QUADRATIC_SETTINGS[name])
+    plan = PLANNERS[name](quadratic, 3, LOW, HIGH, None, seeded(3), num_envs=3, **QUADRATIC_SETTINGS[name])
 
     assert plan.shape == (3, 3, 2)
     torch.testing.assert_close(plan, TARGETS.clamp(-1, 1), atol=0.05, rtol=0)
@@ -43,9 +43,9 @@ def test_a_planner_finds_the_minimum_of_a_quadratic_cost_inside_the_action_range
 
 @pytest.mark.parametrize("name", SEARCHES)
 def test_a_planner_moves_point_masses_to_their_goals(name: str) -> None:
-    generator = seeded()
-    positions = torch.rand(4, 2, generator=generator)
-    goals = torch.rand(4, 2, generator=generator)
+    generators = seeded(4)
+    positions = torch.rand(4, 2, generator=generators[0])
+    goals = torch.rand(4, 2, generator=generators[0])
     limit = torch.full((2,), 0.1)
     plan = None
 
@@ -57,9 +57,7 @@ def test_a_planner_moves_point_masses_to_their_goals(name: str) -> None:
             path = positions[:, None, None] + plans.cumsum(dim=2)  # [B, S, H, 2]
             return (path - goals[:, None, None]).square().sum(dim=(-1, -2))
 
-        plan = PLANNERS[name](
-            distance, 3, -limit, limit, init=plan, generator=generator, num_envs=4, **POINT_MASS_SETTINGS[name]
-        )
+        plan = PLANNERS[name](distance, 3, -limit, limit, plan, generators, num_envs=4, **POINT_MASS_SETTINGS[name])
         assert plan.abs().max() <= 0.1
         positions = positions + plan[:, 0]
         plan = plan[:, 1:]  # the rest of the plan is where the next search starts
@@ -69,29 +67,24 @@ def test_a_planner_moves_point_masses_to_their_goals(name: str) -> None:
 
 @pytest.mark.parametrize("name", SEARCHES)
 def test_a_planner_takes_the_shared_arguments_and_repeats_itself_from_the_same_seed(name: str) -> None:
-    shared = ["cost_fn", "horizon", "action_low", "action_high", "init", "generator", "num_envs"]
+    shared = ["cost_fn", "horizon", "action_low", "action_high", "init", "generators", "num_envs"]
     assert list(inspect.signature(PLANNERS[name]).parameters)[: len(shared)] == shared
 
-    first = PLANNERS[name](quadratic, 3, LOW, HIGH, generator=seeded(), num_envs=3, iterations=3)
-    again = PLANNERS[name](quadratic, 3, LOW, HIGH, generator=seeded(), num_envs=3, iterations=3)
-    other = PLANNERS[name](
-        quadratic, 3, LOW, HIGH, generator=torch.Generator().manual_seed(1), num_envs=3, iterations=3
-    )
+    first = PLANNERS[name](quadratic, 3, LOW, HIGH, None, seeded(3), num_envs=3, iterations=3)
+    again = PLANNERS[name](quadratic, 3, LOW, HIGH, None, seeded(3), num_envs=3, iterations=3)
+    other = PLANNERS[name](quadratic, 3, LOW, HIGH, None, seeded(3, first=1), num_envs=3, iterations=3)
     assert torch.equal(first, again)
     assert not torch.equal(first, other)
 
 
 @pytest.mark.parametrize("name", list(PLANNERS))
-def test_with_a_generator_for_each_environment_a_plan_does_not_depend_on_the_other_environments(name: str) -> None:
-    def generators() -> list[torch.Generator]:
-        return [torch.Generator().manual_seed(seed) for seed in range(3)]
-
+def test_a_plan_does_not_depend_on_the_other_environments(name: str) -> None:
     def second(plans: Tensor) -> Tensor:
         return (plans - TARGETS[1]).square().sum(dim=(-1, -2))
 
     options = {} if name == "random" else {"iterations": 3}
-    together = PLANNERS[name](quadratic, 3, LOW, HIGH, generator=generators(), num_envs=3, **options)
-    alone = PLANNERS[name](second, 3, LOW, HIGH, generator=generators()[1:2], num_envs=1, **options)
+    together = PLANNERS[name](quadratic, 3, LOW, HIGH, None, seeded(3), num_envs=3, **options)
+    alone = PLANNERS[name](second, 3, LOW, HIGH, None, seeded(3)[1:2], num_envs=1, **options)
 
     assert torch.equal(together[1:2], alone)
     assert not torch.equal(together[1], together[2])
@@ -101,7 +94,7 @@ def test_with_a_generator_for_each_environment_a_plan_does_not_depend_on_the_oth
 def test_a_sampling_planner_never_does_worse_than_the_plan_it_starts_from(name: str) -> None:
     init = TARGETS.clamp(-1, 1)
 
-    plan = PLANNERS[name](quadratic, 3, LOW, HIGH, init=init, generator=seeded(), samples=8, topk=1, iterations=1)
+    plan = PLANNERS[name](quadratic, 3, LOW, HIGH, init, seeded(3), samples=8, topk=1, iterations=1)
 
     # the starting plan is one of the candidates and already the best there is.
     torch.testing.assert_close(plan, init, atol=1e-6, rtol=0)
@@ -110,30 +103,30 @@ def test_a_sampling_planner_never_does_worse_than_the_plan_it_starts_from(name: 
 @pytest.mark.parametrize("name", ["cem", "icem", "mppi"])
 def test_a_sampling_planner_refuses_a_topk_above_its_samples(name: str) -> None:
     with pytest.raises(ValueError, match="topk is 30, but samples is 16"):
-        PLANNERS[name](quadratic, 3, LOW, HIGH, generator=seeded(), num_envs=3, samples=16)
+        PLANNERS[name](quadratic, 3, LOW, HIGH, None, seeded(3), num_envs=3, samples=16)
 
 
 def test_mppi_refuses_a_temperature_of_zero() -> None:
     with pytest.raises(ValueError, match="temperature is 0"):
-        PLANNERS["mppi"](quadratic, 3, LOW, HIGH, generator=seeded(), num_envs=3, temperature=0)
+        PLANNERS["mppi"](quadratic, 3, LOW, HIGH, None, seeded(3), num_envs=3, temperature=0)
 
 
 def test_icem_refuses_to_keep_as_many_plans_as_it_samples() -> None:
     with pytest.raises(ValueError, match="keep is 8, but samples is 8"):
-        icem.plan(quadratic, 3, LOW, HIGH, generator=seeded(), num_envs=3, samples=8, topk=8, keep=8)
+        icem.plan(quadratic, 3, LOW, HIGH, None, seeded(3), num_envs=3, samples=8, topk=8, keep=8)
 
 
 def test_the_random_policy_never_calls_the_cost_and_draws_inside_the_range_from_the_seed() -> None:
     def refuse(plans: Tensor) -> Tensor:
         raise AssertionError("the random policy called the cost")
 
-    shared = ["cost_fn", "horizon", "action_low", "action_high", "init", "generator", "num_envs"]
+    shared = ["cost_fn", "horizon", "action_low", "action_high", "init", "generators", "num_envs"]
     assert list(inspect.signature(PLANNERS["random"]).parameters)[: len(shared)] == shared
-    first = PLANNERS["random"](refuse, 3, LOW, HIGH, generator=seeded(), num_envs=3)
-    other = PLANNERS["random"](refuse, 3, LOW, HIGH, generator=torch.Generator().manual_seed(1), num_envs=3)
+    first = PLANNERS["random"](refuse, 3, LOW, HIGH, None, seeded(3), num_envs=3)
+    other = PLANNERS["random"](refuse, 3, LOW, HIGH, None, seeded(3, first=1), num_envs=3)
 
     assert first.shape == (3, 3, 2) and first.abs().max() <= 1
-    assert torch.equal(first, PLANNERS["random"](refuse, 3, LOW, HIGH, generator=seeded(), num_envs=3))
+    assert torch.equal(first, PLANNERS["random"](refuse, 3, LOW, HIGH, None, seeded(3), num_envs=3))
     assert not torch.equal(first, other)
 
 
@@ -141,7 +134,7 @@ def test_the_random_policy_draws_around_init_with_the_spread_it_is_given() -> No
     unbounded = torch.full((2,), torch.inf)
     init = torch.tensor([3.0, -2.0]).expand(1, 4000, 2)
 
-    plan = PLANNERS["random"](quadratic, 4000, -unbounded, unbounded, init, seeded(), std=torch.tensor([0.5, 2.0]))
+    plan = PLANNERS["random"](quadratic, 4000, -unbounded, unbounded, init, seeded(1), std=torch.tensor([0.5, 2.0]))
 
     torch.testing.assert_close(plan.mean(dim=(0, 1)), torch.tensor([3.0, -2.0]), atol=0.1, rtol=0)
     torch.testing.assert_close(plan.std(dim=(0, 1)), torch.tensor([0.5, 2.0]), atol=0.1, rtol=0)
@@ -154,8 +147,8 @@ def test_the_gradient_planner_finds_the_same_plan_whatever_the_units_and_origin_
     def moved(plans: Tensor) -> Tensor:
         return quadratic((plans - shift) / scale)
 
-    plan = PLANNERS["grad"](quadratic, 3, -unbounded, unbounded, torch.zeros(3, 3, 2), seeded(), std=1.0)
-    other = PLANNERS["grad"](moved, 3, -unbounded, unbounded, torch.full((3, 3, 2), shift), seeded(), std=scale)
+    plan = PLANNERS["grad"](quadratic, 3, -unbounded, unbounded, torch.zeros(3, 3, 2), seeded(3), std=1.0)
+    other = PLANNERS["grad"](moved, 3, -unbounded, unbounded, torch.full((3, 3, 2), shift), seeded(3), std=scale)
     torch.testing.assert_close(other, plan * scale + shift)
 
 
@@ -185,8 +178,8 @@ def test_lowest_returns_the_cheapest_plans_of_each_environment_best_first() -> N
 
 @pytest.mark.parametrize("horizon", [1, 2, 7, 8])
 def test_colored_noise_has_unit_variance_and_changes_more_slowly_the_higher_beta_is(horizon: int) -> None:
-    white = icem.colored_noise((20_000,), horizon, 0.0, seeded(), torch.device("cpu"))
-    smooth = icem.colored_noise((20_000,), horizon, 2.0, seeded(), torch.device("cpu"))
+    white = icem.colored_noise((20_000,), horizon, 0.0, seeded(1), torch.device("cpu"))[0]
+    smooth = icem.colored_noise((20_000,), horizon, 2.0, seeded(1), torch.device("cpu"))[0]
 
     assert white.shape == smooth.shape == (20_000, horizon)
     torch.testing.assert_close(white.var(dim=0), torch.ones(horizon), atol=0.05, rtol=0)

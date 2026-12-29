@@ -14,7 +14,8 @@ imagined latents by horizon, and state_probe how well a linear map reads the sta
 probes and PCA of the latents for the viewer. agreement compares the latents of the run with those of the run in other=
 on the same held-out frames. Any setting of the task or of its planner can be replaced. env= is needed only when the
 run's config does not name its environment. A planner other than the default writes result-plan-<planner>.json.
-planner=grad keeps the gradients of every candidate in memory, so lower samples= or episodes= if it runs out.
+plan searches for as many episodes at a time as batch_tokens= allows, and at least one. Lower it if memory runs out, and
+then samples=.
 
 checkpoint=<step> with any task but agreement evaluates the snapshot at that step, and checkpoint=all every snapshot of
 the run, where logging.snapshot_every kept some. If a V-JEPA 2 run has the step in both phases, phase= says which; with
@@ -163,6 +164,12 @@ def probe_names(task: list[str]) -> list[str]:
     return task[0].removeprefix("probe=").split(",")
 
 
+def recorded_settings(settings: dict[str, Any], planner_settings: dict[str, Any]) -> dict[str, Any]:
+    """Returns the settings a result of a world task records: all but batch_tokens, which only bounds memory."""
+
+    return {key: value for key, value in {**settings, **planner_settings}.items() if key != "batch_tokens"}
+
+
 def result_settings(config: dict[str, Any], task: list[str]) -> dict[str, dict[str, Any]]:
     """Returns the settings that each result of a task of `read_task` records for a run of config, by its kind.
 
@@ -177,7 +184,7 @@ def result_settings(config: dict[str, Any], task: list[str]) -> dict[str, dict[s
         return probe_settings(probe_names(task), task[1:])
     kind, settings, planner_settings = world_settings(task[0], task[1:])
     fit_to_run(config, task[0], settings)
-    return {kind: {**settings, **planner_settings}}
+    return {kind: recorded_settings(settings, planner_settings)}
 
 
 def names_checkpoint(checkpoint: str) -> bool:
@@ -401,9 +408,9 @@ def world_task(
     method = variants.method(config)
     held_out_episodes = method.held_out_episodes
     assert method.load_world_model is not None and held_out_episodes is not None
-    merged = {**settings, **planner_settings}
+    recorded = recorded_settings(settings, planner_settings)
 
-    def result(metrics: dict[str, Any], data: dict[str, Any] = merged) -> dict[str, Any]:
+    def result(metrics: dict[str, Any], data: dict[str, Any] = recorded) -> dict[str, Any]:
         return {
             "schema": run.SCHEMA,
             "kind": kind,
