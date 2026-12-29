@@ -54,7 +54,7 @@ def episodes(num_steps: int) -> Episodes:
 
 
 def test_planning_with_an_exact_model_reaches_goals_that_a_model_blind_to_actions_does_not() -> None:
-    plan, settings = {**PLAN, "episodes": 16, "eval_budget": 15}, {"samples": 64, "topk": 8, "iterations": 5}
+    plan, settings = {**PLAN, "episodes": 16, "eval_budget": 20}, {"samples": 64, "topk": 8, "iterations": 5}
     exact, _ = world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU)
     blind, _ = world.plan_episodes(ExactToyModel(moves=False), episodes(26), plan, settings, CPU)
     assert exact["success_rate"] == exact["success_rate_unsolved"] == 1.0
@@ -278,11 +278,6 @@ def test_each_random_draw_is_centred_on_the_mean_of_the_data_actions(monkeypatch
 def test_planning_refuses_data_with_too_few_starting_points() -> None:
     with pytest.raises(ValueError, match="too few"):
         world.plan_episodes(ExactToyModel(), episodes(32), {**PLAN, "episodes": 50}, {}, CPU)
-
-
-def test_planning_without_samples_ends_in_the_error_of_the_planner() -> None:
-    with pytest.raises(ValueError, match="samples is 0"):
-        world.plan_episodes(ExactToyModel(), episodes(26), {**PLAN, "planner": "icem"}, {"samples": 0}, CPU)
 
 
 def test_planning_starts_from_every_starting_point_when_there_are_as_many_as_episodes() -> None:

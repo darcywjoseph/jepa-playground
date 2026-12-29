@@ -78,7 +78,7 @@ def test_a_planner_takes_the_shared_arguments_and_repeats_itself_from_the_same_s
 
 
 @pytest.mark.parametrize("name", list(PLANNERS))
-def test_with_a_generator_for_each_environment_a_plan_does_not_depend_on_the_other_environments(name: str) -> None:
+def test_a_plan_does_not_depend_on_the_other_environments(name: str) -> None:
     def second(plans: Tensor) -> Tensor:
         return (plans - TARGETS[1]).square().sum(dim=(-1, -2))
 

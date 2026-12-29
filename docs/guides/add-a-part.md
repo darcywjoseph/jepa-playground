@@ -163,6 +163,7 @@ A planner searches H actions of width A. Its keyword-only arguments, except `num
 # action_low, action_high: [A], infinite for no limit
 # init: [B, H0, A] with H0 <= H, or None
 # generators: a list of torch.Generator, one for each of the B episodes
+# num_envs: B
 # returns [B, H, A]
 def plan(cost_fn, horizon, action_low, action_high, init, generators, *, num_envs=1, samples=300): ...
 ```
