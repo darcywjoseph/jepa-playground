@@ -104,9 +104,9 @@ class Replanner:
         self._generators = [torch.Generator(device).manual_seed(seed) for seed in seeds]
         self._planner_settings = planner_settings
         self._goal = encode(model, np.asarray(goal_frames)[:, None], device)[:, 0]
-        # the random planner scores no candidates and has no samples.
+        # the random planner has no samples, and samples=0 is for the others to refuse.
         tokens = planner_settings.get("samples", 1) * self._goal[0, ..., 0].numel()
-        self._group_size = max(1, settings["batch_tokens"] // tokens)
+        self._group_size = max(1, settings["batch_tokens"] // max(1, tokens))
 
         low = torch.as_tensor(action_space.low, device=device).repeat(model.action_block)
         high = torch.as_tensor(action_space.high, device=device).repeat(model.action_block)

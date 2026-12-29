@@ -278,6 +278,11 @@ def test_planning_refuses_data_with_too_few_starting_points() -> None:
         world.plan_episodes(ExactToyModel(), episodes(32), {**PLAN, "episodes": 50}, {}, CPU)
 
 
+def test_planning_without_samples_ends_in_the_error_of_the_planner() -> None:
+    with pytest.raises(ValueError, match="samples is 0"):
+        world.plan_episodes(ExactToyModel(), episodes(26), {**PLAN, "planner": "icem"}, {"samples": 0}, CPU)
+
+
 def test_planning_starts_from_every_starting_point_when_there_are_as_many_as_episodes() -> None:
     eight = Episodes.from_episodes(toy_world.episodes(8, 26, seed=1), 26)
     settings = {"samples": 64, "topk": 8, "iterations": 5}
