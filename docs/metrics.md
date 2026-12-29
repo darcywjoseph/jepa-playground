@@ -64,7 +64,7 @@ The keys in the result file of each `eval` task are:
 | --- | --- | --- |
 | `knn`: `accuracy` | Vote of the 20 most cosine-similar training features, weighted by exp(similarity / 0.07). | It cannot see feature norms. |
 | `linear`: `accuracy`, `val_accuracy`, `lr`, `weight_decay` | The best of 24 linear heads, chosen on 10% of the training rows. | It standardises features, which hides tiny variance. |
-| `plan`: `success_rate` | Share of episodes that reach the goal within `eval_budget` steps. | Goals can be easy. In [Scores on TwoRoom](methods/lewm.md#scores-on-tworoom), random plans reach 29.5% of them. |
+| `plan`: `success_rate` | Share of episodes that reach the goal within `eval_budget` steps. | Goals can be easy. Random plans reach 29.5% on [TwoRoom](methods/lewm.md#scores-on-tworoom). |
 | `plan`: `solved_at_start`, `success_rate_unsolved` | Share that start at the goal, and success among the rest. | The rest are fewer episodes. |
 | `rollout`: `mse_h<h>`, `copy_mse_h<h>` | Mean squared latent error after `h` predicted steps, and of predicting no change. | Shrinking the latents shrinks both, so compare the ratio. |
 | `state_probe`: `r2` | Mean R² of a ridge regression from one frame's latent to each state entry. | One frame shows no velocity. |

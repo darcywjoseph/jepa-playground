@@ -55,24 +55,19 @@ The published PushT weights are compared here with a model trained with `lewm/pu
 seed. Both planned from the same 200 starts, all in episodes that our model did not train on. The published weights did,
 as explained above.
 
-There are two copies of the dataset. The file that the [data guide](../guides/data.md) downloads holds JPEG frames. The
-authors' HDF5 file after `convert` holds PNG frames, and our model was trained on that one. The planner's noise also
-moves the scores, and each device draws it differently from the same seed. The table below has one comparison per row,
-with 95% intervals in brackets. "Solved alone" counts the episodes that only our model solved, then those that only the
-published weights solved, and p is from the exact McNemar test on them.
+The table below has 95% intervals in brackets. "Solved alone" counts the episodes that only our model solved, then those
+that only the published weights solved, and p is from the exact McNemar test on them.
 
-| Frames | Device | Our model | Published | Difference in points | Solved alone | p |
-| --- | --- | --- | --- | --- | --- | --- |
-| PNG | `mps` | 91% (86.2 to 94.2) | 87% (81.6 to 91.0) | 4 (-1.1 to 9.3) | 17 and 9 | 0.17 |
+| Our model | Published | Difference in points | Solved alone | p |
+| --- | --- | --- | --- | --- |
+| 91% (86.2 to 94.2) | 87% (81.6 to 91.0) | 4 (-1.1 to 9.3) | 17 and 9 | 0.17 |
 
-Our model did better, but the difference is not clear of zero. Our model is also a single training seed, which says
-little about the two recipes.
-
-The scores are from `eval <run> plan episodes=200` on an Apple M5 with the planning code of commit `cc6d111`. The other
-settings were the defaults: a goal 25 steps ahead, a budget of 50 steps, `seed=42`, and `cem` with 300 samples and 30
-iterations. Our model was trained on an RTX 3090 with the training code of commit `c9b0aa6`. The other columns of the
-[example in Metrics](../metrics.md#evaluation) are from `rollout` and `analysis` with their default settings, on the PNG
-frames and the same M5 at commit `31ccc6b`.
+The scores are from `eval <run> plan episodes=200` on an Apple M5 (`mps`) with the planning code of commit `cc6d111`, on
+the authors' HDF5 file after `convert`, which holds PNG frames. The other settings were the defaults: a goal 25 steps
+ahead, a budget of 50 steps, `seed=42`, and `cem` with 300 samples and 30 iterations. Our model was trained on the same
+file, on an RTX 3090 with the training code of commit `c9b0aa6`. The other columns of the
+[example in Metrics](../metrics.md#evaluation) are from `rollout` and `analysis` with their default settings, on the
+same data and M5 at commit `31ccc6b`.
 
 The authors' evaluation config for PushT has the same goal, budget and search. For other environments the paper gives
 other settings, such as 10 iterations.
@@ -89,7 +84,7 @@ the goal already, and the last column leaves them out.
 | Planner | Solved | Solved, of the starts not at the goal |
 | --- | --- | --- |
 | `cem` | 84% (78.3 to 88.4) | 82% (75.7 to 87.0) |
-| `random` | 29.5% (23.6 to 36.2) | 21% (16.0 to 27.9) |
+| `random` | 29.5% (23.6 to 36.2) | 21.3% (16.0 to 27.9) |
 
 The difference is 54.5 points (46.7 to 61.1). The published weights trained on these episodes, so 84% is a score on seen
 data. It is also one draw of the planner's noise.

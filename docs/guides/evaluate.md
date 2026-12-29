@@ -111,7 +111,7 @@ A single run has no interval over seeds, so most of its rows show a dash. The `s
 
 Two models evaluated on the same data with the same `seed` plan from the same starts to the same goals. Comparing them episode by episode is a stronger test than asking whether their intervals overlap, because an easy or a hard start counts for both.
 
-To compare them this way, pass the two result files of `plan` to `results --paired`. The planner may differ too. Here one small LeWM, trained for 10 epochs on 600 random episodes of [Toy](../environments/toy.md), is planned with the default planner and with random plans, both with `seed=42` on an Apple M5 and the planning code of commit `cc6d111`:
+To compare them this way, pass the two result files of `plan` to `results --paired`. The planner may differ too. Here one small LeWM, trained for 10 epochs on 600 random episodes of [Toy](../environments/toy.md), is planned with the default planner and with random plans, both with `seed=42` on an Apple M5 (`mps`) and the planning code of commit `cc6d111`:
 
 ```bash
 jepa-playground results --paired runs/lewm_toy/result-plan.json runs/lewm_toy/result-plan-random.json
