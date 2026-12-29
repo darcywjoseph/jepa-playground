@@ -1,6 +1,6 @@
 """Model-predictive path integral control: sample plans and average the best, weighted by how low their cost is."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import torch
 from torch import Tensor
@@ -14,8 +14,8 @@ def plan(
     horizon: int,
     action_low: Tensor,
     action_high: Tensor,
-    init: Tensor | None = None,
-    generator: common.Generators = None,
+    init: Tensor | None,
+    generators: Sequence[torch.Generator],
     *,
     num_envs: int = 1,
     samples: int = 300,
@@ -30,8 +30,8 @@ def plan(
         cost_fn: maps candidate plans [B, S, H, A] to their costs [B, S].
         horizon: actions per plan, H.
         action_low, action_high: the action range, [A]; candidates are clamped to it. Infinite for no limit.
-        init: a plan to start from, [B, H0, A] with H0 <= H.
-        generator: draws the candidates, one for all environments or one each; the global one when omitted.
+        init: a plan to start from, [B, H0, A] with H0 <= H, or None.
+        generators: one for each environment, to draw its candidates with.
         num_envs: B when there is no init.
         samples: candidates per iteration, S. The first is always the current mean.
         topk: how many of the best candidates are averaged.
@@ -49,7 +49,7 @@ def plan(
     mean = common.initial_plan(horizon, action_low, action_high, init, num_envs)
     spread = common.initial_std(action_low, action_high, std)
     for _ in range(iterations):
-        noise = common.noise((len(mean), samples, *mean.shape[1:]), generator, mean.device)
+        noise = common.noise((samples, *mean.shape[1:]), generators, mean.device)
         plans = (mean[:, None] + spread * noise).clamp(action_low, action_high)
         plans[:, 0] = mean
         best, costs = common.lowest(plans, cost_fn(plans), topk)

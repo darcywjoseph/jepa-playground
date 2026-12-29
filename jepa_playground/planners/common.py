@@ -5,16 +5,11 @@ from collections.abc import Sequence
 import torch
 from torch import Tensor
 
-# one stream for the whole batch, one for each environment, or torch's global one.
-Generators = torch.Generator | Sequence[torch.Generator] | None
 
+def noise(shape: tuple[int, ...], generators: Sequence[torch.Generator], device: torch.device) -> Tensor:
+    """Draws standard normal noise, [B, *shape], row b with the b-th generator."""
 
-def noise(shape: tuple[int, ...], generator: Generators, device: torch.device) -> Tensor:
-    """Draws standard normal noise, [B, ...]. With a generator per environment, row b comes from the b-th alone."""
-
-    if generator is None or isinstance(generator, torch.Generator):
-        return torch.randn(shape, generator=generator, device=device)
-    return torch.stack([torch.randn(shape[1:], generator=own, device=device) for own in generator])
+    return torch.stack([torch.randn(shape, generator=generator, device=device) for generator in generators])
 
 
 def initial_plan(horizon: int, action_low: Tensor, action_high: Tensor, init: Tensor | None, num_envs: int) -> Tensor:

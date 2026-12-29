@@ -1,6 +1,6 @@
 """Gradient planning: start from several plans and move each down the gradient of its cost."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import torch
 from torch import Tensor
@@ -13,8 +13,8 @@ def plan(
     horizon: int,
     action_low: Tensor,
     action_high: Tensor,
-    init: Tensor | None = None,
-    generator: common.Generators = None,
+    init: Tensor | None,
+    generators: Sequence[torch.Generator],
     *,
     num_envs: int = 1,
     samples: int = 100,
@@ -32,8 +32,8 @@ def plan(
         cost_fn: maps candidate plans [B, S, H, A] to their costs [B, S].
         horizon: actions per plan, H.
         action_low, action_high: the action range, [A]; plans are clamped to it after each step. Infinite for no limit.
-        init: a plan to start from, [B, H0, A] with H0 <= H.
-        generator: draws the starting plans, one for all environments or one each; the global one when omitted.
+        init: a plan to start from, [B, H0, A] with H0 <= H, or None.
+        generators: one for each environment, to draw its starting plans with.
         num_envs: B when there is no init.
         samples: plans optimised side by side, S. The first starts at init, the others around it.
         iterations: optimiser steps.
@@ -48,7 +48,7 @@ def plan(
     start = common.initial_plan(horizon, action_low, action_high, init, num_envs)[:, None]
     spread = common.initial_std(action_low, action_high, std)
     low, high = (action_low - start) / spread, (action_high - start) / spread
-    steps = common.noise((len(start), samples, *start.shape[2:]), generator, start.device)
+    steps = common.noise((samples, *start.shape[2:]), generators, start.device)
     steps[:, 0] = 0
     steps = steps.clamp(low, high).requires_grad_()
     optimizer = torch.optim.AdamW([steps], lr=lr, weight_decay=weight_decay)

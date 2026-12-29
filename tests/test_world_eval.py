@@ -72,7 +72,7 @@ def test_planning_with_an_exact_model_reaches_goals_that_a_model_blind_to_action
 def test_planning_that_never_moves_succeeds_only_where_the_start_is_at_the_goal(
     at_goal: int, expected: dict[str, float], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def still(cost_fn, horizon, low, high, init=None, generator=None, *, num_envs=1):  # type: ignore[no-untyped-def]
+    def still(cost_fn, horizon, low, high, init, generators, *, num_envs=1):  # type: ignore[no-untyped-def]
         return torch.zeros_like(common.initial_plan(horizon, low, high, init, num_envs))
 
     monkeypatch.setitem(planning.PLANNERS, "cem", still)
@@ -260,9 +260,9 @@ def test_each_random_draw_is_centred_on_the_mean_of_the_data_actions(monkeypatch
     starts = []
     draw = planning.PLANNERS["random"]
 
-    def recorded(cost_fn, horizon, low, high, init=None, generator=None, **settings):  # type: ignore[no-untyped-def]
+    def recorded(cost_fn, horizon, low, high, init, generators, **settings):  # type: ignore[no-untyped-def]
         starts.append(init)
-        return draw(cost_fn, horizon, low, high, init, generator, **settings)
+        return draw(cost_fn, horizon, low, high, init, generators, **settings)
 
     monkeypatch.setitem(planning.PLANNERS, "random", recorded)
     data = episodes(26)
@@ -287,7 +287,7 @@ def test_planning_starts_from_every_starting_point_when_there_are_as_many_as_epi
 def test_each_replan_starts_its_new_steps_at_the_mean_of_the_data_actions(monkeypatch: pytest.MonkeyPatch) -> None:
     starts = []
 
-    def first_guess(cost_fn, horizon, low, high, init=None, generator=None, *, num_envs=1):  # type: ignore[no-untyped-def]
+    def first_guess(cost_fn, horizon, low, high, init, generators, *, num_envs=1):  # type: ignore[no-untyped-def]
         starts.append(common.initial_plan(horizon, low, high, init, num_envs))
         return starts[-1]
 
