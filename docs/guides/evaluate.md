@@ -23,7 +23,7 @@ Settings follow the task as `key=value`. The main ones and their defaults are:
 | --- | --- |
 | `knn` | `k=20 temperature=0.07` |
 | `linear` | `epochs=100 batch_size=1024 val_fraction=0.1 seed=0` |
-| `plan` | `planner=cem episodes=50 horizon=5 receding_horizon=5 goal_offset_steps=25 eval_budget=50 action_prior=dataset batch_tokens=2048 seed=42` |
+| `plan` | `planner=cem episodes=200 horizon=5 receding_horizon=5 goal_offset_steps=25 eval_budget=50 action_prior=dataset batch_tokens=2048 seed=42` |
 | `rollout` | `horizon=5 windows=500 seed=0` |
 | `state_probe` | `windows=2000 test_fraction=0.2 ridge=1.0 seed=0` |
 | `analysis` | `episodes=200 test_fraction=0.2 frames=2000 horizons=1,8,16 windows=500 goal_offset=25 ridge=1.0 seed=0` |
@@ -55,11 +55,13 @@ jepa-playground eval runs/lewm_pusht plan planner=random
 This will print the below:
 
 ```text
-plan: success_rate 0.96 (95% interval 0.8654 to 0.989), solved_at_start 0, success_rate_unsolved 0.96, wrote runs/lewm_pusht/result-plan.json
-plan: success_rate 0 (95% interval 0 to 0.07135), solved_at_start 0, success_rate_unsolved 0, wrote runs/lewm_pusht/result-plan-random.json
+plan: success_rate 0.91 (95% interval 0.8622 to 0.9423), solved_at_start 0, success_rate_unsolved 0.91, wrote runs/lewm_pusht/result-plan.json
+plan: success_rate 0.025 (95% interval 0.01072 to 0.05718), solved_at_start 0, success_rate_unsolved 0.025, wrote runs/lewm_pusht/result-plan-random.json
 ```
 
-The interval after `success_rate` is a 95% Wilson interval. It says how far the rate could move with other episodes, and nothing about a model trained with another seed or another draw of the planner's noise. To narrow it, plan more episodes with `episodes=200`.
+The interval after `success_rate` is a 95% Wilson interval. It says how far the rate could move with other episodes, and nothing about a model trained with another seed or another draw of the planner's noise. More episodes narrow it, for example `episodes=500`. The LeWM authors plan 50 episodes. To do the same, set `episodes=50`.
+
+The two lines of output above are from 200 held-out starts of the LeWM authors' PushT data, in the copy with PNG frames, with `seed=42`. They were measured on an Apple M5 (`mps`) with the planning code of commit `cc6d111`.
 
 `goal_offset_steps` and `eval_budget` count environment steps. `horizon` and `receding_horizon` count model actions, each of which is `data.frameskip` environment steps in LeWM. [The planners](../reference/parts.md#planner) add settings of their own, such as `samples=300 iterations=30 topk=30` for `cem`.
 
@@ -109,7 +111,7 @@ A single run has no interval over seeds, so most of its rows show a dash. The `s
 
 Two models evaluated on the same data with the same `seed` plan from the same starts to the same goals. Comparing them episode by episode is a stronger test than asking whether their intervals overlap, because an easy or a hard start counts for both.
 
-To compare them this way, pass the two result files of `plan` to `results --paired`. The planner may differ too. Here one small LeWM, trained for 10 epochs on 600 random episodes of [Toy](../environments/toy.md), is planned with the default planner and with random plans:
+To compare them this way, pass the two result files of `plan` to `results --paired`. The planner may differ too. Here one small LeWM, trained for 10 epochs on 600 random episodes of [Toy](../environments/toy.md), is planned with the default planner and with random plans, both with `seed=42` on an Apple M5 (`mps`) and the planning code of commit `cc6d111`:
 
 ```bash
 jepa-playground results --paired runs/lewm_toy/result-plan.json runs/lewm_toy/result-plan-random.json
@@ -119,17 +121,17 @@ This prints the success rate of each, how many episodes it solved that the other
 
 ```text
    result                                 success_rate  solved alone
-a  runs/lewm_toy/result-plan.json         0.58          8
-b  runs/lewm_toy/result-plan-random.json  0.56          7
+a  runs/lewm_toy/result-plan.json         0.53          43
+b  runs/lewm_toy/result-plan-random.json  0.515         40
 
-a - b: 0.02 (95% interval -0.1321 to 0.1706)
-p = 1 (exact McNemar test, 50 episodes)
+a - b: 0.015 (95% interval -0.07413 to 0.1038)
+p = 0.8264 (exact McNemar test, 200 episodes)
 
 This compares the two results on these starts, with one draw of the planner's noise, since `seed` sets both.
 To compare two recipes, train several seeds of each and read the table that results prints without --paired.
 ```
 
-The 95% interval is Newcombe's for paired rates. `p` is the chance of a split at least as uneven as 8 against 7 if neither were better. Here it is 1, so these 50 episodes give no sign that the default planner beats random plans with this model. That does not show the two are equal, since the interval still allows a difference of 13 points one way and 17 the other.
+The 95% interval is Newcombe's for paired rates. `p` is the chance of a split at least as uneven as 43 against 40 if neither were better. Here it is 0.83, so these 200 episodes give no sign that the default planner beats random plans with this model. That does not show the two are equal, since the interval still allows a difference of 7 points one way and 10 the other.
 
 The two files must have the same starts, `env`, `goal_offset_steps` and `eval_budget`. If they do not, the command says which differ and stops. To get the same starts, plan both with the same `episodes` and `seed`, from runs that hold out the same data. For LeWM that means the same dataset, `data.split_seed` and `data.test_fraction`. For V-JEPA 2-AC it means the same `data.held_out_episodes` and `data.held_out_frames`.
 

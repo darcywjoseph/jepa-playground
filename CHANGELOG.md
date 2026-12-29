@@ -49,6 +49,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The GPU memory of `eval <run> plan` no longer grows with `episodes`, nor that of `collect policy=planner` with
   `num_envs`, because they search for a group of episodes at a time. The new setting `batch_tokens` sizes the group.
   Lower it if memory runs out.
+- `eval <run> plan` plans 200 episodes by default, up from 50, and takes about four times as long. `episodes=50` gives
+  the old count, and a run whose held-out episodes have fewer than 200 starting points needs a lower `episodes=`.
 
 ### Fixed
 
