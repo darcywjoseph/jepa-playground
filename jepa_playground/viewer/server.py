@@ -253,13 +253,17 @@ class Viewer(ThreadingHTTPServer):
         found = [_read(file, json.loads) for file in files]
         return results.curves([one for one in found if isinstance(one, dict) and one.get("schema") == run.SCHEMA])
 
-    def results(self) -> list[dict[str, Any]]:
-        """Returns the rows `jepa_playground.results` prints for every run, each with the "model" kind it belongs to."""
+    def results(self, names: list[str] | None = None) -> list[dict[str, Any]]:
+        """Returns the rows `jepa_playground.results` prints for the runs in names, or for every run if it is None.
+
+        Each row also has the "model" kind it belongs to.
+        """
 
         from jepa_playground import results
 
         loaded = []
-        for file in sorted(file for name in self.names() for file in (self.root / name).glob("result-*.json")):
+        asked = [name for name in self.names() if names is None or name in names]
+        for file in sorted(file for name in asked for file in (self.root / name).glob("result-*.json")):
             try:
                 found = results.load_results([file])
             except (OSError, ValueError):
@@ -306,7 +310,7 @@ class Handler(BaseHTTPRequestHandler):
                 {"root": str(self.server.root), "runs": [self.server.summary(n) for n in self.server.names()]}
             )
         elif parts == ["api", "results"]:
-            self.send_json(self.server.results())
+            self.send_json(self.server.results(urllib.parse.parse_qs(url.query).get("run")))
         elif parts == ["api", "snapshots"]:
             asked = urllib.parse.parse_qs(url.query).get("run", [])
             self.send_json(self.server.snapshots([name for name in self.server.names() if name in asked]))

@@ -233,6 +233,30 @@ def test_runs_that_differ_only_by_seed_share_a_group_and_their_results_are_avera
     assert (rows["other"]["n"], rows["other"]["low"], rows["other"]["high"]) == (1, None, None)
 
 
+def test_the_results_of_the_runs_asked_for_are_averaged_without_the_others(viewer: server.Viewer) -> None:
+    for name, seed, lr, accuracy in (
+        ("a_s0", 0, 0.1, 0.5),
+        ("a_s1", 1, 0.1, 0.7),
+        ("a_s2", 2, 0.1, 0.9),
+        ("b", 0, 1, 0),
+    ):
+        config = {"variant": "lejepa", "run": {"name": name, "seed": seed}, "optimization": {"lr": lr}}
+        (viewer.root / name).mkdir()
+        (viewer.root / name / "config.yaml").write_text(json.dumps(config))
+        result = {"schema": "jepa.result/v1", "kind": "knn", "metrics": {"accuracy": accuracy}, "config": config}
+        (viewer.root / name / "result-knn.json").write_text(json.dumps(result | {"data": {}}))
+
+    (two,) = get(viewer, "/api/results?run=a_s0&run=a_s1")
+    (one,) = get(viewer, "/api/results?run=a_s2")
+
+    # with 2 seeds the 95% interval of the mean is 12.706 standard errors to each side, and the standard error is 0.1.
+    assert (two["name"], two["n"], two["mean"]) == ("a", 2, pytest.approx(0.6))
+    assert (two["low"], two["high"]) == (pytest.approx(-0.6706, abs=1e-3), pytest.approx(1.8706, abs=1e-3))
+    assert (one["name"], one["n"], one["mean"], one["low"]) == ("a_s2", 1, 0.9, None)
+    assert [row["n"] for row in get(viewer, "/api/results")] == [3, 1]
+    assert get(viewer, "/api/results?run=../runs/b&run=gone") == []
+
+
 def test_one_planning_run_has_the_interval_of_its_episodes(viewer: server.Viewer) -> None:
     episodes = [{"episode": i, "step": 0, "solved_at_start": False, "success": i < 48} for i in range(50)]
     result = {"schema": "jepa.result/v1", "kind": "plan", "metrics": {"success_rate": 0.96}, "episodes": episodes}
