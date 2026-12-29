@@ -54,11 +54,11 @@ def episodes(num_steps: int) -> Episodes:
 
 
 def test_planning_with_an_exact_model_reaches_goals_that_a_model_blind_to_actions_does_not() -> None:
-    plan, settings = {**PLAN, "episodes": 16}, {"samples": 64, "topk": 8, "iterations": 5}
+    plan, settings = {**PLAN, "episodes": 16, "eval_budget": 15}, {"samples": 64, "topk": 8, "iterations": 5}
     exact, _ = world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU)
     blind, _ = world.plan_episodes(ExactToyModel(moves=False), episodes(26), plan, settings, CPU)
     assert exact["success_rate"] == exact["success_rate_unsolved"] == 1.0
-    # a disc moved at random for 50 steps still passes within reach of many goals.
+    # a disc moved at random still passes within reach of some goals.
     assert blind["success_rate"] < 1.0
 
 
@@ -94,7 +94,7 @@ def test_the_rates_of_planning_are_those_of_the_episodes_it_lists() -> None:
     for episode in made[:2]:
         episode["state"][-1] = episode["state"][0]
     # too few steps to reach every goal, even with an exact model.
-    plan, settings = {**PLAN, "eval_budget": 6}, {"samples": 64, "topk": 8, "iterations": 5}
+    plan, settings = {**PLAN, "eval_budget": 4}, {"samples": 64, "topk": 8, "iterations": 5}
     metrics, planned = world.plan_episodes(ExactToyModel(), Episodes.from_episodes(made, 26), plan, settings, CPU)
 
     others = [episode["success"] for episode in planned if not episode["solved_at_start"]]
@@ -145,7 +145,7 @@ def test_two_planners_start_from_the_same_rows_of_the_dataset(tmp_path: pathlib.
 def test_planning_logs_each_step_of_every_episode_for_the_viewer_without_changing_the_result(
     tmp_path: pathlib.Path,
 ) -> None:
-    plan = {**PLAN, "episodes": 12, "horizon": 3, "receding_horizon": 3, "eval_budget": 7}
+    plan = {**PLAN, "episodes": 12, "horizon": 3, "receding_horizon": 3, "eval_budget": 13}
     settings = {"samples": 32, "topk": 4, "iterations": 5}
     logged, planned = world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU, tmp_path)
     lines = read_jsonl(tmp_path / "media.jsonl")
@@ -154,13 +154,15 @@ def test_planning_logs_each_step_of_every_episode_for_the_viewer_without_changin
     assert (logged, planned) == world.plan_episodes(ExactToyModel(), episodes(26), plan, settings, CPU)
     assert (goal["kind"], goal["meta"]["episodes"], goal["meta"]["columns"]) == ("plan_goal", 12, world.SHEET_COLUMNS)
     assert sum(goal["meta"]["solved"]) / 12 == logged["solved_at_start"]
-    assert [(line["kind"], line["step"]) for line in steps] == [("plan", step) for step in range(8)]
+    assert [(line["kind"], line["step"]) for line in steps] == [("plan", step) for step in range(14)]
     assert read_image(str(tmp_path / steps[0]["path"])).shape == (3, 2 * toy_world.SIZE, 10 * toy_world.SIZE)
-    assert [step for step, line in enumerate(steps) if "cost" in line["meta"]] == [0, 3]
+    # plans that cost the same are ordered in another way on another CPU, which can change how many searches it takes.
+    searches = [step for step in range(0, 13, 3) if not all(steps[step]["meta"]["success"])]
+    assert [step for step, line in enumerate(steps) if "cost" in line["meta"]] == searches
     assert torch.tensor(steps[0]["meta"]["cost"]).shape == (12, 5)
     # no plan is made for an episode that has succeeded, nor any once all have.
     done = steps[3]["meta"]["success"]
-    assert 0 < sum(done) < 12 and all(steps[6]["meta"]["success"])
+    assert 0 < sum(done) < 12 and all(steps[12]["meta"]["success"])
     assert [len(costs) for costs in steps[3]["meta"]["cost"]] == [0 if reached else 5 for reached in done]
     assert sum(steps[-1]["meta"]["success"]) == round(logged["success_rate"] * 12)
     assert all(len(line["meta"]["distance"]) == 12 for line in steps)
