@@ -137,8 +137,10 @@ class Replanner:
             if len(chosen):
                 self._plans = self._plans.clone()
                 frames, proprio = observe()
+                latents = encode(self._model, np.asarray(frames)[:, None], self._device)
+                state = None if proprio is None else torch.as_tensor(proprio, device=self._device)[:, None]
                 for group in chosen.split(self._group_size):
-                    self._plans[group] = self._search(group, frames, proprio)
+                    self._plans[group] = self._search(group, latents[group], None if state is None else state[group])
             due = self._plans[:, : self._settings["receding_horizon"]]
             self._actions = list(due.reshape(len(due), self.interval, -1).transpose(0, 1).cpu().numpy())
         return self._actions.pop(0)
@@ -150,16 +152,18 @@ class Replanner:
         latents = encode(self._model, np.asarray(frames)[:, None], self._device)
         return self._model.cost(latents[:, None], self._goal)[:, 0]
 
-    def _search(self, group: Tensor, frames: Any, proprio: np.ndarray | None) -> Tensor:
-        """Returns new plans for the copies in group, [G], searched from what is left of their current ones.
+    def _search(self, group: Tensor, latents: Tensor, state: Tensor | None) -> Tensor:
+        """Returns new plans for a group of copies, searched from what is left of their current ones.
+
+        Args:
+            group: which copies, [G].
+            latents: those of their current frames, [G, 1, ...].
+            state: their proprioception, [G, 1, P], or None.
 
         Returns:
             [G, horizon, action_block * A].
         """
 
-        rows = group.numpy()
-        latents = encode(self._model, np.asarray(frames)[rows, None], self._device)
-        state = None if proprio is None else torch.as_tensor(proprio[rows], device=self._device)[:, None]
         goal = self._goal[group]
         lowest: list[Tensor] = []
 
@@ -178,7 +182,7 @@ class Replanner:
             horizon,
             *self._limits,
             start[:, :horizon],
-            [self._generators[row] for row in rows],
+            [self._generators[row] for row in group],
             num_envs=len(group),
             **self._planner_settings,
         )
