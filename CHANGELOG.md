@@ -56,6 +56,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - `lewm/tworoom_LeWM` trains on windows of 4 frames, as the authors' code and published weights do. It had windows of
   2, the paper's value for TwoRoom, so the predictor of a model trained with it before sees one frame and not three.
+- The clouds on the viewer's Latent analysis screen turn at one steady speed. Each change of the axes or of the models
+  compared used to make them turn faster and slow the page down, until it was reloaded.
 
 ## [0.2.0]
 
