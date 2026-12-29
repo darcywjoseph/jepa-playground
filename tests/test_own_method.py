@@ -3,7 +3,7 @@
 import inspect
 import json
 import pathlib
-from typing import Any, Literal, Optional
+from typing import Any, Literal, Optional, cast
 
 import pytest
 import torch
@@ -11,8 +11,10 @@ import yaml
 
 from jepa_playground import cli, components, new
 from jepa_playground.config import load_config
+from jepa_playground.encoder import VisionTransformer
 from jepa_playground.example import train as example
 from jepa_playground.predictor import TransformerPredictor
+from jepa_playground.projector import MLPProjector
 from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, VARIANTS
 from tests.test_own_regularizer import (  # noqa: F401
     command_line,
@@ -250,3 +252,98 @@ def test_training_called_from_python_saves_the_defaults_of_the_parts() -> None:
 
     assert saved("example_fake")["hinge_std_margin"] == 1.0
     assert yaml.safe_load(pathlib.Path("runs/example_fake/config.yaml").read_text())["model"]["predictor_gate"] == 1.0
+
+
+def register_scaled(monkeypatch: pytest.MonkeyPatch, chooser: str, name: str, default: Any) -> None:
+    """Registers under chooser a part called name, which scales what it gives by its own argument gain."""
+
+    class ScaledEncoder(VisionTransformer):
+        def __init__(self, gain: float = default, **settings: Any) -> None:
+            super().__init__(**settings)
+            self.gain = gain
+
+        def forward(self, x: torch.Tensor, keep_idx: torch.Tensor | None = None) -> torch.Tensor:
+            return self.gain * super().forward(x, keep_idx)
+
+    class ScaledProjector(MLPProjector):
+        def __init__(self, width: int, gain: float = default, **settings: Any) -> None:
+            super().__init__(width, **settings)
+            self.gain = gain
+
+        def forward(self, embeddings: torch.Tensor) -> torch.Tensor:
+            return self.gain * super().forward(embeddings)
+
+    def scaled_loss(prediction: torch.Tensor, target: torch.Tensor, gain: float = default) -> torch.Tensor:
+        return gain * (prediction - target).square().mean()
+
+    def scaled_target(target: torch.Tensor, gain: float = default) -> torch.Tensor:
+        return gain * target
+
+    parts: dict[str, Any] = {
+        "model.encoder": ScaledEncoder,
+        "model.projector": ScaledProjector,
+        "loss.prediction": scaled_loss,
+        "loss.target_normalization": scaled_target,
+    }
+    monkeypatch.setitem(cast(dict[str, Any], components.REGISTRIES[chooser]), name, parts[chooser])
+
+
+SCALED = [
+    ("model.encoder", "gain"),
+    ("model.projector", "projector_gain"),
+    ("loss.prediction", "scaled_gain"),
+    ("loss.target_normalization", "scaled_gain"),
+]
+
+
+@pytest.mark.parametrize(("chooser", "setting"), SCALED)
+def test_a_part_of_your_own_is_built_with_its_setting_from_the_config_file_or_the_command_line(
+    chooser: str, setting: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    section, kind = chooser.split(".")
+    register_scaled(monkeypatch, chooser, "scaled", 1.0)
+    register_scaled(monkeypatch, chooser, "threefold", 3.0)
+
+    cli.main(["train", write("default.yaml", **{section: {kind: "scaled"}}), "run.name=default"])
+    cli.main(["train", "default.yaml", f"{section}.{setting}=3", "run.name=typed"])
+    cli.main(["train", write("mine.yaml", **{section: {kind: "scaled", setting: 3}}), "run.name=written"])
+    cli.main(["train", "default.yaml", f"{chooser}=threefold", "run.name=threefold"])
+
+    assert logged("typed") == logged("written") == logged("threefold") != logged("default")
+    for name, gain in (("default", 1.0), ("typed", 3.0), ("written", 3.0)):
+        assert yaml.safe_load(pathlib.Path("runs", name, "config.yaml").read_text())[section][setting] == gain
+
+
+@pytest.mark.parametrize(("chooser", "setting"), SCALED)
+def test_a_setting_that_the_chosen_part_does_not_take_is_refused(
+    chooser: str, setting: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    section, kind = chooser.split(".")
+    shipped = next(iter(components.REGISTRIES[chooser]))
+    register_scaled(monkeypatch, chooser, "scaled", 1.0)
+    unused = f"error: {section}.{setting} is only used when {chooser} is scaled, and it is {shipped!r}."
+
+    assert refusal(capsys, "train", write("mine.yaml", **{section: {kind: shipped, setting: 3}})).endswith(unused)
+    path = write("mine.yaml", **{section: {kind: shipped}})
+    assert refusal(capsys, "train", path, f"{section}.{setting}=3").endswith(unused)
+
+    path, overrides = tiny("ijepa")
+    copied = load_config(path, [*overrides, f"{chooser}=scaled"])
+    copied[section][f"{setting}s"] = 3
+    pathlib.Path("mine.yaml").write_text(yaml.safe_dump(copied, sort_keys=False))
+    unknown = f"Unknown config key {section}.{setting}s. Keys under {section}: "
+    assert unknown in refusal(capsys, "train", "mine.yaml")
+    assert unknown in refusal(capsys, "train", path, *overrides, f"{chooser}=scaled", f"{section}.{setting}s=3")
+
+
+@pytest.mark.parametrize(("chooser", "setting"), SCALED)
+def test_a_part_of_your_own_needs_a_setting_without_a_default(
+    chooser: str, setting: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    section, kind = chooser.split(".")
+    register_scaled(monkeypatch, chooser, "scaled", inspect.Parameter.empty)
+
+    error = f"error: {chooser} is 'scaled', which needs {section}.{setting}. Set it on the command line or "
+    error += "in the config file."
+    assert refusal(capsys, "train", write("mine.yaml", **{section: {kind: "scaled"}})).endswith(error)
+    cli.main(["train", "mine.yaml", f"{section}.{setting}=3"])

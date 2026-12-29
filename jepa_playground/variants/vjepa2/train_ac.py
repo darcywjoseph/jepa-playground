@@ -68,7 +68,7 @@ def build_model(config: dict[str, Any]) -> VJEPA2AC:
     predictor = components.build_predictor(
         model_config, vit, action_dimension=CONDITIONING["action"], state_dimension=CONDITIONING["state"]
     )
-    prediction_loss = components.lookup(components.PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction")
+    prediction_loss = components.build_loss_part(loss_config, "loss.prediction")
     return VJEPA2AC(vit, predictor, toy_world.step, loss_config["rollout_steps"], prediction_loss)
 
 
@@ -261,9 +261,10 @@ def resolve(config: dict[str, Any]) -> None:
             "encoder_checkpoint=null for a random frozen encoder."
         )
     saved = torch.load(checkpoint, map_location="cpu", mmap=True).get("config", {}).get("model", {})
-    for key in ENCODER_KEYS:
-        if key in saved and saved[key] != model_config[key]:
-            logger.info(f"model.{key} is {saved[key]}, as in {checkpoint}, not the config's {model_config[key]}")
+    own = components.encoder_arguments(saved.get("encoder", model_config["encoder"]))
+    for key in (*ENCODER_KEYS, *(key.removeprefix("model.") for key in own)):
+        if key in saved and saved[key] != model_config.get(key):
+            logger.info(f"model.{key} is {saved[key]}, as in {checkpoint}, not the config's {model_config.get(key)}")
             model_config[key] = saved[key]
 
 

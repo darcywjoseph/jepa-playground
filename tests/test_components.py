@@ -489,3 +489,39 @@ def test_vjepa2_ac_loads_the_encoder_of_a_run_that_kept_no_ema_copy(tmp_path: pa
     expected = trained.context_encoder.state_dict()
     assert all(torch.equal(value, expected[key]) for key, value in vit.state_dict().items())
     assert not any(parameter.requires_grad for parameter in vit.parameters())
+
+
+def test_vjepa2_ac_builds_an_encoder_of_your_own_with_the_setting_its_checkpoint_was_trained_with(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Scaled(encoder.VisionTransformer):
+        def __init__(self, gain: float = 1.0, **settings: Any) -> None:
+            super().__init__(**settings)
+            self.gain = gain
+
+    monkeypatch.setitem(components.ENCODERS, "scaled", Scaled)
+    config = tiny_config("vjepa2_ac", tmp_path)
+    torch.save({"config": {"model": {"encoder": "scaled", "gain": 3.0}}}, tmp_path / "ckpt.pt")
+    config["encoder_checkpoint"] = str(tmp_path / "ckpt.pt")
+
+    train_ac.resolve(config)
+
+    assert train_ac.load_frozen_encoder(None, config["model"]).gain == 3.0
+
+
+def test_vjepa2_ac_gives_a_prediction_loss_of_your_own_its_setting(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def scaled(prediction: torch.Tensor, target: torch.Tensor, gain: float = 1.0) -> torch.Tensor:
+        return gain * losses.l1(prediction, target)
+
+    monkeypatch.setitem(components.PREDICTION_LOSSES, "scaled", scaled)
+    config = tiny_config("vjepa2_ac", tmp_path)
+
+    logged = []
+    for loss in ({"prediction": "l1"}, {"prediction": "scaled", "scaled_gain": 4.0}):
+        torch.manual_seed(0)
+        model, _, loader = train_ac.build({**config, "loss": {**config["loss"], **loss}}, CPU)
+        logged.append(train_ac.training_step(model, next(iter(loader)), 0)["loss"].item())
+
+    assert logged[1] == pytest.approx(4 * logged[0])

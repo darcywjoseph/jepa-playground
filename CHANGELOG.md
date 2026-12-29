@@ -56,6 +56,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - `lewm/tworoom_LeWM` trains on windows of 4 frames, as the authors' code and published weights do. It had windows of
   2, the paper's value for TwoRoom, so the predictor of a model trained with it before sees one frame and not three.
+- The arguments of an encoder, projector, prediction loss or target normalisation you register are settings in the
+  config, as those of a regulariser or predictor are. An argument `width` of an encoder is `model.width`, `bias` of a
+  projector is `model.projector_bias`, and `delta` of a loss or normalisation `huber` is `loss.huber_delta`. Before, a
+  config file could hold such a setting while the part trained with its default.
 
 ## [0.2.0]
 

@@ -26,6 +26,7 @@ NOT_PARTS: list[dict] = [
     policies.expert.EXPERTS,
     collect.SETTINGS,
     config.NULL_TYPES,
+    components.OWN_ARGUMENTS,
     variants.METHODS,
 ]
 

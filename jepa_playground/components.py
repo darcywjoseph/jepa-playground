@@ -6,7 +6,7 @@ import inspect
 import logging
 import re
 import types
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any, TypeVar, cast
 
 import torch
@@ -49,7 +49,6 @@ PREDICTOR_SIZES = {
 # what a view maker's constructor may ask for that no views setting gives.
 VIEW_SIZES = {"grid_size", "num_time_steps", "conditioning_columns"}
 PREDICTION_LOSSES = {"smooth_l1": losses.smooth_l1, "l1": losses.l1, "mse": losses.mse}
-# an argument after (embeddings, step) is the setting <name>_<argument> of the config's loss section.
 REGULARIZERS = {"none": None, "sigreg": regularizers.sigreg, "vicreg": regularizers.vicreg}
 REGULARIZER_INPUTS = {"context": regularizers.CONTEXT, "context_and_target": regularizers.CONTEXT_AND_TARGET}
 
@@ -69,8 +68,8 @@ REGISTRIES: dict[str, Mapping[str, Any]] = {
 }
 # the keys of REGISTRIES that also take a class from outside the package, as module.Class.
 TAKES_OUTSIDE = {"views.type"}
-# map config key to the key that picks a part and a test of which parts use the setting. `regularizer_arguments` gives
-# the settings of one regulariser alone.
+# map config key to the key that picks a part and a test of which parts use the setting. `OWN_ARGUMENTS` gives the
+# settings of one part alone.
 USED_ONLY_BY: dict[str, tuple[str, Callable[[Any], bool]]] = {
     "model.projector_hidden": ("model.projector", lambda part: part is not projector.NoProjector),
     "model.projector_activation": ("model.projector", lambda part: part is not projector.NoProjector),
@@ -111,39 +110,42 @@ def lookup(registry: Mapping[str, Part], name: str, key: str) -> Part:
 
 
 def build_encoder(model_config: dict[str, Any], **options: Any) -> encoder.VisionTransformer:
-    """Returns the encoder model.encoder names, with the size the model section gives it.
+    """Returns the encoder model.encoder names, with the size and any other argument the model section gives it.
 
     Args:
         model_config: the config's model section.
         options: what the method decides for itself, such as rescale, as arguments of the encoder's constructor.
     """
 
-    return lookup(ENCODERS, model_config["encoder"], "model.encoder")(
-        image_size=model_config["image_size"],
-        patch_size=model_config["patch_size"],
-        embedding_dimension=model_config["embedding_dimension"],
-        depth=model_config["depth"],
-        num_heads=model_config["num_heads"],
-        **options,
-    )
+    part = lookup(ENCODERS, model_config["encoder"], "model.encoder")
+    sizes = ("image_size", "patch_size", "embedding_dimension", "depth", "num_heads")
+    given = {name: model_config[name] for name in sizes}
+    given |= {name: model_config[name] for name in constructor_arguments(part) if name in model_config}
+    return part(**{**given, **options})
 
 
 def build_projector(model_config: dict[str, Any]) -> nn.Module:
     """Returns the projector model.projector names, which for none gives back what it is given."""
 
-    return lookup(PROJECTORS, model_config["projector"], "model.projector")(
+    name = model_config["projector"]
+    part = lookup(PROJECTORS, name, "model.projector")
+    settings = {f"model.{key}": value for key, value in model_config.items()}
+    given = {argument.name: settings[key] for key, argument in projector_arguments(name).items() if key in settings}
+    return part(
         model_config["embedding_dimension"],
         hidden=model_config["projector_hidden"],
         activation=lookup(ACTIVATIONS, model_config["projector_activation"], "model.projector_activation"),
         dimension=model_config["projector_dimension"],
+        **given,
     )
 
 
 def check_projector(name: str) -> None:
     """Raises ValueError unless the projector called name can be given what `build_projector` gives it."""
 
+    own = {argument.name: None for argument in projector_arguments(name).values()}
     try:
-        inspect.signature(PROJECTORS[name]).bind(None, hidden=None, activation=None, dimension=None)
+        inspect.signature(PROJECTORS[name]).bind(None, hidden=None, activation=None, dimension=None, **own)
     except TypeError as error:
         raise ValueError(
             f"model.projector is {name!r}, which must take the width of the embeddings, then hidden, activation and "
@@ -205,14 +207,13 @@ def build_views(
     return part(**{key: available[key] for key in constructor_arguments(part) if key in available})
 
 
-def constructor_arguments(part: type) -> dict[str, inspect.Parameter]:
-    """Returns the arguments part is built from, by name, with those of its base if it passes **kwargs on."""
+def constructor_arguments(part: Callable[..., Any]) -> dict[str, inspect.Parameter]:
+    """Returns the arguments part is built from, by name, with those of a class's base if it passes **kwargs on."""
 
     found: dict[str, inspect.Parameter] = {}
-    for base in part.__mro__:
-        if "__init__" not in vars(base):
-            continue
-        _, *arguments = inspect.signature(vars(base)["__init__"]).parameters.values()  # without self
+    bases = part.__mro__ if isinstance(part, type) else ()
+    for constructor in [vars(base)["__init__"] for base in bases if "__init__" in vars(base)] or [part]:
+        arguments = [a for a in inspect.signature(constructor).parameters.values() if a.name != "self"]
         named = [a for a in arguments if a.kind not in (a.VAR_POSITIONAL, a.VAR_KEYWORD)]
         found = {**{argument.name: argument for argument in named}, **found}
         if not any(argument.kind is argument.VAR_KEYWORD for argument in arguments):
@@ -263,17 +264,23 @@ def build_predictor(
     return cast(nn.Module, part(**{name: available[name] for name in constructor_arguments(part) if name in available}))
 
 
-def regularizer_arguments(name: str) -> dict[str, inspect.Parameter]:
-    """Returns what the regulariser called name takes after (embeddings, step), by config key."""
+def loss_arguments(chooser: str, passed: int, name: str) -> dict[str, inspect.Parameter]:
+    """Returns what a function of the loss takes besides what a model gives it, by config key.
 
-    part = REGULARIZERS[name]
+    Args:
+        chooser: the config key that picks the function.
+        passed: how many arguments a model gives it, which come first.
+        name: the function's name in the registry of chooser.
+    """
+
+    part = REGISTRIES[chooser][name]
     try:
         arguments = [] if part is None else list(inspect.signature(part).parameters.values())
     except (TypeError, ValueError):  # some callables, such as those written in C, have no signature
         arguments = []
     by_position = [a for a in arguments if a.kind in (a.POSITIONAL_ONLY, a.POSITIONAL_OR_KEYWORD)]
     by_name = [a for a in arguments if a.kind in (a.POSITIONAL_OR_KEYWORD, a.KEYWORD_ONLY)]
-    return {f"loss.{name}_{a.name}": a for a in by_name if a not in by_position[:2]}
+    return {f"loss.{name}_{a.name}": a for a in by_name if a not in by_position[:passed]}
 
 
 def setting_types(argument: inspect.Parameter, default: Any) -> tuple[type, ...]:
@@ -306,50 +313,79 @@ def setting_defaults(arguments: Mapping[str, inspect.Parameter]) -> dict[str, An
     return defaults
 
 
-def predictor_arguments(name: str) -> dict[str, inspect.Parameter]:
-    """Returns what the constructor of the predictor called name takes that no shipped config has, by config key.
+def model_arguments(part: Callable[..., Any], prefix: str, passed: Collection[str]) -> dict[str, inspect.Parameter]:
+    """Returns what part is built from that no shipped config has, by config key.
 
     A setting some shipped methods have stays theirs, or LeWM, which has one token a frame, would accept block_causal.
+
+    Args:
+        prefix: what the settings of its kind start with in the model section.
+        passed: the arguments that its builder or the method gives it.
     """
 
     shipped = {key for _, config in shipped_configs().values() for key in config["model"]}
-    arguments = constructor_arguments(PREDICTORS[name]).items()
-    own = {f"predictor_{key}": argument for key, argument in arguments if key not in PREDICTOR_SIZES}
+    own = {f"{prefix}{name}": a for name, a in constructor_arguments(part).items() if name not in passed}
     return {f"model.{key}": argument for key, argument in own.items() if key not in shipped}
 
 
-# each config key whose parts have settings of their own, with what returns those of one part.
-OWN_ARGUMENTS: tuple[tuple[str, Callable[[str], dict[str, inspect.Parameter]]], ...] = (
-    ("loss.regularizer", regularizer_arguments),
-    ("model.predictor", predictor_arguments),
-)
+def encoder_arguments(name: str) -> dict[str, inspect.Parameter]:
+    """Returns what the encoder called name takes that the shipped ones do not, by config key."""
+
+    return model_arguments(
+        lookup(ENCODERS, name, "model.encoder"), "", constructor_arguments(encoder.VisionTransformer)
+    )
+
+
+def projector_arguments(name: str) -> dict[str, inspect.Parameter]:
+    """Returns what the projector called name takes that the shipped ones do not, by config key."""
+
+    width = next(iter(inspect.signature(PROJECTORS[name]).parameters), "")  # given by position, under any name
+    return model_arguments(PROJECTORS[name], "projector_", {width, "embedding_dimension"})
+
+
+def predictor_arguments(name: str) -> dict[str, inspect.Parameter]:
+    """Returns what the predictor called name takes that no shipped config has, by config key."""
+
+    return model_arguments(PREDICTORS[name], "predictor_", PREDICTOR_SIZES)
+
+
+# map each config key whose parts have settings of their own to what returns those of one part.
+OWN_ARGUMENTS: dict[str, Callable[[str], dict[str, inspect.Parameter]]] = {
+    "model.encoder": encoder_arguments,
+    "model.projector": projector_arguments,
+    "model.predictor": predictor_arguments,
+    # an argument delta of the function huber is the setting loss.huber_delta.
+    "loss.prediction": functools.partial(loss_arguments, "loss.prediction", 2),
+    "loss.target_normalization": functools.partial(loss_arguments, "loss.target_normalization", 1),
+    "loss.regularizer": functools.partial(loss_arguments, "loss.regularizer", 2),
+}
 
 
 def own_settings(config: dict[str, Any]) -> dict[str, tuple[type, ...]]:
-    """Returns the `setting_types` of each setting of the regularisers and predictors config can pick from, by key.
+    """Returns the `setting_types` of each setting of the parts config can pick from, by key.
 
     They are those of every such part, because the override that picks one may come after those that set it up.
     """
 
     found: dict[str, tuple[type, ...]] = {}
-    for key, arguments in OWN_ARGUMENTS:
+    for key, arguments in OWN_ARGUMENTS.items():
         section, chooser = key.split(".")
         if isinstance(config.get(section), dict) and chooser in config[section]:
-            # predictors share their keys, so the chosen one comes last.
+            # the parts of model share their keys, so the chosen one comes last.
             for name in sorted(REGISTRIES[key], key=lambda name: name == config[section][chooser]):
                 taken = arguments(name)
                 found |= {each: setting_types(taken[each], value) for each, value in setting_defaults(taken).items()}
     return found
 
 
-def build_regularizer(loss_config: dict[str, Any]) -> Callable[[torch.Tensor, int], torch.Tensor] | None:
-    """Returns the regulariser loss.regularizer names, with the settings of its own the config has, or None for none."""
+def build_loss_part(loss_config: dict[str, Any], chooser: str) -> Any:
+    """Returns the function that the config key chooser names, with the settings of its own the config has."""
 
-    name = loss_config["regularizer"]
-    regularizer = lookup(REGULARIZERS, name, "loss.regularizer")
+    name = loss_config[chooser.removeprefix("loss.")]
+    part = lookup(REGISTRIES[chooser], name, chooser)
     settings = {f"loss.{key}": value for key, value in loss_config.items()}
-    given = {a.name: settings[key] for key, a in regularizer_arguments(name).items() if key in settings}
-    return functools.partial(regularizer, **given) if regularizer and given else regularizer
+    given = {a.name: settings[key] for key, a in OWN_ARGUMENTS[chooser](name).items() if key in settings}
+    return functools.partial(part, **given) if part and given else part
 
 
 def build_loss(loss_config: dict[str, Any]) -> dict[str, Any]:
@@ -359,13 +395,11 @@ def build_loss(loss_config: dict[str, Any]) -> dict[str, Any]:
     """
 
     parts = {
-        "prediction_loss": lookup(PREDICTION_LOSSES, loss_config["prediction"], "loss.prediction"),
+        "prediction_loss": build_loss_part(loss_config, "loss.prediction"),
         "target": lookup(targets.TARGETS, loss_config["target"], "loss.target"),
-        "regularizer": build_regularizer(loss_config),
+        "regularizer": build_loss_part(loss_config, "loss.regularizer"),
         "regularizer_weight": loss_config["regularizer_weight"],
-        "target_normalization": lookup(
-            targets.TARGET_NORMALIZATIONS, loss_config["target_normalization"], "loss.target_normalization"
-        ),
+        "target_normalization": build_loss_part(loss_config, "loss.target_normalization"),
     }
     if "regularizer_input" in loss_config:
         parts["regularize_target"] = lookup(
@@ -374,16 +408,17 @@ def build_loss(loss_config: dict[str, Any]) -> dict[str, Any]:
     return parts
 
 
-def check_regularizer_settings(loss_config: dict[str, Any]) -> None:
-    """Raises ValueError for a setting that the chosen regulariser needs and lacks."""
+def check_own_settings(config: dict[str, Any], chooser: str) -> None:
+    """Raises ValueError for a setting that the part the config key chooser names needs and lacks."""
 
-    name = loss_config["regularizer"]
-    taken = regularizer_arguments(name)
-    keys = {f"loss.{key}" for key in loss_config}
+    section, picked = chooser.split(".")
+    name = config[section][picked]
+    taken = OWN_ARGUMENTS[chooser](name)
+    keys = {f"{section}.{key}" for key in config[section]}
     missing = [key for key, argument in taken.items() if argument.default is argument.empty and key not in keys]
     if missing:
         raise ValueError(
-            f"loss.regularizer is {name!r}, which needs {', '.join(missing)}. Set it on the command line or in the "
+            f"{chooser} is {name!r}, which needs {', '.join(missing)}. Set it on the command line or in the "
             "config file."
         )
 
@@ -475,7 +510,7 @@ def record_defaults(config: dict[str, Any]) -> None:
         ValueError: if there is no such view maker.
     """
 
-    for chooser, arguments in (*OWN_ARGUMENTS, ("views.type", view_arguments)):
+    for chooser, arguments in (*OWN_ARGUMENTS.items(), ("views.type", view_arguments)):
         section, chosen = chooser.split(".")
         settings = config.get(section) or {}
         name = settings.get(chosen)
@@ -592,8 +627,11 @@ def used_only_by(key: str) -> tuple[str, list[str]] | None:
     if key in USED_ONLY_BY:
         chooser, uses = USED_ONLY_BY[key]
         return chooser, [name for name, part in REGISTRIES[chooser].items() if uses(part)]
-    names = [name for name in REGULARIZERS if key in regularizer_arguments(name)]
-    return ("loss.regularizer", names) if names else None
+    for chooser, arguments in OWN_ARGUMENTS.items():
+        names = [name for name in REGISTRIES[chooser] if key in arguments(name)]
+        if names:
+            return chooser, names
+    return None
 
 
 def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
@@ -604,7 +642,8 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
 
     Args:
         overrides: the section.key=value settings given on the command line. One that only a part the config
-            did not choose uses would change nothing, so it is refused.
+            did not choose uses would change nothing, so it is refused. So is one in the config itself, if only
+            an encoder, projector, prediction loss or target normalisation that is not chosen uses it.
     """
 
     for key, registry in REGISTRIES.items():
@@ -613,8 +652,10 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
             lookup(registry, config[section][name], key)
     if "views" in config:
         check_views(config["views"])
-    if "regularizer" in config.get("loss", {}):
-        check_regularizer_settings(config["loss"])
+    for chooser in OWN_ARGUMENTS:
+        section, name = chooser.split(".")
+        if name in config.get(section, {}) and chooser != "model.predictor":  # `check_predictor` does it
+            check_own_settings(config, chooser)
     model = config.get("model", {})
     if "projector" in model:
         check_projector(model["projector"])
@@ -629,8 +670,12 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
         raise ValueError(f"model.projector_dimension is {model['projector_dimension']}. Set it to 1 or more.")
     if "num_frames" in model:
         check_num_frames("model.num_frames", model["num_frames"], model["tubelet_size"])
-    for override in overrides:
-        key = override.split("=", 1)[0]
+    typed = [override.split("=", 1)[0] for override in overrides]
+    # a file may keep the settings of a regulariser or predictor it does not choose, as the shipped ones do.
+    choosers = [key for key in OWN_ARGUMENTS if key not in ("model.predictor", "loss.regularizer")]
+    own = {key for chooser in choosers for name in REGISTRIES[chooser] for key in OWN_ARGUMENTS[chooser](name)}
+    written = [f"{section}.{name}" for section in ("model", "loss") for name in config.get(section, {})]
+    for key in [*typed, *(key for key in written if key in own)]:
         if key.startswith("model.predictor_") and "predictor" in model:
             setting = key.removeprefix("model.predictor_")
             if setting not in constructor_arguments(PREDICTORS[model["predictor"]]):
