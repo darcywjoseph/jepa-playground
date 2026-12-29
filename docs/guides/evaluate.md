@@ -23,7 +23,7 @@ Settings follow the task as `key=value`. The main ones and their defaults are:
 | --- | --- |
 | `knn` | `k=20 temperature=0.07` |
 | `linear` | `epochs=100 batch_size=1024 val_fraction=0.1 seed=0` |
-| `plan` | `planner=cem episodes=50 horizon=5 receding_horizon=5 goal_offset_steps=25 eval_budget=50 action_prior=dataset seed=42` |
+| `plan` | `planner=cem episodes=50 horizon=5 receding_horizon=5 goal_offset_steps=25 eval_budget=50 action_prior=dataset batch_tokens=4096 seed=42` |
 | `rollout` | `horizon=5 windows=500 seed=0` |
 | `state_probe` | `windows=2000 test_fraction=0.2 ridge=1.0 seed=0` |
 | `analysis` | `episodes=200 test_fraction=0.2 frames=2000 horizons=1,8,16 windows=500 goal_offset=25 ridge=1.0 seed=0` |
@@ -61,7 +61,9 @@ plan: success_rate 0 (95% interval 0 to 0.07135), solved_at_start 0, success_rat
 
 The interval after `success_rate` is a 95% Wilson interval. It says how far the rate could move with other episodes, and nothing about a model trained with another seed or another draw of the planner's noise. To narrow it, plan more episodes with `episodes=200`.
 
-`goal_offset_steps` and `eval_budget` count environment steps. `horizon` and `receding_horizon` count model actions, each of which is `data.frameskip` environment steps in LeWM. [The planners](../reference/parts.md#planner) add settings of their own, such as `samples=300 iterations=30 topk=30` for `cem`. `grad` keeps the gradients of every candidate, so lower `samples` or `episodes` if it runs out of memory.
+`goal_offset_steps` and `eval_budget` count environment steps. `horizon` and `receding_horizon` count model actions, each of which is `data.frameskip` environment steps in LeWM. [The planners](../reference/parts.md#planner) add settings of their own, such as `samples=300 iterations=30 topk=30` for `cem`.
+
+`batch_tokens` bounds how many candidate plans are imagined at once, so planning more episodes takes hardly any more GPU memory. Each plan counts once for every token a frame has in the model, 1 in LeWM and 64 in the shipped V-JEPA 2-AC. Lower it if memory runs out, as it may with `grad`, which also keeps the gradients of the plans in a batch. It changes no result, except by rounding.
 
 ## Snapshots
 

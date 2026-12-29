@@ -38,6 +38,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- `eval <run> plan` and `collect policy=planner` imagine the candidate plans in batches, so the GPU memory they need
+  hardly grows with the number of episodes. The new setting `batch_tokens` bounds a batch.
 - `lewm/tworoom_LeWM` trains on windows of 4 frames, as the authors' code and published weights do. It had windows of
   2, the paper's value for TwoRoom, so the predictor of a model trained with it before sees one frame and not three.
 

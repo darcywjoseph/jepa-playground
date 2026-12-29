@@ -1,12 +1,14 @@
 """Planning with a world model while acting: the settings of a search and the loop that repeats it."""
 
 import inspect
+import math
 from collections.abc import Callable, Sequence
 from typing import Any
 
 import numpy as np
 import torch
 from torch import Tensor
+from torch.utils.checkpoint import checkpoint
 
 from jepa_playground.components import PREDICTORS
 from jepa_playground.config import apply_override
@@ -20,6 +22,7 @@ SETTINGS: dict[str, Any] = {
     "horizon": 5,
     "receding_horizon": 5,
     "action_prior": "dataset",  # dataset | range: where the search for actions starts
+    "batch_tokens": 4096,  # plans imagined at once times the tokens of a frame, which bounds memory
 }
 
 
@@ -92,7 +95,7 @@ class Replanner:
             action_statistics: the mean and spread, [A] each, of the actions in the model's data. The search starts
                 there and is not clamped. None starts it in the middle of the action space with half its width and
                 keeps it inside.
-            settings: planner, horizon and receding_horizon, both in actions of the model.
+            settings: planner, horizon and receding_horizon, both in actions of the model, and batch_tokens.
             planner_settings: passed to the planner.
             generator: draws the candidates; one per copy keeps what is drawn for a copy apart from the others.
         """
@@ -154,8 +157,21 @@ class Replanner:
         state = None if proprio is None else torch.as_tensor(proprio[chosen.numpy()], device=self._device)[:, None]
         goal = self._goal[chosen]
 
+        def score(plans: Tensor, rows: Tensor) -> Tensor:
+            own_state = None if state is None else state[rows]
+            return self._model.cost(self._model.rollout(latents[rows], plans, own_state), goal[rows])
+
+        plans_at_once = max(1, self._settings["batch_tokens"] // latents[0, 0, ..., 0].numel())
+
         def cost(candidates: Tensor) -> Tensor:
-            costs = self._model.cost(self._model.rollout(latents, candidates, state), goal)
+            plans = candidates.flatten(0, 1)[:, None]  # [B * S, 1, H, A]
+            rows = torch.arange(len(goal), device=self._device).repeat_interleave(candidates.size(1))
+            # batches of even size, as a GPU may round a small last one differently.
+            count = math.ceil(len(plans) / plans_at_once)
+            batches = zip(plans.tensor_split(count), rows.tensor_split(count), strict=True)
+            # checkpointed, so that planner=grad does not hold the activations of every batch.
+            costs = torch.cat([checkpoint(score, *batch, use_reentrant=False) for batch in batches])
+            costs = costs.view(candidates.shape[:2])
             self.searched.append(costs.detach().min(dim=1).values)
             return costs
 

@@ -206,7 +206,8 @@ class Setting(NamedTuple):
 PLANNER_HELP = """\
 policy=planner needs run=, the run directory of a world model, and plans to the goal of each episode with it. It also
 takes device= (auto, cuda, mps or cpu) and the planning settings of `jepa-playground eval <run> plan`, with the same
-defaults: planner=, horizon=, receding_horizon=, action_prior= and those of the planner, such as samples= for cem."""
+defaults: planner=, horizon=, receding_horizon=, action_prior=, batch_tokens= and those of the planner, such as
+samples= for cem."""
 CONTINUE_HELP = "Run a stopped collection again to continue it, or with more episodes to add to it."
 
 REQUIRED = object()

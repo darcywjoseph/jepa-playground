@@ -59,15 +59,15 @@ def plan_episodes(
 ) -> tuple[dict[str, float], list[dict[str, Any]]]:
     """Plans from dataset states to the frame goal_offset_steps later, as the LeWM evaluation does.
 
-    Every `receding_horizon * model.action_block` environment steps, all unfinished episodes are planned for in one
-    batch. An episode succeeds if the environment reports success at any step within eval_budget.
+    Every `receding_horizon * model.action_block` environment steps, all unfinished episodes are planned for together.
+    An episode succeeds if the environment reports success at any step within eval_budget.
 
     Args:
         dataset: windows of goal_offset_steps + 1 steps at frameskip 1; the first step is the start, the last the goal.
         settings: env, planner, episodes, horizon, receding_horizon, goal_offset_steps, eval_budget,
-            seed and action_prior. With action_prior "dataset" the search starts at the mean and spread of the
-            data's actions and is not clamped, as in the LeWM evaluation; with "range" it starts in the middle of
-            the environment's action range with half its width and stays inside it.
+            seed, batch_tokens and action_prior. With action_prior "dataset" the search starts at the mean and
+            spread of the data's actions and is not clamped, as in the LeWM evaluation; with "range" it starts in the
+            middle of the environment's action range with half its width and stays inside it.
         planner_settings: passed to the planner.
         run_dir: a run directory to log the episodes to as media, for the viewer. The goal frames go first, as one
             image of kind "plan_goal" with every episode in a grid SHEET_COLUMNS wide; its meta holds the settings and

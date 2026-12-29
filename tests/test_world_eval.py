@@ -20,7 +20,7 @@ from tests.test_bench import tiny_config
 
 CPU = torch.device("cpu")
 PLAN = {"env": "toy", "planner": "cem", "episodes": 8, "horizon": 5, "receding_horizon": 5}
-PLAN = {**PLAN, "goal_offset_steps": 25, "eval_budget": 50, "seed": 42, "action_prior": "dataset"}
+PLAN = {**PLAN, "goal_offset_steps": 25, "eval_budget": 50, "seed": 42, "action_prior": "dataset", "batch_tokens": 4096}
 
 
 class ExactToyModel:
