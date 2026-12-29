@@ -82,7 +82,7 @@ def plan_episodes(
             which is left out when there are no others. An episode at the goal at its start still has to be there
             after a step to succeed.
         planned: {"episode", "step", "solved_at_start", "success"} of each episode, in the order drawn. "episode" is
-            its place in the dataset and "step" the row of the start within it.
+            its id in the dataset and "step" the row of the start within it.
     """
 
     episodes = settings["episodes"]

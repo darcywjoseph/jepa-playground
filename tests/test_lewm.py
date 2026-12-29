@@ -8,13 +8,14 @@ import pathlib
 import shutil
 import sys
 
+import lance
 import pytest
 import torch
 
 from jepa_playground import import_weights, results, run, training, variants
 from jepa_playground.config import load_config
 from jepa_playground.data import normalised
-from jepa_playground.data.episodes import Episodes, append_episodes
+from jepa_playground.data.episodes import Episodes, append_episodes, load_episodes
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.eval import visualize, world
 from jepa_playground.variants.lewm import train as lewm_train
@@ -198,6 +199,18 @@ def test_an_episode_stays_on_its_side_when_episodes_are_added(more: int) -> None
     assert [episode for episode in trained_on_later if episode < 40] == trained_on
 
 
+def test_an_episode_stays_on_its_side_when_another_is_deleted_from_the_file(tmp_path: pathlib.Path) -> None:
+    path = tmp_path / "episodes.lance"
+    # an episode's actions are its number, so a window shows where it came from.
+    append_episodes(path, [{"action": torch.full((2, 2), float(episode))} for episode in range(40)])
+    lance.dataset(path).delete("episode_idx = 3")
+
+    split = lewm_train.split(shipped_config(LEWM_CONFIG, []), load_episodes(path, num_steps=1))
+    trained_on, held_out = ({int(side[index]["action"][0, 0]) for index in range(len(side))} for side in split)
+    assert held_out == {1, 7, 11, 15, 22, 39}
+    assert trained_on == set(range(40)) - held_out - {3}
+
+
 def test_about_the_share_asked_for_is_held_out_and_nothing_at_a_share_of_zero() -> None:
     trained_on, held_out = sides(2000, "data.test_fraction=0.25")
     assert 400 < len(held_out) < 600 and sorted([*trained_on, *held_out]) == list(range(2000))
@@ -208,6 +221,12 @@ def test_about_the_share_asked_for_is_held_out_and_nothing_at_a_share_of_zero() 
 def test_a_split_that_leaves_one_side_without_episodes_is_refused(test_fraction: float, count: int) -> None:
     with pytest.raises(ValueError, match=f"split_seed=0 holds out {count} of 40 episodes"):
         sides(40, f"data.test_fraction={test_fraction}")
+
+
+def test_fake_data_is_held_out_though_the_split_seed_holds_out_none_of_its_episodes() -> None:
+    config = shipped_config(LEWM_CONFIG, ["data.fake_data=true", "model.image_size=4", "data.split_seed=2"])
+    training_windows, held_out = lewm_train.split(config, lewm_train.all_episodes(config, 1, 1, None))
+    assert len(training_windows.episodes) == 6 and len(held_out) > 0
 
 
 def test_the_patches_drawn_of_an_encoder_without_a_class_token_are_all_of_them(tmp_path: pathlib.Path) -> None:

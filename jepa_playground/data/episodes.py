@@ -31,8 +31,9 @@ class EpisodeDataset(Protocol):
     column the data has, such as "state" or "proprio" ([T, ...]).
 
     Attributes:
-        episodes: Every episode of the dataset, [E], whether or not it is long enough to hold a window.
-        episode_ids: The episode of each window, [N].
+        episodes: The id of every episode, [E], whether or not it is long enough to hold a window. It is the
+            episode's "episode_idx" in a Lance dataset, and its place from 0 in memory.
+        episode_ids: The id of the episode of each window, [N].
         action_mean: The mean of a window's action row over every step of the dataset, [frameskip * A].
         action_std: Its standard deviation, [frameskip * A].
     """
@@ -156,6 +157,8 @@ class LanceEpisodes(Episodes):
         if len(episodes) != len(episodes.unique()):
             raise ValueError(f"{self.path} is not grouped by episode: the rows of an episode must follow each other")
         super().__init__({}, lengths, num_steps, frameskip, keys or columns)
+        # name the episodes as the file does, which leaves gaps where some were deleted.
+        self.episodes, self.episode_ids = episodes, episodes[self.episode_ids]
 
     def _columns(self) -> Mapping[str, Any]:
         lance, _ = _lance()

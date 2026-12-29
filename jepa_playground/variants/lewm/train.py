@@ -68,10 +68,10 @@ def all_episodes(config: dict[str, Any], num_steps: int, frameskip: int, keys: S
 
 
 def split(config: dict[str, Any], episodes: Episodes) -> tuple[EpisodeSubset, EpisodeSubset]:
-    """Returns the training windows and the held-out ones, each episode placed by data.split_seed and its index alone.
+    """Returns the training windows and the held-out ones, each episode placed by data.split_seed and its id alone.
 
-    About data.test_fraction of the episodes are held out. One stays on its side when episodes are added, so a run is
-    still evaluated on episodes it never saw.
+    About data.test_fraction of the episodes are held out. One stays on its side when others are added or deleted, so a
+    run is still evaluated on episodes it never saw.
 
     Of fake data, whose few episodes hold out too little for the diagnostics of a large model, the held-out windows
     may be of more episodes, made for the purpose. The training windows are the same either way.
