@@ -11,6 +11,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   own needs it. A run trained with 0.2.0 needs the line `split_seed: 0` under `data` in its saved `config.yaml` before
   `eval` or `run.resume` accept it. The 0 is right for a run trained with `run.seed: 0`. For any other run, use its
   `run.seed` instead, or episodes it trained on count as held out, and resume it with `data.split_seed=` set to the same.
+- LeWM holds out other episodes than before, whatever its `data.split_seed`. Train a run again before you evaluate or
+  resume it, or episodes it trained on count as held out. Adding episodes to a dataset no longer moves any between
+  training and held-out, because the side of an episode no longer depends on how many there are. For the same reason
+  `data.test_fraction` is now about the share held out, and not exactly.
 - The table of `results` has the ends of the 95% interval in columns `low` and `high`, in place of its half-width in
   `±95%`. The rows of `results.aggregate` and of the viewer's `/api/results` have `low`, `high` and `episodes` in place
   of `half_width`.

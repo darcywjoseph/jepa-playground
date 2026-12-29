@@ -26,14 +26,13 @@ import torch
 from torch.utils.data import DataLoader
 
 from jepa_playground import components, envs, runtime, training, variants
-from jepa_playground.data import to_pixels
+from jepa_playground.data import hold_out, to_pixels
 from jepa_playground.data.episodes import (
     WORKER_START_METHOD,
     Episodes,
     EpisodeSubset,
     check_format,
     load_episodes,
-    split_episodes,
 )
 from jepa_playground.eval import diagnostics, online, visualize, world
 from jepa_playground.variants.lewm.model import LeWM, from_official
@@ -69,20 +68,33 @@ def all_episodes(config: dict[str, Any], num_steps: int, frameskip: int, keys: S
 
 
 def split(config: dict[str, Any], episodes: Episodes) -> tuple[EpisodeSubset, EpisodeSubset]:
-    """Returns the training windows and the held-out ones, split by episode with data.split_seed.
+    """Returns the training windows and the held-out ones, each episode placed by data.split_seed and its index alone.
+
+    About data.test_fraction of the episodes are held out. One stays on its side when episodes are added, so a run is
+    still evaluated on episodes it never saw.
 
     Of fake data, whose few episodes hold out too little for the diagnostics of a large model, the held-out windows
     may be of more episodes, made for the purpose. The training windows are the same either way.
+
+    Raises:
+        ValueError: if no episode is left to train on, or none is held out though data.test_fraction is not 0.
     """
 
-    data_config = config["data"]
-    training_windows, held_out = split_episodes(episodes, data_config["test_fraction"], data_config["split_seed"])
-    if data_config["fake_data"] and len(held_out.episodes):
+    data_config, every = config["data"], episodes.episodes
+    test_fraction, seed = data_config["test_fraction"], data_config["split_seed"]
+    chosen = hold_out([f"{seed}_{episode}" for episode in every.tolist()], test_fraction)
+    training_windows, held_out = EpisodeSubset(episodes, every[~chosen]), EpisodeSubset(episodes, every[chosen])
+    if data_config["fake_data"] and test_fraction:
         needed = max(2, math.ceil(collapse_frames(config) / FAKE_LENGTH))
         if len(held_out.episodes) < needed:
             fake = fake_episodes(config, needed, seed=1)
             more = Episodes.from_episodes(fake, episodes.num_steps, episodes.frameskip)
             held_out = EpisodeSubset(more, more.episodes)
+    if chosen.all() or (test_fraction and not len(held_out.episodes)):
+        raise ValueError(
+            f"data.test_fraction={test_fraction} with data.split_seed={seed} holds out {int(chosen.sum())} of "
+            f"{len(every)} episodes: change either, or add episodes."
+        )
     return training_windows, held_out
 
 

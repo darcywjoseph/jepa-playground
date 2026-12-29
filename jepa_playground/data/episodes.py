@@ -411,7 +411,8 @@ def split_episodes(dataset: EpisodeDataset, test_fraction: float, seed: int = 0)
     """Splits the windows into train and test by episode, so no episode has windows on both sides.
 
     The episodes are parted before their windows are counted, so a dataset read again with another window length
-    holds the same episodes out.
+    holds the same episodes out. One with more episodes is split another way, so this is for a probe that is fitted and
+    scored at once, and not for what a run trains on.
 
     Args:
         dataset: The windows to split.
