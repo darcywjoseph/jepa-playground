@@ -56,6 +56,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - `lewm/tworoom_LeWM` trains on windows of 4 frames, as the authors' code and published weights do. It had windows of
   2, the paper's value for TwoRoom, so the predictor of a model trained with it before sees one frame and not three.
+- Building the Kinetics-400 cache on Linux no longer hangs at about 1,000 videos, or fails in a container with a small
+  `/dev/shm`.
 
 ## [0.2.0]
 

@@ -1,6 +1,7 @@
 """The Kinetics-400 cache, built from archives of tiny videos packed as the CVDF mirror packs them."""
 
 import csv
+import os
 import pathlib
 import tarfile
 
@@ -88,6 +89,23 @@ def test_a_cache_left_half_written_is_built_again(tmp_path: pathlib.Path, monkey
     monkeypatch.setattr(torch, "save", save)
 
     assert shades(tmp_path, "train", 8) == {0, 8}
+
+
+def test_a_build_keeps_no_file_open_for_each_video(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    open_files = []
+    save = torch.save
+
+    def counted(state: object, file: str | pathlib.Path) -> None:
+        open_files.append(len(os.listdir("/dev/fd")))
+        save(state, file)
+
+    monkeypatch.setattr(torch, "save", counted)
+    for num_videos in (30, 1):
+        write_kinetics(tmp_path / str(num_videos), [[("a", 10)] * num_videos])
+        video.build_kinetics_cache(str(tmp_path / str(num_videos)), 1, SIZE)
+
+    # allows for a few files that have nothing to do with the videos.
+    assert open_files[0] - open_files[1] < 15
 
 
 def test_an_extraction_that_stopped_part_way_starts_again(tmp_path: pathlib.Path) -> None:
