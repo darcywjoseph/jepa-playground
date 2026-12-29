@@ -415,18 +415,18 @@ def test_the_eval_command_writes_results_the_table_can_read(
 def test_the_plan_command_reads_only_the_start_and_goal_frame_of_each_episode(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    frames_read, read = [], Episodes.__getitem__
+    windows_read, read = [], Episodes.__getitem__
 
     def recorded(self: Episodes, index: int) -> dict[str, torch.Tensor]:
         window = read(self, index)
-        frames_read.append(len(window["pixels"]))
+        windows_read.append((len(window["pixels"]), self.frameskip))
         return window
 
     monkeypatch.setattr(Episodes, "__getitem__", recorded)
     task = "plan planner=random episodes=3 horizon=1 receding_horizon=1 goal_offset_steps=10 eval_budget=1"
     monkeypatch.setattr(sys, "argv", ["eval", str(tiny_run(tmp_path / "data")), *task.split(), "--device", "cpu"])
     eval_cli.main()
-    assert frames_read == [2, 2, 2]
+    assert windows_read == [(2, 10)] * 3  # reads 2 frames that are 10 rows apart.
 
 
 def test_planning_results_of_two_seeds_are_averaged_though_other_episodes_succeed(
