@@ -65,6 +65,8 @@ The interval after `success_rate` is a 95% Wilson interval. It says how far the 
 
 `plan` searches for a group of episodes at a time, so the GPU memory it needs does not grow with `episodes`. `batch_tokens` sizes the group. It is the number of candidate plans imagined at once, times the tokens a frame has in the model, 1 in LeWM and 64 in the shipped V-JEPA 2-AC. Lower it if memory runs out. A group has at least one episode, so if that alone is too much, lower `samples`. The groups change no result, except by rounding.
 
+`planner=grad` needs far more memory than the others, because it keeps the gradients of every candidate in a group. For LeWM on PushT it took about 8.5 GiB on an Apple M5, and `cem` 1.2 GiB. Lower `batch_tokens` for it first, and then `samples`.
+
 Each episode has its own start and random numbers, which depend on `seed` and not on the other episodes. The first 50 episodes of `episodes=200` are those of `episodes=50`.
 
 ## Snapshots

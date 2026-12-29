@@ -15,8 +15,8 @@ The episodes are random actions in the [toy environment](../environments/toy.md)
 there is nothing to download.
 
 Planning needs the `envs` extra. The model imagines every patch token of each frame, so `plan` searches for one episode
-at a time. With the default 300 candidate plans that took 5.2 GiB of memory on an Apple M5. Lower `samples` if it is too
-much.
+at a time. With the default 300 candidate plans that took 5.2 GiB of memory on an Apple M5, measured on a short run with
+`iterations=1 eval_budget=5`. Lower `samples` if it is too much.
 
 ## Train and evaluate
 
