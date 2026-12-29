@@ -11,4 +11,4 @@ The episodes are random actions in the [toy environment](../environments/toy.md)
 there is nothing to download.
 
 Planning needs the `envs` extra. The model imagines every patch token of each frame, so `plan` scores the candidates in
-batches, of 64 plans with the default `batch_tokens=4096`. Lower it if memory runs out.
+batches, of at most 64 plans with the default `batch_tokens=4096`. Lower it if memory runs out.

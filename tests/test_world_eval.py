@@ -354,6 +354,7 @@ def test_the_eval_command_writes_results_the_table_can_read(
     assert (path / "result-plan-random.json").is_file()
     plan_data = next(r["data"] for r in results.load_results([path]) if r["kind"] == "plan")
     assert plan_data["samples"] == 4 and plan_data["goal_offset_steps"] == 2 and plan_data["env"] == "toy"
+    assert "batch_tokens" not in plan_data
 
 
 def test_planning_results_of_two_seeds_are_averaged_though_other_episodes_succeed(

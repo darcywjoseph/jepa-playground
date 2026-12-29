@@ -21,8 +21,7 @@ SETTINGS = {"run": "", "device": "auto", **planning.SETTINGS}
 def chosen_settings(overrides: Sequence[str]) -> dict[str, Any]:
     """Returns what decides the actions of the policy `make` gives: its settings, the defaults among them.
 
-    The device and batch_tokens are left out, as a collection may continue with others, and the run is given as its full
-    path.
+    The device and batch_tokens are left out, as a collection may continue with others. The run is its full path.
     """
 
     settings, planner_settings = planning.read_settings(SETTINGS, overrides)

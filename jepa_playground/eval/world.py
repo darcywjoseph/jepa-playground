@@ -65,9 +65,9 @@ def plan_episodes(
     Args:
         dataset: windows of goal_offset_steps + 1 steps at frameskip 1; the first step is the start, the last the goal.
         settings: env, planner, episodes, horizon, receding_horizon, goal_offset_steps, eval_budget,
-            seed, batch_tokens and action_prior. With action_prior "dataset" the search starts at the mean and
-            spread of the data's actions and is not clamped, as in the LeWM evaluation; with "range" it starts in the
-            middle of the environment's action range with half its width and stays inside it.
+            seed, action_prior and batch_tokens. With action_prior "dataset" the search starts at the mean and spread of
+            the data's actions and is not clamped, as in the LeWM evaluation; with "range" it starts in the middle of
+            the environment's action range with half its width and stays inside it.
         planner_settings: passed to the planner.
         run_dir: a run directory to log the episodes to as media, for the viewer. The goal frames go first, as one
             image of kind "plan_goal" with every episode in a grid SHEET_COLUMNS wide; its meta holds the settings and
