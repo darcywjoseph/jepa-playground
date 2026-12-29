@@ -34,10 +34,8 @@ SUCCESS_ANGLE = np.pi / 9  # how close the block's angle must get
 def at_goal(state: np.ndarray, goal_state: np.ndarray) -> bool:
     """Returns whether a state [7] is near enough to a goal state [7] to count as success."""
 
-    turn = abs(goal_state[4] - state[4])
-    return bool(
-        np.linalg.norm(goal_state[:4] - state[:4]) < SUCCESS_DISTANCE and min(turn, 2 * np.pi - turn) < SUCCESS_ANGLE
-    )
+    turn = (goal_state[4] - state[4] + np.pi) % (2 * np.pi) - np.pi
+    return bool(np.linalg.norm(goal_state[:4] - state[:4]) < SUCCESS_DISTANCE and abs(turn) < SUCCESS_ANGLE)
 
 
 class _Painter(pymunk.SpaceDebugDrawOptions):
