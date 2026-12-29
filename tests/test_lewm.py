@@ -9,6 +9,7 @@ import shutil
 import sys
 
 import lance
+import pyarrow
 import pytest
 import torch
 
@@ -209,6 +210,16 @@ def test_an_episode_stays_on_its_side_when_another_is_deleted_from_the_file(tmp_
     trained_on, held_out = ({int(side[index]["action"][0, 0]) for index in range(len(side))} for side in split)
     assert held_out == {1, 7, 11, 15, 22, 39}
     assert trained_on == set(range(40)) - held_out - {3}
+
+
+def test_a_file_that_numbers_its_episodes_with_unsigned_integers_is_split_the_same(tmp_path: pathlib.Path) -> None:
+    append_episodes(tmp_path / "signed.lance", [{"action": torch.zeros(2, 2)} for _ in range(40)])
+    rows = lance.dataset(tmp_path / "signed.lance").to_table()
+    ids = rows["episode_idx"].cast(pyarrow.uint32())
+    lance.write_dataset(rows.drop_columns("episode_idx").append_column("episode_idx", ids), tmp_path / "unsigned.lance")
+
+    _, held_out = lewm_train.split(shipped_config(LEWM_CONFIG, []), load_episodes(tmp_path / "unsigned.lance", 1))
+    assert held_out.episodes.tolist() == [1, 7, 11, 15, 22, 39]
 
 
 def test_about_the_share_asked_for_is_held_out_and_nothing_at_a_share_of_zero() -> None:

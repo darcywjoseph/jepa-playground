@@ -11,10 +11,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   own needs it.
 - LeWM holds out other episodes than 0.2.0 did, whatever its `data.split_seed`. Train a run again before you evaluate or
   resume it. Adding `split_seed` to its saved `config.yaml` is not enough, because episodes it trained on would count as
-  held out. Import published weights again too, or `eval` reuses latents of the episodes held out before. Adding episodes
-  to a dataset or deleting some no longer moves the others between training and held-out, because the side of an episode
-  no longer depends on the others. For the same reason `data.test_fraction` is now about the share held out, and not
-  exactly.
+  held out. Adding episodes to a dataset or deleting some no longer moves the others between training and held-out,
+  because the side of an episode no longer depends on the others. For the same reason `data.test_fraction` is now about
+  the share held out, and not exactly.
 - The table of `results` has the ends of the 95% interval in columns `low` and `high`, in place of its half-width in
   `±95%`. The rows of `results.aggregate` and of the viewer's `/api/results` have `low`, `high` and `episodes` in place
   of `half_width`.

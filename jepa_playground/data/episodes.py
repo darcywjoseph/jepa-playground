@@ -158,7 +158,8 @@ class LanceEpisodes(Episodes):
             raise ValueError(f"{self.path} is not grouped by episode: the rows of an episode must follow each other")
         super().__init__({}, lengths, num_steps, frameskip, keys or columns)
         # name the episodes as the file does, which leaves gaps where some were deleted.
-        self.episodes, self.episode_ids = episodes, episodes[self.episode_ids]
+        self.episodes = episodes.long()
+        self.episode_ids = self.episodes[self.episode_ids]
 
     def _columns(self) -> Mapping[str, Any]:
         lance, _ = _lance()
