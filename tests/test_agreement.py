@@ -28,6 +28,10 @@ def test_latents_shuffled_flipped_scaled_and_shifted_agree_fully() -> None:
         assert list(compare(theirs).values()) == pytest.approx([1.0] * 4, abs=1e-4)
 
 
+def test_dimensions_that_all_follow_the_same_one_are_matched_to_different_ones() -> None:
+    assert compare(MINE[:, :1].expand_as(MINE))["matched_pearson"] == pytest.approx(1 / DIMENSIONS, abs=0.01)
+
+
 def test_a_rotation_loses_only_the_match_of_single_dimensions() -> None:
     found = compare(MINE @ ROTATION)
     assert found.pop("matched_pearson") < 0.3
