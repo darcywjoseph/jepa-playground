@@ -110,18 +110,25 @@ def lookup(registry: Mapping[str, Part], name: str, key: str) -> Part:
 
 
 def build_encoder(model_config: dict[str, Any], **options: Any) -> encoder.VisionTransformer:
-    """Returns the encoder model.encoder names, with the size and any other argument the model section gives it.
+    """Returns the encoder model.encoder names, with the size and the encoder_ settings the model section gives it.
 
     Args:
         model_config: the config's model section.
         options: what the method decides for itself, such as rescale, as arguments of the encoder's constructor.
     """
 
-    part = lookup(ENCODERS, model_config["encoder"], "model.encoder")
-    sizes = ("image_size", "patch_size", "embedding_dimension", "depth", "num_heads")
-    given = {name: model_config[name] for name in sizes}
-    given |= {name: model_config[name] for name in constructor_arguments(part) if name in model_config}
-    return part(**{**given, **options})
+    name = model_config["encoder"]
+    part = lookup(ENCODERS, name, "model.encoder")
+    settings = {f"model.{key}": value for key, value in model_config.items()}
+    given = {argument.name: settings[key] for key, argument in encoder_arguments(name).items() if key in settings}
+    return part(
+        image_size=model_config["image_size"],
+        patch_size=model_config["patch_size"],
+        embedding_dimension=model_config["embedding_dimension"],
+        depth=model_config["depth"],
+        num_heads=model_config["num_heads"],
+        **{**given, **options},
+    )
 
 
 def build_projector(model_config: dict[str, Any]) -> nn.Module:
@@ -143,9 +150,8 @@ def build_projector(model_config: dict[str, Any]) -> nn.Module:
 def check_projector(name: str) -> None:
     """Raises ValueError unless the projector called name can be given what `build_projector` gives it."""
 
-    own = {argument.name: None for argument in projector_arguments(name).values()}
     try:
-        inspect.signature(PROJECTORS[name]).bind(None, hidden=None, activation=None, dimension=None, **own)
+        inspect.signature(PROJECTORS[name]).bind_partial(None, hidden=None, activation=None, dimension=None)
     except TypeError as error:
         raise ValueError(
             f"model.projector is {name!r}, which must take the width of the embeddings, then hidden, activation and "
@@ -331,9 +337,7 @@ def model_arguments(part: Callable[..., Any], prefix: str, passed: Collection[st
 def encoder_arguments(name: str) -> dict[str, inspect.Parameter]:
     """Returns what the encoder called name takes that the shipped ones do not, by config key."""
 
-    return model_arguments(
-        lookup(ENCODERS, name, "model.encoder"), "", constructor_arguments(encoder.VisionTransformer)
-    )
+    return model_arguments(ENCODERS[name], "encoder_", constructor_arguments(encoder.VisionTransformer))
 
 
 def projector_arguments(name: str) -> dict[str, inspect.Parameter]:
@@ -385,7 +389,7 @@ def build_loss_part(loss_config: dict[str, Any], chooser: str) -> Any:
     part = lookup(REGISTRIES[chooser], name, chooser)
     settings = {f"loss.{key}": value for key, value in loss_config.items()}
     given = {a.name: settings[key] for key, a in OWN_ARGUMENTS[chooser](name).items() if key in settings}
-    return functools.partial(part, **given) if part and given else part
+    return functools.partial(part, **given) if given else part
 
 
 def build_loss(loss_config: dict[str, Any]) -> dict[str, Any]:
@@ -642,8 +646,7 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
 
     Args:
         overrides: the section.key=value settings given on the command line. One that only a part the config
-            did not choose uses would change nothing, so it is refused. So is one in the config itself, if only
-            an encoder, projector, prediction loss or target normalisation that is not chosen uses it.
+            did not choose uses would change nothing, so it is refused.
     """
 
     for key, registry in REGISTRIES.items():
@@ -652,10 +655,13 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
             lookup(registry, config[section][name], key)
     if "views" in config:
         check_views(config["views"])
-    for chooser in OWN_ARGUMENTS:
+    taken: set[str] = set()
+    for chooser, arguments in OWN_ARGUMENTS.items():
         section, name = chooser.split(".")
-        if name in config.get(section, {}) and chooser != "model.predictor":  # `check_predictor` does it
-            check_own_settings(config, chooser)
+        if name in config.get(section, {}):
+            taken.update(arguments(config[section][name]))
+            if chooser != "model.predictor":  # `check_predictor` does it
+                check_own_settings(config, chooser)
     model = config.get("model", {})
     if "projector" in model:
         check_projector(model["projector"])
@@ -670,18 +676,14 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
         raise ValueError(f"model.projector_dimension is {model['projector_dimension']}. Set it to 1 or more.")
     if "num_frames" in model:
         check_num_frames("model.num_frames", model["num_frames"], model["tubelet_size"])
-    typed = [override.split("=", 1)[0] for override in overrides]
-    # a file may keep the settings of a regulariser or predictor it does not choose, as the shipped ones do.
-    choosers = [key for key in OWN_ARGUMENTS if key not in ("model.predictor", "loss.regularizer")]
-    own = {key for chooser in choosers for name in REGISTRIES[chooser] for key in OWN_ARGUMENTS[chooser](name)}
-    written = [f"{section}.{name}" for section in ("model", "loss") for name in config.get(section, {})]
-    for key in [*typed, *(key for key in written if key in own)]:
+    for override in overrides:
+        key = override.split("=", 1)[0]
         if key.startswith("model.predictor_") and "predictor" in model:
             setting = key.removeprefix("model.predictor_")
             if setting not in constructor_arguments(PREDICTORS[model["predictor"]]):
                 raise ValueError(f"{key} is not used when model.predictor is {model['predictor']!r}.")
         used = used_only_by(key)
-        if used is None:
+        if used is None or key in taken:  # parts of the loss of one name share their keys
             continue
         chooser, choices = used
         section, name = chooser.split(".")

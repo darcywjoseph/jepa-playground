@@ -289,7 +289,7 @@ def register_scaled(monkeypatch: pytest.MonkeyPatch, chooser: str, name: str, de
 
 
 SCALED = [
-    ("model.encoder", "gain"),
+    ("model.encoder", "encoder_gain"),
     ("model.projector", "projector_gain"),
     ("loss.prediction", "scaled_gain"),
     ("loss.target_normalization", "scaled_gain"),
@@ -315,7 +315,7 @@ def test_a_part_of_your_own_is_built_with_its_setting_from_the_config_file_or_th
 
 
 @pytest.mark.parametrize(("chooser", "setting"), SCALED)
-def test_a_setting_that_the_chosen_part_does_not_take_is_refused(
+def test_a_typed_setting_that_the_chosen_part_does_not_take_is_refused(
     chooser: str, setting: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     section, kind = chooser.split(".")
@@ -323,7 +323,6 @@ def test_a_setting_that_the_chosen_part_does_not_take_is_refused(
     register_scaled(monkeypatch, chooser, "scaled", 1.0)
     unused = f"error: {section}.{setting} is only used when {chooser} is scaled, and it is {shipped!r}."
 
-    assert refusal(capsys, "train", write("mine.yaml", **{section: {kind: shipped, setting: 3}})).endswith(unused)
     path = write("mine.yaml", **{section: {kind: shipped}})
     assert refusal(capsys, "train", path, f"{section}.{setting}=3").endswith(unused)
 
@@ -334,6 +333,59 @@ def test_a_setting_that_the_chosen_part_does_not_take_is_refused(
     unknown = f"Unknown config key {section}.{setting}s. Keys under {section}: "
     assert unknown in refusal(capsys, "train", "mine.yaml")
     assert unknown in refusal(capsys, "train", path, *overrides, f"{chooser}=scaled", f"{section}.{setting}s=3")
+
+
+@pytest.mark.usefixtures("in_process")
+@pytest.mark.parametrize(("chooser", "setting"), SCALED)
+def test_a_saved_config_with_the_setting_of_a_part_trains_and_sweeps_with_another_part(
+    chooser: str, setting: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    section, kind = chooser.split(".")
+    shipped = next(iter(components.REGISTRIES[chooser]))
+    register_scaled(monkeypatch, chooser, "scaled", 3.0)
+
+    cli.main(["train", write("plain.yaml", **{section: {kind: shipped}}), "run.name=plain"])
+    cli.main(["train", write("own.yaml", **{section: {kind: "scaled"}}), "run.name=own"])
+    path = pathlib.Path("runs/own/config.yaml").rename("mine.yaml")
+    assert yaml.safe_load(path.read_text())[section][setting] == 3.0
+    cli.main(["train", "mine.yaml", f"{chooser}={shipped}", "run.name=other"])
+    cli.main(["sweep", write_grid(**{chooser: [shipped, "scaled"]})])
+
+    assert logged("plain") == logged("other") == logged(f"own_{kind}={shipped}_s0")
+    assert logged("own") == logged(f"own_{kind}=scaled_s0") != logged("plain")
+
+
+@pytest.mark.parametrize("chooser", ["loss.prediction", "loss.target_normalization"])
+def test_a_regulariser_trains_without_the_loss_that_shares_its_name_and_setting(
+    chooser: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def scaled(embeddings: torch.Tensor, step: int, gain: float = 1.0) -> torch.Tensor:
+        return gain * hinge_std(embeddings, step)
+
+    register_scaled(monkeypatch, chooser, "scaled", 1.0)
+    monkeypatch.setitem(components.REGULARIZERS, "scaled", scaled)
+
+    cli.main(["train", write("default.yaml", loss={"regularizer": "scaled"}), "run.name=default"])
+    cli.main(["train", "default.yaml", "loss.scaled_gain=3", "run.name=typed"])
+    cli.main(["train", write("mine.yaml", loss={"regularizer": "scaled", "scaled_gain": 3}), "run.name=written"])
+
+    assert logged("typed") == logged("written") != logged("default")
+
+
+def test_a_run_saved_without_the_setting_its_part_left_at_the_default_resumes_only_with_that_default(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    register_scaled(monkeypatch, "loss.prediction", "scaled", 1.0)
+    path = write("mine.yaml", loss={"prediction": "scaled"})
+    cli.main(["train", path])
+    config = pathlib.Path("runs/example_fake/config.yaml")
+    config.write_text(config.read_text().replace("  scaled_gain: 1.0\n", ""))
+
+    cli.main(["train", path, "run.resume=true"])
+    with pytest.raises(SystemExit):
+        cli.main(["train", path, "run.resume=true", "loss.scaled_gain=3"])
+
+    assert "loss.scaled_gain differs from it." in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(("chooser", "setting"), SCALED)

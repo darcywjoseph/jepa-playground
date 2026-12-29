@@ -149,6 +149,23 @@ def test_build_encoder_takes_what_the_method_decides() -> None:
     assert dict(learned.named_parameters())["position_embedding"].shape == (1, 4 * 49, 48)
 
 
+def test_build_encoder_gives_only_the_encoder_settings_which_the_method_may_overrule(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Pooled(encoder.VisionTransformer):
+        def __init__(self, pool: str = "attention", width: int = 32, **settings: Any) -> None:
+            super().__init__(**settings)
+            self.own = (pool, width)
+
+    monkeypatch.setitem(components.ENCODERS, "pooled", Pooled)
+    others = {"pool": "mean", "width": 64, "class_token": True, "drop_path": "abc"}
+    model = {**MODEL, **others, "encoder": "pooled", "encoder_width": 16}
+
+    assert components.build_encoder(model).own == ("attention", 16)
+    assert components.build_encoder(model, width=8).own == ("attention", 8)
+    assert components.build_encoder({**model, "encoder": "vit"}).class_token is None
+
+
 @pytest.mark.parametrize(("name", "rope_grid_size"), [("transformer", None), ("transformer_rope", 7)])
 def test_build_predictor_builds_the_named_predictor_at_the_size_the_config_gives(
     name: str, rope_grid_size: int | None
@@ -501,7 +518,7 @@ def test_vjepa2_ac_builds_an_encoder_of_your_own_with_the_setting_its_checkpoint
 
     monkeypatch.setitem(components.ENCODERS, "scaled", Scaled)
     config = tiny_config("vjepa2_ac", tmp_path)
-    torch.save({"config": {"model": {"encoder": "scaled", "gain": 3.0}}}, tmp_path / "ckpt.pt")
+    torch.save({"config": {"model": {"encoder": "scaled", "encoder_gain": 3.0}}}, tmp_path / "ckpt.pt")
     config["encoder_checkpoint"] = str(tmp_path / "ckpt.pt")
 
     train_ac.resolve(config)
@@ -525,3 +542,13 @@ def test_vjepa2_ac_gives_a_prediction_loss_of_your_own_its_setting(
         logged.append(train_ac.training_step(model, next(iter(loader)), 0)["loss"].item())
 
     assert logged[1] == pytest.approx(4 * logged[0])
+
+
+def test_a_prediction_loss_of_your_own_gets_each_of_its_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    def line(prediction: torch.Tensor, target: torch.Tensor, slope: float = 1.0, offset: float = 0.0) -> torch.Tensor:
+        return slope * losses.l1(prediction, target) + offset
+
+    monkeypatch.setitem(components.PREDICTION_LOSSES, "line", line)
+    config = {"prediction": "line", "line_slope": 2.0, "line_offset": 3.0}
+
+    assert components.build_loss_part(config, "loss.prediction")(PREDICTION, TARGET).item() == 5.5

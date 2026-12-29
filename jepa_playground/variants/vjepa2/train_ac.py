@@ -261,11 +261,11 @@ def resolve(config: dict[str, Any]) -> None:
             "encoder_checkpoint=null for a random frozen encoder."
         )
     saved = torch.load(checkpoint, map_location="cpu", mmap=True).get("config", {}).get("model", {})
-    own = components.encoder_arguments(saved.get("encoder", model_config["encoder"]))
-    for key in (*ENCODER_KEYS, *(key.removeprefix("model.") for key in own)):
-        if key in saved and saved[key] != model_config.get(key):
-            logger.info(f"model.{key} is {saved[key]}, as in {checkpoint}, not the config's {model_config.get(key)}")
-            model_config[key] = saved[key]
+    for key, value in saved.items():
+        if key in ENCODER_KEYS or key.startswith("encoder_"):
+            if value != model_config.get(key, value):
+                logger.info(f"model.{key} is {value}, as in {checkpoint}, not the config's {model_config[key]}")
+            model_config[key] = value
 
 
 def check(config: dict[str, Any]) -> None:
