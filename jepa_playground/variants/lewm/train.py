@@ -5,7 +5,7 @@ Usage:
 
 Differences from the official code (github.com/lucas-maes/le-wm):
     - Ten epochs, as the paper says; the official config trains for 100.
-    - A tenth of the episodes are held out of training and evaluation starts from those. The official code holds
+    - About a tenth of the episodes are held out of training and evaluation starts from those. The official code holds
       out a tenth of the windows, for a validation loss, and evaluates from states of the whole file.
     - Actions are normalised inside the model, which stores their mean and spread, not in the data pipeline.
     - A window may end on the last row of its episode, with NaN for the actions past it. The official data code
