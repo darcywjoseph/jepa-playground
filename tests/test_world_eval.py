@@ -241,6 +241,16 @@ def test_a_copy_planned_beside_finished_ones_acts_as_it_does_alone() -> None:
         assert np.array_equal(together[2], single[0])
 
 
+def test_planning_needs_only_the_first_and_last_step_of_a_window() -> None:
+    plan, settings = {**PLAN, "eval_budget": 10}, {"samples": 16, "topk": 4, "iterations": 2, "std": None}
+    made = toy_world.episodes(20, 32, seed=1)
+    ends = Episodes.from_episodes(made, num_steps=2, frameskip=25)
+    whole = Episodes.from_episodes(made, num_steps=26)
+    assert world.plan_episodes(ExactToyModel(), ends, plan, settings, CPU) == world.plan_episodes(
+        ExactToyModel(), whole, plan, settings, CPU
+    )
+
+
 def test_planning_repeats_itself_and_leaves_the_global_random_state_alone() -> None:
     settings = {"samples": 16, "topk": 4, "iterations": 2}
     plan = {**PLAN, "episodes": 4, "eval_budget": 10}
@@ -400,6 +410,23 @@ def test_the_eval_command_writes_results_the_table_can_read(
     plan_data = next(r["data"] for r in results.load_results([path]) if r["kind"] == "plan")
     assert plan_data["samples"] == 4 and plan_data["goal_offset_steps"] == 2 and plan_data["env"] == "toy"
     assert "batch_tokens" not in plan_data
+
+
+def test_the_plan_command_reads_only_the_start_and_goal_frame_of_each_episode(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    frames_read, read = [], Episodes.__getitem__
+
+    def recorded(self: Episodes, index: int) -> dict[str, torch.Tensor]:
+        window = read(self, index)
+        frames_read.append(len(window["pixels"]))
+        return window
+
+    monkeypatch.setattr(Episodes, "__getitem__", recorded)
+    task = "plan planner=random episodes=3 horizon=1 receding_horizon=1 goal_offset_steps=10 eval_budget=1"
+    monkeypatch.setattr(sys, "argv", ["eval", str(tiny_run(tmp_path / "data")), *task.split(), "--device", "cpu"])
+    eval_cli.main()
+    assert frames_read == [2, 2, 2]
 
 
 def test_planning_results_of_two_seeds_are_averaged_though_other_episodes_succeed(
