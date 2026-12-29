@@ -59,43 +59,39 @@ published weights solved, and p is from the exact McNemar test on them.
 
 | Frames | Device | Our model | Published | Difference in points | Solved alone | p |
 | --- | --- | --- | --- | --- | --- | --- |
-| PNG | `mps` | 91.5% (86.8 to 94.6) | 87% (81.6 to 91.0) | 4.5 (-0.9 to 10.1) | 19 and 10 | 0.14 |
-| JPEG | `mps` | 93% (88.6 to 95.8) | 90.5% (85.6 to 93.8) | 2.5 (-2.2 to 7.4) | 13 and 8 | 0.38 |
-| PNG | `cpu` | 95% (91.0 to 97.3) | 88% (82.8 to 91.8) | 7 (2.2 to 12.2) | 19 and 5 | 0.007 |
+| PNG | `mps` | 91% (86.2 to 94.2) | 87% (81.6 to 91.0) | 4 (-1.1 to 9.3) | 17 and 9 | 0.17 |
 
-Our model did better in all three, but only the last difference is clear of zero. Our model is also a single training
-seed, which says little about the two recipes.
+Our model did better, but the difference is not clear of zero. Our model is also a single training seed, which says
+little about the two recipes.
 
-The `mps` rows are from `eval <run> plan episodes=200 --device mps` at commit `c630dab`, with otherwise the default
-settings: a goal 25 steps ahead, a budget of 50 steps, `seed=42`, and `cem` with 300 samples and 30 iterations. The
-`cpu` row has the same settings, but a script that calls the same planning code produced it. On 50 episodes of our
-model, the script and `eval --device cpu` solved and failed the same ones. All three were run on an Apple M5. Our model
-was trained on an RTX 3090 with the training code of commit `c9b0aa6`.
+The scores are from `eval <run> plan episodes=200` on an Apple M5 with the planning code of commit `cc6d111`. The other
+settings were the defaults: a goal 25 steps ahead, a budget of 50 steps, `seed=42`, and `cem` with 300 samples and 30
+iterations. Our model was trained on an RTX 3090 with the training code of commit `c9b0aa6`. The other columns of the
+[example in Metrics](../metrics.md#evaluation) are from `rollout` and `analysis` with their default settings, on the PNG
+frames and the same M5 at commit `31ccc6b`.
 
 The authors' evaluation config for PushT has the same goal, budget and search. For other environments the paper gives
 other settings, such as 10 iterations.
 
 The paper reports 96.0 ± 2.83 on PushT, over three training seeds. The authors' code plans 50 episodes, with starts from
-the whole file. From the starts it draws with its seed of 42, the published weights scored 90% to 98% here, over six
-draws of the planner's noise on the CPU of the same Apple M5. These too came from a script around the same planning
-code.
+the whole file.
 
 ## Scores on TwoRoom
 
 The published TwoRoom weights planned from 200 held-out starts in the episodes that the LeWM authors publish, with the
-default planner and then with random plans. The table below has 95% intervals in brackets. 21 of the 200 starts are at
+default planner and then with random plans. The table below has 95% intervals in brackets. 22 of the 200 starts are at
 the goal already, and the last column leaves them out.
 
 | Planner | Solved | Solved, of the starts not at the goal |
 | --- | --- | --- |
-| `cem` | 84% (78.3 to 88.4) | 82% (75.9 to 87.0) |
-| `random` | 32% (25.9 to 38.8) | 24% (18.4 to 30.8) |
+| `cem` | 84% (78.3 to 88.4) | 82% (75.7 to 87.0) |
+| `random` | 29.5% (23.6 to 36.2) | 21% (16.0 to 27.9) |
 
-The difference is 52 points (44.4 to 58.5). The published weights trained on these episodes, so 84% is a score on seen
+The difference is 54.5 points (46.7 to 61.1). The published weights trained on these episodes, so 84% is a score on seen
 data. It is also one draw of the planner's noise.
 
-Both rows are from `eval <run> plan episodes=200 --device mps` on an Apple M5 at commit `31ccc6b`, the second with
-`planner=random`. The other settings were the defaults: a goal 25 steps ahead, a budget of 50 steps, `seed=42`, and for
-`cem` 300 samples and 30 iterations. The authors' evaluation config for TwoRoom has the same goal, budget and search.
-The paper gives a goal 100 steps ahead, a budget of 150 steps and 10 iterations, so the 87% it reports is not
-comparable.
+Both rows are from `eval <run> plan episodes=200` on an Apple M5 (`mps`) with the planning code of commit `cc6d111`, the
+second with `planner=random`. The other settings were the defaults: a goal 25 steps ahead, a budget of 50 steps,
+`seed=42`, and for `cem` 300 samples and 30 iterations. The authors' evaluation config for TwoRoom has the same goal,
+budget and search. The paper gives a goal 100 steps ahead, a budget of 150 steps and 10 iterations, so the 87% it
+reports is not comparable.
