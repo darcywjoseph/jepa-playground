@@ -82,8 +82,8 @@ def test_the_command_plans_with_a_trained_run_and_repeats_itself_even_when_stopp
     with pytest.raises(SystemExit):
         run_collect(monkeypatch, stopped, run, "episodes=5", *args, "samples=8")
     assert "was collected with samples=4, not 8: give the same settings" in capsys.readouterr().err
-    # the same settings said another way: the default planner by name, the run by another path, another device.
-    same = ("planner=cem", "device=cpu", f"run={run.parent / '.' / run.name}")
+    # the same settings said another way: the default planner by name, the run by another path, other device and batch.
+    same = ("planner=cem", "device=cpu", "batch_tokens=8", f"run={run.parent / '.' / run.name}")
     assert_same_windows(run_collect(monkeypatch, stopped, run, "episodes=5", *args, *same), whole)
 
     assert whole[0]["pixels"].shape == (1, 64, 64, 3)

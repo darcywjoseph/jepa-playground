@@ -1,6 +1,6 @@
 """iCEM: the cross-entropy method with noise that is smooth in time and with the best plans carried over."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import torch
 from torch import Tensor
@@ -9,19 +9,19 @@ from jepa_playground.planners import common
 
 
 def colored_noise(
-    shape: tuple[int, ...], horizon: int, beta: float, generator: common.Generators, device: torch.device
+    shape: tuple[int, ...], horizon: int, beta: float, generators: Sequence[torch.Generator], device: torch.device
 ) -> Tensor:
     """Draws unit-variance noise over horizon steps whose power falls with frequency as 1 / f^beta.
 
     beta 0 is white noise; the higher it is, the more slowly the noise changes from one step to the next.
 
     Returns:
-        [*shape, horizon].
+        [B, *shape, horizon], row b drawn with the b-th generator.
     """
 
     frequencies = torch.fft.rfftfreq(horizon, device=device).clamp(min=1 / horizon)
     scale = frequencies ** (-beta / 2)  # [K]
-    parts = common.noise((*shape, len(scale), 2), generator, device)
+    parts = common.noise((*shape, len(scale), 2), generators, device)
     # the lowest frequency and, for an even horizon, the highest appear once in the signal and only as a real
     # number; every other appears twice. Scaling those two by sqrt(2) gives each frequency the power its scale asks.
     once = torch.zeros_like(scale, dtype=torch.bool)
@@ -39,8 +39,8 @@ def plan(
     horizon: int,
     action_low: Tensor,
     action_high: Tensor,
-    init: Tensor | None = None,
-    generator: common.Generators = None,
+    init: Tensor | None,
+    generators: Sequence[torch.Generator],
     *,
     num_envs: int = 1,
     samples: int = 300,
@@ -57,8 +57,8 @@ def plan(
         cost_fn: maps candidate plans [B, S, H, A] to their costs [B, S].
         horizon: actions per plan, H.
         action_low, action_high: the action range, [A]; candidates are clamped to it. Infinite for no limit.
-        init: a plan to start from, [B, H0, A] with H0 <= H.
-        generator: draws the candidates, one for all environments or one each; the global one when omitted.
+        init: a plan to start from, [B, H0, A] with H0 <= H, or None.
+        generators: one for each environment, to draw its candidates with.
         num_envs: B when there is no init.
         samples: candidates per iteration, S. The first is always the current mean.
         topk: how many of the best candidates the Gaussian is refitted to.
@@ -81,7 +81,7 @@ def plan(
     spread = common.initial_std(action_low, action_high, std).expand_as(mean)
     best = mean[:, None, :0].transpose(1, 2)  # no plans yet: [B, 0, H, A]
     for _ in range(iterations):
-        noise = colored_noise((len(mean), samples, mean.size(-1)), horizon, noise_beta, generator, mean.device)
+        noise = colored_noise((samples, mean.size(-1)), horizon, noise_beta, generators, mean.device)
         plans = mean[:, None] + spread[:, None] * noise.transpose(-1, -2)
         plans[:, 0] = mean
         kept = best[:, :keep]

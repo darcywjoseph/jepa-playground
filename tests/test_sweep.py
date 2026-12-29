@@ -779,7 +779,8 @@ def test_a_sweep_of_a_world_model_plans_with_each_run_and_its_snapshots(
     for name in run_names():
         assert len(list(pathlib.Path("runs", name).glob("snapshots/*/result-plan.json"))) == 2
 
-    sweep({**grid, "eval": evaluations})
+    # batch_tokens only bounds memory, so the plans made without it count.
+    sweep({**grid, "eval": [f"{plan} batch_tokens=8", f"{plan} batch_tokens=8 checkpoint=all", analysis]})
     assert (
         capfd.readouterr().out.splitlines()[-1] == "2 runs: 0 trained and evaluated, 0 evaluated, 2 skipped, 0 failed"
     )

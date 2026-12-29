@@ -59,14 +59,14 @@ def plan_episodes(
 ) -> tuple[dict[str, float], list[dict[str, Any]]]:
     """Plans from dataset states to the frame goal_offset_steps later, as the LeWM evaluation does.
 
-    Every `receding_horizon * model.action_block` environment steps, all unfinished episodes are planned for in one
-    batch. An episode succeeds if the environment reports success at any step within eval_budget.
+    Every `receding_horizon * model.action_block` environment steps, every unfinished episode is planned for again.
+    An episode succeeds if the environment reports success at any step within eval_budget.
 
     Args:
         dataset: windows of goal_offset_steps + 1 steps at frameskip 1; the first step is the start, the last the goal.
         settings: env, planner, episodes, horizon, receding_horizon, goal_offset_steps, eval_budget,
-            seed and action_prior. With action_prior "dataset" the search starts at the mean and spread of the
-            data's actions and is not clamped, as in the LeWM evaluation; with "range" it starts in the middle of
+            seed, action_prior and batch_tokens. With action_prior "dataset" the search starts at the mean and spread of
+            the data's actions and is not clamped, as in the LeWM evaluation; with "range" it starts in the middle of
             the environment's action range with half its width and stays inside it.
         planner_settings: passed to the planner.
         run_dir: a run directory to log the episodes to as media, for the viewer. The goal frames go first, as one
@@ -88,8 +88,9 @@ def plan_episodes(
     episodes = settings["episodes"]
     if len(dataset) < episodes:
         raise ValueError(f"the data has {len(dataset)} starting points, too few for {episodes} episodes.")
-    # the starting points are drawn as the LeWM evaluation draws them.
-    starts = np.sort(np.random.default_rng(settings["seed"]).choice(len(dataset), size=episodes, replace=False))
+    # the first episodes are the same however many are asked for.
+    generator = np.random.default_rng(settings["seed"])
+    starts = generator.permutation(len(dataset))[:episodes]
     windows = [dataset[int(index)] for index in starts]
 
     env = envs.make(settings["env"], episodes, settings["seed"])
@@ -111,7 +112,7 @@ def plan_episodes(
         (dataset.action_mean, dataset.action_std) if settings["action_prior"] == "dataset" else None,
         settings,
         planner_settings,
-        torch.Generator(device).manual_seed(settings["seed"]),
+        generator.integers(2**63, size=episodes).tolist(),
         device,
     )
     success = np.zeros(episodes, dtype=bool)
@@ -122,12 +123,12 @@ def plan_episodes(
     def sheet(frames: np.ndarray) -> Tensor:
         return make_grid(channels_first(frames), nrow=SHEET_COLUMNS, padding=0)
 
-    def log(step: int, searched: list[Tensor]) -> None:
+    def log(step: int, searched: list[tuple[float, ...]]) -> None:
         if run_dir is None:
             return
         meta = {"success": success.tolist(), "distance": rounded(replanner.distance(frames))}
         if searched:
-            costs = iter(rounded(torch.stack(searched, dim=1)))
+            costs = iter(rounded(torch.tensor(searched)))
             meta["cost"] = [[] if done else next(costs) for done in success]
         run.log_image(run_dir, "plan", step, sheet(frames), meta=meta)
 
