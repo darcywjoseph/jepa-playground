@@ -23,7 +23,7 @@ Settings follow the task as `key=value`. The main ones and their defaults are:
 | --- | --- |
 | `knn` | `k=20 temperature=0.07` |
 | `linear` | `epochs=100 batch_size=1024 val_fraction=0.1 seed=0` |
-| `plan` | `planner=cem episodes=50 horizon=5 receding_horizon=5 goal_offset_steps=25 eval_budget=50 action_prior=dataset batch_tokens=4096 seed=42` |
+| `plan` | `planner=cem episodes=50 horizon=5 receding_horizon=5 goal_offset_steps=25 eval_budget=50 action_prior=dataset batch_tokens=2048 seed=42` |
 | `rollout` | `horizon=5 windows=500 seed=0` |
 | `state_probe` | `windows=2000 test_fraction=0.2 ridge=1.0 seed=0` |
 | `analysis` | `episodes=200 test_fraction=0.2 frames=2000 horizons=1,8,16 windows=500 goal_offset=25 ridge=1.0 seed=0` |
@@ -63,7 +63,9 @@ The interval after `success_rate` is a 95% Wilson interval. It says how far the 
 
 `goal_offset_steps` and `eval_budget` count environment steps. `horizon` and `receding_horizon` count model actions, each of which is `data.frameskip` environment steps in LeWM. [The planners](../reference/parts.md#planner) add settings of their own, such as `samples=300 iterations=30 topk=30` for `cem`.
 
-`batch_tokens` bounds how many candidate plans are imagined at once, so planning more episodes takes hardly any more GPU memory. Each plan counts once for every token a frame has in the model, 1 in LeWM and 64 in the shipped V-JEPA 2-AC. Lower it if memory runs out, as it may with `grad`, which also keeps the gradients of the plans in a batch. It changes no result, except by rounding.
+`plan` searches for a group of episodes at a time, so the GPU memory it needs does not grow with `episodes`. `batch_tokens` sizes the group. It is the number of candidate plans imagined at once, times the tokens a frame has in the model, 1 in LeWM and 64 in the shipped V-JEPA 2-AC. Lower it if memory runs out. A group has at least one episode, so if that alone is too much, lower `samples`. The groups change no result, except by rounding.
+
+Each episode has its own start and random numbers, which depend on `seed` and not on the other episodes. The first 50 episodes of `episodes=200` are those of `episodes=50`.
 
 ## Snapshots
 

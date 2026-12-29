@@ -90,7 +90,7 @@ def plan_with(
             action_statistics,
             settings,
             planner_settings,
-            [torch.Generator(device).manual_seed(int(generator.integers(2**63))) for generator in generators],
+            [int(generator.integers(2**63)) for generator in generators],
             device,
         )
         while True:

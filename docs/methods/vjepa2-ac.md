@@ -14,8 +14,9 @@ a random frozen encoder, which is a baseline and not the method.
 The episodes are random actions in the [toy environment](../environments/toy.md), generated as the run reads them, so
 there is nothing to download.
 
-Planning needs the `envs` extra. The model imagines every patch token of each frame, so `plan` scores the candidates in
-batches, of at most 64 plans with the default `batch_tokens=4096`. Lower it if memory runs out.
+Planning needs the `envs` extra. The model imagines every patch token of each frame, so `plan` searches for one episode
+at a time. With the default 300 candidate plans that took 5.1 GiB of memory on an Apple M5. Lower `samples` if it is too
+much.
 
 ## Train and evaluate
 

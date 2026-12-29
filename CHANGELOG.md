@@ -36,10 +36,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `eval <run> agreement other=<run>` compares the latents of two runs on the same held-out frames, and reports whether
   they agree up to the order and sign of their dimensions, a rotation or a linear map.
 
+### Changed
+
+- `eval <run> plan` gives another score for the same `seed` than 0.2.0 did, because it draws other starts and other
+  random numbers for the planner. Evaluate a run again before you compare it with a new one.
+- An episode of `plan` no longer depends on the others planned with it. The first 50 episodes of `episodes=200` are
+  those of `episodes=50`, with the same starts and the same random numbers.
+- The GPU memory of `eval <run> plan` and `collect policy=planner` no longer grows with the number of episodes, because
+  they search for a group of episodes at a time. The new setting `batch_tokens` sizes the group. Lower it if memory runs
+  out.
+
 ### Fixed
 
-- `eval <run> plan` and `collect policy=planner` imagine the candidate plans in batches, so the GPU memory they need
-  hardly grows with the number of episodes. The new setting `batch_tokens` bounds a batch.
 - `lewm/tworoom_LeWM` trains on windows of 4 frames, as the authors' code and published weights do. It had windows of
   2, the paper's value for TwoRoom, so the predictor of a model trained with it before sees one frame and not three.
 

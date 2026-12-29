@@ -1,19 +1,16 @@
 """Planning with a world model while acting: the settings of a search and the loop that repeats it."""
 
 import inspect
-import math
 from collections.abc import Callable, Sequence
 from typing import Any
 
 import numpy as np
 import torch
 from torch import Tensor
-from torch.utils.checkpoint import checkpoint
 
 from jepa_playground.components import PREDICTORS
 from jepa_playground.config import apply_override
 from jepa_playground.planners import PLANNERS
-from jepa_playground.planners.common import Generators
 from jepa_playground.world_model import WorldModel, encode
 
 # the LeWM evaluation's settings. Those of the planner itself are the keyword arguments of its plan function.
@@ -22,7 +19,7 @@ SETTINGS: dict[str, Any] = {
     "horizon": 5,
     "receding_horizon": 5,
     "action_prior": "dataset",  # dataset | range: where the search for actions starts
-    "batch_tokens": 4096,  # plans imagined at once times the tokens of a frame, which bounds memory
+    "batch_tokens": 2048,  # candidates imagined at once times the tokens of a frame, which bounds memory
 }
 
 
@@ -67,14 +64,15 @@ def check_predictor(config: dict[str, Any]) -> None:
 
 
 class Replanner:
-    """Plans for N copies of an environment in one batch, and plans again whenever they have acted the plans out.
+    """Plans for N copies of an environment, and plans again whenever they have acted the plans out.
 
-    It holds the plans of one batch of episodes, so a new batch needs a new one.
+    It searches for a group of copies at a time, sized by batch_tokens, and each copy has its own random numbers. It
+    holds the plans of one batch of episodes, so a new batch needs a new one.
 
     Attributes:
         interval: how many environment steps a plan is followed for.
-        searched: the lowest cost among the candidates of each call the planner made during the last act, one per
-            copy it planned for; empty if that act needed no new plan.
+        searched: for each copy the last act planned for, the lowest cost among its candidates in each call the planner
+            made; empty if that act needed no new plan.
     """
 
     def __init__(
@@ -85,7 +83,7 @@ class Replanner:
         action_statistics: tuple[Tensor, Tensor] | None,
         settings: dict[str, Any],
         planner_settings: dict[str, Any],
-        generator: Generators,
+        seeds: Sequence[int],
         device: torch.device,
     ) -> None:
         """
@@ -97,14 +95,18 @@ class Replanner:
                 keeps it inside.
             settings: planner, horizon and receding_horizon, both in actions of the model, and batch_tokens.
             planner_settings: passed to the planner.
-            generator: draws the candidates; one per copy keeps what is drawn for a copy apart from the others.
+            seeds: one per copy, for the random numbers of its searches.
         """
 
         self.interval = settings["receding_horizon"] * model.action_block
-        self.searched: list[Tensor] = []
-        self._model, self._settings, self._generator, self._device = model, settings, generator, device
+        self.searched: list[tuple[float, ...]] = []
+        self._model, self._settings, self._device = model, settings, device
+        self._generators = [torch.Generator(device).manual_seed(seed) for seed in seeds]
         self._planner_settings = planner_settings
         self._goal = encode(model, np.asarray(goal_frames)[:, None], device)[:, 0]
+        # the random planner scores no candidates and has no samples.
+        tokens = planner_settings.get("samples", 1) * self._goal[0, ..., 0].numel()
+        self._group_size = max(1, settings["batch_tokens"] // tokens)
 
         low = torch.as_tensor(action_space.low, device=device).repeat(model.action_block)
         high = torch.as_tensor(action_space.high, device=device).repeat(model.action_block)
@@ -131,10 +133,12 @@ class Replanner:
 
         self.searched = []
         if not self._actions:
-            chosen = torch.ones(len(self._goal), dtype=torch.bool) if active is None else torch.as_tensor(active)
-            if chosen.any():
+            chosen = torch.arange(len(self._goal)) if active is None else torch.as_tensor(active).nonzero()[:, 0]
+            if len(chosen):
                 self._plans = self._plans.clone()
-                self._plans[chosen] = self._search(chosen, *observe())
+                frames, proprio = observe()
+                for group in chosen.split(self._group_size):
+                    self._plans[group] = self._search(group, frames, proprio)
             due = self._plans[:, : self._settings["receding_horizon"]]
             self._actions = list(due.reshape(len(due), self.interval, -1).transpose(0, 1).cpu().numpy())
         return self._actions.pop(0)
@@ -146,49 +150,37 @@ class Replanner:
         latents = encode(self._model, np.asarray(frames)[:, None], self._device)
         return self._model.cost(latents[:, None], self._goal)[:, 0]
 
-    def _search(self, chosen: Tensor, frames: Any, proprio: np.ndarray | None) -> Tensor:
-        """Returns new plans for the chosen copies, bool [N], searched from what is left of their current ones.
+    def _search(self, group: Tensor, frames: Any, proprio: np.ndarray | None) -> Tensor:
+        """Returns new plans for the copies in group, [G], searched from what is left of their current ones.
 
         Returns:
-            [chosen.sum(), horizon, action_block * A].
+            [G, horizon, action_block * A].
         """
 
-        latents = encode(self._model, np.asarray(frames)[chosen.numpy(), None], self._device)
-        state = None if proprio is None else torch.as_tensor(proprio[chosen.numpy()], device=self._device)[:, None]
-        goal = self._goal[chosen]
-
-        def score(plans: Tensor, rows: Tensor) -> Tensor:
-            own_state = None if state is None else state[rows]
-            return self._model.cost(self._model.rollout(latents[rows], plans, own_state), goal[rows])
-
-        plans_at_once = max(1, self._settings["batch_tokens"] // latents[0, 0, ..., 0].numel())
+        rows = group.numpy()
+        latents = encode(self._model, np.asarray(frames)[rows, None], self._device)
+        state = None if proprio is None else torch.as_tensor(proprio[rows], device=self._device)[:, None]
+        goal = self._goal[group]
+        lowest: list[Tensor] = []
 
         def cost(candidates: Tensor) -> Tensor:
-            plans = candidates.flatten(0, 1)[:, None]  # [B * S, 1, H, A]
-            rows = torch.arange(len(goal), device=self._device).repeat_interleave(candidates.size(1))
-            # batches of even size, as a GPU may round a small last one differently.
-            count = math.ceil(len(plans) / plans_at_once)
-            batches = zip(plans.tensor_split(count), rows.tensor_split(count), strict=True)
-            # checkpointed, so that planner=grad does not hold the activations of every batch.
-            costs = torch.cat([checkpoint(score, *batch, use_reentrant=False) for batch in batches])
-            costs = costs.view(candidates.shape[:2])
-            self.searched.append(costs.detach().min(dim=1).values)
+            costs = self._model.cost(self._model.rollout(latents, candidates, state), goal)
+            lowest.append(costs.detach().min(dim=1).values)
             return costs
 
-        start = self._first_plans[chosen]
+        start = self._first_plans[group]
         # random plans are drawn around the first ones each time, or they would drift.
         if self._settings["planner"] != "random":
-            start = torch.cat([self._plans[chosen, self._settings["receding_horizon"] :], start], dim=1)
+            start = torch.cat([self._plans[group, self._settings["receding_horizon"] :], start], dim=1)
         horizon = self._settings["horizon"]
-        generator = self._generator
-        if generator is not None and not isinstance(generator, torch.Generator):
-            generator = [own for own, planned in zip(generator, chosen, strict=True) if planned]
-        return PLANNERS[self._settings["planner"]](
+        plans = PLANNERS[self._settings["planner"]](
             cost,
             horizon,
             *self._limits,
             start[:, :horizon],
-            generator,
-            num_envs=len(start),
+            [self._generators[row] for row in rows],
+            num_envs=len(group),
             **self._planner_settings,
         )
+        self.searched += zip(*(costs.tolist() for costs in lowest), strict=True)
+        return plans

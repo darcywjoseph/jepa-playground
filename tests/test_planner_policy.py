@@ -13,7 +13,7 @@ from jepa_playground.planners import PLANNERS
 from jepa_playground.policies import planner
 from tests.conftest import run_cli
 from tests.test_episodes import assert_same_windows
-from tests.test_world_eval import ExactToyModel, LeaningToyModel, tiny_run
+from tests.test_world_eval import ExactToyModel, tiny_run
 
 CPU = torch.device("cpu")
 SMALL: dict[str, dict[str, Any]] = {
@@ -26,29 +26,11 @@ SMALL: dict[str, dict[str, Any]] = {
 TINY_SEARCH = ("horizon=2", "receding_horizon=2", "samples=4", "topk=2", "iterations=1", "device=cpu")
 
 
-class TokenToyModel(LeaningToyModel):
-    """Holds the position in each of 4 tokens a frame, and keeps how many plans it was given at once."""
+def exact_planner(name: str = "cem") -> policies.Policy:
+    """A policy that plans with a model that knows the toy world exactly."""
 
-    def __init__(self) -> None:
-        super().__init__()
-        self.plans_at_once: list[int] = []
-
-    def encode(self, frames: torch.Tensor) -> torch.Tensor:
-        return super().encode(frames)[:, :, None].expand(-1, -1, 4, -1)
-
-    def rollout(self, latents: torch.Tensor, actions: torch.Tensor, state: torch.Tensor | None = None) -> torch.Tensor:
-        self.plans_at_once.append(len(actions) * actions.size(1))
-        return super().rollout(latents[:, :, 0], actions, state)
-
-    def cost(self, predicted: torch.Tensor, goal: torch.Tensor) -> torch.Tensor:
-        return super().cost(predicted, goal[:, 0])
-
-
-def exact_planner(name: str = "cem", model: ExactToyModel | None = None, **changed: Any) -> policies.Policy:
-    """A policy that plans with a model that knows the toy world exactly, or with the model given."""
-
-    settings = {**planning.SETTINGS, "planner": name, "receding_horizon": 3, **changed}
-    return planner.plan_with(model or ExactToyModel(), None, settings, SMALL[name], CPU)
+    settings = {**planning.SETTINGS, "planner": name, "receding_horizon": 3}
+    return planner.plan_with(ExactToyModel(), None, settings, SMALL[name], CPU)
 
 
 def success_rate(policy: policies.Policy) -> float:
@@ -83,18 +65,6 @@ def test_an_episode_is_the_same_whatever_is_played_beside_or_before_it(name: str
     offset = len(in_turn) - len(last)
     for index in range(len(last)):
         torch.testing.assert_close(last[index], in_turn[offset + index], rtol=0, atol=0, equal_nan=True)
-
-
-@pytest.mark.parametrize("name", [name for name in PLANNERS if name != "random"])
-def test_an_episode_is_the_same_however_many_plans_are_imagined_at_once(name: str, tmp_path: pathlib.Path) -> None:
-    model = TokenToyModel()
-    whole = collected(tmp_path / "whole.lance", exact_planner(name, model, batch_tokens=10_000), episodes=4)
-    assert max(model.plans_at_once) == 4 * SMALL[name]["samples"]
-
-    model.plans_at_once.clear()
-    batched = collected(tmp_path / "batched.lance", exact_planner(name, model, batch_tokens=40), episodes=4)
-    assert max(model.plans_at_once) <= 40 / 4
-    assert_same_windows(batched, whole)
 
 
 def test_the_command_plans_with_a_trained_run_and_repeats_itself_even_when_stopped(
