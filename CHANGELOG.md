@@ -60,6 +60,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   far too low, without a warning. Results at the default of 0.07 are unchanged.
 - PushT no longer counts a T at a wrong angle as a success when the goal's angle is negative, as it is for half of the
   goals that `envs.make("pusht", ...)` draws.
+- `collect policy=planner` no longer plans for episodes that have already ended, so it finishes sooner.
 
 ## [0.2.0]
 
