@@ -62,6 +62,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   goals that `envs.make("pusht", ...)` draws.
 - Building the Kinetics-400 cache on Linux no longer hangs at about 1,000 videos, or fails in a container with a small
   `/dev/shm`.
+- `collect policy=planner` no longer plans for episodes that have already ended, so it finishes sooner.
 
 ## [0.2.0]
 
