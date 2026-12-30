@@ -427,7 +427,8 @@ def world_task(
         return result(agreement.run_agreement(run_dir, settings, device, (config, checkpoint)))
     model = method.load_world_model(config, checkpoint, device)
     if task == "plan":
-        dataset = held_out_episodes(config, settings["goal_offset_steps"] + 1, 1)
+        # windows of two steps leave the frames between the start and the goal unread.
+        dataset = held_out_episodes(config, 2, settings["goal_offset_steps"])
         shown_in = run_dir if name == "ckpt.pt" else None  # the viewer shows the planning logged last
         metrics, planned = world.plan_episodes(model, dataset, settings, planner_settings, device, shown_in)
         return {**result(metrics), "episodes": planned}

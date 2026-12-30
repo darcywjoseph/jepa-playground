@@ -273,7 +273,7 @@ run:
 data:
   path: data/cube.lance # a Lance episode dataset with "pixels" and "action" columns
   frameskip: 5 # rows between two frames of a window; a step's action is the 5 actions in between
-  test_fraction: 0.1 # share of episodes held out of training, for evaluation
+  test_fraction: 0.1 # about this share of the episodes is held out of training, for evaluation
   split_seed: 0 # which episodes are held out; the same for every run.seed
   batch_size: 128
   num_workers: 6
@@ -353,7 +353,7 @@ run:
 data:
   path: data/pusht_expert_train.lance # a Lance episode dataset with "pixels" and "action" columns
   frameskip: 5 # rows between two frames of a window; a step's action is the 5 actions in between
-  test_fraction: 0.1 # share of episodes held out of training, for evaluation
+  test_fraction: 0.1 # about this share of the episodes is held out of training, for evaluation
   split_seed: 0 # which episodes are held out; the same for every run.seed
   batch_size: 128
   num_workers: 6
@@ -433,7 +433,7 @@ run:
 data:
   path: data/reacher.lance # a Lance episode dataset with "pixels" and "action" columns
   frameskip: 5 # rows between two frames of a window; a step's action is the 5 actions in between
-  test_fraction: 0.1 # share of episodes held out of training, for evaluation
+  test_fraction: 0.1 # about this share of the episodes is held out of training, for evaluation
   split_seed: 0 # which episodes are held out; the same for every run.seed
   batch_size: 128
   num_workers: 6
@@ -513,7 +513,7 @@ run:
 data:
   path: data/ogb_scene_single.lance # a Lance episode dataset with "pixels" and "action" columns
   frameskip: 5 # rows between two frames of a window; a step's action is the 5 actions in between
-  test_fraction: 0.1 # share of episodes held out of training, for evaluation
+  test_fraction: 0.1 # about this share of the episodes is held out of training, for evaluation
   split_seed: 0 # which episodes are held out; the same for every run.seed
   batch_size: 128
   num_workers: 6
@@ -593,7 +593,7 @@ run:
 data:
   path: data/tworoom.lance # a Lance episode dataset with "pixels" and "action" columns
   frameskip: 5 # rows between two frames of a window; a step's action is the 5 actions in between
-  test_fraction: 0.1 # share of episodes held out of training, for evaluation
+  test_fraction: 0.1 # about this share of the episodes is held out of training, for evaluation
   split_seed: 0 # which episodes are held out; the same for every run.seed
   batch_size: 128
   num_workers: 6

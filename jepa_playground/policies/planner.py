@@ -93,8 +93,11 @@ def plan_with(
             [int(generator.integers(2**63)) for generator in generators],
             device,
         )
+        # plans for every copy at first: an episode that starts at its goal still takes a step.
+        active = None
         while True:
             # a search that starts from the data's actions may leave the action space.
-            yield np.clip(replanner.act(observe), space.low, space.high)
+            yield np.clip(replanner.act(observe, active), space.low, space.high)
+            active = np.array([not copy._at_goal() for copy in copies])
 
     return play
