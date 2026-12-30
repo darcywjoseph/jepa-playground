@@ -290,11 +290,11 @@ def probe(
     test: tuple[torch.Tensor, torch.Tensor],
     num_classes: int,
     device: torch.device,
-) -> dict[str, float]:
-    """Returns the metrics of probe name, run with settings on (features, labels) pairs."""
+) -> tuple[dict[str, float], dict[str, float]]:
+    """Returns the metrics of probe name on (features, labels) pairs, and the settings it chose itself."""
 
     if name == "knn":
-        return {"accuracy": probes.knn_accuracy(*train, *test, num_classes, **settings, device=device)}
+        return {"accuracy": probes.knn_accuracy(*train, *test, num_classes, **settings, device=device)}, {}
     return probes.linear_probe(*train, *test, num_classes, **settings, device=device)
 
 
@@ -374,13 +374,15 @@ def run_probes(
     if name == "ckpt.pt":
         log_images(run_dir, config, checkpoint["step"], train, test)
     for kind, chosen in settings.items():
+        metrics, picked = probe(kind, chosen, train, test, num_classes, device)
         result = {
             "schema": run.SCHEMA,
             "kind": kind,
-            "metrics": probe(kind, chosen, train, test, num_classes, device),
+            "metrics": metrics,
             "config": config,
             "data": {**data, **chosen},
-            "meta": run.run_metadata(device),
+            # add what the probe picked here and not to data, or seeds that picked differently would not be averaged.
+            "meta": {**run.run_metadata(device), **picked},
         }
         write(result, run_dir, name, kind)
 
