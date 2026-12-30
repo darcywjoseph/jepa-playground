@@ -34,7 +34,8 @@ def knn_accuracy(
         test = F.normalize(test_features[start : start + chunk_size].to(device).float(), dim=1)
         similarity, neighbours = (test @ train.T).topk(k, dim=1)  # [B, k]
         votes = torch.zeros(len(test), num_classes, device=device)
-        votes.scatter_add_(1, train_labels[neighbours], (similarity / temperature).exp())
+        # take softmax and not exp, which overflows at a low temperature; the vote is the same.
+        votes.scatter_add_(1, train_labels[neighbours], (similarity / temperature).softmax(dim=1))
         correct += int((votes.argmax(dim=1) == test_labels[start : start + chunk_size].to(device)).sum())
     return correct / len(test_features)
 
