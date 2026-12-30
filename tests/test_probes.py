@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 import torch
 
-from jepa_playground import run
+from jepa_playground import results, run
 from jepa_playground.config import load_config
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.eval import features, probes
@@ -45,8 +45,8 @@ def test_knn_is_perfect_on_separable_classes_and_near_chance_on_random_labels() 
 
 
 def test_linear_probe_is_perfect_on_separable_classes_and_near_chance_on_random_labels() -> None:
-    assert probes.linear_probe(*SEPARABLE_TRAIN, *SEPARABLE_TEST, CLASSES)["accuracy"] == 1.0
-    assert probes.linear_probe(*shuffled(NOISY_TRAIN, 0), *NOISY_TEST, CLASSES)["accuracy"] < 0.2
+    assert probes.linear_probe(*SEPARABLE_TRAIN, *SEPARABLE_TEST, CLASSES)[0]["accuracy"] == 1.0
+    assert probes.linear_probe(*shuffled(NOISY_TRAIN, 0), *NOISY_TEST, CLASSES)[0]["accuracy"] < 0.2
 
 
 def test_knn_gives_the_same_accuracy_in_chunks_and_clamps_k_to_the_train_rows() -> None:
@@ -76,16 +76,14 @@ def test_linear_probe_is_deterministic_for_a_seed() -> None:
     first = probes.linear_probe(*NOISY_TRAIN, *NOISY_TEST, CLASSES, seed=3)
 
     assert probes.linear_probe(*NOISY_TRAIN, *NOISY_TEST, CLASSES, seed=3) == first
-    assert set(first) == {"accuracy", "val_accuracy", "lr", "weight_decay"}
+    assert [set(part) for part in first] == [{"accuracy", "val_accuracy"}, {"lr", "weight_decay"}]
 
 
 def test_linear_probe_chooses_its_head_without_the_test_labels() -> None:
-    true = probes.linear_probe(*NOISY_TRAIN, *NOISY_TEST, CLASSES)
-    random = probes.linear_probe(*NOISY_TRAIN, *shuffled(NOISY_TEST, 0), CLASSES)
+    true, head = probes.linear_probe(*NOISY_TRAIN, *NOISY_TEST, CLASSES)
+    random, random_head = probes.linear_probe(*NOISY_TRAIN, *shuffled(NOISY_TEST, 0), CLASSES)
 
-    assert {key: random[key] for key in ("val_accuracy", "lr", "weight_decay")} == {
-        key: true[key] for key in ("val_accuracy", "lr", "weight_decay")
-    }
+    assert (random["val_accuracy"], random_head) == (true["val_accuracy"], head)
     assert random["accuracy"] < 0.2 < true["accuracy"]
 
 
@@ -103,12 +101,11 @@ def test_cli_writes_a_result_per_probe_and_prints_a_line_each(
     lines = capsys.readouterr().out.splitlines()
     assert re.fullmatch(rf"knn: accuracy \S+, wrote {re.escape(str(run_dir / 'result-knn.json'))}", lines[0])
     assert re.fullmatch(
-        rf"linear: accuracy \S+, val_accuracy \S+, lr \S+, weight_decay \S+, "
-        rf"wrote {re.escape(str(run_dir / 'result-linear.json'))}",
+        rf"linear: accuracy \S+, val_accuracy \S+, wrote {re.escape(str(run_dir / 'result-linear.json'))}",
         lines[1],
     )
     assert len(lines) == 2
-    for kind, metrics in (("knn", {"accuracy"}), ("linear", {"accuracy", "val_accuracy", "lr", "weight_decay"})):
+    for kind, metrics in (("knn", {"accuracy"}), ("linear", {"accuracy", "val_accuracy"})):
         result = json.loads((run_dir / f"result-{kind}.json").read_text())
         assert set(result) == {"schema", "kind", "metrics", "config", "data", "meta"}
         assert (result["schema"], result["kind"]) == (run.SCHEMA, kind)
@@ -118,6 +115,26 @@ def test_cli_writes_a_result_per_probe_and_prints_a_line_each(
         assert result["data"]["train_size"] == result["data"]["test_size"] == 512
         assert (result["data"]["checkpoint_epoch"], result["data"]["checkpoint_step"]) == (0, 1)
         assert result["meta"]["device"] == "cpu"
+
+
+def test_results_average_the_scores_of_linear_probes_but_not_the_heads_they_chose(
+    run_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    linear_probe, heads = probes.linear_probe, [(0.01, 0.0), (3.0, 1e-3)]
+    found = []
+    for lr, weight_decay in heads:
+        # train one head only, so the choice is known; the result still says it was made from the default grid.
+        grid = {"lrs": (lr,), "weight_decays": (weight_decay,), "epochs": 1}
+
+        def one_head(*args: Any, grid: dict[str, Any] = grid, **settings: Any) -> Any:
+            return linear_probe(*args, **settings | grid)
+
+        monkeypatch.setattr(probes, "linear_probe", one_head)
+        run_cli(monkeypatch, eval_cli.main, str(run_dir), "probe=linear", "--device", "cpu")
+        found += results.load_results([run_dir / "result-linear.json"])
+
+    assert [(row["metric"], row["n"]) for row in results.aggregate(found)] == [("accuracy", 2), ("val_accuracy", 2)]
+    assert [(result["meta"]["lr"], result["meta"]["weight_decay"]) for result in found] == heads
 
 
 def test_cli_counts_the_classes_of_the_data_when_training_never_sees_the_last(

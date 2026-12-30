@@ -53,14 +53,14 @@ def linear_probe(
     val_fraction: float = 0.1,
     seed: int = 0,
     device: torch.device | None = None,
-) -> dict[str, float]:
+) -> tuple[dict[str, float], dict[str, float]]:
     """Trains a linear head per (lr, weight decay) at once and returns the test accuracy of the best one on val.
 
     Args:
         val_fraction: train rows held out, picked with seed, to choose the head.
         device: where the heads train; None keeps the features' device.
     Returns:
-        {"accuracy", "val_accuracy", "lr", "weight_decay"} of the chosen head.
+        {"accuracy", "val_accuracy"} of the chosen head, and the {"lr", "weight_decay"} it was trained with.
     Raises:
         ValueError: if val_fraction holds out no train rows or all of them.
     """
@@ -111,9 +111,8 @@ def linear_probe(
     val_accuracy = accuracy(train_features[val_rows], train_labels[val_rows], slice(None))
     best = int(val_accuracy.argmax())
     chosen_lr, chosen_decay = grid[best]
-    return {
+    metrics = {
         "accuracy": accuracy(test_features, test_labels, slice(best, best + 1)).item(),
         "val_accuracy": val_accuracy[best].item(),
-        "lr": chosen_lr,
-        "weight_decay": chosen_decay,
     }
+    return metrics, {"lr": chosen_lr, "weight_decay": chosen_decay}
