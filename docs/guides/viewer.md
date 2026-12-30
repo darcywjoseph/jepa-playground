@@ -52,7 +52,7 @@ Click a column heading to enlarge that metric. Untick a run to leave it out.
 
 ### Seeds
 
-Runs count as seeds of one experiment if their configs differ only in the `run` section, `logging.log_every`, `logging.diagnostics_every`, `logging.diagnostics`, `logging.snapshot_every` and, for CIFAR and Imagenette, `data.data_dir`. Compare draws their mean with a band of one standard deviation. Untick "Average seeds" to see each run. On the Runs screen, click "Average seeds" to combine them.
+Runs count as seeds of one experiment if their configs differ only in the `run` section, `logging.log_every`, `logging.diagnostics_every`, `logging.diagnostics`, `logging.media_every`, `logging.snapshot_every` and, for CIFAR and Imagenette, `data.data_dir`. Compare draws their mean with a band of one standard deviation. Untick "Average seeds" to see each run. On the Runs screen, click "Average seeds" to combine them.
 
 ## Rollouts
 

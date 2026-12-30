@@ -1,5 +1,7 @@
 """Datasets."""
 
+import hashlib
+from collections.abc import Iterable
 from typing import NamedTuple
 
 import torch
@@ -15,6 +17,17 @@ class Labelled(NamedTuple):
 
     dataset: Dataset
     num_classes: int
+
+
+def hold_out(names: Iterable[str], test_fraction: float) -> torch.Tensor:
+    """Returns a bool mask [N] of the names to keep from training, about test_fraction of them.
+
+    Each is placed by its name alone, so it stays on its side when names are added.
+    """
+
+    # a number in [0, 1) from the name, the same in every process.
+    draws = [int.from_bytes(hashlib.sha256(name.encode()).digest()[:8], "big") / 2**64 for name in names]
+    return torch.tensor(draws, dtype=torch.float64) < test_fraction
 
 
 def to_pixels(

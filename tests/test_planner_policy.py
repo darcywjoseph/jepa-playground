@@ -1,5 +1,6 @@
 """Collecting with a world model that plans: how often it succeeds, what its data depends on and what it refuses."""
 
+import math
 import pathlib
 from typing import Any
 
@@ -9,7 +10,7 @@ import torch
 
 from jepa_playground import collect, envs, planning, policies
 from jepa_playground.data import episodes
-from jepa_playground.planners import PLANNERS
+from jepa_playground.planners import PLANNERS, cem
 from jepa_playground.policies import planner
 from tests.conftest import run_cli
 from tests.test_episodes import assert_same_windows
@@ -65,6 +66,39 @@ def test_an_episode_is_the_same_whatever_is_played_beside_or_before_it(name: str
     offset = len(in_turn) - len(last)
     for index in range(len(last)):
         torch.testing.assert_close(last[index], in_turn[offset + index], rtol=0, atol=0, equal_nan=True)
+
+
+def count_searches(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Returns a list that gets the number of episodes of each search with cem."""
+
+    searched: list[int] = []
+
+    def counting(*args: Any, num_envs: int, **settings: Any) -> torch.Tensor:
+        searched.append(num_envs)
+        return cem.plan(*args, num_envs=num_envs, **settings)
+
+    monkeypatch.setitem(planning.PLANNERS, "cem", counting)
+    return searched
+
+
+def test_an_episode_that_has_ended_is_not_planned_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    searched = count_searches(monkeypatch)
+    played = collect.play_episodes("toy", exact_planner(), range(16), 10)
+
+    # a plan is followed for 3 steps, and the last row of an episode is no step.
+    plans = [math.ceil((len(episode["action"]) - 1) / 3) for episode, _ in played]
+    assert len(set(plans)) > 1
+    assert sum(searched) == sum(plans)
+
+
+def test_an_episode_that_starts_at_its_goal_is_planned_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    searched = count_searches(monkeypatch)
+    env = envs.make("toy", 2, seed=0)
+    single: Any = env.envs[0].unwrapped
+    single._set_state(single.goal_state)
+    next(exact_planner()(env, [np.random.default_rng(seed) for seed in range(2)]))
+
+    assert searched == [2]
 
 
 def test_the_command_plans_with_a_trained_run_and_repeats_itself_even_when_stopped(

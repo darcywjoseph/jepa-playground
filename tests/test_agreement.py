@@ -28,6 +28,10 @@ def test_latents_shuffled_flipped_scaled_and_shifted_agree_fully() -> None:
         assert list(compare(theirs).values()) == pytest.approx([1.0] * 4, abs=1e-4)
 
 
+def test_dimensions_that_all_follow_the_same_one_are_matched_to_different_ones() -> None:
+    assert compare(MINE[:, :1].expand_as(MINE))["matched_pearson"] == pytest.approx(1 / DIMENSIONS, abs=0.01)
+
+
 def test_a_rotation_loses_only_the_match_of_single_dimensions() -> None:
     found = compare(MINE @ ROTATION)
     assert found.pop("matched_pearson") < 0.3
@@ -49,6 +53,16 @@ def test_unrelated_latents_do_not_agree_but_their_cka_is_above_zero() -> None:
 def test_the_match_is_fitted_on_the_train_rows_and_scored_on_the_test_rows() -> None:
     found = compare(MINE + normal(len(TEST), DIMENSIONS, seed=5) * ~TEST[:, None])
     assert found["matched_pearson"] == pytest.approx(1.0) and found["linear_cka"] == pytest.approx(1.0)
+
+
+def test_dimensions_matched_on_the_train_rows_score_zero_if_they_follow_others_on_the_test_rows() -> None:
+    theirs = 2 * MINE * ~TEST[:, None] + MINE.roll(1, dims=1)
+    assert abs(compare(theirs)["matched_pearson"]) < 0.02
+
+
+def test_dimensions_that_are_constant_on_the_test_rows_score_zero() -> None:
+    constant = torch.where(TEST[:, None], 1e6, MINE)
+    assert agreement.compare(constant, constant, TEST, ridge=1.0)["matched_pearson"] == 0
 
 
 def test_latents_of_another_width_have_only_the_metrics_that_allow_it() -> None:
