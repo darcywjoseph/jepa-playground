@@ -31,7 +31,7 @@ def exact_planner(name: str = "cem") -> policies.Policy:
     """A policy that plans with a model that knows the toy world exactly."""
 
     settings = {**planning.SETTINGS, "planner": name, "receding_horizon": 3}
-    return planner.plan_with("toy", ExactToyModel(), None, settings, SMALL[name], CPU)
+    return planner.plan_with(ExactToyModel(), None, settings, SMALL[name], CPU)
 
 
 def success_rate(policy: policies.Policy) -> float:

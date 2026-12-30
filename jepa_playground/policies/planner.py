@@ -8,7 +8,7 @@ import numpy as np
 import torch
 from torch import Tensor
 
-from jepa_playground import envs, planning, run, runtime, variants
+from jepa_playground import planning, run, runtime, variants
 from jepa_playground.policies.common import Policy
 from jepa_playground.world_model import WorldModel
 
@@ -64,23 +64,17 @@ def make(env_name: str, overrides: Sequence[str] = ()) -> Policy:
         data = method.held_out_episodes(config, 1, 1)
         statistics = data.action_mean, data.action_std
     model = method.load_world_model(config, checkpoint, device)
-    return plan_with(env_name, model, statistics, settings, planner_settings, device)
+    return plan_with(model, statistics, settings, planner_settings, device)
 
 
 def plan_with(
-    env_name: str,
     model: WorldModel,
     action_statistics: tuple[Tensor, Tensor] | None,
     settings: dict[str, Any],
     planner_settings: dict[str, Any],
     device: torch.device,
 ) -> Policy:
-    """Returns the policy that plans with model in env_name, for the episodes that have not reached their goal.
-
-    The other arguments are those of jepa_playground.planning.Replanner.
-    """
-
-    at_goal = envs.find(env_name).at_goal
+    """Returns the policy that plans with model; the arguments are those of jepa_playground.planning.Replanner."""
 
     def play(env: "SyncVectorEnv", generators: Sequence[np.random.Generator]) -> Iterator[np.ndarray]:
         space: Any = env.single_action_space
@@ -104,6 +98,6 @@ def plan_with(
         while True:
             # a search that starts from the data's actions may leave the action space.
             yield np.clip(replanner.act(observe, active), space.low, space.high)
-            active = np.array([not at_goal(copy) for copy in copies])
+            active = np.array([not copy._at_goal() for copy in copies])
 
     return play
