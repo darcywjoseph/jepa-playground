@@ -19,6 +19,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   of `half_width`. `/api/results` returns the runs named with `run=`, and its rows have no `model`.
 - A planner of your own in `PLANNERS` receives a list of `torch.Generator`, one per episode, where `eval <run> plan`
   passed a single one before. Draw the random numbers of each episode with its own generator.
+- An environment of your own in `jepa_playground.envs.ENVS` no longer takes `at_goal`. Give its class a method
+  `_at_goal` that returns whether it is at its goal.
 
 ### Added
 
