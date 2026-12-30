@@ -459,7 +459,7 @@ function renderRun(el, r) {
   return () => es.close();
 }
 
-const A = { compare: [], slots: {}, axes: [], mode: 'state', paths: true, rot: { yaw: -0.6, pitch: 0.35 }, hover: null, held: false };
+const A = { compare: [], slots: {}, axes: [], mode: 'state', paths: true, rot: { yaw: -0.6, pitch: 0.35 }, hover: null, held: false, stop: null };
 const SERIES = ['--s2', '--s3', '--s4', '--s5', '--s6'];
 const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const words = n => n.replaceAll('_', ' ');
@@ -517,6 +517,7 @@ function prepare(base, models) {
 }
 
 function renderAnalysis(el, data, chosen) {
+  A.stop?.();
   el.onclick = el.onchange = null;
   const world = data.runs.filter(r => r.kind === 'world'), run = name => world.find(r => r.name === name), me = run(chosen.name);
   const env = me.analysis, same = world.filter(r => r.name !== me.name && (r.analysis === env || !r.analysis));
@@ -545,7 +546,7 @@ function renderAnalysis(el, data, chosen) {
   const body = $('#body', el);
   if (!chosen.data) {
     body.innerHTML = `<section class="empty"><p>No analysis for ${esc(me.name)} yet.</p></section>`;
-    return () => {};
+    return;
   }
 
   const base = chosen.data, shown = [{ name: me.name, run: me, data: base }, ...A.compare.map(n => ({ name: n, run: run(n), data: analyses.get(n) }))];
@@ -665,7 +666,7 @@ function renderAnalysis(el, data, chosen) {
   };
   frame = requestAnimationFrame(spin);
   addEventListener('resize', drawAll);
-  return () => { cancelAnimationFrame(frame); removeEventListener('resize', drawAll); };
+  A.stop = () => { cancelAnimationFrame(frame); removeEventListener('resize', drawAll); };
 }
 
 function spectrum(host, models, colour) {
@@ -751,12 +752,11 @@ async function route() {
         if (d) analyses.set(r.name, Object.assign(d, { stamp: stamp(r) }));
       }));
       if (location.hash !== here) return;
-      shown = key; stop?.();
-      stop = renderAnalysis(el, data, { name, data: me.analysis ? analyses.get(name) : null });
+      shown = key;
+      renderAnalysis(el, data, { name, data: me.analysis ? analyses.get(name) : null });
     };
-    let stop = null;
     const timer = setInterval(load, 5000);
-    leave = () => { clearInterval(timer); stop?.(); };
+    leave = () => { clearInterval(timer); A.stop?.(); };
     await load();
     return;
   }

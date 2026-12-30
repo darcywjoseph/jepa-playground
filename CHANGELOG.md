@@ -65,6 +65,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   far too low, without a warning. Results at the default of 0.07 are unchanged.
 - PushT no longer counts a T at a wrong angle as a success when the goal's angle is negative, as it is for half of the
   goals that `envs.make("pusht", ...)` draws.
+- The clouds on the viewer's Latent analysis screen turn at one steady speed. Each change of the axes or of the models
+  compared used to make them turn faster and slow the page down, until it was reloaded.
 - `results` and the viewer average a seed trained with `logging.media_every` set with the seeds trained without it.
   Logging images does not change what a run learns.
 - Building the Kinetics-400 cache on Linux no longer hangs at about 1,000 videos, or fails in a container with a small
