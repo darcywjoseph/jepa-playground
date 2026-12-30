@@ -42,7 +42,9 @@ def compare(mine: Tensor, theirs: Tensor, test: Tensor, ridge: float) -> dict[st
     if x.size(1) == y.size(1):
         # correlate each dimension of theirs with each of mine, [E, D].
         fitted = F.normalize(y[~test], dim=0).T @ F.normalize(x[~test], dim=0)
-        scored = F.normalize(b, dim=0).T @ F.normalize(a, dim=0)
+        # centre the raw rows, as a and b are rounding noise and not 0 where a dimension is constant.
+        own, other = (z - z.mean(dim=0) for z in (mine[test].double(), theirs[test].double()))
+        scored = F.normalize(other, dim=0).T @ F.normalize(own, dim=0)
         dimensions = factors.assign(fitted.abs().numpy())
         metrics["matched_pearson"] = float((fitted.sign() * scored)[:, dimensions].diagonal().mean())
         u, spread, vh = torch.linalg.svd(x[~test].T @ y[~test])

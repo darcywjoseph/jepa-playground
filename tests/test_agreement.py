@@ -55,6 +55,16 @@ def test_the_match_is_fitted_on_the_train_rows_and_scored_on_the_test_rows() -> 
     assert found["matched_pearson"] == pytest.approx(1.0) and found["linear_cka"] == pytest.approx(1.0)
 
 
+def test_dimensions_matched_on_the_train_rows_score_zero_if_they_follow_others_on_the_test_rows() -> None:
+    theirs = 2 * MINE * ~TEST[:, None] + MINE.roll(1, dims=1)
+    assert abs(compare(theirs)["matched_pearson"]) < 0.02
+
+
+def test_dimensions_that_are_constant_on_the_test_rows_score_zero() -> None:
+    constant = torch.where(TEST[:, None], 1e6, MINE)
+    assert agreement.compare(constant, constant, TEST, ridge=1.0)["matched_pearson"] == 0
+
+
 def test_latents_of_another_width_have_only_the_metrics_that_allow_it() -> None:
     found = compare(MINE[:, :5])
     assert found.keys() == {"linear_r2", "linear_cka"} and found["linear_r2"] == pytest.approx(1.0, abs=1e-4)
