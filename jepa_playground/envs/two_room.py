@@ -55,7 +55,7 @@ class TwoRoom(gymnasium.Env):
     def reset(
         self, *, seed: int | None = None, options: dict[str, Any] | None = None
     ) -> tuple[np.ndarray, dict[str, Any]]:
-        """Draws a start clear of the wall and a goal anywhere inside the outer walls, both from seed."""
+        """Draws a start clear of the wall and a goal the start is not at, both inside the outer walls and from seed."""
 
         super().reset(seed=seed)
         clear = WALL_HALF_WIDTH + AGENT_RADIUS
@@ -63,6 +63,8 @@ class TwoRoom(gymnasium.Env):
         while abs(self.position[0] - WALL_X) <= clear:
             self.position = self._draw_position()
         self.goal_state = self._draw_position()
+        while self._at_goal():
+            self.goal_state = self._draw_position()
         return self.position, {"proprio": self.position}
 
     def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
