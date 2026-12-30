@@ -74,6 +74,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   and in the file you resume with, before you resume or evaluate it.
 - The "Results" table on the viewer's Compare screen leaves out the runs you untick, as the curves do. It averaged an
   unticked seed with the others and kept the row of an unticked experiment.
+- The "Results" table on Compare says so when the results of the runs you tick cannot be loaded. It used to keep the
+  rows of the runs ticked before.
 - The clouds on the viewer's Latent analysis screen turn at one steady speed. Each change of the axes or of the models
   compared used to make them turn faster and slow the page down, until it was reloaded.
 - `results` and the viewer average a seed trained with `logging.media_every` set with the seeds trained without it.
