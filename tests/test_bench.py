@@ -167,6 +167,27 @@ def test_time_data_skips_two_start_up_batches_then_times_what_is_left(
     assert samples_per_second == pytest.approx(1000)
 
 
+class FakeWorkers(torch.utils.data.DataLoader):
+    """Its workers all start together and take 1 s per batch of 2, so each second brings one batch from each."""
+
+    def __init__(self, clock: list[float], num_workers: int) -> None:
+        super().__init__(range(200), batch_size=2, num_workers=num_workers)  # type: ignore[arg-type]
+        self.clock = clock
+
+    def __iter__(self) -> Any:
+        for index in range(len(self)):
+            self.clock[0] = 1.0 + index // max(1, self.num_workers)
+            yield torch.zeros(2), 0
+
+
+@pytest.mark.filterwarnings("ignore:This DataLoader will create")
+@pytest.mark.parametrize("workers", [0, 1, 2, 4, 6, 8, 12, 24])
+def test_the_data_rate_is_what_the_workers_sustain_together(workers: int, clock: list[float]) -> None:
+    samples_per_second, _ = bench.time_data(FakeWorkers(clock, workers), batches=20)
+
+    assert samples_per_second == pytest.approx(2 * max(1, workers))
+
+
 def test_time_data_refuses_a_loader_too_short_to_time() -> None:
     loader = torch.utils.data.DataLoader(SlowStart(), batch_size=6)
 
