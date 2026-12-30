@@ -38,17 +38,13 @@ def compare(mine: Tensor, theirs: Tensor, test: Tensor, ridge: float) -> dict[st
     def r2(predicted: Tensor) -> float:
         return float(1 - (predicted - y)[test].square().sum() / b.square().sum())
 
-    def correlations(rows: Tensor) -> Tensor:
-        """Returns the Pearson correlations [E, D] of theirs with mine on rows, 0 where either is constant."""
-
-        other, own = (F.normalize(z - z.mean(dim=0), dim=0) for z in (theirs[rows].double(), mine[rows].double()))
-        return other.T @ own
-
     metrics = {}
     if x.size(1) == y.size(1):
-        fitted = correlations(~test)
-        dimensions = torch.from_numpy(factors.assign(fitted.abs().numpy()))[:, None]  # [E, 1]
-        metrics["matched_pearson"] = float((fitted.sign() * correlations(test)).gather(1, dimensions).mean())
+        # correlate each dimension of theirs with each of mine, [E, D].
+        fitted = F.normalize(y[~test], dim=0).T @ F.normalize(x[~test], dim=0)
+        scored = F.normalize(b, dim=0).T @ F.normalize(a, dim=0)
+        dimensions = factors.assign(fitted.abs().numpy())
+        metrics["matched_pearson"] = float((fitted.sign() * scored)[:, dimensions].diagonal().mean())
         u, spread, vh = torch.linalg.svd(x[~test].T @ y[~test])
         metrics["procrustes_r2"] = r2(x @ u @ vh * spread.sum() / x[~test].square().sum())
     metrics["linear_r2"] = r2(fit_probe(x, y, ~test, ridge))
