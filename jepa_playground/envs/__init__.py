@@ -2,11 +2,9 @@
 
 import importlib
 import math
-import operator
 import os
 import sys
-from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     from gymnasium.vector import SyncVectorEnv
@@ -20,9 +18,8 @@ class Env(NamedTuple):
     """An environment's module, class, state column, state entry names and step limit of a collected episode.
 
     goal_state is the goal a collected episode plays to, for an environment that would otherwise draw one it does
-    not show. at_goal tells whether an unwrapped environment is at its goal now, as `step` would judge its state.
-    factors names the state entries that are factors of variation, each of which a single frame shows, and angles
-    those of them that are angles in radians, whose sine and cosine hold all that a frame shows of them.
+    not show. factors names the state entries that are factors of variation, each of which a single frame shows, and
+    angles those of them that are angles in radians, whose sine and cosine hold all that a frame shows of them.
     """
 
     module: str
@@ -31,7 +28,6 @@ class Env(NamedTuple):
     state_names: tuple[str, ...] = ()
     max_steps: int = 100
     goal_state: tuple[float, ...] | None = None
-    at_goal: Callable[[Any], bool] = operator.methodcaller("_at_goal")
     factors: tuple[str, ...] = ()
     angles: tuple[str, ...] = ()
 

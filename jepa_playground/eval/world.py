@@ -101,7 +101,7 @@ def plan_episodes(
     for single, window in zip(env.envs, windows, strict=True):
         single.unwrapped._set_state(window[entry.state_column][0].numpy())  # type: ignore[attr-defined]
         single.unwrapped._set_goal_state(window[entry.state_column][-1].numpy())  # type: ignore[attr-defined]
-    solved = np.array([entry.at_goal(single.unwrapped) for single in env.envs])
+    solved = np.array([single.unwrapped._at_goal() for single in env.envs])  # type: ignore[attr-defined]
 
     pixels = torch.stack([window["pixels"] for window in windows]).numpy()  # [B, T, H, W, C]
     frames = pixels[:, 0]
