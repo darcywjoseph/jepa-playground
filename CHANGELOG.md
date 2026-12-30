@@ -20,9 +20,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A planner of your own in `PLANNERS` receives a list of `torch.Generator`, one per episode, where `eval <run> plan`
   passed a single one before. Draw the random numbers of each episode with its own generator.
 - `eval <run> plan` on PushT starts exactly at the recorded state. The agent used to start up to 5 of the table's 512
-  pixels further on, and the T up to 2, so scores on PushT can move. The evaluation of the LeWM authors, in
-  stable-worldmodel, still takes the physics step that moves them, so PushT scores are no longer measured exactly as
-  theirs are. `collect env=pusht` gives a slightly different episode for about 1 seed in 10, most of them seeds that
+  pixels further on, and the T up to 4, so scores on PushT can move. The evaluation of the LeWM authors, in
+  stable-worldmodel, still takes the physics step that moves them, so a PushT episode no longer starts exactly as
+  theirs does. `collect env=pusht` gives a slightly different episode for about 1 seed in 8, most of them seeds that
   start the agent on the T.
 - No TwoRoom episode starts at its goal. About 2 in 100 seeds did, such as 49, 79 and 84, and `collect env=tworoom` wrote
   most of them as a success of one step. They have another goal now, so a dataset collected again differs in those
