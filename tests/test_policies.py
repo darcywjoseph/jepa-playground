@@ -24,7 +24,7 @@ def first_actions(env: Any, policy: policies.Policy) -> np.ndarray:
 
 
 # measured over 1000 episodes: toy 1.00, tworoom 1.00. pusht reaches 299 of 300, and 143 of 200 with noise 0.2.
-# Random actions reach 0.07 in tworoom, over 200.
+# Random actions reach 0.05 in tworoom, over 1000.
 @pytest.mark.parametrize(("env_name", "floor"), [("toy", 1.0), ("tworoom", 1.0), ("pusht", 0.95)])
 def test_an_expert_reaches_its_goal_in_nearly_every_episode(env_name: str, floor: float) -> None:
     assert success_rate(env_name, "expert") >= floor

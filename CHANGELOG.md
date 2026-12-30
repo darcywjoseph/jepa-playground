@@ -24,6 +24,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   stable-worldmodel, still takes the physics step that moves them, so PushT scores are no longer measured exactly as
   theirs are. `collect env=pusht` gives a slightly different episode for about 1 seed in 10, most of them seeds that
   start the agent on the T.
+- No TwoRoom episode starts at its goal. About 2 in 100 seeds did, such as 49, 79 and 84, and `collect env=tworoom` wrote
+  most of them as a success of one step. They have another goal now, so a dataset collected again differs in those
+  episodes and in no others. The scores of `eval <run> plan` do not change.
+- The result file of `linear` has the learning rate and weight decay the probe chose under `meta`, and no longer under
+  `metrics`. `results`, `results.aggregate` and the viewer no longer average them over seeds as if they were scores, and
+  `eval` no longer prints them. A result written before this keeps both rows until you evaluate the run again.
 - An environment of your own in `jepa_playground.envs.ENVS` no longer takes `at_goal`. Give its class a method
   `_at_goal` that returns whether it is at its goal.
 
@@ -90,6 +96,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Building the Kinetics-400 cache on Linux no longer hangs at about 1,000 videos, or fails in a container with a small
   `/dev/shm`.
 - `collect policy=planner` no longer plans for episodes that have already ended, so it finishes sooner.
+- The viewer keeps loading when you leave a run's page and come back before it has loaded. Each time that happened left
+  a connection open, and after about six of them nothing loaded until you closed the tab.
 - `bench` reports the rate the data loader sustains at any `data.num_workers`. Above 4 workers it was mostly too high,
   about 1.6 times at 12, so `bottleneck` could say `model` when the data was slower. It now needs at least 3 batches
   per worker.

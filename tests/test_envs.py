@@ -161,9 +161,10 @@ def test_a_two_room_frame_shows_the_agent_the_walls_and_the_door_in_the_publishe
         assert tuple(frame[y, x]) == colour
 
 
-def test_no_toy_episode_starts_at_its_goal() -> None:
-    env: Any = envs.make("toy", 1, seed=0).envs[0].unwrapped
-    # without drawing again, about 5 in 100 starts are at the goal.
+@pytest.mark.parametrize("name", ["toy", "tworoom"])
+def test_no_toy_or_two_room_episode_starts_at_its_goal(name: str) -> None:
+    env: Any = envs.make(name, 1).envs[0].unwrapped
+    # without drawing again, about 5 in 100 toy starts and 2 in 100 TwoRoom starts are at the goal.
     for seed in range(300):
         env.reset(seed=seed)
         assert not env._at_goal()

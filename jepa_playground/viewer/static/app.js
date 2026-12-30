@@ -717,14 +717,14 @@ function spectrum(host, models, colour) {
 
 document.addEventListener('click', e => { const d = $('#pickmany'); if (d?.open && !d.contains(e.target)) d.open = false; });
 
-let leave = null;
+let leave = null, visit = 0;
 async function route() {
   leave?.(); leave = null;
-  const [page, arg] = (location.hash.slice(1) || 'runs').split('/'), el = $('#main'), here = location.hash;
+  const [page, arg] = (location.hash.slice(1) || 'runs').split('/'), el = $('#main'), here = ++visit;
   for (const a of document.querySelectorAll('nav a')) a.toggleAttribute('aria-current', a.hash === (['compare', 'rollouts', 'analysis'].includes(page) ? '#' + page : '#runs'));
   if (page === 'run' && arg) {
     const name = decodeURIComponent(arg), text = await get(`/api/runs/${encodeURIComponent(name)}`);
-    if (location.hash !== here) return;
+    if (visit !== here) return;
     document.title = `${name}, jepa-playground`;
     if (text) leave = renderRun(el, JSON.parse(text));
     else el.innerHTML = `<a class="back" href="#runs">All runs</a><p class="muted">No run named ${esc(name)}</p>`;
@@ -734,7 +734,7 @@ async function route() {
     const list = JSON.parse(await get('/api/runs') || '{"runs":[]}'), names = list.runs.filter(r => r.rollouts).map(r => r.name), name = arg ? decodeURIComponent(arg) : names[0];
     const fetchRollouts = async () => JSON.parse(await get(`/api/runs/${encodeURIComponent(name)}/rollouts`).catch(() => null) || 'null');
     let d = name && await fetchRollouts();
-    if (location.hash !== here) return;
+    if (visit !== here) return;
     document.title = 'Rollouts, jepa-playground';
     if (!d?.steps.length) { el.innerHTML = `<div class="title"><h1>Rollouts</h1></div><p class="muted">${name ? `No planning evaluation in ${esc(name)}` : `No planning evaluations in ${esc(list.root ?? 'the runs directory')}`}</p>`;
       const retry = setTimeout(route, 2000); leave = () => clearTimeout(retry);
@@ -743,7 +743,7 @@ async function route() {
     const update = renderRollouts(el, names, name, d);
     const timer = setInterval(async () => {
       const next = await fetchRollouts();
-      if (location.hash !== here || !next) return;
+      if (visit !== here || !next) return;
       if (next.steps.length < d.steps.length || next.goal !== d.goal) route();
       else if (next.steps.length > d.steps.length) update(d = next);
     }, 2000);
@@ -755,11 +755,10 @@ async function route() {
     let shown = null;
     const load = async () => {
       const text = await get('/api/runs').catch(() => null);
-      if (location.hash !== here || !text) return;
+      if (visit !== here || !text) return;
       const data = JSON.parse(text), world = data.runs.filter(r => r.kind === 'world');
-      if (!world.length) { el.innerHTML = `<div class="title"><h1>Latent analysis</h1></div><p class="muted">No world models in ${esc(data.root)}</p>`; return; }
-      const name = arg ? decodeURIComponent(arg) : (world.find(r => r.analysis) ?? world[0]).name, me = world.find(r => r.name === name);
-      if (!me) { el.innerHTML = `<div class="title"><h1>Latent analysis</h1></div><p class="muted">No world model named ${esc(name)}</p>`; return; }
+      const name = arg ? decodeURIComponent(arg) : (world.find(r => r.analysis) ?? world[0])?.name, me = world.find(r => r.name === name);
+      if (!me) { A.stop?.(); shown = null; el.innerHTML = `<div class="title"><h1>Latent analysis</h1></div><p class="muted">No world model${world.length ? ` named ${esc(name)}` : `s in ${esc(data.root)}`}</p>`; return; }
       // refetch an analysis only when its result changes.
       const stamp = r => JSON.stringify([r.analysis, r.results.analysis]), key = JSON.stringify(world.map(r => [r.name, stamp(r), r.results.plan]));
       if (key === shown) return;
@@ -767,7 +766,7 @@ async function route() {
         const d = JSON.parse(await get(`/api/runs/${encodeURIComponent(r.name)}/analysis`).catch(() => null) || 'null');
         if (d) analyses.set(r.name, Object.assign(d, { stamp: stamp(r) }));
       }));
-      if (location.hash !== here) return;
+      if (visit !== here) return;
       shown = key;
       renderAnalysis(el, data, { name, data: me.analysis ? analyses.get(name) : null });
     };
@@ -782,7 +781,7 @@ async function route() {
   let shown = null;
   const load = async () => {
     const text = await get('/api/runs').catch(() => null);
-    if (location.hash !== here || !text) return;
+    if (visit !== here || !text) return;
     const data = JSON.parse(text), key = JSON.stringify(data.runs.map(r => ({ ...r, age: statusText(r) })));
     if (key === shown) return cmp && S.refresh?.();
     shown = key;
