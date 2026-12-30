@@ -56,6 +56,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - `lewm/tworoom_LeWM` trains on windows of 4 frames, as the authors' code and published weights do. It had windows of
   2, the paper's value for TwoRoom, so the predictor of a model trained with it before sees one frame and not three.
+- The kNN probe of `eval` gives the right accuracy at a low `temperature=`. At about 0.011 and below it could report one
+  far too low, without a warning. Results at the default of 0.07 are unchanged.
+- PushT no longer counts a T at a wrong angle as a success when the goal's angle is negative, as it is for half of the
+  goals that `envs.make("pusht", ...)` draws.
 - The "Results" table on the viewer's Compare screen leaves out the runs you untick, as the curves do. It averaged an
   unticked seed with the others and kept the row of an unticked experiment.
 
