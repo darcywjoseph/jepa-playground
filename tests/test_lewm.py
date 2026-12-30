@@ -187,9 +187,10 @@ def test_another_split_seed_holds_out_other_episodes() -> None:
     assert sides(40, "data.split_seed=0") != sides(40, "data.split_seed=1")
 
 
-def test_an_episode_stays_on_its_side_when_episodes_are_added() -> None:
+@pytest.mark.parametrize("more", [41, 400])
+def test_an_episode_stays_on_its_side_when_episodes_are_added(more: int) -> None:
     trained_on, held_out = sides(40)
-    trained_on_later, held_out_later = sides(400)
+    trained_on_later, held_out_later = sides(more)
 
     assert [episode for episode in held_out_later if episode < 40] == held_out
     assert [episode for episode in trained_on_later if episode < 40] == trained_on
@@ -215,6 +216,11 @@ def test_a_file_that_numbers_its_episodes_with_unsigned_integers_is_split_the_sa
 
     _, held_out = lewm_train.split(shipped_config(LEWM_CONFIG, []), load_episodes(tmp_path / "unsigned.lance", 1))
     assert held_out.episodes.tolist() == [1, 7, 11, 15, 22, 39]
+
+
+def test_about_the_share_asked_for_is_held_out_of_many_episodes() -> None:
+    trained_on, held_out = sides(2000, "data.test_fraction=0.25")
+    assert 400 < len(held_out) < 600 and sorted(trained_on + held_out) == list(range(2000))
 
 
 def test_no_episode_is_held_out_at_a_share_of_zero() -> None:

@@ -246,7 +246,7 @@ const shown = r => RESULTS[r.kind] ?? (r.kind.startsWith('plan-') ? [`${RESULTS.
 
 function renderResults(host, all) {
   const rows = all.filter(r => shown(r)?.[1] === r.metric && r.mean !== null).sort((a, b) => a.kind.localeCompare(b.kind) || b.mean - a.mean), W = 180;
-  if (!rows.length) { host.innerHTML = '<p class="muted">No results for the selected runs</p>'; return; }
+  if (!rows.length) { host.innerHTML = '<p class="muted">No probe or planning results for the selected runs</p>'; return; }
   host.innerHTML = `<table><thead><tr><th>Run</th><th>Metric</th><th class="n">Seeds</th><th class="n">Mean</th><th class="n">95% interval</th><th></th></tr></thead><tbody>${rows.map(r => {
     const [name, , f] = shown(r), same = rows.filter(o => o.kind === r.kind), lo = Math.min(...same.map(o => o.low ?? o.mean)), hi = Math.max(...same.map(o => o.high ?? o.mean));
     const pad = (hi - lo || Math.abs(hi) || 1) * .1, px = v => 6 + (v - lo + pad) / (hi - lo + 2 * pad) * (W - 12), range = r.low === null ? 'one seed' : `${f(r.low)} to ${f(r.high)}${r.episodes ? `, one seed, ${r.episodes} episodes` : ''}`;
@@ -258,10 +258,14 @@ function renderResults(host, all) {
 // draws the table of the runs' results, if it changed. The server averages the seeds.
 async function loadResults(host, names) {
   const url = host.asked = '/api/results?' + new URLSearchParams(names.map(name => ['run', name]));
-  const text = await get(url).catch(() => null);
-  if (!text || host.asked !== url || text === host.shown) return;
+  // keep the table through a failed request, unless it is of other runs.
+  const text = await get(url).catch(() => null) ?? (host.drawn === url ? host.shown : null);
+  if (host.asked !== url) return;
+  host.drawn = url;
+  if (text === host.shown) return;
   host.shown = text;
-  renderResults(host, JSON.parse(text));
+  if (text) renderResults(host, JSON.parse(text));
+  else host.innerHTML = '<p class="muted">Could not load the results</p>';
 }
 
 // draws the snapshots of the rows of Compare, if they changed. The server averages the seeds of a row, as it does for `results`.

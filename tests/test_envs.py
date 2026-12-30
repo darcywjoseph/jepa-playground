@@ -48,12 +48,12 @@ def test_only_the_t_of_pusht_and_the_joints_of_reacher_are_angles() -> None:
 
 
 def judged(name: str, start: np.ndarray, goal: np.ndarray) -> tuple[bool, bool]:
-    """Returns whether a start is at a goal by the registry, then by a step that asks for no movement."""
+    """Returns whether a start is at a goal by its state, then by a step that asks for no movement."""
 
     env: Any = envs.make(name, 1, seed=0).envs[0].unwrapped
     env._set_state(start)
     env._set_goal_state(goal)
-    return envs.find(name).at_goal(env), bool(env.step(np.zeros(env.action_space.shape, dtype=np.float32))[2])
+    return env._at_goal(), bool(env.step(np.zeros(env.action_space.shape, dtype=np.float32))[2])
 
 
 @pytest.mark.parametrize("name", sorted(envs.ENVS))
@@ -83,7 +83,7 @@ def test_a_start_is_at_its_own_state_and_not_at_that_of_another_episode(name: st
         ("tworoom", (50, 50), (16.1, 0), False),
     ],
 )
-def test_the_registry_and_step_agree_on_how_near_the_goal_is_near_enough(
+def test_a_state_and_a_step_from_it_agree_on_how_near_the_goal_is_near_enough(
     name: str, start: tuple[float, ...], offset: tuple[float, ...], success: bool
 ) -> None:
     state = np.array(start, dtype=np.float32)

@@ -22,6 +22,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - No TwoRoom episode starts at its goal. About 2 in 100 seeds did, such as 49, 79 and 84, and `collect env=tworoom` wrote
   most of them as a success of one step. They have another goal now, so a dataset collected again differs in those
   episodes and in no others. The scores of `eval <run> plan` do not change.
+- An environment of your own in `jepa_playground.envs.ENVS` no longer takes `at_goal`. Give its class a method
+  `_at_goal` that returns whether it is at its goal.
 
 ### Added
 
@@ -77,6 +79,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   and in the file you resume with, before you resume or evaluate it.
 - The "Results" table on the viewer's Compare screen leaves out the runs you untick, as the curves do. It averaged an
   unticked seed with the others and kept the row of an unticked experiment.
+- The "Results" table on Compare says so when the results of the runs you tick cannot be loaded. It used to keep the
+  rows of the runs ticked before.
 - The clouds on the viewer's Latent analysis screen turn at one steady speed. Each change of the axes or of the models
   compared used to make them turn faster and slow the page down, until it was reloaded.
 - `results` and the viewer average a seed trained with `logging.media_every` set with the seeds trained without it.
@@ -84,6 +88,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Building the Kinetics-400 cache on Linux no longer hangs at about 1,000 videos, or fails in a container with a small
   `/dev/shm`.
 - `collect policy=planner` no longer plans for episodes that have already ended, so it finishes sooner.
+- `bench` reports the rate the data loader sustains at any `data.num_workers`. Above 4 workers it was mostly too high,
+  about 1.6 times at 12, so `bottleneck` could say `model` when the data was slower. It now needs at least 3 batches
+  per worker.
 
 ## [0.2.0]
 

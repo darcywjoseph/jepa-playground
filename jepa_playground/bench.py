@@ -45,7 +45,7 @@ from torch.utils.data import DataLoader
 from jepa_playground import configure_logging, run, runtime, training, variants
 from jepa_playground.config import load_config
 
-SKIPPED_BATCHES = 2  # worker start-up and first touch of the data
+SKIPPED_BATCHES = 2  # of each worker: start-up and first touch of the data
 EMA_MOMENTUM = 0.996  # the target update costs the same at any momentum
 CPU = torch.device("cpu")
 
@@ -264,30 +264,35 @@ def time_log_steps(
 
 
 def time_data(loader: DataLoader, batches: int) -> tuple[float, int]:
-    """Times the loader alone: skips SKIPPED_BATCHES batches, then times up to batches batches.
+    """Times the loader alone: skips SKIPPED_BATCHES batches of each worker, then times up to batches batches.
+
+    Workers finish their batches at about the same time, so only whole rounds of one batch per worker are timed.
 
     Args:
         loader: the loader to time. Nothing it yields is moved to a device.
-        batches: batches to time, at least 1. Fewer are timed if the loader runs out.
+        batches: batches to time, at least 1, rounded up to a multiple of the workers. Fewer are timed if the loader
+            runs out.
 
     Returns:
         (samples per second over the timed batches, number of batches timed).
 
     Raises:
-        ValueError: if the loader has too few batches to time any.
+        ValueError: if the loader has too few batches to time a round.
     """
 
-    available = len(loader) - SKIPPED_BATCHES
-    if available < 1:
+    workers = max(1, loader.num_workers)
+    skipped = SKIPPED_BATCHES * workers
+    available = len(loader) - skipped
+    if available < workers:
         raise ValueError(
             f"The data loader has {len(loader)} batches of {loader.batch_size}, but timing needs at least "
-            f"{SKIPPED_BATCHES + 1} ({SKIPPED_BATCHES} are skipped as start-up). Use a smaller data.batch_size, "
-            "more data, or --data-batches 0."
+            f"{skipped + workers} with data.num_workers {loader.num_workers} ({skipped} are skipped as start-up). "
+            "Use a smaller data.batch_size, fewer workers, more data, or --data-batches 0."
         )
-    timed = min(batches, available)
+    timed = min(batches + -batches % workers, available - available % workers)
 
     iterator = iter(loader)
-    for _ in range(SKIPPED_BATCHES):
+    for _ in range(skipped):
         next(iterator)
 
     samples = 0
