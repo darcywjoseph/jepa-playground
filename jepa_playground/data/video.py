@@ -2,7 +2,6 @@
 
 import csv
 import functools
-import hashlib
 import logging
 import multiprocessing
 import os
@@ -20,7 +19,7 @@ from torch import nn
 from torch.utils.data import Dataset
 from torchvision.transforms import v2
 
-from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD, SPLITS, Labelled
+from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD, SPLITS, Labelled, hold_out
 
 logger = logging.getLogger(__name__)
 
@@ -170,12 +169,7 @@ def split_videos(names: Sequence[str], labels: torch.Tensor, test_fraction: floa
     whose class has no video to train on is in neither split, so every test class is also trained on.
     """
 
-    # a number in [0, 1) from the name, the same in every process.
-    draws = torch.tensor(
-        [int.from_bytes(hashlib.sha256(name.encode()).digest()[:8], "big") / 2**64 for name in names],
-        dtype=torch.float64,
-    )
-    train = draws >= (test_fraction or 0)
+    train = ~hold_out(names, test_fraction or 0)
     return {"train": train, "test": ~train & torch.isin(labels, labels[train])}
 
 
