@@ -82,7 +82,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   `/dev/shm`.
 - `collect policy=planner` no longer plans for episodes that have already ended, so it finishes sooner.
 - `bench` reports the rate the data loader sustains at any `data.num_workers`. Above 4 workers it was mostly too high,
-  about 1.6 times at 12, so `bottleneck` could say `model` when the data was slower.
+  about 1.6 times at 12, so `bottleneck` could say `model` when the data was slower. It now needs at least 3 batches
+  per worker.
 
 ## [0.2.0]
 
