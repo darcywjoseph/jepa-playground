@@ -258,7 +258,7 @@ function renderResults(host, all) {
 // draws the table of the runs' results, if it changed. The server averages the seeds.
 async function loadResults(host, names) {
   const url = host.asked = '/api/results?' + new URLSearchParams(names.map(name => ['run', name]));
-  const text = names.length ? await get(url).catch(() => null) : '[]';
+  const text = await get(url).catch(() => null);
   if (!text || host.asked !== url || text === host.shown) return;
   host.shown = text;
   renderResults(host, JSON.parse(text));

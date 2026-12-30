@@ -253,28 +253,18 @@ class Viewer(ThreadingHTTPServer):
         found = [_read(file, json.loads) for file in files]
         return results.curves([one for one in found if isinstance(one, dict) and one.get("schema") == run.SCHEMA])
 
-    def results(self, names: list[str] | None = None) -> list[dict[str, Any]]:
-        """Returns the rows `jepa_playground.results` prints for the runs in names, or for every run if it is None.
-
-        Each row also has the "model" kind it belongs to.
-        """
+    def results(self, names: list[str]) -> list[dict[str, Any]]:
+        """Returns the rows `jepa_playground.results` prints for the runs in names."""
 
         from jepa_playground import results
 
         loaded = []
-        asked = [name for name in self.names() if names is None or name in names]
-        for file in sorted(file for name in asked for file in (self.root / name).glob("result-*.json")):
+        for file in sorted(file for name in names for file in (self.root / name).glob("result-*.json")):
             try:
-                found = results.load_results([file])
+                loaded += results.load_results([file])
             except (OSError, ValueError):
                 continue
-            meta = _read(file.parent / "meta.json", json.loads) or {}
-            loaded += [(meta.get("kind") or "image", result) for result in found]
-        rows = []
-        for model in ("image", "world"):
-            mine = [result for kind, result in loaded if kind == model]
-            rows += [{**row, "model": model} for row in results.aggregate(mine)]
-        return rows
+        return results.aggregate(loaded)
 
 
 def _read(file: pathlib.Path, load: Any) -> Any:
@@ -309,11 +299,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(
                 {"root": str(self.server.root), "runs": [self.server.summary(n) for n in self.server.names()]}
             )
-        elif parts == ["api", "results"]:
-            self.send_json(self.server.results(urllib.parse.parse_qs(url.query).get("run")))
-        elif parts == ["api", "snapshots"]:
+        elif parts in (["api", "results"], ["api", "snapshots"]):
             asked = urllib.parse.parse_qs(url.query).get("run", [])
-            self.send_json(self.server.snapshots([name for name in self.server.names() if name in asked]))
+            names = [name for name in self.server.names() if name in asked]
+            self.send_json(self.server.results(names) if parts[1] == "results" else self.server.snapshots(names))
         elif parts[:2] == ["api", "runs"] and len(parts) >= 3 and parts[2] in self.server.names():
             if len(parts) == 3:
                 self.send_json(self.server.summary(parts[2], keys=None, points=1000))

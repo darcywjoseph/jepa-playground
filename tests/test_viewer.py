@@ -216,7 +216,9 @@ def test_the_latest_media_of_each_kind_is_listed_streamed_and_served_and_nothing
         assert error.value.code == 404
 
 
-def test_runs_that_differ_only_by_seed_share_a_group_and_their_results_are_averaged(viewer: server.Viewer) -> None:
+def test_runs_that_differ_only_by_seed_share_a_group_and_the_results_of_those_asked_for_are_averaged(
+    viewer: server.Viewer,
+) -> None:
     for name, seed, lr, accuracy in (("second", 4, 0.1, 0.5), ("third", 5, 0.1, 0.7), ("other", 4, 0.2, 0.9)):
         config = {"variant": "lejepa", "run": {"name": name, "seed": seed}, "optimization": {"lr": lr}}
         (viewer.root / name).mkdir()
@@ -226,35 +228,14 @@ def test_runs_that_differ_only_by_seed_share_a_group_and_their_results_are_avera
     (viewer.root / "other" / "result-linear.json").write_text('{"schema": "jepa.result/v1", "kind": "lin')
 
     groups = {run["name"]: run["group"] for run in get(viewer, "/api/runs")["runs"]}
-    rows = {row["name"]: row for row in get(viewer, "/api/results")}
+    rows = {row["name"]: row for row in get(viewer, "/api/results?run=second&run=third&run=other")}
+    (alone,) = get(viewer, "/api/results?run=second")
 
     assert groups["second"] == groups["third"] != groups["other"]
-    assert (rows["second"]["n"], rows["second"]["mean"], rows["second"]["model"]) == (2, pytest.approx(0.6), "image")
+    assert (rows["second"]["n"], rows["second"]["mean"]) == (2, pytest.approx(0.6))
     assert (rows["other"]["n"], rows["other"]["low"], rows["other"]["high"]) == (1, None, None)
-
-
-def test_the_results_of_the_runs_asked_for_are_averaged_without_the_others(viewer: server.Viewer) -> None:
-    for name, seed, lr, accuracy in (
-        ("a_s0", 0, 0.1, 0.5),
-        ("a_s1", 1, 0.1, 0.7),
-        ("a_s2", 2, 0.1, 0.9),
-        ("b", 0, 1, 0),
-    ):
-        config = {"variant": "lejepa", "run": {"name": name, "seed": seed}, "optimization": {"lr": lr}}
-        (viewer.root / name).mkdir()
-        (viewer.root / name / "config.yaml").write_text(json.dumps(config))
-        result = {"schema": "jepa.result/v1", "kind": "knn", "metrics": {"accuracy": accuracy}, "config": config}
-        (viewer.root / name / "result-knn.json").write_text(json.dumps(result | {"data": {}}))
-
-    (two,) = get(viewer, "/api/results?run=a_s0&run=a_s1")
-    (one,) = get(viewer, "/api/results?run=a_s2")
-
-    # with 2 seeds the 95% interval of the mean is 12.706 standard errors to each side, and the standard error is 0.1.
-    assert (two["name"], two["n"], two["mean"]) == ("a", 2, pytest.approx(0.6))
-    assert (two["low"], two["high"]) == (pytest.approx(-0.6706, abs=1e-3), pytest.approx(1.8706, abs=1e-3))
-    assert (one["name"], one["n"], one["mean"], one["low"]) == ("a_s2", 1, 0.9, None)
-    assert [row["n"] for row in get(viewer, "/api/results")] == [3, 1]
-    assert get(viewer, "/api/results?run=../runs/b&run=gone") == []
+    assert (alone["name"], alone["n"], alone["mean"]) == ("second", 1, 0.5)
+    assert get(viewer, "/api/results?run=../runs/other&run=gone") == get(viewer, "/api/results") == []
 
 
 def test_one_planning_run_has_the_interval_of_its_episodes(viewer: server.Viewer) -> None:
@@ -263,7 +244,7 @@ def test_one_planning_run_has_the_interval_of_its_episodes(viewer: server.Viewer
     config = {"variant": "lewm", "run": {"name": "first", "seed": 3}}
     (viewer.root / "first" / "result-plan.json").write_text(json.dumps(result | {"config": config, "data": {}}))
 
-    (row,) = get(viewer, "/api/results")
+    (row,) = get(viewer, "/api/results?run=first")
 
     assert "half_width" not in row
     assert (row["n"], row["std"], row["episodes"]) == (1, None, 50)
@@ -295,7 +276,7 @@ def test_runs_whose_augmentations_are_in_another_order_are_apart_in_the_groups_a
 
     groups = {run["name"]: run["group"] for run in get(viewer, "/api/runs")["runs"]}
 
-    assert [row["n"] for row in get(viewer, "/api/results")] == [1, 1]
+    assert [row["n"] for row in get(viewer, "/api/results?run=flip_first&run=crop_first")] == [1, 1]
     assert groups["flip_first"] != groups["crop_first"]
 
 
@@ -326,7 +307,7 @@ def test_the_results_of_snapshots_are_served_against_their_steps_and_apart_from_
     assert get(viewer, "/api/snapshots?run=first") == curves
     assert get(viewer, "/api/runs/first")["snapshots"] == curves
     assert get(viewer, "/api/runs/first")["results"] == {"knn": {"accuracy": 0.25}}
-    assert [(row["n"], row["mean"]) for row in get(viewer, "/api/results")] == [(1, 0.25)]
+    assert [(row["n"], row["mean"]) for row in get(viewer, "/api/results?run=first")] == [(1, 0.25)]
 
 
 def test_the_seeds_compare_averages_are_averaged_at_each_step_as_the_results_command_does(
@@ -384,7 +365,7 @@ def test_a_metric_that_cannot_be_drawn_is_left_out_of_the_curves_and_the_rest_is
     }
     assert get(viewer, "/api/snapshots?run=first") == curves
     # of the finished runs, a file with a metric that is no number at all is skipped.
-    accuracies = [row["mean"] for row in get(viewer, "/api/results") if row["metric"] == "accuracy"]
+    accuracies = [row["mean"] for row in get(viewer, "/api/results?run=first") if row["metric"] == "accuracy"]
     assert accuracies == [0, 0.375, 0.5]
 
 
@@ -423,13 +404,10 @@ def test_a_run_is_of_the_kind_its_meta_file_holds(viewer: server.Viewer) -> None
         (viewer.root / name).mkdir()
         (viewer.root / name / "config.yaml").write_text(json.dumps(config))
         (viewer.root / name / "meta.json").write_text(json.dumps(meta))
-        result = {"schema": "jepa.result/v1", "kind": "plan", "metrics": {"success_rate": 0.5}, "config": config}
-        (viewer.root / name / "result-plan.json").write_text(json.dumps(result | {"data": {}}))
 
     kinds = {run["name"]: run["kind"] for run in get(viewer, "/api/runs")["runs"]}
-    models = {row["name"]: row["model"] for row in get(viewer, "/api/results")}
 
-    assert {name: kinds[name] for name in models} == models == {"latents": "world", "plain": "image"}
+    assert (kinds["latents"], kinds["plain"]) == ("world", "image")
 
 
 def test_a_run_directory_is_viewed_from_the_directory_that_holds_it_on_its_own_page(tmp_path: pathlib.Path) -> None:
