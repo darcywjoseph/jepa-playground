@@ -68,7 +68,7 @@ def build_model(config: dict[str, Any]) -> VJEPA2AC:
     predictor = components.build_predictor(
         model_config, vit, action_dimension=CONDITIONING["action"], state_dimension=CONDITIONING["state"]
     )
-    prediction_loss = components.build_loss_part(loss_config, "loss.prediction")
+    prediction_loss = components.chosen_part(loss_config, "loss.prediction")
     return VJEPA2AC(vit, predictor, toy_world.step, loss_config["rollout_steps"], prediction_loss)
 
 

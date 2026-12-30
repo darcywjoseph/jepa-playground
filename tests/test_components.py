@@ -551,4 +551,4 @@ def test_a_prediction_loss_of_your_own_gets_each_of_its_settings(monkeypatch: py
     monkeypatch.setitem(components.PREDICTION_LOSSES, "line", line)
     config = {"prediction": "line", "line_slope": 2.0, "line_offset": 3.0}
 
-    assert components.build_loss_part(config, "loss.prediction")(PREDICTION, TARGET).item() == 5.5
+    assert components.chosen_part(config, "loss.prediction")(PREDICTION, TARGET).item() == 5.5

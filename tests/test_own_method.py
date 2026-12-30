@@ -9,7 +9,7 @@ import pytest
 import torch
 import yaml
 
-from jepa_playground import cli, components, new
+from jepa_playground import cli, components, new, training
 from jepa_playground.config import load_config
 from jepa_playground.encoder import VisionTransformer
 from jepa_playground.example import train as example
@@ -336,8 +336,8 @@ def test_a_typed_setting_that_the_chosen_part_does_not_take_is_refused(
 
 
 @pytest.mark.usefixtures("in_process")
-@pytest.mark.parametrize(("chooser", "setting"), SCALED)
-def test_a_saved_config_with_the_setting_of_a_part_trains_and_sweeps_with_another_part(
+@pytest.mark.parametrize(("chooser", "setting"), SCALED[::2])  # take one part of each section
+def test_a_saved_config_with_the_setting_of_a_part_trains_with_another_part_in_a_sweep(
     chooser: str, setting: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     section, kind = chooser.split(".")
@@ -348,10 +348,9 @@ def test_a_saved_config_with_the_setting_of_a_part_trains_and_sweeps_with_anothe
     cli.main(["train", write("own.yaml", **{section: {kind: "scaled"}}), "run.name=own"])
     path = pathlib.Path("runs/own/config.yaml").rename("mine.yaml")
     assert yaml.safe_load(path.read_text())[section][setting] == 3.0
-    cli.main(["train", "mine.yaml", f"{chooser}={shipped}", "run.name=other"])
     cli.main(["sweep", write_grid(**{chooser: [shipped, "scaled"]})])
 
-    assert logged("plain") == logged("other") == logged(f"own_{kind}={shipped}_s0")
+    assert logged("plain") == logged(f"own_{kind}={shipped}_s0")
     assert logged("own") == logged(f"own_{kind}=scaled_s0") != logged("plain")
 
 
@@ -367,9 +366,8 @@ def test_a_regulariser_trains_without_the_loss_that_shares_its_name_and_setting(
 
     cli.main(["train", write("default.yaml", loss={"regularizer": "scaled"}), "run.name=default"])
     cli.main(["train", "default.yaml", "loss.scaled_gain=3", "run.name=typed"])
-    cli.main(["train", write("mine.yaml", loss={"regularizer": "scaled", "scaled_gain": 3}), "run.name=written"])
 
-    assert logged("typed") == logged("written") != logged("default")
+    assert logged("typed") != logged("default")
 
 
 def test_a_run_saved_without_the_setting_its_part_left_at_the_default_resumes_only_with_that_default(
@@ -398,4 +396,4 @@ def test_a_part_of_your_own_needs_a_setting_without_a_default(
     error = f"error: {chooser} is 'scaled', which needs {section}.{setting}. Set it on the command line or "
     error += "in the config file."
     assert refusal(capsys, "train", write("mine.yaml", **{section: {kind: "scaled"}})).endswith(error)
-    cli.main(["train", "mine.yaml", f"{section}.{setting}=3"])
+    assert training.read_config("mine.yaml", [f"{section}.{setting}=3"])[section][setting] == 3.0

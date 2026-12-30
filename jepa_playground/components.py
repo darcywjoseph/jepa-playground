@@ -109,6 +109,17 @@ def lookup(registry: Mapping[str, Part], name: str, key: str) -> Part:
     return registry[name]
 
 
+def chosen_part(section_config: dict[str, Any], chooser: str) -> Any:
+    """Returns the part that the config key chooser names, with the settings of its own that its section has."""
+
+    section, chosen = chooser.split(".")
+    name = section_config[chosen]
+    part = lookup(REGISTRIES[chooser], name, chooser)
+    settings = {f"{section}.{key}": value for key, value in section_config.items()}
+    given = {a.name: settings[key] for key, a in OWN_ARGUMENTS[chooser](name).items() if key in settings}
+    return functools.partial(part, **given) if given else part
+
+
 def build_encoder(model_config: dict[str, Any], **options: Any) -> encoder.VisionTransformer:
     """Returns the encoder model.encoder names, with the size and the encoder_ settings the model section gives it.
 
@@ -117,33 +128,26 @@ def build_encoder(model_config: dict[str, Any], **options: Any) -> encoder.Visio
         options: what the method decides for itself, such as rescale, as arguments of the encoder's constructor.
     """
 
-    name = model_config["encoder"]
-    part = lookup(ENCODERS, name, "model.encoder")
-    settings = {f"model.{key}": value for key, value in model_config.items()}
-    given = {argument.name: settings[key] for key, argument in encoder_arguments(name).items() if key in settings}
+    part: Callable[..., encoder.VisionTransformer] = chosen_part(model_config, "model.encoder")
     return part(
         image_size=model_config["image_size"],
         patch_size=model_config["patch_size"],
         embedding_dimension=model_config["embedding_dimension"],
         depth=model_config["depth"],
         num_heads=model_config["num_heads"],
-        **{**given, **options},
+        **options,
     )
 
 
 def build_projector(model_config: dict[str, Any]) -> nn.Module:
     """Returns the projector model.projector names, which for none gives back what it is given."""
 
-    name = model_config["projector"]
-    part = lookup(PROJECTORS, name, "model.projector")
-    settings = {f"model.{key}": value for key, value in model_config.items()}
-    given = {argument.name: settings[key] for key, argument in projector_arguments(name).items() if key in settings}
+    part: Callable[..., nn.Module] = chosen_part(model_config, "model.projector")
     return part(
         model_config["embedding_dimension"],
         hidden=model_config["projector_hidden"],
         activation=lookup(ACTIVATIONS, model_config["projector_activation"], "model.projector_activation"),
         dimension=model_config["projector_dimension"],
-        **given,
     )
 
 
@@ -319,45 +323,37 @@ def setting_defaults(arguments: Mapping[str, inspect.Parameter]) -> dict[str, An
     return defaults
 
 
-def model_arguments(part: Callable[..., Any], prefix: str, passed: Collection[str]) -> dict[str, inspect.Parameter]:
-    """Returns what part is built from that no shipped config has, by config key.
+def model_arguments(chooser: str, passed: Collection[str], name: str) -> dict[str, inspect.Parameter]:
+    """Returns what a part of the model is built from that no shipped config has, by config key.
 
     A setting some shipped methods have stays theirs, or LeWM, which has one token a frame, would accept block_causal.
 
     Args:
-        prefix: what the settings of its kind start with in the model section.
+        chooser: the config key that picks the part.
         passed: the arguments that its builder or the method gives it.
+        name: the part's name in the registry of chooser.
     """
 
-    shipped = {key for _, config in shipped_configs().values() for key in config["model"]}
-    own = {f"{prefix}{name}": a for name, a in constructor_arguments(part).items() if name not in passed}
-    return {f"model.{key}": argument for key, argument in own.items() if key not in shipped}
-
-
-def encoder_arguments(name: str) -> dict[str, inspect.Parameter]:
-    """Returns what the encoder called name takes that the shipped ones do not, by config key."""
-
-    return model_arguments(ENCODERS[name], "encoder_", constructor_arguments(encoder.VisionTransformer))
+    shipped = {f"model.{key}" for _, config in shipped_configs().values() for key in config["model"]}
+    arguments = constructor_arguments(REGISTRIES[chooser][name]).items()
+    own = {f"{chooser}_{key}": argument for key, argument in arguments if key not in passed}
+    return {key: argument for key, argument in own.items() if key not in shipped}
 
 
 def projector_arguments(name: str) -> dict[str, inspect.Parameter]:
-    """Returns what the projector called name takes that the shipped ones do not, by config key."""
+    """Returns `model_arguments` of the projector called name, whose width is given by position, under any name."""
 
-    width = next(iter(inspect.signature(PROJECTORS[name]).parameters), "")  # given by position, under any name
-    return model_arguments(PROJECTORS[name], "projector_", {width, "embedding_dimension"})
-
-
-def predictor_arguments(name: str) -> dict[str, inspect.Parameter]:
-    """Returns what the predictor called name takes that no shipped config has, by config key."""
-
-    return model_arguments(PREDICTORS[name], "predictor_", PREDICTOR_SIZES)
+    width = next(iter(inspect.signature(PROJECTORS[name]).parameters), "")
+    return model_arguments("model.projector", {width, "embedding_dimension"}, name)
 
 
 # map each config key whose parts have settings of their own to what returns those of one part.
 OWN_ARGUMENTS: dict[str, Callable[[str], dict[str, inspect.Parameter]]] = {
-    "model.encoder": encoder_arguments,
+    "model.encoder": functools.partial(
+        model_arguments, "model.encoder", constructor_arguments(encoder.VisionTransformer)
+    ),
     "model.projector": projector_arguments,
-    "model.predictor": predictor_arguments,
+    "model.predictor": functools.partial(model_arguments, "model.predictor", PREDICTOR_SIZES),
     # an argument delta of the function huber is the setting loss.huber_delta.
     "loss.prediction": functools.partial(loss_arguments, "loss.prediction", 2),
     "loss.target_normalization": functools.partial(loss_arguments, "loss.target_normalization", 1),
@@ -382,16 +378,6 @@ def own_settings(config: dict[str, Any]) -> dict[str, tuple[type, ...]]:
     return found
 
 
-def build_loss_part(loss_config: dict[str, Any], chooser: str) -> Any:
-    """Returns the function that the config key chooser names, with the settings of its own the config has."""
-
-    name = loss_config[chooser.removeprefix("loss.")]
-    part = lookup(REGISTRIES[chooser], name, chooser)
-    settings = {f"loss.{key}": value for key, value in loss_config.items()}
-    given = {a.name: settings[key] for key, a in OWN_ARGUMENTS[chooser](name).items() if key in settings}
-    return functools.partial(part, **given) if given else part
-
-
 def build_loss(loss_config: dict[str, Any]) -> dict[str, Any]:
     """Returns the parts the config's loss section names, as arguments of a model's constructor.
 
@@ -399,11 +385,11 @@ def build_loss(loss_config: dict[str, Any]) -> dict[str, Any]:
     """
 
     parts = {
-        "prediction_loss": build_loss_part(loss_config, "loss.prediction"),
+        "prediction_loss": chosen_part(loss_config, "loss.prediction"),
         "target": lookup(targets.TARGETS, loss_config["target"], "loss.target"),
-        "regularizer": build_loss_part(loss_config, "loss.regularizer"),
+        "regularizer": chosen_part(loss_config, "loss.regularizer"),
         "regularizer_weight": loss_config["regularizer_weight"],
-        "target_normalization": build_loss_part(loss_config, "loss.target_normalization"),
+        "target_normalization": chosen_part(loss_config, "loss.target_normalization"),
     }
     if "regularizer_input" in loss_config:
         parts["regularize_target"] = lookup(
