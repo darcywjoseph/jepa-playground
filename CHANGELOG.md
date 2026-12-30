@@ -54,6 +54,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- The main memory of `eval <run> plan` no longer grows with `goal_offset_steps`. It held every frame between each start
+  and its goal and used only those two, which took 1.35 GiB more for 200 episodes of PushT.
 - `lewm/tworoom_LeWM` trains on windows of 4 frames, as the authors' code and published weights do. It had windows of
   2, the paper's value for TwoRoom, so the predictor of a model trained with it before sees one frame and not three.
 - The kNN probe of `eval` gives the right accuracy at a low `temperature=`. At about 0.011 and below it could report one

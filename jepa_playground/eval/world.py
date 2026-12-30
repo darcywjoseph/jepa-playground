@@ -63,7 +63,8 @@ def plan_episodes(
     An episode succeeds if the environment reports success at any step within eval_budget.
 
     Args:
-        dataset: windows of goal_offset_steps + 1 steps at frameskip 1; the first step is the start, the last the goal.
+        dataset: windows whose first step is the start and whose last, goal_offset_steps rows later, is the goal. Any
+            steps between them are not used.
         settings: env, planner, episodes, horizon, receding_horizon, goal_offset_steps, eval_budget,
             seed, action_prior and batch_tokens. With action_prior "dataset" the search starts at the mean and spread of
             the data's actions and is not clamped, as in the LeWM evaluation; with "range" it starts in the middle of
@@ -105,11 +106,14 @@ def plan_episodes(
     pixels = torch.stack([window["pixels"] for window in windows]).numpy()  # [B, T, H, W, C]
     frames = pixels[:, 0]
     proprio = [window["proprio"][0].numpy() for window in windows] if "proprio" in windows[0] else None
+    space: Any = env.single_action_space
+    # the statistics repeat those of one action for every row between two steps of a window.
+    width = len(space.low)
     replanner = planning.Replanner(
         model,
         pixels[:, -1],
-        env.single_action_space,
-        (dataset.action_mean, dataset.action_std) if settings["action_prior"] == "dataset" else None,
+        space,
+        (dataset.action_mean[:width], dataset.action_std[:width]) if settings["action_prior"] == "dataset" else None,
         settings,
         planner_settings,
         generator.integers(2**63, size=episodes).tolist(),
