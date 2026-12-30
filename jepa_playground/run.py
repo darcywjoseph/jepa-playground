@@ -19,7 +19,7 @@ import torch
 import yaml
 from torchvision.io import write_png
 
-from jepa_playground import runtime
+from jepa_playground import components, runtime
 from jepa_playground.config import RESUME_MAY_CHANGE, compared, load_config
 
 PACKAGE_DIR = pathlib.Path(__file__).parent
@@ -119,6 +119,7 @@ def check_resume(config: dict[str, Any]) -> bool:
     if missing:
         raise ValueError(f"run.resume=true found a checkpoint in {path}, but no {' or '.join(missing)} to resume with.")
     saved = yaml.safe_load((path / "config.yaml").read_text())
+    components.record_defaults(saved)  # an older run may not have saved them all
     key = _first_difference(config, saved)
     if key is not None:
         raise ValueError(f"run.resume=true needs the config {path} started with, but {key} differs from it.")

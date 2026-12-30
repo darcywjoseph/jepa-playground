@@ -149,6 +149,23 @@ def test_build_encoder_takes_what_the_method_decides() -> None:
     assert dict(learned.named_parameters())["position_embedding"].shape == (1, 4 * 49, 48)
 
 
+def test_build_encoder_gives_only_the_encoder_settings_which_the_method_may_overrule(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Pooled(encoder.VisionTransformer):
+        def __init__(self, pool: str = "attention", width: int = 32, **settings: Any) -> None:
+            super().__init__(**settings)
+            self.own = (pool, width)
+
+    monkeypatch.setitem(components.ENCODERS, "pooled", Pooled)
+    others = {"pool": "mean", "width": 64, "class_token": True, "drop_path": "abc"}
+    model = {**MODEL, **others, "encoder": "pooled", "encoder_width": 16}
+
+    assert components.build_encoder(model).own == ("attention", 16)
+    assert components.build_encoder(model, width=8).own == ("attention", 8)
+    assert components.build_encoder({**model, "encoder": "vit"}).class_token is None
+
+
 @pytest.mark.parametrize(("name", "rope_grid_size"), [("transformer", None), ("transformer_rope", 7)])
 def test_build_predictor_builds_the_named_predictor_at_the_size_the_config_gives(
     name: str, rope_grid_size: int | None
@@ -489,3 +506,49 @@ def test_vjepa2_ac_loads_the_encoder_of_a_run_that_kept_no_ema_copy(tmp_path: pa
     expected = trained.context_encoder.state_dict()
     assert all(torch.equal(value, expected[key]) for key, value in vit.state_dict().items())
     assert not any(parameter.requires_grad for parameter in vit.parameters())
+
+
+def test_vjepa2_ac_builds_an_encoder_of_your_own_with_the_setting_its_checkpoint_was_trained_with(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Scaled(encoder.VisionTransformer):
+        def __init__(self, gain: float = 1.0, **settings: Any) -> None:
+            super().__init__(**settings)
+            self.gain = gain
+
+    monkeypatch.setitem(components.ENCODERS, "scaled", Scaled)
+    config = tiny_config("vjepa2_ac", tmp_path)
+    torch.save({"config": {"model": {"encoder": "scaled", "encoder_gain": 3.0}}}, tmp_path / "ckpt.pt")
+    config["encoder_checkpoint"] = str(tmp_path / "ckpt.pt")
+
+    train_ac.resolve(config)
+
+    assert train_ac.load_frozen_encoder(None, config["model"]).gain == 3.0
+
+
+def test_vjepa2_ac_gives_a_prediction_loss_of_your_own_its_setting(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def scaled(prediction: torch.Tensor, target: torch.Tensor, gain: float = 1.0) -> torch.Tensor:
+        return gain * losses.l1(prediction, target)
+
+    monkeypatch.setitem(components.PREDICTION_LOSSES, "scaled", scaled)
+    config = tiny_config("vjepa2_ac", tmp_path)
+
+    logged = []
+    for loss in ({"prediction": "l1"}, {"prediction": "scaled", "scaled_gain": 4.0}):
+        torch.manual_seed(0)
+        model, _, loader = train_ac.build({**config, "loss": {**config["loss"], **loss}}, CPU)
+        logged.append(train_ac.training_step(model, next(iter(loader)), 0)["loss"].item())
+
+    assert logged[1] == pytest.approx(4 * logged[0])
+
+
+def test_a_prediction_loss_of_your_own_gets_each_of_its_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    def line(prediction: torch.Tensor, target: torch.Tensor, slope: float = 1.0, offset: float = 0.0) -> torch.Tensor:
+        return slope * losses.l1(prediction, target) + offset
+
+    monkeypatch.setitem(components.PREDICTION_LOSSES, "line", line)
+    config = {"prediction": "line", "line_slope": 2.0, "line_offset": 3.0}
+
+    assert components.chosen_part(config, "loss.prediction")(PREDICTION, TARGET).item() == 5.5

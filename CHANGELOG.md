@@ -65,6 +65,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   far too low, without a warning. Results at the default of 0.07 are unchanged.
 - PushT no longer counts a T at a wrong angle as a success when the goal's angle is negative, as it is for half of the
   goals that `envs.make("pusht", ...)` draws.
+- The arguments of an encoder, projector, prediction loss or target normalisation you register are settings in the
+  config, as those of a regulariser or predictor are. An argument `width` of an encoder is `model.encoder_width`, `bias`
+  of a projector is `model.projector_bias`, and `delta` of a loss or normalisation `huber` is `loss.huber_delta`. An
+  argument the shipped encoder also has is no such setting. The sizes still come from `model.depth` and the like, and
+  any other, such as `drop_path`, keeps your default unless the method sets it. A run trained before with a setting such
+  as `loss.huber_delta` in its file trained with the part's default, so write the default in the run's `config.yaml`,
+  and in the file you resume with, before you resume or evaluate it.
 - The "Results" table on the viewer's Compare screen leaves out the runs you untick, as the curves do. It averaged an
   unticked seed with the others and kept the row of an unticked experiment.
 - The clouds on the viewer's Latent analysis screen turn at one steady speed. Each change of the axes or of the models

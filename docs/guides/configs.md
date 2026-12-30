@@ -40,7 +40,7 @@ jepa-playground train ijepa.yaml run.name=ijepa_mse loss.prediction=mse
 
 Each override has the form `section.key=value`. If a key is given twice, the last one wins.
 
-The key must be in the config, or be an argument of a [regulariser or predictor you registered](add-a-part.md). For example, `optimization.learning_rate=1e-3` stops with:
+The key must be in the config, or be an argument of a [part you registered](add-a-part.md#signatures). For example, `optimization.learning_rate=1e-3` stops with:
 
 ```text
 Unknown config key optimization.learning_rate. Keys under optimization: ema, epochs, final_lr, final_weight_decay, lr, max_steps, start_lr, warmup_fraction, weight_decay.
@@ -59,13 +59,13 @@ A few details on values:
 - A setting of a part you registered takes the types its argument is annotated with. For example, `margin: float | None = 1.0` takes a number or `null`.
 - Quote a list for the shell: `'optimization.ema=[0.99, 1.0]'`. Most lists must keep their length.
 
-A setting of a part you did not choose is also refused, with an error such as:
+An override of a setting of a part you did not choose is also refused, with an error such as:
 
 ```text
 loss.sigreg_num_slices is only used when loss.regularizer is sigreg, and it is 'none'.
 ```
 
-A config file is checked the same way against the shipped config of its `variant`. It must have every key of that config and no others, except the arguments of a part you registered, keys under `data.augmentations`, and keys under `views` when `views.type` differs.
+A config file may keep such a setting, except under `views`. Otherwise it is checked the same way, against the shipped config of its `variant`. It must have every key of that config and no others, except the arguments of a part you registered, keys under `data.augmentations`, and keys under `views` when `views.type` differs.
 
 ## Use a class of your own
 
