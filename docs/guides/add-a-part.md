@@ -99,7 +99,7 @@ Note: if you are also writing [a method of your own](add-a-method.md), its `trai
 
 ## Signatures
 
-A part of your own must have the same signature as the out-of-the-box parts of its kind, as `jepa-playground` calls every part of a kind in the same way. This section gives the signature for each kind of part: the arguments it is called with and what it must return.
+A part of your own must have the same signature as the out-of-the-box parts of its kind, as `jepa-playground` calls every part of a kind in the same way. An encoder, projector, predictor or function of the loss may have more arguments, which become settings in the config. This section gives the signature for each kind of part: the arguments it is called with and what it must return.
 
 The comments give tensor shapes, where B is the batch, D the encoder's width and P the width the predictor and the loss see.
 
@@ -118,6 +118,8 @@ class Encoder(nn.Module):
     def forward(self, x, keep_idx=None): ...
 ```
 
+A new argument `width` is the setting `model.encoder_width`. One that the shipped encoder also has, such as `drop_path`, has no such setting.
+
 A projector:
 
 ```python
@@ -128,6 +130,8 @@ class Projector(nn.Module):
     # [..., D] -> [..., P], where P is dimension
     def forward(self, embeddings): ...
 ```
+
+A new argument `bias` is the setting `model.projector_bias`.
 
 A predictor's constructor gets, by argument name, the `model.predictor_` settings without that prefix and the sizes in `PREDICTOR_SIZES`:
 
@@ -152,7 +156,7 @@ def target_normalization(target): ...  # [..., P] -> the same shape
 def regularizer(embeddings, step): ...  # [B, P], the optimiser step -> scalar
 ```
 
-An argument of a regulariser `hinge_std` after `step`, such as `margin`, is the setting `loss.hinge_std_margin`.
+Any further argument is a setting named after the name you registered the function under. For example, `margin` of a regulariser `hinge_std` is `loss.hinge_std_margin`, and `delta` of a prediction loss `huber` is `loss.huber_delta`.
 
 A `loss.target` is two switches, an EMA copy and a gradient, and the shipped three cover them. Another way to make targets needs [a method of your own](add-a-method.md).
 

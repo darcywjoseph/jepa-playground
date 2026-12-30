@@ -65,8 +65,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   of a projector is `model.projector_bias`, and `delta` of a loss or normalisation `huber` is `loss.huber_delta`. An
   argument the shipped encoder also has is no such setting. The sizes still come from `model.depth` and the like, and
   any other, such as `drop_path`, keeps your default unless the method sets it. A run trained before with a setting such
-  as `loss.huber_delta` in its file trained with the part's default, so write the default in the run's `config.yaml`
-  before you resume or evaluate it.
+  as `loss.huber_delta` in its file trained with the part's default, so write the default in the run's `config.yaml`,
+  and in the file you resume with, before you resume or evaluate it.
 
 ## [0.2.0]
 
