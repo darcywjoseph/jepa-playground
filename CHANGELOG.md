@@ -16,7 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   the share held out, and not exactly.
 - The table of `results` has the ends of the 95% interval in columns `low` and `high`, in place of its half-width in
   `±95%`. The rows of `results.aggregate` and of the viewer's `/api/results` have `low`, `high` and `episodes` in place
-  of `half_width`.
+  of `half_width`. `/api/results` returns the runs named with `run=`, and its rows have no `model`.
 - A planner of your own in `PLANNERS` receives a list of `torch.Generator`, one per episode, where `eval <run> plan`
   passed a single one before. Draw the random numbers of each episode with its own generator.
 
@@ -65,6 +65,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   far too low, without a warning. Results at the default of 0.07 are unchanged.
 - PushT no longer counts a T at a wrong angle as a success when the goal's angle is negative, as it is for half of the
   goals that `envs.make("pusht", ...)` draws.
+- The "Results" table on the viewer's Compare screen leaves out the runs you untick, as the curves do. It averaged an
+  unticked seed with the others and kept the row of an unticked experiment.
 - The clouds on the viewer's Latent analysis screen turn at one steady speed. Each change of the axes or of the models
   compared used to make them turn faster and slow the page down, until it was reloaded.
 - `results` and the viewer average a seed trained with `logging.media_every` set with the seeds trained without it.

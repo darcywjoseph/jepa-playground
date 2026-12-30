@@ -334,7 +334,7 @@ def test_the_results_of_snapshots_are_never_shown_as_or_averaged_with_the_finish
     evaluate(path, "probe=knn checkpoint=all")
     viewer = server.Viewer(("127.0.0.1", 0), path.parent)
     try:
-        assert viewer.results() == [] and viewer.summary("run")["results"] == {}
+        assert viewer.results(["run"]) == [] and viewer.summary("run")["results"] == {}
         assert viewer.summary("run")["status"] != "finished"  # a run with phases is finished once it has a result
         for given in (path, path.parent):
             with pytest.raises(SystemExit):
@@ -346,7 +346,7 @@ def test_the_results_of_snapshots_are_never_shown_as_or_averaged_with_the_finish
 
         evaluate(path, "probe=knn")
         assert viewer.summary("run")["results"] == {"knn": final(path, "knn")}
-        assert [(row["kind"], row["n"]) for row in viewer.results()] == [("knn", 1)]
+        assert [(row["kind"], row["n"]) for row in viewer.results(["run"])] == [("knn", 1)]
     finally:
         viewer.server_close()
 
