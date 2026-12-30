@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 CACHE_VERSION = "names"  # change it when the cache's contents change, so an old cache is rebuilt, not read
 
 
-def decode_video(path: str, frameskip: int, size: int) -> torch.Tensor | None:
+def decode_video(path: str, frameskip: int, size: int) -> np.ndarray | None:
     """Decode every frameskip-th frame + resize & crop to size.
 
     Args:
@@ -61,12 +61,7 @@ def decode_video(path: str, frameskip: int, size: int) -> torch.Tensor | None:
     if not frames:
         return None
 
-    return torch.from_numpy(np.stack(frames))
-
-
-def _decode_job(job: tuple[str, int, int]) -> torch.Tensor | None:
-    """Unpacks a (path, frameskip, size) for decoding."""
-    return decode_video(*job)
+    return np.stack(frames)
 
 
 def build_kinetics_cache(data_dir: str, frameskip: int, size: int) -> pathlib.Path:
@@ -129,11 +124,12 @@ def build_kinetics_cache(data_dir: str, frameskip: int, size: int) -> pathlib.Pa
     paths = sorted({p.stem: p for p in video_dir.rglob("*.mp4") if p.stem in labels}.values())
     logger.info(f"decoding {len(paths)} videos")
 
+    # takes arrays from the workers, as on Linux each tensor would keep a file open until the cache is saved.
     with multiprocessing.Pool() as pool:
-        decoded = pool.map(_decode_job, [(str(p), frameskip, size) for p in paths], chunksize=8)
+        decoded = pool.starmap(decode_video, [(str(p), frameskip, size) for p in paths], chunksize=8)
 
     kept = [
-        (frames, classes.index(labels[p.stem]), p.stem)
+        (torch.from_numpy(frames), classes.index(labels[p.stem]), p.stem)
         for p, frames in zip(paths, decoded, strict=True)
         if frames is not None
     ]
