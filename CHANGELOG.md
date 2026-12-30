@@ -88,6 +88,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Building the Kinetics-400 cache on Linux no longer hangs at about 1,000 videos, or fails in a container with a small
   `/dev/shm`.
 - `collect policy=planner` no longer plans for episodes that have already ended, so it finishes sooner.
+- The viewer keeps loading when you leave a run's page and come back before it has loaded. Each time that happened left
+  a connection open, and after about six of them nothing loaded until you closed the tab.
 - `bench` reports the rate the data loader sustains at any `data.num_workers`. Above 4 workers it was mostly too high,
   about 1.6 times at 12, so `bottleneck` could say `model` when the data was slower. It now needs at least 3 batches
   per worker.
