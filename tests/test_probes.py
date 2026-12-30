@@ -60,6 +60,18 @@ def test_knn_gives_the_same_accuracy_in_chunks_and_clamps_k_to_the_train_rows() 
     )
 
 
+def test_knn_votes_by_similarity_at_a_low_temperature() -> None:
+    cosines = torch.tensor([0.95, 0.995, 0.995, 1.0])
+    train = torch.stack([cosines, (1 - cosines**2).sqrt()], dim=1)
+    labels = torch.tensor([0, 1, 1, 2])
+    # add a second row far from all of train: its nearest has cosine 0 and class 2, and wins at both temperatures.
+    test = torch.tensor([[1.0, 0.0], [0.0, -1.0]])
+
+    # weigh class 1 for the first row: 2 * exp(-0.5) = 1.21 of its nearest at 0.01, only 2 * exp(-5) = 0.01 at 0.001.
+    assert probes.knn_accuracy(train, labels, test, torch.tensor([1, 2]), 3, temperature=0.01) == 1.0
+    assert probes.knn_accuracy(train, labels, test, torch.tensor([2, 2]), 3, temperature=0.001) == 1.0
+
+
 def test_linear_probe_is_deterministic_for_a_seed() -> None:
     first = probes.linear_probe(*NOISY_TRAIN, *NOISY_TEST, CLASSES, seed=3)
 
