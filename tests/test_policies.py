@@ -84,3 +84,14 @@ def test_a_collected_pusht_episode_ends_with_the_block_on_the_goal_its_frames_sh
 
     assert success
     assert np.linalg.norm(np.asarray(single.block.position) - pusht.OUTLINE_POSE[:2]) < 20
+
+
+def test_a_recorded_pusht_state_that_is_set_gives_back_that_state_and_its_frame() -> None:
+    [(episode, _)] = play_episodes("pusht", policies.make("expert", "pusht"), [0], envs.find("pusht").max_steps)
+    single: Any = envs.make("pusht", 1).envs[0].unwrapped
+
+    for state, frame in zip(episode["state"].numpy(), episode["pixels"].numpy(), strict=True):
+        single._set_state(state)
+        assert single._observation()["state"] == pytest.approx(state, abs=1e-9)
+        # the recorded state is rounded to float32, which can move the edge of a shape by a pixel.
+        assert (np.abs(single.render().astype(int) - frame) > 8).mean() < 0.0005
