@@ -19,6 +19,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   of `half_width`. `/api/results` returns the runs named with `run=`, and its rows have no `model`.
 - A planner of your own in `PLANNERS` receives a list of `torch.Generator`, one per episode, where `eval <run> plan`
   passed a single one before. Draw the random numbers of each episode with its own generator.
+- The result file of `linear` has the learning rate and weight decay the probe chose under `meta`, and no longer under
+  `metrics`. `results`, `results.aggregate` and the viewer no longer average them over seeds as if they were scores, and
+  `eval` no longer prints them. A result written before this keeps both rows until you evaluate the run again.
 
 ### Added
 
