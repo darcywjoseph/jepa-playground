@@ -19,6 +19,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   of `half_width`. `/api/results` returns the runs named with `run=`, and its rows have no `model`.
 - A planner of your own in `PLANNERS` receives a list of `torch.Generator`, one per episode, where `eval <run> plan`
   passed a single one before. Draw the random numbers of each episode with its own generator.
+- `planner=mppi` finds a much better plan at its defaults, so its scores change. It could return one hardly better than
+  the plan it started from. The spread it samples with narrows as it searches, and `std=` is only the first one.
+  `temperature=` no longer depends on how large the costs of a model are, so choose yours again.
 
 ### Added
 

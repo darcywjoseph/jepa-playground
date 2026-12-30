@@ -20,7 +20,7 @@ CPU = torch.device("cpu")
 SMALL: dict[str, dict[str, Any]] = {
     "cem": {"samples": 32, "topk": 4, "iterations": 4},
     "icem": {"samples": 32, "topk": 4, "iterations": 4},
-    "mppi": {"samples": 32, "topk": 4, "iterations": 4, "temperature": 0.05},
+    "mppi": {"samples": 32, "topk": 4, "iterations": 4},
     "grad": {"samples": 8, "iterations": 10},
     "random": {},
 }

@@ -21,10 +21,6 @@ TARGETS = torch.tensor(
 )
 
 
-QUADRATIC_SETTINGS = {"cem": {}, "icem": {}, "mppi": {"std": 0.1, "temperature": 0.01}, "grad": {}}
-POINT_MASS_SETTINGS = {"cem": {}, "icem": {}, "mppi": {"std": 0.03, "temperature": 0.001}, "grad": {}}
-
-
 def quadratic(plans: Tensor) -> Tensor:
     return (plans - TARGETS[:, None]).square().sum(dim=(-1, -2))
 
@@ -35,7 +31,7 @@ def seeded(count: int, first: int = 0) -> list[torch.Generator]:
 
 @pytest.mark.parametrize("name", SEARCHES)
 def test_a_planner_finds_the_minimum_of_a_quadratic_cost_inside_the_action_range(name: str) -> None:
-    plan = PLANNERS[name](quadratic, 3, LOW, HIGH, None, seeded(3), num_envs=3, **QUADRATIC_SETTINGS[name])
+    plan = PLANNERS[name](quadratic, 3, LOW, HIGH, None, seeded(3), num_envs=3)
 
     assert plan.shape == (3, 3, 2)
     torch.testing.assert_close(plan, TARGETS.clamp(-1, 1), atol=0.05, rtol=0)
@@ -57,7 +53,7 @@ def test_a_planner_moves_point_masses_to_their_goals(name: str) -> None:
             path = positions[:, None, None] + plans.cumsum(dim=2)  # [B, S, H, 2]
             return (path - goals[:, None, None]).square().sum(dim=(-1, -2))
 
-        plan = PLANNERS[name](distance, 3, -limit, limit, plan, generators, num_envs=4, **POINT_MASS_SETTINGS[name])
+        plan = PLANNERS[name](distance, 3, -limit, limit, plan, generators, num_envs=4)
         assert plan.abs().max() <= 0.1
         positions = positions + plan[:, 0]
         plan = plan[:, 1:]  # the rest of the plan is where the next search starts
@@ -104,6 +100,22 @@ def test_a_sampling_planner_never_does_worse_than_the_plan_it_starts_from(name: 
 def test_a_sampling_planner_refuses_a_topk_above_its_samples(name: str) -> None:
     with pytest.raises(ValueError, match="topk is 30, but samples is 16"):
         PLANNERS[name](quadratic, 3, LOW, HIGH, None, seeded(3), num_envs=3, samples=16)
+
+
+def test_mppi_at_its_defaults_finds_the_same_far_cheaper_plan_whatever_the_units_of_the_cost() -> None:
+    unbounded = torch.full((10,), torch.inf)
+    target = torch.randn(4, 5, 10, generator=torch.Generator().manual_seed(0))
+
+    def cost(plans: Tensor, unit: float = 1.0) -> Tensor:
+        return unit * (plans - target[:, None]).square().sum(dim=(-1, -2))
+
+    def search(unit: float) -> Tensor:
+        return PLANNERS["mppi"](lambda p: cost(p, unit), 5, -unbounded, unbounded, None, seeded(4), num_envs=4)
+
+    plan = search(1.0)
+    assert (cost(plan[:, None]) < 0.05 * cost(torch.zeros(4, 1, 5, 10))).all()
+    torch.testing.assert_close(search(1024.0), plan)
+    torch.testing.assert_close(search(1 / 1024), plan)
 
 
 def test_mppi_refuses_a_temperature_of_zero() -> None:
