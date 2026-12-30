@@ -19,6 +19,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   of `half_width`. `/api/results` returns the runs named with `run=`, and its rows have no `model`.
 - A planner of your own in `PLANNERS` receives a list of `torch.Generator`, one per episode, where `eval <run> plan`
   passed a single one before. Draw the random numbers of each episode with its own generator.
+- An environment of your own in `jepa_playground.envs.ENVS` no longer takes `at_goal`. Give its class a method
+  `_at_goal` that returns whether it is at its goal.
 
 ### Added
 
@@ -85,6 +87,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `collect policy=planner` no longer plans for episodes that have already ended, so it finishes sooner.
 - The viewer keeps loading when you leave a run's page and come back before it has loaded. Each time that happened left
   a connection open, and after about six of them nothing loaded until you closed the tab.
+- `bench` reports the rate the data loader sustains at any `data.num_workers`. Above 4 workers it was mostly too high,
+  about 1.6 times at 12, so `bottleneck` could say `model` when the data was slower. It now needs at least 3 batches
+  per worker.
 
 ## [0.2.0]
 
