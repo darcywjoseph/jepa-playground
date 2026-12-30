@@ -8,13 +8,15 @@ import pathlib
 import shutil
 import sys
 
+import lance
+import pyarrow
 import pytest
 import torch
 
 from jepa_playground import import_weights, results, run, training, variants
 from jepa_playground.config import load_config
 from jepa_playground.data import normalised
-from jepa_playground.data.episodes import Episodes, append_episodes, split_episodes
+from jepa_playground.data.episodes import Episodes, append_episodes, load_episodes
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.eval import visualize, world
 from jepa_playground.variants.lewm import train as lewm_train
@@ -163,27 +165,72 @@ def test_fake_data_gives_the_diagnostics_as_much_as_a_shipped_run_and_trains_on_
     assert not caplog.messages
     episodes = lewm_train.all_episodes(config, steps, frameskip, None)
     training_windows, held_out = lewm_train.split(config, episodes)
-    alone, _ = split_episodes(episodes, config["data"]["test_fraction"], config["data"]["split_seed"])
+    alone, _ = lewm_train.split({**config, "data": {**config["data"], "fake_data": False}}, episodes)
     assert training_windows.indices == alone.indices and len(training_windows.episodes) == 5
     trained_on = episodes.columns["pixels"].flatten(1)
     assert not (held_out[0]["pixels"].flatten(1)[:, None] == trained_on).all(dim=-1).any()
 
 
-def held_out_of_forty(*overrides: str) -> list[int]:
-    episodes = Episodes.from_episodes([{"action": torch.zeros(2, 2)} for _ in range(40)], 1, 1)
-    return lewm_train.split(shipped_config(LEWM_CONFIG, [*overrides]), episodes)[1].episodes.tolist()
+def sides(count: int, *overrides: str) -> tuple[list[int], list[int]]:
+    """The episodes a run trains on and those it holds out, of a dataset of count episodes."""
+
+    episodes = Episodes.from_episodes([{"action": torch.zeros(2, 2)} for _ in range(count)], 1, 1)
+    training_windows, held_out = lewm_train.split(shipped_config(LEWM_CONFIG, [*overrides]), episodes)
+    return training_windows.episodes.tolist(), held_out.episodes.tolist()
 
 
 def test_every_run_seed_holds_out_the_same_episodes() -> None:
-    assert held_out_of_forty("run.seed=0") == held_out_of_forty("run.seed=1")
+    assert sides(40, "run.seed=0") == sides(40, "run.seed=1")
 
 
 def test_another_split_seed_holds_out_other_episodes() -> None:
-    assert set(held_out_of_forty("data.split_seed=0")) != set(held_out_of_forty("data.split_seed=1"))
+    assert sides(40, "data.split_seed=0") != sides(40, "data.split_seed=1")
 
 
-def test_split_seed_0_holds_out_what_run_seed_0_did_before_there_was_a_split_seed() -> None:
-    assert held_out_of_forty("data.split_seed=0") == [4, 16, 21, 5]
+def test_an_episode_stays_on_its_side_when_episodes_are_added() -> None:
+    trained_on, held_out = sides(40)
+    trained_on_later, held_out_later = sides(400)
+
+    assert [episode for episode in held_out_later if episode < 40] == held_out
+    assert [episode for episode in trained_on_later if episode < 40] == trained_on
+
+
+def test_an_episode_stays_on_its_side_when_another_is_deleted_from_the_file(tmp_path: pathlib.Path) -> None:
+    path = tmp_path / "episodes.lance"
+    # an episode's actions are its number, so a window shows where it came from.
+    append_episodes(path, [{"action": torch.full((2, 2), float(episode))} for episode in range(40)])
+    lance.dataset(path).delete("episode_idx = 3")
+
+    split = lewm_train.split(shipped_config(LEWM_CONFIG, []), load_episodes(path, num_steps=1))
+    trained_on, held_out = ({int(side[index]["action"][0, 0]) for index in range(len(side))} for side in split)
+    assert held_out == {1, 7, 11, 15, 22, 39}
+    assert trained_on == set(range(40)) - held_out - {3}
+
+
+def test_a_file_that_numbers_its_episodes_with_unsigned_integers_is_split_the_same(tmp_path: pathlib.Path) -> None:
+    append_episodes(tmp_path / "signed.lance", [{"action": torch.zeros(2, 2)} for _ in range(40)])
+    rows = lance.dataset(tmp_path / "signed.lance").to_table()
+    ids = rows["episode_idx"].cast(pyarrow.uint32())
+    lance.write_dataset(rows.drop_columns("episode_idx").append_column("episode_idx", ids), tmp_path / "unsigned.lance")
+
+    _, held_out = lewm_train.split(shipped_config(LEWM_CONFIG, []), load_episodes(tmp_path / "unsigned.lance", 1))
+    assert held_out.episodes.tolist() == [1, 7, 11, 15, 22, 39]
+
+
+def test_no_episode_is_held_out_at_a_share_of_zero() -> None:
+    assert sides(40, "data.test_fraction=0") == (list(range(40)), [])
+
+
+@pytest.mark.parametrize(("test_fraction", "count"), [(0.001, 0), (0.999, 40)])
+def test_a_split_that_leaves_one_side_without_episodes_is_refused(test_fraction: float, count: int) -> None:
+    with pytest.raises(ValueError, match=f"split_seed=0 holds out {count} of 40 episodes"):
+        sides(40, f"data.test_fraction={test_fraction}")
+
+
+def test_fake_data_is_held_out_though_the_split_seed_holds_out_none_of_its_episodes() -> None:
+    config = shipped_config(LEWM_CONFIG, ["data.fake_data=true", "model.image_size=4", "data.split_seed=2"])
+    training_windows, held_out = lewm_train.split(config, lewm_train.all_episodes(config, 1, 1, None))
+    assert len(training_windows.episodes) == 6 and len(held_out) > 0
 
 
 def test_the_patches_drawn_of_an_encoder_without_a_class_token_are_all_of_them(tmp_path: pathlib.Path) -> None:

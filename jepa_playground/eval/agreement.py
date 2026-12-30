@@ -5,6 +5,7 @@ from typing import Any
 
 import torch
 from torch import Tensor
+from torch.nn import functional as F
 
 from jepa_playground.eval import factors, latents
 from jepa_playground.eval.dynamics import fit_probe
@@ -25,9 +26,10 @@ def compare(mine: Tensor, theirs: Tensor, test: Tensor, ridge: float) -> dict[st
         ridge: weight penalty of the linear map.
 
     Returns:
-        "matched_pearson" (the mean over the pairs of `factors.match`), "procrustes_r2" (orthogonal Procrustes with one
-        scale), "linear_r2" and "linear_cka" (Kornblith et al. 2019, "Similarity of Neural Network Representations
-        Revisited"). The first two need D = E and are left out otherwise.
+        "matched_pearson" (the mean Pearson correlation of each dimension of theirs with one of mine of its own, the
+        pairs and signs chosen on the other rows), "procrustes_r2" (orthogonal Procrustes with one scale), "linear_r2"
+        and "linear_cka" (Kornblith et al. 2019, "Similarity of Neural Network Representations Revisited"). The first
+        two need D = E and are left out otherwise.
     """
 
     x, y = (z.double() - z[~test].double().mean(dim=0) for z in (mine, theirs))
@@ -38,8 +40,13 @@ def compare(mine: Tensor, theirs: Tensor, test: Tensor, ridge: float) -> dict[st
 
     metrics = {}
     if x.size(1) == y.size(1):
-        pairs = factors.match(mine, theirs, [False] * y.size(1), test)
-        metrics["matched_pearson"] = sum(pearson for _, pearson in pairs) / len(pairs)
+        # correlate each dimension of theirs with each of mine, [E, D].
+        fitted = F.normalize(y[~test], dim=0).T @ F.normalize(x[~test], dim=0)
+        # centre the raw rows, as a and b are rounding noise and not 0 where a dimension is constant.
+        own, other = (z - z.mean(dim=0) for z in (mine[test].double(), theirs[test].double()))
+        scored = F.normalize(other, dim=0).T @ F.normalize(own, dim=0)
+        dimensions = factors.assign(fitted.abs().numpy())
+        metrics["matched_pearson"] = float((fitted.sign() * scored)[:, dimensions].diagonal().mean())
         u, spread, vh = torch.linalg.svd(x[~test].T @ y[~test])
         metrics["procrustes_r2"] = r2(x @ u @ vh * spread.sum() / x[~test].square().sum())
     metrics["linear_r2"] = r2(fit_probe(x, y, ~test, ridge))

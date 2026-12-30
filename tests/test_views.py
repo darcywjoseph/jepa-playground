@@ -452,7 +452,7 @@ def test_a_mask_in_a_file_of_ones_own_trains_and_is_evaluated_and_benchmarked_fr
         # 3 training episodes of 30 windows.
         (
             LEWM_CONFIG,
-            {"data": {**FAKE_DATA, "batch_size": 8, "test_fraction": 0.5}, "model": TINY_LEWM_MODEL},
+            {"data": {**FAKE_DATA, "batch_size": 8, "test_fraction": 0.35}, "model": TINY_LEWM_MODEL},
             {"type": f"{__name__}.Dimmed", "num_steps": 3},
             "views.num_steps=2",
             {"num_steps": 2, "light": 0.5},

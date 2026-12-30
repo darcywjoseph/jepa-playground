@@ -134,13 +134,13 @@ function link(box, onset, word = 'step') {
 const progress = r => r.status === 'finished' || !r.epoch || !r.epochs ? '' : `<div class="prog"><b aria-hidden="true"><i style="width:${r.epoch / r.epochs * 100}%"></i></b><span class="num">epoch ${int(r.epoch)} of ${int(r.epochs)}</span></div>`;
 
 const get = async url => { const res = await fetch(url); return res.ok ? res.text() : null; };
-const S = { snapshots: null, kind: 'image', metric: { image: 'probe_acc', world: 'loss' }, avg: true, off: new Set(), fold: false };
+const S = { refresh: null, kind: 'image', metric: { image: 'probe_acc', world: 'loss' }, avg: true, off: new Set(), fold: false };
 const COLORS = 6;
 const prefix = names => { let p = names[0]; for (const n of names) while (!n.startsWith(p)) p = p.slice(0, -1); return p.replace(/[_.-]+$/, '') || names[0]; };
 const mean = v => v.length ? v.reduce((a, b) => a + b) / v.length : null;
 
 function renderWall(el, data, cmp) {
-  const { root, runs, results } = data, live = r => r.step != null;
+  const { root, runs } = data, live = r => r.step != null;
   if (!runs.length) { el.innerHTML = `<div class="title"><h1>${cmp ? 'Compare' : 'Runs'}</h1></div><p class="muted">No runs in ${esc(root)}</p>`; return; }
   const kinds = Object.keys(KINDS).filter(k => runs.some(r => r.kind === k));
   if (cmp && !kinds.includes(S.kind)) S.kind = kinds[0];
@@ -177,7 +177,7 @@ function renderWall(el, data, cmp) {
         <span class="caps">Runs</span>${runs.filter(r => r.kind === kind && live(r)).map(r => `<label><input type="checkbox" data-sel="${esc(r.name)}" ${S.off.has(r.name) ? '' : 'checked'}>${esc(r.name)}</label>`).join('')}</div>`;
     return `<div class="wall${cmp ? ' compact' : ''}" style="grid-template-columns:24px var(--label-w) ${K.cols.map(c => !cmp ? 'minmax(0,1fr)' : c === C ? 'minmax(0,4.6fr)' : 'minmax(0,.72fr)').join(' ')}">${h}</div>`;
   };
-  const drawn = $('#snaps', el);
+  const drawn = ['#snaps', '#res'].map(id => $(id, el));
   el.innerHTML = `<div class="title"><h1>${cmp ? 'Compare' : 'Runs'}</h1>
       ${cmp && kinds.length > 1 ? `<div class="seg" role="group" aria-label="Kind of model">${kinds.map(k => `<button data-kind="${k}" aria-pressed="${k === S.kind}">${KINDS[k].name}</button>`).join('')}</div>` : ''}
       ${!cmp && folded ? `<button class="textbtn" id="fold" aria-pressed="${S.fold}">${S.fold ? 'Show seeds' : 'Average seeds'}</button>` : ''}
@@ -206,12 +206,15 @@ function renderWall(el, data, cmp) {
     const C = KINDS[S.kind].cols.find(c => c.k === S.metric[S.kind]), series = rows.map(it => ({ name: it.name, color: color(it.runs[0]), ...line(it, C.k) }));
     if (rows.length) chart($('.ov', el), { series, log: canLog(C, series.flatMap(s => s.y)), xmax: L.xmax, h: Math.max(300, rows.length * 80), axes: true, f: C.f, link: L, label: `${C.full || C.name}, ${series.map(s => `${s.name} ${s.y.length ? C.f(last(s.y)) : 'none'}`).join(', ')}` });
     else $('.ov', el).innerHTML = '<p class="muted">No runs selected</p>';
-    // the charts there were stay until the new ones are here, so that the page does not jump.
-    if (drawn?.shown) $('#snaps', el).replaceWith(drawn);
-    S.snapshots = () => loadSnapshots($('#snaps', el), rows, color);
-    S.snapshots();
+    // the charts and the table there were stay until the new ones are here, so that the page does not jump.
+    for (const host of drawn) if (host?.shown) $('#' + host.id, el).replaceWith(host);
+    S.refresh = () => {
+      loadSnapshots($('#snaps', el), rows, color);
+      // a run without metrics, such as an imported one, has no tick and is always in the table.
+      loadResults($('#res', el), runs.filter(r => r.kind === S.kind && !S.off.has(r.name)).map(r => r.name));
+    };
+    S.refresh();
     renderDiff($('#diff', el), rows);
-    renderResults($('#res', el), results.filter(r => r.model === S.kind));
   }
   const again = () => keepFocus(() => renderWall(el, data, cmp));
   el.onclick = e => {
@@ -243,13 +246,22 @@ const shown = r => RESULTS[r.kind] ?? (r.kind.startsWith('plan-') ? [`${RESULTS.
 
 function renderResults(host, all) {
   const rows = all.filter(r => shown(r)?.[1] === r.metric && r.mean !== null).sort((a, b) => a.kind.localeCompare(b.kind) || b.mean - a.mean), W = 180;
-  if (!rows.length) { host.innerHTML = '<p class="muted">No result files yet</p>'; return; }
+  if (!rows.length) { host.innerHTML = '<p class="muted">No results for the selected runs</p>'; return; }
   host.innerHTML = `<table><thead><tr><th>Run</th><th>Metric</th><th class="n">Seeds</th><th class="n">Mean</th><th class="n">95% interval</th><th></th></tr></thead><tbody>${rows.map(r => {
     const [name, , f] = shown(r), same = rows.filter(o => o.kind === r.kind), lo = Math.min(...same.map(o => o.low ?? o.mean)), hi = Math.max(...same.map(o => o.high ?? o.mean));
     const pad = (hi - lo || Math.abs(hi) || 1) * .1, px = v => 6 + (v - lo + pad) / (hi - lo + 2 * pad) * (W - 12), range = r.low === null ? 'one seed' : `${f(r.low)} to ${f(r.high)}${r.episodes ? `, one seed, ${r.episodes} episodes` : ''}`;
     return `<tr><td>${esc(r.name)}</td><td>${name}</td><td class="n">${r.n}</td><td class="n">${f(r.mean)}</td><td class="n">${range}</td>
       <td><svg width="${W}" height="14" role="img" aria-label="${f(r.mean)}, ${r.low === null ? '' : '95% interval '}${range}"><line class="ci-axis" x1="6" x2="${W - 6}" y1="7" y2="7"/><line class="ci" x1="${px(r.low ?? r.mean)}" x2="${px(r.high ?? r.mean)}" y1="7" y2="7"/><circle class="ci-dot" cx="${px(r.mean)}" cy="7" r="4"/></svg></td></tr>`;
   }).join('')}</tbody></table>`;
+}
+
+// draws the table of the runs' results, if it changed. The server averages the seeds.
+async function loadResults(host, names) {
+  const url = host.asked = '/api/results?' + new URLSearchParams(names.map(name => ['run', name]));
+  const text = await get(url).catch(() => null);
+  if (!text || host.asked !== url || text === host.shown) return;
+  host.shown = text;
+  renderResults(host, JSON.parse(text));
 }
 
 // draws the snapshots of the rows of Compare, if they changed. The server averages the seeds of a row, as it does for `results`.
@@ -459,7 +471,7 @@ function renderRun(el, r) {
   return () => es.close();
 }
 
-const A = { compare: [], slots: {}, axes: [], mode: 'state', paths: true, rot: { yaw: -0.6, pitch: 0.35 }, hover: null, held: false };
+const A = { compare: [], slots: {}, axes: [], mode: 'state', paths: true, rot: { yaw: -0.6, pitch: 0.35 }, hover: null, held: false, stop: null };
 const SERIES = ['--s2', '--s3', '--s4', '--s5', '--s6'];
 const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const words = n => n.replaceAll('_', ' ');
@@ -517,6 +529,7 @@ function prepare(base, models) {
 }
 
 function renderAnalysis(el, data, chosen) {
+  A.stop?.();
   el.onclick = el.onchange = null;
   const world = data.runs.filter(r => r.kind === 'world'), run = name => world.find(r => r.name === name), me = run(chosen.name);
   const env = me.analysis, same = world.filter(r => r.name !== me.name && (r.analysis === env || !r.analysis));
@@ -545,7 +558,7 @@ function renderAnalysis(el, data, chosen) {
   const body = $('#body', el);
   if (!chosen.data) {
     body.innerHTML = `<section class="empty"><p>No analysis for ${esc(me.name)} yet.</p></section>`;
-    return () => {};
+    return;
   }
 
   const base = chosen.data, shown = [{ name: me.name, run: me, data: base }, ...A.compare.map(n => ({ name: n, run: run(n), data: analyses.get(n) }))];
@@ -665,7 +678,7 @@ function renderAnalysis(el, data, chosen) {
   };
   frame = requestAnimationFrame(spin);
   addEventListener('resize', drawAll);
-  return () => { cancelAnimationFrame(frame); removeEventListener('resize', drawAll); };
+  A.stop = () => { cancelAnimationFrame(frame); removeEventListener('resize', drawAll); };
 }
 
 function spectrum(host, models, colour) {
@@ -751,12 +764,11 @@ async function route() {
         if (d) analyses.set(r.name, Object.assign(d, { stamp: stamp(r) }));
       }));
       if (location.hash !== here) return;
-      shown = key; stop?.();
-      stop = renderAnalysis(el, data, { name, data: me.analysis ? analyses.get(name) : null });
+      shown = key;
+      renderAnalysis(el, data, { name, data: me.analysis ? analyses.get(name) : null });
     };
-    let stop = null;
     const timer = setInterval(load, 5000);
-    leave = () => { clearInterval(timer); stop?.(); };
+    leave = () => { clearInterval(timer); A.stop?.(); };
     await load();
     return;
   }
@@ -765,10 +777,10 @@ async function route() {
   document.title = `${cmp ? 'Compare' : 'Runs'}, jepa-playground`;
   let shown = null;
   const load = async () => {
-    const [text, results] = await Promise.all([get('/api/runs'), cmp ? get('/api/results') : '[]']).catch(() => []);
-    if (location.hash !== here || !text || !results) return;
-    const data = { ...JSON.parse(text), results: JSON.parse(results) }, key = JSON.stringify([data.results, data.runs.map(r => ({ ...r, age: statusText(r) }))]);
-    if (key === shown) return cmp && S.snapshots?.();
+    const text = await get('/api/runs').catch(() => null);
+    if (location.hash !== here || !text) return;
+    const data = JSON.parse(text), key = JSON.stringify(data.runs.map(r => ({ ...r, age: statusText(r) })));
+    if (key === shown) return cmp && S.refresh?.();
     shown = key;
     keepFocus(() => renderWall(el, data, cmp));
   };

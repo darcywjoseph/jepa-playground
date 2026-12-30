@@ -2,7 +2,6 @@
 
 import csv
 import functools
-import hashlib
 import logging
 import multiprocessing
 import os
@@ -20,14 +19,14 @@ from torch import nn
 from torch.utils.data import Dataset
 from torchvision.transforms import v2
 
-from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD, SPLITS, Labelled
+from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD, SPLITS, Labelled, hold_out
 
 logger = logging.getLogger(__name__)
 
 CACHE_VERSION = "names"  # change it when the cache's contents change, so an old cache is rebuilt, not read
 
 
-def decode_video(path: str, frameskip: int, size: int) -> torch.Tensor | None:
+def decode_video(path: str, frameskip: int, size: int) -> np.ndarray | None:
     """Decode every frameskip-th frame + resize & crop to size.
 
     Args:
@@ -62,12 +61,7 @@ def decode_video(path: str, frameskip: int, size: int) -> torch.Tensor | None:
     if not frames:
         return None
 
-    return torch.from_numpy(np.stack(frames))
-
-
-def _decode_job(job: tuple[str, int, int]) -> torch.Tensor | None:
-    """Unpacks a (path, frameskip, size) for decoding."""
-    return decode_video(*job)
+    return np.stack(frames)
 
 
 def build_kinetics_cache(data_dir: str, frameskip: int, size: int) -> pathlib.Path:
@@ -130,11 +124,12 @@ def build_kinetics_cache(data_dir: str, frameskip: int, size: int) -> pathlib.Pa
     paths = sorted({p.stem: p for p in video_dir.rglob("*.mp4") if p.stem in labels}.values())
     logger.info(f"decoding {len(paths)} videos")
 
+    # takes arrays from the workers, as on Linux each tensor would keep a file open until the cache is saved.
     with multiprocessing.Pool() as pool:
-        decoded = pool.map(_decode_job, [(str(p), frameskip, size) for p in paths], chunksize=8)
+        decoded = pool.starmap(decode_video, [(str(p), frameskip, size) for p in paths], chunksize=8)
 
     kept = [
-        (frames, classes.index(labels[p.stem]), p.stem)
+        (torch.from_numpy(frames), classes.index(labels[p.stem]), p.stem)
         for p, frames in zip(paths, decoded, strict=True)
         if frames is not None
     ]
@@ -170,12 +165,7 @@ def split_videos(names: Sequence[str], labels: torch.Tensor, test_fraction: floa
     whose class has no video to train on is in neither split, so every test class is also trained on.
     """
 
-    # a number in [0, 1) from the name, the same in every process.
-    draws = torch.tensor(
-        [int.from_bytes(hashlib.sha256(name.encode()).digest()[:8], "big") / 2**64 for name in names],
-        dtype=torch.float64,
-    )
-    train = draws >= (test_fraction or 0)
+    train = ~hold_out(names, test_fraction or 0)
     return {"train": train, "test": ~train & torch.isin(labels, labels[train])}
 
 
