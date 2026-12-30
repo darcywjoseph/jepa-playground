@@ -8,9 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Breaking
 
 - LeWM holds out the same episodes for every `run.seed`. The new `data.split_seed` picks them, and a LeWM config of your
-  own needs it. A run trained with 0.2.0 needs the line `split_seed: 0` under `data` in its saved `config.yaml` before
-  `eval` or `run.resume` accept it. The 0 is right for a run trained with `run.seed: 0`. For any other run, use its
-  `run.seed` instead, or episodes it trained on count as held out, and resume it with `data.split_seed=` set to the same.
+  own needs it.
+- LeWM holds out other episodes than 0.2.0 did, whatever its `data.split_seed`. Train a run again before you evaluate or
+  resume it. Adding `split_seed` to its saved `config.yaml` is not enough, because episodes it trained on would count as
+  held out. Adding episodes to a dataset or deleting some no longer moves the others between training and held-out,
+  because the side of an episode no longer depends on the others. For the same reason `data.test_fraction` is now about
+  the share held out, and not exactly.
 - The table of `results` has the ends of the 95% interval in columns `low` and `high`, in place of its half-width in
   `±95%`. The rows of `results.aggregate` and of the viewer's `/api/results` have `low`, `high` and `episodes` in place
   of `half_width`.
@@ -54,6 +57,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- The main memory of `eval <run> plan` no longer grows with `goal_offset_steps`. It held every frame between each start
+  and its goal and used only those two, which took 1.35 GiB more for 200 episodes of PushT.
 - `lewm/tworoom_LeWM` trains on windows of 4 frames, as the authors' code and published weights do. It had windows of
   2, the paper's value for TwoRoom, so the predictor of a model trained with it before sees one frame and not three.
 - The kNN probe of `eval` gives the right accuracy at a low `temperature=`. At about 0.011 and below it could report one
@@ -62,6 +67,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   goals that `envs.make("pusht", ...)` draws.
 - `results` and the viewer average a seed trained with `logging.media_every` set with the seeds trained without it.
   Logging images does not change what a run learns.
+- Building the Kinetics-400 cache on Linux no longer hangs at about 1,000 videos, or fails in a container with a small
+  `/dev/shm`.
+- `collect policy=planner` no longer plans for episodes that have already ended, so it finishes sooner.
 
 ## [0.2.0]
 
