@@ -19,6 +19,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   of `half_width`. `/api/results` returns the runs named with `run=`, and its rows have no `model`.
 - A planner of your own in `PLANNERS` receives a list of `torch.Generator`, one per episode, where `eval <run> plan`
   passed a single one before. Draw the random numbers of each episode with its own generator.
+- `eval <run> plan` on PushT starts exactly at the recorded state. The agent used to start up to 5 of the table's 512
+  pixels further on, and the T up to 2, so scores on PushT can move. Those of a small model moved by at most 1 point over
+  200 episodes. `collect env=pusht` gives a slightly different episode for about 1 seed in 10, most of them seeds that
+  start the agent on the T.
 
 ### Added
 

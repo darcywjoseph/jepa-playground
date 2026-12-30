@@ -191,7 +191,9 @@ class PushT(gymnasium.Env):
         # the angle before the position: a body turns about its centre of gravity, which moves its origin.
         self.block.angle = state[4]
         self.block.position = state[2:4]
-        self.space.step(PHYSICS_DT)
+        # move the shapes with their bodies, which only a step of the physics does by itself.
+        for body in (self.agent, self.block):
+            self.space.reindex_shapes_for_body(body)
 
     def _set_goal_state(self, goal_state: Any) -> None:
         self.goal_state = np.asarray(goal_state, dtype=np.float64)
