@@ -65,11 +65,6 @@ def decode_video(path: str, frameskip: int, size: int) -> np.ndarray | None:
     return np.stack(frames)
 
 
-def _decode_job(job: tuple[str, int, int]) -> np.ndarray | None:
-    """Unpacks a (path, frameskip, size) for decoding."""
-    return decode_video(*job)
-
-
 def build_kinetics_cache(data_dir: str, frameskip: int, size: int) -> pathlib.Path:
     """Extract Kinetics-400 parts and decode every video into a cache.
 
@@ -132,7 +127,7 @@ def build_kinetics_cache(data_dir: str, frameskip: int, size: int) -> pathlib.Pa
 
     # takes arrays from the workers, as on Linux each tensor would keep a file open until the cache is saved.
     with multiprocessing.Pool() as pool:
-        decoded = pool.map(_decode_job, [(str(p), frameskip, size) for p in paths], chunksize=8)
+        decoded = pool.starmap(decode_video, [(str(p), frameskip, size) for p in paths], chunksize=8)
 
     kept = [
         (torch.from_numpy(frames), classes.index(labels[p.stem]), p.stem)
