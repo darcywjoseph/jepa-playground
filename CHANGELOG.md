@@ -101,8 +101,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `bench` reports the rate the data loader sustains at any `data.num_workers`. Above 4 workers it was mostly too high,
   about 1.6 times at 12, so `bottleneck` could say `model` when the data was slower. It now needs at least 3 batches
   per worker.
-- `bench` and `data.fake_data=true` work for LeWM at any `views.num_frames` and `data.frameskip`. They failed when a
-  window spanned more than 40 steps, as 9 frames do at the shipped frameskip of 5.
+- `bench` and `data.fake_data=true` no longer fail for LeWM when a window spans more than 40 steps, as 9 frames do at
+  the shipped frameskip of 5.
 
 ## [0.2.0]
 
