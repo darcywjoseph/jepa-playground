@@ -146,7 +146,7 @@ class Predictor(nn.Module):
     def forward(self, context, positions=None, conditioning=None): ...
 ```
 
-A new argument `scale` is the setting `model.predictor_scale`. It cannot have the name of a setting that only other methods have.
+A new argument `scale` is the setting `model.predictor_scale`.
 
 The parts of the loss are functions:
 
