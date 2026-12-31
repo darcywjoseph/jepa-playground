@@ -324,11 +324,12 @@ def test_each_method_builds_the_shipped_predictor_with_the_sizes_of_its_config(t
         predictor_mlp_dimension=33,
         predictor_dropout=0.25,
         predictor_output_hidden=35,
+        predictor_smoothed_dimension=9,
     )
     model = lewm_train.build_model(config)
     assert isinstance(model.predictor, CausalAdaLNPredictor)
     shapes = {name: tuple(value.shape) for name, value in model.named_parameters()}
-    assert shapes["predictor.conditioning_encoder.0.weight"] == (10, 10)  # five actions of two numbers
+    assert shapes["predictor.conditioning_encoder.0.weight"] == (9, 10)  # five actions of two numbers
     assert shapes["predictor.transformer.pos_embedding"] == (1, 5, 22)
     assert shapes["predictor.transformer.layers.1.attn.to_qkv.weight"] == (3 * 3 * 7, 22)
     assert shapes["predictor.transformer.layers.1.mlp.1.weight"] == (33, 22)

@@ -350,7 +350,8 @@ def as_published(state: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
             published[f"encoder.layernorm.{kind}"] = value
         elif stem.startswith("predictor.conditioning_encoder."):
             index = stem.removeprefix("predictor.conditioning_encoder.")
-            published[f"action_encoder.{actions[index]}.{kind}"] = value.unsqueeze(-1) if index == "0" else value
+            convolution = (index, kind) == ("0", "weight")
+            published[f"action_encoder.{actions[index]}.{kind}"] = value.unsqueeze(-1) if convolution else value
         elif key == "predictor.transformer.pos_embedding":
             published["predictor.pos_embedding"] = value
         elif stem.startswith("predictor.transformer."):
@@ -379,6 +380,21 @@ def test_weights_under_the_published_names_load_into_the_model_and_predict_the_s
     latents = model.encode(frames)[:, :3]
     assert_each_action_matters(lambda taken: model.predict(latents, taken), actions)
     torch.testing.assert_close(fresh.predict(latents, actions), model.predict(latents, actions))
+
+
+def test_the_cube_config_has_the_action_encoder_of_the_published_cube_weights() -> None:
+    model = lewm_train.build_model(shipped_config("lewm/configs/cube_LeWM.yaml", []))
+
+    published = as_published(model.state_dict())
+
+    assert {name: tuple(value.shape) for name, value in published.items() if name.startswith("action_encoder.")} == {
+        "action_encoder.patch_embed.weight": (10, 25, 1),
+        "action_encoder.patch_embed.bias": (10,),
+        "action_encoder.embed.0.weight": (768, 10),
+        "action_encoder.embed.0.bias": (768,),
+        "action_encoder.embed.2.weight": (192, 768),
+        "action_encoder.embed.2.bias": (192,),
+    }
 
 
 def import_published(tmp_path: pathlib.Path, *overrides: str) -> tuple[pathlib.Path, dict[str, torch.Tensor]]:
