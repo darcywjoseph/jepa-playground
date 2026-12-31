@@ -153,8 +153,7 @@ def start_run(
         The run directory. A new run writes `config.yaml` and `meta.json` and deletes what is left of a run that was
         there before: its metrics, media, snapshots and EVALUATION_FILES. A resume adds to "resumes" in `meta.json`
         and drops the `metrics.jsonl` and `media.jsonl` records that no checkpoint covers. A resume on another device,
-        amp, compile or number of workers than the run started on logs a warning, as its results will differ from an
-        uninterrupted run's.
+        amp or compile than the run started on logs a warning, as its results will differ from an uninterrupted run's.
     Raises:
         FileExistsError: if the directory holds a run that has trained a step and `run.resume` is false. A run that
             stopped before its first step, on a missing dataset say, is started again in place.
@@ -172,15 +171,12 @@ def start_run(
     if check_resume(config):
         meta = json.loads((path / "meta.json").read_text())
         resumed = run_metadata(device, settings)
-        saved = yaml.safe_load((path / "config.yaml").read_text())
-        # a hand-written loop's config need not have a data section.
-        workers, saved_workers = (c.get("data", {}).get("num_workers") for c in (config, saved))
-        for now, before in ((_setup(resumed), _setup(meta)), (f"{workers} workers", f"{saved_workers} workers")):
-            if now != before:
-                logger.warning(
-                    f"run.resume=true continues on {now}, but the run started on {before}, "
-                    "so it will not end as an uninterrupted run would."
-                )
+        now, before = _setup(resumed), _setup(meta)
+        if now != before:
+            logger.warning(
+                f"run.resume=true continues on {now}, but the run started on {before}, "
+                "so it will not end as an uninterrupted run would."
+            )
         meta.setdefault("resumes", []).append(resumed)
         (path / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
         _drop_uncovered_records(path)

@@ -274,19 +274,17 @@ def test_a_resume_on_another_device_amp_or_compile_warns_that_the_run_will_diffe
     )
 
 
-def test_a_resume_may_change_the_device_workers_and_media_logging_and_warns_of_other_workers(
+def test_a_resume_may_change_the_device_workers_and_media_logging_without_a_warning(
     tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     path = run.start_run(config_in(tmp_path), CPU)
     run.save_checkpoint(path, {"epoch": 0, "step": 1})
 
     changed = ["runtime.device=mps", "runtime.amp=bf16", "runtime.compile=true", "logging.media_every=5"]
+    changed += ["data.num_workers=3"]
     run.start_run(config_in(tmp_path, "run.resume=true", *changed), CPU)
-    assert caplog.records == []
 
-    run.start_run(config_in(tmp_path, "run.resume=true", "data.num_workers=3"), CPU)
-    [record] = caplog.records
-    assert "continues on 3 workers, but the run started on 4 workers" in record.getMessage()
+    assert caplog.records == []
 
 
 def test_a_resumed_command_line_run_prints_its_resume_line_on_stdout(tmp_path: pathlib.Path) -> None:
