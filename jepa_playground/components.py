@@ -324,9 +324,9 @@ def setting_defaults(arguments: Mapping[str, inspect.Parameter]) -> dict[str, An
 
 
 def model_arguments(chooser: str, passed: Collection[str], name: str) -> dict[str, inspect.Parameter]:
-    """Returns what a part of the model is built from that no shipped config has, by config key.
+    """Returns what a part of the model is built from that no shipped config which picks it has, by config key.
 
-    A setting some shipped methods have stays theirs, or LeWM, which has one token a frame, would accept block_causal.
+    A setting of a shipped part stays its method's, or LeWM, which has one token a frame, would accept block_causal.
 
     Args:
         chooser: the config key that picks the part.
@@ -334,7 +334,8 @@ def model_arguments(chooser: str, passed: Collection[str], name: str) -> dict[st
         name: the part's name in the registry of chooser.
     """
 
-    shipped = {f"model.{key}" for _, config in shipped_configs().values() for key in config["model"]}
+    models = [config["model"] for _, config in shipped_configs().values()]
+    shipped = {f"model.{key}" for model in models if model.get(chooser.split(".")[1]) == name for key in model}
     arguments = constructor_arguments(REGISTRIES[chooser][name]).items()
     own = {f"{chooser}_{key}": argument for key, argument in arguments if key not in passed}
     return {key: argument for key, argument in own.items() if key not in shipped}
@@ -344,7 +345,7 @@ def projector_arguments(name: str) -> dict[str, inspect.Parameter]:
     """Returns `model_arguments` of the projector called name, whose width is given by position, under any name."""
 
     width = next(iter(inspect.signature(PROJECTORS[name]).parameters), "")
-    return model_arguments("model.projector", {width, "embedding_dimension"}, name)
+    return model_arguments("model.projector", {width, "embedding_dimension", "hidden", "activation", "dimension"}, name)
 
 
 # map each config key whose parts have settings of their own to what returns those of one part.
@@ -651,6 +652,14 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
     model = config.get("model", {})
     if "projector" in model:
         check_projector(model["projector"])
+    variant = str(config.get("variant"))
+    if "predictor" in model and variant in shipped_configs():
+        # a setting that only a predictor of your own brings to this method does not make a shipped one fit it.
+        name, known = model["predictor"], shipped_configs()[variant][1]["model"]
+        takes = [f"predictor_{key}" for key in constructor_arguments(PREDICTORS[name])]
+        new = [f"model.{key}" for key in takes if key in model and key not in known]
+        if not taken.issuperset(new):
+            raise ValueError(f"model.predictor is {name!r}, which needs {', '.join(new)}, not in this method's config.")
     for heads, name in (("num_heads", "embedding_dimension"), ("predictor_num_heads", "predictor_dimension")):
         if heads in model and name in model and model[name] % model[heads]:
             raise ValueError(f"model.{heads} is {model[heads]}, which does not divide model.{name}, {model[name]}.")
@@ -668,6 +677,7 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
             setting = key.removeprefix("model.predictor_")
             if setting not in constructor_arguments(PREDICTORS[model["predictor"]]):
                 raise ValueError(f"{key} is not used when model.predictor is {model['predictor']!r}.")
+            continue
         used = used_only_by(key)
         if used is None or key in taken:  # parts of the loss of one name share their keys
             continue

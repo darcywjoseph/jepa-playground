@@ -85,6 +85,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   any other, such as `drop_path`, keeps your default unless the method sets it. A run trained before with a setting such
   as `loss.huber_delta` in its file trained with the part's default, so write the default in the run's `config.yaml`,
   and in the file you resume with, before you resume or evaluate it.
+- A predictor you register takes every argument its constructor has as a setting, and a run saves those left at their
+  defaults. One with the name of a setting that only other methods have, such as `dropout` for I-JEPA, was refused as an
+  unknown key.
 - The "Results" table on the viewer's Compare screen leaves out the runs you untick, as the curves do. It averaged an
   unticked seed with the others and kept the row of an unticked experiment.
 - The "Results" table on Compare says so when the results of the runs you tick cannot be loaded. It used to keep the
