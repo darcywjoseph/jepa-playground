@@ -52,7 +52,7 @@ run.resume=true needs the config runs/stop started with, but optimization.lr dif
 
 Note: `optimization.epochs` counts as a change too, so a finished run cannot be extended.
 
-The following keys may change on resume: `run.dir`, `data.data_dir`, `data.num_workers`, everything under `runtime`, and everything under `logging`. The folder of `data.path` may change, but not the file name. A different device, `amp`, `compile` or number of workers logs a warning, because the run will not end as an uninterrupted one would.
+The following keys may change on resume: `run.dir`, `data.data_dir`, `data.num_workers`, `eval.knn_every`, everything under `runtime`, and everything under `logging`. The folder of `data.path` may change, but not the file name. A different device, `amp` or `compile` logs a warning, because the run will not end as an uninterrupted one would.
 
 ## Keep snapshots
 
