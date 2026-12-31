@@ -187,11 +187,9 @@ PREDICTORS = ("transformer", "transformer_rope", "causal_adaln", "block_causal")
 USED_WITH = {
     **{
         f"model.predictor_{setting}": ("model.predictor", PREDICTORS)
-        for setting in (
-            *("depth", "num_heads", "head_dimension", "mlp_dimension", "dropout", "output_hidden"),
-            "smoothed_dimension",
-        )
+        for setting in ("depth", "num_heads", "head_dimension", "mlp_dimension", "dropout", "output_hidden")
     },
+    "model.predictor_smoothed_dimension": ("model.predictor", PREDICTORS),
     "model.projector_hidden": ("model.projector", ("mlp",)),
     "model.projector_dimension": ("model.projector", ("mlp",)),
     "optimization.ema": ("loss.target", ("ema",)),
