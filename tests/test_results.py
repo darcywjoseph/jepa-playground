@@ -139,7 +139,6 @@ def test_runs_with_another_data_dir_are_averaged_only_if_it_holds_the_same_downl
         ("logging.diagnostics", ("basic", "full")),
         ("logging.snapshot_every", (None, 1)),
         ("logging.media_every", (None, 500)),
-        ("eval.knn_every", (None, 1)),
     ],
 )
 def test_only_benchmarks_are_kept_apart_by_how_often_and_how_much_the_run_logs(
@@ -157,6 +156,13 @@ def test_only_benchmarks_are_kept_apart_by_the_number_of_loader_workers(kind: st
     runs = [trained({"data.num_workers": n}, **timed[i]) | {"kind": kind} for i, n in enumerate((1, 4))]
 
     assert [row["n"] for row in results.aggregate(runs)] == counts
+
+
+@pytest.mark.parametrize("kind", ["knn", "plan", "bench"])
+def test_results_of_every_kind_are_averaged_across_how_often_the_run_checks_knn_accuracy(kind: str) -> None:
+    runs = [trained({"eval.knn_every": every}) | {"kind": kind} for every in (None, 1)]
+
+    assert [row["n"] for row in results.aggregate(runs)] == [2]
 
 
 def test_benchmarks_that_read_a_download_from_another_disk_are_not_averaged() -> None:

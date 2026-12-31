@@ -11,20 +11,18 @@ from typing import Any
 
 import yaml
 
-# how often a run logs, checks kNN accuracy or saves a snapshot, and how much it logs: this changes what a benchmark
-# measures, but no other result.
+# how often a run logs or saves a snapshot, and how much: this changes what a benchmark measures, but no other result.
 LOG_SETTINGS = {
     "logging.log_every",
     "logging.diagnostics_every",
     "logging.diagnostics",
     "logging.media_every",
     "logging.snapshot_every",
-    "eval.knn_every",
 }
 # the datasets whose files are the same in any data.data_dir. The folder of any other decides what is in the dataset:
 # Kinetics-400 is as many of its parts as were put there.
 DOWNLOADED_DATASETS = ("cifar10", "cifar100", "imagenette")
-# what a resume may change, so that a run can move to another folder or machine.
+# what a resume may change, so that a run can move to another folder or machine, or log other things.
 RESUME_MAY_CHANGE = LOG_SETTINGS | {
     "run.resume",
     "run.dir",
@@ -33,6 +31,7 @@ RESUME_MAY_CHANGE = LOG_SETTINGS | {
     "runtime.compile",
     "data.data_dir",
     "data.num_workers",
+    "eval.knn_every",
 }
 
 NULL_TYPES: dict[str, type] = {
@@ -88,12 +87,12 @@ def flatten(section: dict[str, Any], prefix: str = "") -> dict[str, Any]:
 def experiment_settings(config: dict[str, Any]) -> dict[str, Any]:
     """Returns what the seeds of one experiment share, by dotted key.
 
-    Left out are `run`, LOG_SETTINGS, the number of loader workers and the folder of a download.
+    Left out are `run`, LOG_SETTINGS, the number of loader workers, the kNN check interval and the folder of a download.
     """
 
     flat = flatten({section: value for section, value in config.items() if section != "run"})
     # any number of workers above 0 gives the same weights, and 0 gives those of another random draw.
-    ignored = LOG_SETTINGS | {"data.num_workers"}
+    ignored = LOG_SETTINGS | {"data.num_workers", "eval.knn_every"}
     if flat.get("data.dataset") in DOWNLOADED_DATASETS:
         ignored |= {"data.data_dir"}
     return {key: setting for key, setting in flat.items() if key not in ignored}
