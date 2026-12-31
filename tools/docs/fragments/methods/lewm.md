@@ -56,9 +56,9 @@ that only the published weights solved, and p is from the exact McNemar test on 
 
 | Our model | Published | Difference in points | Solved alone | p |
 | --- | --- | --- | --- | --- |
-| 91% (86.2 to 94.2) | 87% (81.6 to 91.0) | 4 (-1.1 to 9.3) | 17 and 9 | 0.17 |
+| 93.5% (89.2 to 96.2) | 88.5% (83.3 to 92.2) | 5 (0.3 to 10.0) | 16 and 6 | 0.052 |
 
-The scores are from `eval <run> plan episodes=200` on an Apple M5 (`mps`) with the planning code of commit `cc6d111`, on
+The scores are from `eval <run> plan episodes=200` on an Apple M5 (`mps`) with the planning code of commit `79a612e`, on
 the authors' HDF5 file after `convert`, which holds PNG frames. The other settings were the defaults: a goal 25 steps
 ahead, a budget of 50 steps, `seed=42`, and `cem` with 300 samples and 30 iterations. Our model was trained on the same
 file, on an RTX 3090 with the training code of commit `c9b0aa6`. The other columns of the

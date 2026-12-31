@@ -77,8 +77,8 @@ For example, a model trained with `lewm/pusht_LeWM` and the [published weights](
 
 | Run | `success_rate` | `mse_h1` | `copy_mse_h1` | `surprise_auc` | `smoothness` |
 | --- | --- | --- | --- | --- | --- |
-| `lewm_pusht` | 91% | 0.004 | 0.157 | 1.00 | 0.91 |
-| `lewm_pusht_published` | 87% | 0.007 | 0.167 | 0.99 | 0.90 |
+| `lewm_pusht` | 93.5% | 0.004 | 0.157 | 1.00 | 0.91 |
+| `lewm_pusht_published` | 88.5% | 0.007 | 0.167 | 0.99 | 0.90 |
 
 The first three keys of `agreement` go from the strictest kind of agreement to the loosest, so read them together. A low `matched_pearson` beside a high `procrustes_r2` means that two runs found the same latent space with other axes. The matching, the rotation and the regression are fitted on the train episodes and scored on the test episodes, so for unrelated latents `matched_pearson` is about 0 and both R² are about 0 or below. A rotation or a linear map of many dimensions takes many episodes to fit, so a low R² can also mean too few of them. Raise `episodes` to see whether it rises. `linear_cka` fits nothing and uses the test episodes. If the latents of the two runs differ in width, only `linear_r2` and `linear_cka` are reported. V-JEPA 2-AC trains only its predictor, so two of its runs with the same encoder score 1, or just below it for `linear_r2`.
 
