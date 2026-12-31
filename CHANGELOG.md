@@ -30,6 +30,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The result file of `linear` has the learning rate and weight decay the probe chose under `meta`, and no longer under
   `metrics`. `results`, `results.aggregate` and the viewer no longer average them over seeds as if they were scores, and
   `eval` no longer prints them. A result written before this keeps both rows until you evaluate the run again.
+- The state probe of `eval <run> state_probe` and `eval <run> analysis` fits an angle as its sine and cosine and scores
+  the two as one R², because the number itself jumps at a whole turn and no linear map can follow it. `r2`,
+  `r2_<name>` of an angle, `rollout_r2_h<h>` and `rollout_r2_drop_h<h>` move on PushT and Reacher. On one PushT run
+  `r2_block_angle` goes from 0.74 to 0.90 and `r2` from 0.70 to 0.72. Evaluate a run again before you compare it with a
+  new one. The viewer shows a predicted angle in the turn nearest to the true one.
 - An environment of your own in `jepa_playground.envs.ENVS` no longer takes `at_goal`. Give its class a method
   `_at_goal` that returns whether it is at its goal.
 
