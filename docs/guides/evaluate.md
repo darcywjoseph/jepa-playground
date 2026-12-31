@@ -55,13 +55,13 @@ jepa-playground eval runs/lewm_pusht plan planner=random
 This will print the below:
 
 ```text
-plan: success_rate 0.91 (95% interval 0.8622 to 0.9423), solved_at_start 0, success_rate_unsolved 0.91, wrote runs/lewm_pusht/result-plan.json
-plan: success_rate 0.025 (95% interval 0.01072 to 0.05718), solved_at_start 0, success_rate_unsolved 0.025, wrote runs/lewm_pusht/result-plan-random.json
+plan: success_rate 0.935 (95% interval 0.892 to 0.9616), solved_at_start 0.005, success_rate_unsolved 0.9347, wrote runs/lewm_pusht/result-plan.json
+plan: success_rate 0.01 (95% interval 0.002747 to 0.03572), solved_at_start 0.005, success_rate_unsolved 0.005025, wrote runs/lewm_pusht/result-plan-random.json
 ```
 
 The interval after `success_rate` is a 95% Wilson interval. It says how far the rate could move with other episodes, and nothing about a model trained with another seed or another draw of the planner's noise. More episodes narrow it, for example `episodes=500`. The LeWM authors plan 50 episodes. To do the same, set `episodes=50`.
 
-The two lines of output above are from 200 held-out starts of the LeWM authors' PushT data, in the copy with PNG frames, with `seed=42`. They were measured on an Apple M5 (`mps`) with the planning code of commit `cc6d111`.
+The two lines of output above are from 200 held-out starts of the LeWM authors' PushT data, in the copy with PNG frames, with `seed=42`. They were measured on an Apple M5 (`mps`) with the planning code of commit `79a612e`. One of the 200 starts is at the goal already, which is the `solved_at_start` of 0.005.
 
 `goal_offset_steps` and `eval_budget` count environment steps. `horizon` and `receding_horizon` count model actions, each of which is `data.frameskip` environment steps in LeWM. [The planners](../reference/parts.md#planner) add settings of their own, such as `samples=300 iterations=30 topk=30` for `cem`.
 
