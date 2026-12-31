@@ -274,14 +274,14 @@ def test_a_resume_on_another_device_amp_or_compile_warns_that_the_run_will_diffe
     )
 
 
-def test_a_resume_may_change_the_device_workers_and_media_logging_without_a_warning(
+def test_a_resume_may_change_the_device_workers_media_logging_and_knn_check_without_a_warning(
     tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     path = run.start_run(config_in(tmp_path), CPU)
     run.save_checkpoint(path, {"epoch": 0, "step": 1})
 
     changed = ["runtime.device=mps", "runtime.amp=bf16", "runtime.compile=true", "logging.media_every=5"]
-    changed += ["data.num_workers=3"]
+    changed += ["data.num_workers=3", "eval.knn_every=5"]
     run.start_run(config_in(tmp_path, "run.resume=true", *changed), CPU)
 
     assert caplog.records == []

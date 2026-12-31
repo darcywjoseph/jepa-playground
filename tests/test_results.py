@@ -139,12 +139,22 @@ def test_runs_with_another_data_dir_are_averaged_only_if_it_holds_the_same_downl
         ("logging.diagnostics", ("basic", "full")),
         ("logging.snapshot_every", (None, 1)),
         ("logging.media_every", (None, 500)),
+        ("eval.knn_every", (None, 1)),
     ],
 )
 def test_only_benchmarks_are_kept_apart_by_how_often_and_how_much_the_run_logs(
     key: str, values: tuple[Any, Any], kind: str, counts: list[int]
 ) -> None:
     runs = [trained({key: value}) | {"kind": kind} for value in values]
+
+    assert [row["n"] for row in results.aggregate(runs)] == counts
+
+
+@pytest.mark.parametrize("kind, counts", [("knn", [2]), ("plan", [2]), ("bench", [1, 1])])
+def test_only_benchmarks_are_kept_apart_by_the_number_of_loader_workers(kind: str, counts: list[int]) -> None:
+    # a benchmark records the number of workers it timed.
+    timed = [{"num_workers": n} if kind == "bench" else {} for n in (1, 4)]
+    runs = [trained({"data.num_workers": n}, **timed[i]) | {"kind": kind} for i, n in enumerate((1, 4))]
 
     assert [row["n"] for row in results.aggregate(runs)] == counts
 
