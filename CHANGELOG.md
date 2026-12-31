@@ -14,11 +14,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   held out. Adding episodes to a dataset or deleting some no longer moves the others between training and held-out,
   because the side of an episode no longer depends on the others. For the same reason `data.test_fraction` is now about
   the share held out, and not exactly.
-- The first layer of LeWM's action encoder has 10 units, as in the authors' code, where it was as wide as a step's action.
-  That was 25 on Cube and Scene, so a run trained on either no longer loads, unless you add
-  `predictor_smoothed_dimension: 25` under `model` in its saved `config.yaml`. The new
-  `model.predictor_smoothed_dimension` sets the width. PushT, TwoRoom and Reacher have the same model as before, and
-  `import` now takes the published Cube weights.
+- The first layer of LeWM's action encoder has 10 units, as in the authors' code, where it was as wide as a step's
+  action, `model.action_dimension` times `data.frameskip`. The new `model.predictor_smoothed_dimension` sets the width,
+  and a LeWM config of your own needs it. That width was 25 on Cube and Scene, so train a run on either again. The
+  shipped PushT, TwoRoom and Reacher configs build the same model as before. `import` takes the published Cube weights.
 - The table of `results` has the ends of the 95% interval in columns `low` and `high`, in place of its half-width in
   `±95%`. The rows of `results.aggregate` and of the viewer's `/api/results` have `low`, `high` and `episodes` in place
   of `half_width`. `/api/results` returns the runs named with `run=`, and its rows have no `model`.
