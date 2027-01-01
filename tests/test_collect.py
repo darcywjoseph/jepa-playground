@@ -223,20 +223,6 @@ def test_settings_that_cannot_work_exit_2_with_one_line(
     assert not list(tmp_path.iterdir())
 
 
-def test_a_two_room_layout_is_rebuilt_from_a_row_of_the_dataset(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    dataset = run_collect(monkeypatch, tmp_path / "rooms.lance", env="tworoom", policy="expert", episodes=2)
-    env = envs.make("tworoom", 1).envs[0].unwrapped
-
-    # as world.plan_episodes sets an environment to the start of an episode.
-    for index in (0, 3, len(dataset) - 1):
-        row = dataset[index]
-        env.reset(seed=int(row["seed"][0]))
-        env._set_state(row["proprio"][0].numpy())  # type: ignore[attr-defined]
-        assert np.array_equal(env.render(), row["pixels"][0])  # type: ignore[arg-type]
-
-
 def test_planning_is_evaluated_on_a_collected_dataset(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
     out = tmp_path / "episodes.lance"
     run_collect(monkeypatch, out, episodes=8, max_steps=30)

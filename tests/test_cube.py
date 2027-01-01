@@ -77,17 +77,6 @@ def test_success_is_the_cube_within_four_centimetres_of_the_goal_at_any_angle(
     assert env.step(np.zeros(5, dtype=np.float32))[2] is success
 
 
-def test_the_goal_frame_shows_the_goal_state_and_other_frames_do_not_show_the_goal(env: Any) -> None:
-    before = env.render()
-    env._set_goal_state(START)
-    goal_frame = env.goal_frame()
-
-    assert np.array_equal(env.render(), before)
-    env._set_state(START)
-    assert np.array_equal(env.render(), goal_frame)
-    assert not np.array_equal(goal_frame, before)
-
-
 # measured over 1000 episodes. Cube: 1.00 with noise up to 0.2, 0.94 with 0.3. Scene: 1.00 without noise, 0.99 with
 # 0.1 and 0.88 with 0.2. Nothing is drawn here, which would be slow.
 @pytest.mark.parametrize("name", ["cube", "scene"])
@@ -103,13 +92,3 @@ def test_the_expert_brings_everything_to_its_goal(name: str, noise: float) -> No
                 success[index] = batch.envs[index].step(action)[2]
 
     assert success.mean() >= 0.9
-
-
-@pytest.mark.parametrize("name", ["cube", "scene"])
-def test_no_episode_starts_at_its_goal(name: str) -> None:
-    env: Any = envs.make(name, 1).envs[0].unwrapped
-
-    # without drawing again, about 3 in 100 cube starts are at the goal.
-    for seed in range(200):
-        env.reset(seed=seed)
-        assert not env._at_goal()

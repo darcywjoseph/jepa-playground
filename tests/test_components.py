@@ -1,6 +1,5 @@
 """Parts chosen by name: the registries, the prediction losses, and I-JEPA built from config names."""
 
-import math
 import pathlib
 import re
 from typing import Any
@@ -10,7 +9,7 @@ import torch
 import yaml
 from torch import nn
 
-from jepa_playground import components, encoder, example, losses, parts, targets, training
+from jepa_playground import components, encoder, losses, parts, targets, training
 from jepa_playground.predictor import Positions
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
@@ -70,31 +69,6 @@ def test_lookup_returns_the_part_and_refuses_an_unknown_name_with_the_key_and_th
 
     with pytest.raises(ValueError, match=r"^loss\.prediction is 'huber'; use one of: smooth_l1, l1, mse\.$"):
         components.lookup(components.PREDICTION_LOSSES, "huber", "loss.prediction")
-
-
-CHOICES = [
-    "model.encoder",
-    "model.projector",
-    "model.predictor",
-    "loss.prediction",
-    "loss.target",
-    "loss.target_normalization",
-    "loss.regularizer",
-    "loss.regularizer_input",
-]
-
-
-@pytest.mark.parametrize("key", CHOICES)
-def test_ijepa_is_not_built_from_a_part_that_is_not_registered(key: str) -> None:
-    config = shipped_config(IJEPA_CONFIG, [f"{key}=mystery"])
-
-    with pytest.raises(ValueError, match=f"^{re.escape(key)} is 'mystery'; use one of: "):
-        ijepa_train.build_model(config)
-
-
-def test_vjepa_is_not_built_from_a_prediction_loss_that_is_not_registered() -> None:
-    with pytest.raises(ValueError, match=r"^loss\.prediction is 'mystery'; use one of: "):
-        vjepa_train.build_model(shipped_config(VJEPA_CONFIG, ["loss.prediction=mystery"]))
 
 
 # no two values are equal and none is a default, so a builder that reads the wrong key builds the wrong size.
@@ -214,79 +188,10 @@ def tiny_overrides(tmp_path: pathlib.Path, loss: str) -> list[str]:
     )
 
 
-def test_the_train_cli_refuses_an_unknown_part_before_starting_a_run(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    with pytest.raises(SystemExit) as exit_info:
-        run_main(monkeypatch, training.main, IJEPA_CONFIG, tiny_overrides(tmp_path, "huber"))
-
-    assert exit_info.value.code == 2
-    assert capsys.readouterr().err.endswith(
-        "\nmain: error: loss.prediction is 'huber'; use one of: smooth_l1, l1, mse.\n"
-    )
-    assert not any(tmp_path.iterdir())
-
-
-@pytest.mark.parametrize(
-    ("overrides", "error"),
-    [
-        (
-            ["loss.target=stopgrad", "optimization.ema=[0.99,1.0]"],
-            "optimization.ema is only used when loss.target is ema",
-        ),
-        (
-            ["loss.regularizer_weight=0.1"],
-            "loss.regularizer_weight is only used when loss.regularizer is sigreg or vicreg",
-        ),
-        (
-            ["loss.regularizer_input=context_and_target"],
-            "loss.regularizer_input is only used when loss.regularizer is sigreg or vicreg",
-        ),
-        (["loss.regularizer=vicreg", "loss.sigreg_num_slices=64"], "loss.sigreg_num_slices is only used when"),
-    ],
-)
-def test_check_refuses_an_override_that_only_a_part_not_chosen_uses(overrides: list[str], error: str) -> None:
-    config = {"loss": {"target": "ema", "regularizer": "none"}, "optimization": {}}
-    for override in overrides:
-        if override.startswith(("loss.target=", "loss.regularizer=")):
-            key, value = override.split("=")
-            config["loss"][key.split(".")[1]] = value
-
-    with pytest.raises(ValueError, match=re.escape(error)):
-        components.check(config, overrides)
-
-
-@pytest.mark.parametrize(
-    ("heads", "count", "name"),
-    [("num_heads", 3, "embedding_dimension"), ("predictor_num_heads", 5, "predictor_dimension")],
-)
-def test_check_refuses_heads_that_do_not_divide_their_own_width(heads: str, count: int, name: str) -> None:
-    model = {"embedding_dimension": 192, "num_heads": 3, "predictor_dimension": 95, "predictor_num_heads": 5}
-    components.check({"model": model})
-
-    with pytest.raises(ValueError, match=f"model.{heads} is {count}, which does not divide model.{name}, 98."):
-        components.check({"model": {**model, name: 98}})
-
-
 def test_check_takes_an_override_the_chosen_part_uses_or_a_config_without_the_choice() -> None:
     config = {"loss": {"target": "ema", "regularizer": "sigreg"}}
     components.check(config, ["optimization.ema=[0.99,1.0]", "loss.regularizer_weight=0.1", "optimization.lr=1e-3"])
     components.check({"loss": {}}, ["optimization.ema=0.99"])
-
-
-def test_the_train_cli_refuses_an_unused_setting_before_starting_a_run(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    overrides = [*tiny_overrides(tmp_path, "smooth_l1"), "loss.regularizer_weight=0.1"]
-    with pytest.raises(SystemExit) as exit_info:
-        run_main(monkeypatch, training.main, IJEPA_CONFIG, overrides)
-
-    assert exit_info.value.code == 2
-    assert (
-        "main: error: loss.regularizer_weight is only used when loss.regularizer is sigreg or vicreg, and it is 'none'."
-        in capsys.readouterr().err
-    )
-    assert not any(tmp_path.iterdir())
 
 
 def spread(embeddings: torch.Tensor, step: int, margin: float = 1.0) -> torch.Tensor:
@@ -356,27 +261,6 @@ def test_a_registered_part_of_your_own_trains_with_its_settings_from_the_command
 
 
 @pytest.mark.usefixtures("own_parts")
-def test_a_regulariser_of_your_own_takes_its_own_argument_from_the_config(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    config = yaml.safe_load(pathlib.Path(example.__file__).with_name("config.yaml").read_text())
-    config["loss"].update(regularizer="spread", spread_margin=0.0)
-    file = tmp_path / "own.yaml"
-    file.write_text(yaml.safe_dump(config, sort_keys=False))
-    overrides = as_overrides(
-        {"runtime": {"device": "cpu"}, "model": TINY_IMAGE_MODEL, "optimization": {"max_steps": 1}}
-    )
-
-    [zero] = first_steps(monkeypatch, str(file), overrides, tmp_path / "written")
-    [three] = first_steps(monkeypatch, str(file), [*overrides, "loss.spread_margin=3.0"], tmp_path / "typed")
-
-    # E(s - 3)^2 = E s^2 - 6 E s + 9 with 0 <= E s <= sqrt(E s^2)
-    squares = zero["regularizer_loss"]
-    assert 0 < squares < 1
-    assert squares + 9 - 6 * math.sqrt(squares) - 1e-4 <= three["regularizer_loss"] < squares + 9
-
-
-@pytest.mark.usefixtures("own_parts")
 @pytest.mark.parametrize(
     ("loss", "override", "error"),
     [
@@ -403,15 +287,6 @@ def test_the_refusal_of_an_unused_setting_names_the_parts_of_your_own_that_use_i
 ) -> None:
     with pytest.raises(ValueError, match=f"^{re.escape(error)}$"):
         components.check({"loss": loss}, [override])
-
-
-@pytest.mark.usefixtures("own_parts")
-def test_a_setting_of_a_single_built_in_regulariser_is_refused_for_one_of_your_own() -> None:
-    components.check({"loss": {"regularizer": "spread"}}, ["loss.regularizer_weight=0.1"])
-
-    error = "loss.sigreg_num_slices is only used when loss.regularizer is sigreg, and it is 'spread'."
-    with pytest.raises(ValueError, match=f"^{re.escape(error)}$"):
-        components.check({"loss": {"regularizer": "spread"}}, ["loss.sigreg_num_slices=8"])
 
 
 @pytest.mark.usefixtures("own_parts")

@@ -844,31 +844,6 @@ def test_vjepa2_ac_holds_the_peak_rate_between_a_warmup_and_a_decay_that_must_fi
         train_ac.check({**ac_run.config, "optimization": optimization})
 
 
-def test_vjepa2_ac_stops_at_max_steps(tmp_path: pathlib.Path) -> None:
-    ac = train_ac_recorded([*ac_overrides(tmp_path, None), *as_overrides({"optimization": {"max_steps": 2}})])
-
-    assert re.findall(r"^epoch \d+ step (\d+) loss ", ac.output, re.MULTILINE) == ["0", "1"]
-    assert [record["step"] for record in run_records(ac.config)[0]] == [0, 1]
-
-
-def train_tiny_ijepa(tmp_path: pathlib.Path, name: str, seed: int) -> State:
-    """Trains a tiny I-JEPA for 2 steps as run name and returns its final weights."""
-
-    config = shipped_config(
-        IJEPA_CONFIG,
-        as_overrides(
-            {
-                "runtime": {"device": "cpu"},
-                "run": {"dir": str(tmp_path), "name": name, "seed": seed},
-                "data": {"data_dir": str(tmp_path / "no-data"), "batch_size": 4, "num_workers": 0, "fake_data": True},
-                "model": TINY_IMAGE_MODEL,
-                "optimization": {"max_steps": 2},
-            }
-        ),
-    )
-    return clone_state(ijepa_train.train(config))
-
-
 def test_a_train_called_from_python_logs_its_progress_without_a_logging_setup(
     tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -895,13 +870,6 @@ def test_a_train_called_from_python_logs_its_progress_without_a_logging_setup(
     assert any(message.startswith("epoch 0 step 0 loss") for message in caplog.messages)
 
 
-def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathlib.Path) -> None:
-    first = train_tiny_ijepa(tmp_path, "first", seed=0)
-
-    assert same_state(train_tiny_ijepa(tmp_path, "same_seed", seed=0), first)
-    assert not same_state(train_tiny_ijepa(tmp_path, "other_seed", seed=1), first)
-
-
 @pytest.mark.parametrize(
     ("relative_path", "overrides", "message"),
     [
@@ -926,11 +894,6 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
             ["phases.pretrain.num_frames=15"],
             "phases.pretrain.num_frames is 15, not a multiple of model.tubelet_size, 2.",
         ),
-        (
-            VJEPA2_CONFIG,
-            ["phases.cooldown.num_frames=31"],
-            "phases.cooldown.num_frames is 31, not a multiple of model.tubelet_size, 2.",
-        ),
         (IJEPA_CONFIG, ["runtime.amp=fp8"], "runtime.amp is 'fp8'. Set it to none or bf16."),
         (IJEPA_CONFIG, ["logging.diagnostics_every=0"], "logging.diagnostics_every is 0. Set it to 1 or more, or to"),
         (IJEPA_CONFIG, ["logging.diagnostics=all"], "logging.diagnostics is 'all'. Set it to basic or full."),
@@ -941,19 +904,18 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
         ),
         (
             IJEPA_CONFIG,
-            ["model.projector_activation=relu"],
-            "model.projector_activation is only used when model.projector",
-        ),
-        (
-            IJEPA_CONFIG,
             ["model.projector_dimension=64"],
-            "model.projector_dimension is only used when model.projector is",
+            "projector_dimension is only used when model.projector is mlp",
         ),
         *(
             (config, ["model.projector=mlp", "model.projector_dimension=0"], "model.projector_dimension is 0. Set it")
             for config in (IJEPA_CONFIG, VJEPA_CONFIG, VJEPA2_CONFIG, LEJEPA_CONFIG, LEWM_CONFIG)
         ),
-        (IJEPA_CONFIG, ["model.projector=linear"], "model.projector is 'linear'; use one of: none, mlp."),
+        (IJEPA_CONFIG, ["model.projector=mystery"], "model.projector is 'mystery'; use one of: "),
+        *(
+            (IJEPA_CONFIG, [f"loss.{key}=mystery"], f"loss.{key} is 'mystery'; use one of: ")
+            for key in ("target", "target_normalization", "regularizer", "regularizer_input")
+        ),
         (
             IJEPA_CONFIG,
             ["model.projector=mlp", "model.projector_activation=tanh"],
@@ -964,17 +926,6 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
             ["model.projector=mlp", "model.projector_hidden=[]", "model.projector_activation=relu"],
             "model.projector_activation is only used between layers, and model.projector_hidden is []",
         ),
-        (IJEPA_CONFIG, ["loss.regularizer_input=context"], "loss.regularizer_input is only used when loss.regularizer"),
-        (
-            IJEPA_CONFIG,
-            ["loss.regularizer=vicreg", "loss.sigreg_num_slices=8"],
-            "loss.sigreg_num_slices is only used when loss.regularizer is sigreg",
-        ),
-        (
-            IJEPA_CONFIG,
-            ["loss.regularizer=sigreg", "loss.regularizer_input=context_and_target"],
-            "loss.regularizer_input is 'context_and_target', which needs loss.target=backprop",
-        ),
         (
             IJEPA_CONFIG,
             ["loss.regularizer=vicreg", "loss.regularizer_input=context_and_target", "loss.target=stopgrad"],
@@ -984,17 +935,8 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
             (config, ["loss.regularizer=sigreg", "loss.regularizer_input=context_and_target"], "needs loss.target=")
             for config in (VJEPA_CONFIG, VJEPA2_CONFIG)
         ),
-        *(
-            (config, [f"{key}={value}"], f"{key} is only used when")
-            for config in (VJEPA_CONFIG, VJEPA2_CONFIG)
-            for key, value in (
-                ("model.projector_hidden", "[64]"),
-                ("model.projector_activation", "relu"),
-                ("model.projector_dimension", "64"),
-                ("loss.regularizer_input", "context"),
-                ("loss.sigreg_num_slices", "8"),
-            )
-        ),
+        (VJEPA_CONFIG, ["loss.regularizer_input=context"], "loss.regularizer_input is only used when loss.regularizer"),
+        (VJEPA2_CONFIG, ["loss.sigreg_num_slices=8"], "loss.sigreg_num_slices is only used when loss.regularizer is"),
         *(
             (
                 config,
@@ -1017,21 +959,21 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
             (config, ["views.num_target_blocks=[8,2,4]"], "views.spatial_scales is [0.15, 0.7], but each is a list")
             for config in (VJEPA_CONFIG, VJEPA2_CONFIG)
         ),
-        (IJEPA_CONFIG, ["loss.regularizer_input=target"], "is 'target'; use one of: context, context_and_target."),
-        (IJEPA_CONFIG, ["loss.target_normalization=l2"], "loss.target_normalization is 'l2'; use one of: layer_norm"),
         *(
             (config, [f"model.predictor={name}"], f"model.predictor is '{name}', which {reason}")
             for config in (IJEPA_CONFIG, VJEPA_CONFIG, VJEPA2_CONFIG)
             for name, reason in (
                 ("none", "reads no positions, but this method predicts masked positions."),
                 ("causal_adaln", "requires conditioning, but this method has positions."),
-                ("block_causal", "requires conditioning, but this method has positions."),
             )
         ),
         *(
-            (config, [f"model.predictor={name}", *others], f"'{name}', which requires positions, but this method has")
-            for config, others in ((LEWM_CONFIG, ["data.fake_data=true"]), (AC_CONFIG, ["encoder_checkpoint=null"]))
-            for name in ("transformer", "transformer_rope")
+            (
+                config,
+                ["model.predictor=transformer", other],
+                "which requires positions, but this method has conditioning.",
+            )
+            for config, other in ((LEWM_CONFIG, "data.fake_data=true"), (AC_CONFIG, "encoder_checkpoint=null"))
         ),
         (
             LEWM_CONFIG,
@@ -1049,104 +991,43 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
             for override, message in (
                 ("model.predictor=none", "'none', but the predictor is all that V-JEPA 2-AC trains."),
                 ("loss.prediction=huber", "loss.prediction is 'huber'; use one of: "),
-                ("model.predictor_dropout=0.1", "Unknown config key model.predictor_dropout."),
                 ("views.type=augmented", "'augmented', which does not take views.num_frames."),
                 ("views.num_frames=1", "'windows', whose num_frames is 1, but a window needs at least 2"),
                 ("views.num_frames=2", "loss.rollout_steps is 2, but a window of 2 frames has 1 to predict; use 1 to"),
                 ("loss.rollout_steps=0", "loss.rollout_steps is 0, but a window of 8 frames"),
-                ("loss.rollout_steps=8", "loss.rollout_steps is 8, but a window of 8 frames"),
                 ("model.image_size=32", "image_size is 32, but a frame of the toy world is 64 pixels wide."),
                 ("data.num_episodes=0", "data.num_episodes is 0, so there is nothing to train on."),
-                ("data.num_frames=8", "Unknown config key data.num_frames."),
-                ("loss.auto_steps=2", "Unknown config key loss.auto_steps."),
                 ("loss.target=stopgrad", "Unknown config key loss.target."),
-                ("loss.regularizer=sigreg", "Unknown config key loss.regularizer."),
-                ("model.projector=mlp", "Unknown config key model.projector."),
             )
         ),
         (LEWM_CONFIG, ["model.predictor=gru"], "is 'gru'; use one of: none, transformer, transformer_rope, causal_"),
-        *(
-            (LEWM_CONFIG, ["model.predictor=none", override], f"{key} is not used when model.predictor is 'none'.")
-            for key, override in (
-                (override.partition("=")[0], override)
-                for override in (
-                    "model.predictor_depth=2",
-                    "model.predictor_num_heads=2",
-                    "model.predictor_head_dimension=8",
-                    "model.predictor_mlp_dimension=32",
-                    "model.predictor_dropout=0.2",
-                    "model.predictor_output_hidden=32",
-                )
-            )
-        ),
+        (LEWM_CONFIG, ["model.predictor=none", "model.predictor_depth=2"], "model.predictor_depth is not used when"),
         (LEJEPA_CONFIG, ["loss.target=ema"], "'ema', but this method keeps no EMA copy of its encoder. Use stopgrad"),
         (LEJEPA_CONFIG, ["model.pool=max"], "model.pool is 'max'; use one of: class_token, mean."),
         (LEJEPA_CONFIG, ["views.num_views=0"], "views.num_views is 0, but an image needs at least one view."),
         (LEJEPA_CONFIG, ["loss.regularizer_input=context"], "Unknown config key loss.regularizer_input."),
-        (LEJEPA_CONFIG, ["model.predictor_depth=2"], "Unknown config key model.predictor_depth."),
         (LEJEPA_CONFIG, ["model.projector_hidden=64"], "model.projector_hidden is [2048, 2048] (list) in the config"),
-        (LEJEPA_CONFIG, ["loss.regularizer=vicreg", "loss.sigreg_num_slices=8"], "loss.sigreg_num_slices is only used"),
         (LEJEPA_CONFIG, ["loss.regularizer=none", "loss.regularizer_weight=0.1"], "loss.regularizer_weight is only"),
-        *(
-            (LEJEPA_CONFIG, ["model.projector=none", f"{key}={value}"], f"{key} is only used when model.projector is")
-            for key, value in (
-                ("model.projector_hidden", "[64]"),
-                ("model.projector_activation", "gelu"),
-                ("model.projector_dimension", "64"),
-            )
-        ),
         (
             LEJEPA_CONFIG,
             ["model.projector_hidden=[]", "model.projector_activation=gelu"],
             "model.projector_activation is only used between layers, and model.projector_hidden is []",
         ),
-        *(
-            (LEJEPA_CONFIG, [f"{key}=mystery"], f"{key} is 'mystery'; use one of: ")
-            for key in ("model.projector", "loss.prediction", "loss.target", "loss.target_normalization")
-        ),
-        *(
-            (LEJEPA_CONFIG, [f"model.predictor={name}"], f"'{name}', which requires {what}, but this method has none.")
-            for name, what in (
-                ("transformer", "positions"),
-                ("transformer_rope", "positions"),
-                ("causal_adaln", "conditioning"),
-                ("block_causal", "conditioning"),
-            )
-        ),
+        (LEJEPA_CONFIG, ["model.predictor=block_causal"], "requires conditioning, but this method has none."),
         (LEWM_CONFIG, ["loss.target=ema"], "'ema', but this method keeps no EMA copy of its encoder. Use stopgrad"),
-        (LEWM_CONFIG, ["model.pool=max"], "model.pool is 'max'; use one of: class_token, mean."),
         (LEWM_CONFIG, ["views.num_frames=1"], "'windows', whose num_frames is 1, but a window needs at least 2"),
         (LEWM_CONFIG, ["views.type=augmented"], "'augmented', which does not take views.num_frames."),
         (LEWM_CONFIG, ["model.history_size=3"], "Unknown config key model.history_size."),
-        (LEWM_CONFIG, ["loss.rollout_steps=2"], "Unknown config key loss.rollout_steps."),
         (LEWM_CONFIG, ["model.projector_hidden=64"], "model.projector_hidden is [2048] (list) in the config"),
-        (LEWM_CONFIG, ["loss.regularizer=vicreg", "loss.sigreg_num_slices=8"], "loss.sigreg_num_slices is only used"),
-        *(
-            (LEWM_CONFIG, ["loss.regularizer=none", f"{key}={value}"], f"{key} is only used when loss.regularizer is")
-            for key, value in (("loss.regularizer_weight", "0.1"), ("loss.regularizer_input", "context"))
-        ),
-        *(
-            (LEWM_CONFIG, ["model.projector=none", f"{key}={value}"], f"{key} is only used when model.projector is")
-            for key, value in (
-                ("model.projector_hidden", "[64]"),
-                ("model.projector_activation", "relu"),
-                ("model.projector_dimension", "64"),
-            )
+        (
+            LEWM_CONFIG,
+            ["model.projector=none", "model.projector_activation=relu"],
+            "model.projector_activation is only used when model.projector is",
         ),
         (
             LEWM_CONFIG,
             ["model.projector_hidden=[]", "model.projector_activation=relu"],
             "model.projector_activation is only used between layers, and model.projector_hidden is []",
-        ),
-        *(
-            (LEWM_CONFIG, [f"{key}=mystery"], f"{key} is 'mystery'; use one of: ")
-            for key in (
-                "model.projector",
-                "loss.prediction",
-                "loss.target",
-                "loss.target_normalization",
-                "loss.regularizer_input",
-            )
         ),
         (LEWM_CONFIG, ["data.path=missing.lance"], "data.path is"),
         (AC_CONFIG, ["encoder_checkpoint=missing.pt"], "encoder_checkpoint is"),

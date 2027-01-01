@@ -279,11 +279,15 @@ def register_scaled(monkeypatch: pytest.MonkeyPatch, chooser: str, name: str, de
     def scaled_target(target: torch.Tensor, gain: float = default) -> torch.Tensor:
         return gain * target
 
+    def scaled_penalty(embeddings: torch.Tensor, step: int, gain: float = default) -> torch.Tensor:
+        return gain * hinge_std(embeddings, step)
+
     parts: dict[str, Any] = {
         "model.encoder": ScaledEncoder,
         "model.projector": ScaledProjector,
         "loss.prediction": scaled_loss,
         "loss.target_normalization": scaled_target,
+        "loss.regularizer": scaled_penalty,
     }
     monkeypatch.setitem(cast(dict[str, Any], components.REGISTRIES[chooser]), name, parts[chooser])
 
@@ -293,6 +297,7 @@ SCALED = [
     ("model.projector", "projector_gain"),
     ("loss.prediction", "scaled_gain"),
     ("loss.target_normalization", "scaled_gain"),
+    ("loss.regularizer", "scaled_gain"),
 ]
 
 
@@ -337,7 +342,7 @@ def test_a_typed_setting_that_the_chosen_part_does_not_take_is_refused(
 
 
 @pytest.mark.usefixtures("in_process")
-@pytest.mark.parametrize(("chooser", "setting"), SCALED[::2])  # take one part of each section
+@pytest.mark.parametrize(("chooser", "setting"), SCALED[:3:2])  # take one part of each section
 def test_a_saved_config_with_the_setting_of_a_part_trains_with_another_part_in_a_sweep(
     chooser: str, setting: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

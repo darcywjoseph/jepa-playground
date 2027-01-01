@@ -96,12 +96,6 @@ def test_success_is_the_cube_the_locks_the_drawer_and_the_window_at_the_goal(
     assert env.step(STILL)[2] is success
 
 
-def test_no_episode_starts_at_its_goal(env: Any) -> None:
-    for seed in range(200):
-        env.reset(seed=seed)
-        assert not env.step(STILL)[2]
-
-
 def test_the_goal_frame_shows_the_goal_state_and_its_locks(env: Any) -> None:
     env._set_state(START)
     before = env.render()

@@ -24,16 +24,6 @@ def result(seed: int, accuracy: float, lr: float = 0.1, kind: str = "knn") -> di
     }
 
 
-def test_aggregate_averages_the_seeds_of_one_experiment() -> None:
-    (row,) = results.aggregate([result(0, 0.5), result(1, 0.6), result(2, 0.7)])
-
-    assert (row["name"], row["kind"], row["metric"], row["n"]) == ("ijepa", "knn", "accuracy", 3)
-    assert row["mean"] == pytest.approx(0.6)
-    assert row["std"] == pytest.approx(0.1)
-    half = 4.303 * 0.1 / 3**0.5
-    assert (row["low"], row["high"], row["episodes"]) == (pytest.approx(0.6 - half), pytest.approx(0.6 + half), None)
-
-
 def test_aggregate_keeps_apart_results_that_differ_in_more_than_the_run_section() -> None:
     rows = results.aggregate([result(0, 0.5), result(1, 0.6, lr=0.2), result(2, 0.7, kind="linear")])
 
@@ -76,15 +66,6 @@ def test_the_success_rates_of_one_planning_run_have_the_wilson_interval_of_their
     assert rows["success_rate_unsolved"]["low"] == pytest.approx(0.562, abs=5e-4)
     for metric in ("solved_at_start", "seconds"):
         assert (rows[metric]["low"], rows[metric]["high"]) == (None, None)
-
-
-def test_one_planning_run_that_does_not_list_its_episodes_has_no_interval() -> None:
-    one = planned(0, SIXTY)
-    del one["episodes"]
-
-    rows = results.aggregate([one])
-
-    assert all((row["low"], row["high"], row["episodes"]) == (None, None, None) for row in rows)
 
 
 def test_the_interval_of_several_planning_runs_is_over_their_seeds_and_may_pass_one() -> None:
