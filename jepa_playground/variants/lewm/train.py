@@ -48,7 +48,7 @@ def fake_episodes(config: dict[str, Any], count: int, num_steps: int, frameskip:
     """Returns the windows of count episodes of noise, with the image size and actions of the config."""
 
     size, action_dimension = config["model"]["image_size"], config["model"]["action_dimension"]
-    length = FAKE_LENGTH + num_steps * frameskip
+    length = FAKE_LENGTH + (num_steps - 1) * frameskip
     generator = torch.Generator().manual_seed(seed)
     episodes = [
         {

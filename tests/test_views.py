@@ -449,14 +449,14 @@ def test_a_mask_in_a_file_of_ones_own_trains_and_is_evaluated_and_benchmarked_fr
             {"noise": 0.3, "num_pairs": 1},
             4,
         ),
-        # 3 training episodes of 45 windows.
+        # 3 training episodes of 40 windows.
         (
             LEWM_CONFIG,
             {"data": {**FAKE_DATA, "batch_size": 8, "test_fraction": 0.35}, "model": TINY_LEWM_MODEL},
             {"type": f"{__name__}.Dimmed", "num_steps": 3},
             "views.num_steps=2",
             {"num_steps": 2, "light": 0.5},
-            8,
+            7,
         ),
         (
             AC_CONFIG,

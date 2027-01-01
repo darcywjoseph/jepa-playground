@@ -132,7 +132,7 @@ def ac_resume_overrides(tmp_path: pathlib.Path) -> list[str]:
 
 
 def lewm_overrides(tmp_path: pathlib.Path) -> list[str]:
-    """2 epochs of 16 steps: windows of the fake episodes in batches of 8, with 3 of the 6 episodes held out."""
+    """2 epochs of 15 steps: windows of the fake episodes in batches of 8, with 3 of the 6 episodes held out."""
 
     return as_overrides(
         {
