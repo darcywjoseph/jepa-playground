@@ -1,7 +1,6 @@
 """Every planner on a cost with a known minimum and on a point mass, and the pieces they are built from."""
 
 import inspect
-import math
 
 import pytest
 import torch
@@ -194,7 +193,7 @@ def test_mppi_gives_a_plan_that_costs_the_temperature_more_than_the_best_a_weigh
     plan = PLANNERS["mppi"](cost, 3, LOW, HIGH, None, seeded(1), samples=2, topk=2, iterations=1, temperature=0.7)
 
     # the best plan is the starting one, 0.
-    torch.testing.assert_close(plan, seen[0][:, 1] / (math.e + 1))
+    torch.testing.assert_close(plan, seen[0][:, 1] / (torch.e + 1))
 
 
 def test_icem_keeps_its_best_plans_and_at_a_momentum_of_1_draws_the_rest_as_it_did_at_first() -> None:
