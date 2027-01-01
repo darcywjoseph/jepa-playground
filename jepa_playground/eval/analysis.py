@@ -56,7 +56,8 @@ def analyse(
         goal_offset: how many rows before a goal `dynamics.distance_alignment` looks.
         factor_names: the state entries that `factors.match` and `geometry.neighbourhoods` read. One that does not
             vary on the train or on the test frames is left out with a warning.
-        angles: those of factor_names that are angles in radians.
+        angles: those of names that are angles in radians. The probe fits the sine and cosine of one and scores
+            them together, since its number jumps at a whole turn.
 
     Returns:
         "column", "names", "r2" (per name, None if constant), "metrics" ("r2" mean, "r2_<name>", "matched_pearson"
@@ -65,7 +66,7 @@ def analyse(
         `factors`, `dynamics` or `geometry` is left out where it cannot be computed, the action ones without an
         "action" column), "matched" (per factor, the "latent" matched to it, counted from 0, and their "pearson"),
         "variance" (ratio per component) and "frames" ("episode", "step", "state", "predicted", "components" per
-        returned frame).
+        returned frame, an angle in "state" and "predicted" within one turn, from 0 to 2 pi).
 
     Raises:
         ValueError: if every state entry is constant on the test frames.
@@ -74,11 +75,12 @@ def analyse(
     features, test, state = columns["latents"], columns["test"], columns[column].float()
     if len(names) != state.size(1):
         names = tuple(f"{column}_{index}" for index in range(state.size(1)))
-        factor_names = ()
-    predicted = fit_probe(features, state, ~test, ridge)
+        factor_names = angles = ()
+    coordinates = factors.state_coordinates(state, names, angles)
+    predicted = fit_probe(features, coordinates, ~test, ridge)
     scores = {
         name: None if score.isnan() else float(score)
-        for name, score in zip(names, r_squared(predicted[test], state[test]), strict=True)
+        for name, score in zip(names, r_squared(predicted[test], coordinates[test]), strict=True)
     }
     varying = [score for score in scores.values() if score is not None]
     if not varying:
@@ -87,6 +89,10 @@ def analyse(
 
     rows = test.nonzero().flatten()
     rows = rows[:: max(1, math.ceil(len(rows) / frames))]
+    recorded, shown = state[rows], predicted[rows, :, 0]
+    for index in map(names.index, angles):
+        recorded[:, index] %= math.tau
+        shown[:, index] = torch.atan2(*predicted[rows, index].T) % math.tau
     metrics = {
         "r2": sum(varying) / len(varying),
         **{f"r2_{name}": score for name, score in scores.items() if score is not None},
@@ -123,8 +129,8 @@ def analyse(
         "frames": {
             "episode": columns["episode"][rows].tolist(),
             "step": columns["step"][rows].tolist(),
-            "state": world.rounded(state[rows]),
-            "predicted": world.rounded(predicted[rows]),
+            "state": world.rounded(recorded),
+            "predicted": world.rounded(shown),
             "components": world.rounded(components[rows]),
         },
     }
@@ -136,6 +142,8 @@ def probe_by_horizon(
     windows: EpisodeDataset,
     columns: dict[str, Tensor],
     column: str,
+    names: tuple[str, ...],
+    angles: tuple[str, ...],
     horizons: tuple[int, ...],
     ridge: float,
     count: int,
@@ -148,6 +156,8 @@ def probe_by_horizon(
         windows: windows of max(horizons) + 1 steps, model.action_block rows apart, from test episodes.
         columns: output of `latents.run_latents`; the probe is fitted on its rows not marked "test".
         column: the state column.
+        names: one per state entry.
+        angles: those of names that are angles in radians, fitted and scored as in `analyse`.
         horizons: how many actions to roll out from a window's first frame before reading the state.
         count: max windows to draw, by seed.
 
@@ -175,18 +185,19 @@ def probe_by_horizon(
     # each window's rolled-out latents by horizon, then its true ones.
     scored = torch.cat([predicted[:, [h - 1 for h in horizons]], seen[:, 1:]], dim=1).flatten(0, 1)
     scored = scored.reshape(len(scored), -1, scored.size(-1)).mean(dim=1).float().cpu()
-    train = ~test
-    state = columns[column][train].float()
-    features = torch.cat([columns["latents"][train], scored])
-    targets = torch.cat([state, state.new_zeros(len(scored), state.size(1))])
-    read = fit_probe(features, targets, torch.arange(len(features)) < len(state), ridge)[len(state) :]
-    read = read.unflatten(0, (-1, 2 * len(horizons))).double()  # [N, 2 * len(horizons), K]
-    spread = columns[column][test].double().var(dim=0, correction=0)  # [K]
+    state = factors.state_coordinates(columns[column].float(), names, angles)  # [F, K, 2]
+    train = state[~test]
+    features = torch.cat([columns["latents"][~test], scored])
+    targets = torch.cat([train, train.new_zeros(len(scored), *train.shape[1:])])
+    read = fit_probe(features, targets, torch.arange(len(features)) < len(train), ridge)[len(train) :]
+    read = read.unflatten(0, (-1, 2 * len(horizons))).double()  # [N, 2 * len(horizons), K, 2]
+    spread = state[test].double().var(dim=0, correction=0).sum(dim=1)  # [K]
     if not (spread > 0).any():
         return {}
 
     def r2(index: int, horizon: int) -> float:
-        error = (read[:, index] - data[column][:, horizon]).square().mean(dim=0)
+        true = factors.state_coordinates(data[column][:, horizon], names, angles)
+        error = (read[:, index] - true).square().sum(dim=2).mean(dim=0)
         return float((1 - error / spread)[spread > 0].mean())
 
     scores = {}
@@ -306,6 +317,8 @@ def run_analysis(
             windows,
             columns,
             env.state_column,
+            env.state_names,
+            env.angles,
             tuple(kept),
             settings["ridge"],
             settings["windows"],

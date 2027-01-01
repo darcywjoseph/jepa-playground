@@ -1,5 +1,6 @@
 """World-model evaluation, on a model that knows the toy world exactly and through the command on a tiny run."""
 
+import math
 import pathlib
 import sys
 from typing import Any
@@ -47,6 +48,31 @@ class ExactToyModel:
 
     def cost(self, predicted: torch.Tensor, goal: torch.Tensor) -> torch.Tensor:
         return (predicted[:, :, -1] - goal[:, None]).norm(dim=-1)
+
+
+class ExactAngleModel(ExactToyModel):
+    """A world model of `angle_episodes`, whose latent is the disc's position, then the sine and cosine of its angle."""
+
+    def encode(self, frames: torch.Tensor) -> torch.Tensor:
+        return self.with_angle(super().encode(frames))
+
+    def rollout(self, latents: torch.Tensor, actions: torch.Tensor, state: torch.Tensor | None = None) -> torch.Tensor:
+        return self.with_angle(super().rollout(latents[..., :2], actions, state))
+
+    @staticmethod
+    def with_angle(position: torch.Tensor) -> torch.Tensor:
+        return torch.cat([position, torch.nn.functional.normalize(position - 0.5, dim=-1)], dim=-1)
+
+
+def angle_episodes(count: int, length: int, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, torch.Tensor]]:
+    """Returns toy episodes whose state is the direction of the disc from the centre, an angle in [0, 2 pi)."""
+
+    monkeypatch.setitem(envs.ENVS, "toy", envs.ENVS["toy"]._replace(state_names=("angle",), angles=("angle",)))
+    made = toy_world.episodes(count, length, seed=1)
+    for episode in made:
+        x, y = (episode["state"] - 0.5).T
+        episode["state"] = torch.atan2(x, y)[:, None] % (2 * math.pi)
+    return made
 
 
 def episodes(num_steps: int, frameskip: int = 1) -> Episodes:
@@ -319,6 +345,12 @@ def test_rollout_error_is_near_zero_for_an_exact_model_and_grows_with_horizon_wh
 def test_the_state_probe_reads_the_position_from_a_latent_that_holds_it() -> None:
     settings = {"env": "toy", "windows": 200, "test_fraction": 0.2, "ridge": 1.0, "seed": 0}
     assert world.state_probe(ExactToyModel(), episodes(2), settings, CPU)["r2"] > 0.99
+
+
+def test_the_state_probe_reads_an_angle_the_latent_holds_in_full(monkeypatch: pytest.MonkeyPatch) -> None:
+    made = Episodes.from_episodes(angle_episodes(20, 32, monkeypatch), 1)
+    settings = {"env": "toy", "windows": 500, "test_fraction": 0.2, "ridge": 1.0, "seed": 0}
+    assert world.state_probe(ExactAngleModel(), made, settings, CPU)["r2"] > 0.99
 
 
 def test_the_state_probe_leaves_a_state_dimension_that_never_varies_out_of_its_score() -> None:

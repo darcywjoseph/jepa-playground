@@ -11,12 +11,12 @@ def fit_probe(features: Tensor, targets: Tensor, fit: Tensor, ridge: float) -> T
 
     Args:
         features: [F, D], standardised using the fitted rows.
-        targets: [F, K].
+        targets: [F, ...].
         fit: [F] bool, at least two true.
         ridge: weight penalty. The bias is not penalised.
 
     Returns:
-        [F, K] float32.
+        [F, ...] float32.
     """
 
     x = features.double()
@@ -24,17 +24,17 @@ def fit_probe(features: Tensor, targets: Tensor, fit: Tensor, ridge: float) -> T
     x = torch.cat([(x - mean) / std, torch.ones(len(x), 1, dtype=torch.float64)], dim=1)
     penalty = ridge * torch.eye(x.size(1), dtype=torch.float64)
     penalty[-1, -1] = 0
-    weights = torch.linalg.solve(x[fit].T @ x[fit] + penalty, x[fit].T @ targets[fit].double())
-    return (x @ weights).float()
+    weights = torch.linalg.solve(x[fit].T @ x[fit] + penalty, x[fit].T @ targets[fit].flatten(1).double())
+    return (x @ weights).float().reshape(targets.shape)
 
 
 def r_squared(predicted: Tensor, true: Tensor) -> Tensor:
-    """Returns R² per column of true [N, K], NaN for constant columns."""
+    """Returns R² per column of true [N, K], or per column over its C coordinates of [N, K, C]. NaN if constant."""
 
-    true, predicted = true.double(), predicted.double()
-    residual = (predicted - true).square().sum(dim=0)
-    total = (true - true.mean(dim=0)).square().sum(dim=0)
-    varies = (true != true[0]).any(dim=0)
+    true, predicted = (values.double().reshape(*values.shape[:2], -1) for values in (true, predicted))
+    residual = (predicted - true).square().sum(dim=(0, 2))
+    total = (true - true.mean(dim=0)).square().sum(dim=(0, 2))
+    varies = (true != true[0]).any(dim=(0, 2))
     return torch.where(varies, 1 - residual / total, torch.nan)
 
 

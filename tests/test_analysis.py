@@ -14,7 +14,7 @@ from jepa_playground.data.episodes import Episodes, EpisodeSubset
 from jepa_playground.envs import toy_world
 from jepa_playground.eval import __main__ as eval_cli
 from jepa_playground.eval import analysis, diagnostics, geometry, latents
-from tests.test_world_eval import ExactToyModel, tiny_run
+from tests.test_world_eval import ExactAngleModel, ExactToyModel, angle_episodes, tiny_run
 
 CPU = torch.device("cpu")
 
@@ -79,6 +79,30 @@ def test_a_latent_that_is_the_state_scores_one_and_the_kept_frames_are_test_fram
     assert {"straightness", "smoothness"} <= found["metrics"].keys()
     # expect no action metrics, as the columns have no action.
     assert not {"linear_dynamics_r2", "inverse_dynamics_r2"} & found["metrics"].keys()
+
+
+def test_an_angle_the_latent_holds_in_full_scores_one() -> None:
+    # an angle over three turns, as an environment that counts whole turns records it.
+    state = torch.rand(200, 2, generator=torch.Generator().manual_seed(0)) * torch.tensor([1.0, 6 * math.pi])
+    made = columns(state)
+    made["latents"] = torch.stack([state[:, 0], state[:, 1].sin(), state[:, 1].cos()], dim=1)
+    found = analysis.analyse(made, "state", ("x", "angle"), 1e-6, 40, 1, 5, angles=("angle",))
+
+    assert found["names"] == ["x", "angle"]
+    assert found["r2"] == {"x": pytest.approx(1.0), "angle": pytest.approx(1.0)}
+    assert found["metrics"]["r2_angle"] == found["metrics"]["r2"] == pytest.approx(1.0)
+    # both angles are shown within one turn.
+    assert found["frames"]["predicted"] == [pytest.approx(row, abs=0.01) for row in found["frames"]["state"]]
+    assert all(0 <= angle <= 2 * math.pi for _, angle in found["frames"]["state"])
+
+
+def test_the_angle_shown_for_a_latent_that_holds_nothing_does_not_follow_the_true_one() -> None:
+    made = columns(2 * math.pi * torch.rand(200, 1, generator=torch.Generator().manual_seed(0)))
+    made["latents"] = torch.randn(200, 4, generator=torch.Generator().manual_seed(1))
+    frames = analysis.analyse(made, "state", ("angle",), 1.0, 1000, 1, 5, angles=("angle",))["frames"]
+
+    shown = torch.tensor([frames["state"], frames["predicted"]]).squeeze(2)
+    assert abs(torch.corrcoef(shown)[0, 1]) < 0.3
 
 
 def test_the_geometry_of_the_latents_is_that_of_the_test_frames_alone() -> None:
@@ -154,12 +178,23 @@ def probe_by_horizon(model: ExactToyModel, horizons: tuple[int, ...], long: int 
     columns = latents.extract_latents(model, Episodes.from_episodes(made, 1), CPU)
     columns["test"] = columns["episode"] >= 30
     windows = EpisodeSubset(Episodes.from_episodes(made, max(horizons) + 1), torch.arange(30, 40))
-    return analysis.probe_by_horizon(model, windows, columns, "state", horizons, 1e-6, 500, 0, CPU)
+    return analysis.probe_by_horizon(model, windows, columns, "state", ("x", "y"), (), horizons, 1e-6, 500, 0, CPU)
 
 
 def test_the_state_probe_reads_the_state_from_every_rollout_of_an_exact_model() -> None:
     scores = probe_by_horizon(ExactToyModel(), (1, 16, 32))
     assert scores.keys() == {1, 16, 32}
+    assert all(score > 0.99 and abs(drop) < 0.01 for score, drop in scores.values())
+
+
+def test_the_state_probe_reads_an_angle_from_every_rollout_of_an_exact_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    made = angle_episodes(40, 40, monkeypatch)
+    columns = latents.extract_latents(ExactAngleModel(), Episodes.from_episodes(made, 1), CPU)
+    columns["test"] = columns["episode"] >= 30
+    windows = EpisodeSubset(Episodes.from_episodes(made, 33), torch.arange(30, 40))
+    scores = analysis.probe_by_horizon(
+        ExactAngleModel(), windows, columns, "state", ("angle",), ("angle",), (1, 32), 1e-6, 500, 0, CPU
+    )
     assert all(score > 0.99 and abs(drop) < 0.01 for score, drop in scores.values())
 
 
