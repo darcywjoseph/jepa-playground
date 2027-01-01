@@ -25,7 +25,7 @@ from collections.abc import Collection
 from typing import Any
 
 from jepa_playground import run
-from jepa_playground.config import LOG_SETTINGS, RESUME_MAY_CHANGE, experiment_settings, flatten
+from jepa_playground.config import RESUME_MAY_CHANGE, experiment_settings, flatten
 from jepa_playground.eval.world import wilson
 from jepa_playground.sweep import short_key
 
@@ -116,8 +116,11 @@ def _conditions(result: dict[str, Any]) -> dict[str, Any]:
     return {
         **result["data"],
         **{name: meta.get(name) for name in ("phase", "device", "device_name")},
-        # the share of training that logging takes, and the disk the data was read from.
-        **{key: config.get(key) for key in sorted(LOG_SETTINGS | {"data.data_dir"})},
+        # the disk the data was read from, and what the share of training that logging takes depends on.
+        **{
+            key: config.get(key)
+            for key in ("data.data_dir", "logging.diagnostics", "logging.diagnostics_every", "logging.log_every")
+        },
     }
 
 

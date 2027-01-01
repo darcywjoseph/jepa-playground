@@ -110,6 +110,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `results` and the viewer average seeds trained with another `data.num_workers` or `eval.knn_every`. Neither changes what
   a run learns, except that 0 workers is another random draw than 1 or more. A resume may change `eval.knn_every` too,
   and no longer warns that another number of workers changes how the run ends.
+- `results` averages benchmarks that differ only in `logging.media_every` or `logging.snapshot_every`. `bench` uses
+  neither.
 - Building the Kinetics-400 cache on Linux no longer hangs at about 1,000 videos, or fails in a container with a small
   `/dev/shm`.
 - `collect policy=planner` no longer plans for episodes that have already ended, so it finishes sooner.
