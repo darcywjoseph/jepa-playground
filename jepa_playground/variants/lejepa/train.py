@@ -48,18 +48,7 @@ def build_model(config: dict[str, Any]) -> LeJEPA:
 def build(
     config: dict[str, Any], device: torch.device, phase: str | None = None
 ) -> tuple[LeJEPA, torch.optim.Optimizer, DataLoader, int]:
-    """Builds the model, its optimiser and the training loader of data.dataset, in the views views.type makes.
-
-    Args:
-        config: config dict loaded from yaml file.
-        device: where the model lives.
-        phase: unused; LeJEPA trains in one phase.
-
-    Returns:
-        (model, optimizer, loader, num_classes). The optimiser's param groups have no learning rate or weight
-        decay set yet; the training loop sets both every step. The loader yields a `views.Batch` of
-        [B * V, 3, H, W] views.
-    """
+    """Builds the model, its optimiser and the training loader of data.dataset, in the views views.type makes."""
 
     data_config = config["data"]
 
@@ -87,14 +76,7 @@ def training_step(model: LeJEPA, batch: Batch, step: int) -> dict[str, torch.Ten
 
 
 def train(config: dict[str, Any]) -> LeJEPA:
-    """train LeJEPA in a new run directory + save checkpoints at each epoch.
-
-    Args:
-        config: config dict loaded from yaml file.
-
-    Returns:
-        Final trained model.
-    """
+    """Trains LeJEPA in a new run directory and saves a checkpoint after each epoch."""
 
     optimiser_config, logs_config, eval_config = config["optimization"], config["logging"], config["eval"]
 
@@ -168,6 +150,3 @@ def check(config: dict[str, Any]) -> None:
 
 
 variants.register("lejepa", variants.Method(build, training_step, images.load_split, check=check, train=train))
-
-if __name__ == "__main__":
-    training.main(__doc__)

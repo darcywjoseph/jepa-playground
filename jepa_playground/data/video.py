@@ -19,6 +19,7 @@ from torch import nn
 from torch.utils.data import Dataset
 from torchvision.transforms import v2
 
+from jepa_playground import components
 from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD, SPLITS, Labelled, hold_out
 
 logger = logging.getLogger(__name__)
@@ -120,8 +121,7 @@ def build_kinetics_cache(data_dir: str, frameskip: int, size: int) -> pathlib.Pa
 
     classes = sorted(set(labels.values()))
 
-    # by name, as videos extracted by an older version sit beside the parts' folders.
-    paths = sorted({p.stem: p for p in video_dir.rglob("*.mp4") if p.stem in labels}.values())
+    paths = sorted(p for p in video_dir.rglob("*.mp4") if p.stem in labels)
     logger.info(f"decoding {len(paths)} videos")
 
     # takes arrays from the workers, as on Linux each tensor would keep a file open until the cache is saved.
@@ -187,7 +187,7 @@ class VideoClips(Dataset):
 
     def __init__(
         self,
-        cache: pathlib.Path | dict[str, Any],
+        cache: dict[str, Any],
         num_frames: int,
         split: str,
         test_fraction: float | None,
@@ -195,14 +195,12 @@ class VideoClips(Dataset):
         random_start: bool = False,
     ) -> None:
 
-        # a dict is a cache already in memory: its "frames", "labels", "names" and "classes".
-        data = cache if isinstance(cache, dict) else _read_cache(cache)
-        chosen = split_videos(data["names"], data["labels"], test_fraction)[split].tolist()
+        chosen = split_videos(cache["names"], cache["labels"], test_fraction)[split].tolist()
         # skip videos too short for one clip, and those outside the split
-        keep = [i for i, frames in enumerate(data["frames"]) if len(frames) >= num_frames and chosen[i]]
-        self.frames: list[torch.Tensor] = [data["frames"][i] for i in keep]
-        self.labels: torch.Tensor = data["labels"][keep]
-        self.classes: list[str] = data["classes"]
+        keep = [i for i, frames in enumerate(cache["frames"]) if len(frames) >= num_frames and chosen[i]]
+        self.frames: list[torch.Tensor] = [cache["frames"][i] for i in keep]
+        self.labels: torch.Tensor = cache["labels"][keep]
+        self.classes: list[str] = cache["classes"]
         self.num_frames = num_frames
         self.random_start = random_start
         self.transform = v2.Compose(
@@ -229,45 +227,21 @@ class VideoClips(Dataset):
         return clip.permute(1, 0, 2, 3), int(self.labels[index])  # [C, T, H, W]
 
 
-class FakeVideoClips(VideoClips):
-    """VideoClips over random videos held in memory, for tests. Reads no files.
+def fake_cache(num_frames: int, size: int) -> dict[str, Any]:
+    """Returns a video cache of 40 random videos of num_frames + 4 frames and 4 classes, the same on every call."""
 
-    Each video is uint8 [num_frames + 4, size, size, 3], the layout of a decoded cache video, so clips
-    are cut, augmented and normalised exactly as in VideoClips. The 40 videos are always the same.
-    The split is held out from them as from a cache.
-    """
-
-    def __init__(
-        self,
-        num_frames: int,
-        size: int,
-        split: str,
-        test_fraction: float | None,
-        augmentations: Sequence[nn.Module] = (),
-        random_start: bool = False,
-    ) -> None:
-
-        generator = torch.Generator().manual_seed(0)
-        frames = [
-            torch.randint(0, 256, (num_frames + 4, size, size, 3), dtype=torch.uint8, generator=generator)
-            for _ in range(40)
-        ]
-        labels = torch.randint(0, 4, (40,), generator=generator)
-        classes = [f"fake_{i}" for i in range(4)]
-        names = [f"fake_{i}" for i in range(40)]
-        data = {"frames": frames, "labels": labels, "names": names, "classes": classes}
-        super().__init__(data, num_frames, split, test_fraction, augmentations, random_start)
+    generator = torch.Generator().manual_seed(0)
+    shape = (num_frames + 4, size, size, 3)
+    return {
+        "frames": [torch.randint(0, 256, shape, dtype=torch.uint8, generator=generator) for _ in range(40)],
+        "labels": torch.randint(0, 4, (40,), generator=generator),
+        "names": [f"fake_{i}" for i in range(40)],
+        "classes": [f"fake_{i}" for i in range(4)],
+    }
 
 
 # name -> function that decodes the dataset into a cache of videos, if not already done, and returns its path
 VIDEO_DATASETS = {"kinetics400": build_kinetics_cache}
-
-
-def check_dataset(name: str) -> None:
-    """Raises ValueError, in one line, unless name is in VIDEO_DATASETS."""
-
-    if name not in VIDEO_DATASETS:
-        raise ValueError(f"data.dataset is {name!r}; use one of: {', '.join(VIDEO_DATASETS)}.")
 
 
 def load_videos(
@@ -297,7 +271,7 @@ def load_videos(
         ValueError: if name or split is unknown, test_fraction is outside [0, 1), or the test split holds nothing.
     """
 
-    check_dataset(name)
+    build = components.lookup(VIDEO_DATASETS, name, "data.dataset")
     if split not in SPLITS:
         raise ValueError(f"split is {split!r}; use one of: {', '.join(SPLITS)}.")
     if not 0 <= (test_fraction or 0) < 1:
@@ -305,9 +279,6 @@ def load_videos(
     if split == "test" and not test_fraction:
         raise ValueError("data.test_fraction is 0, so the run trained on every video and holds none out to test on.")
 
-    if fake:
-        dataset: VideoClips = FakeVideoClips(num_frames, size, split, test_fraction, augmentations, random_start)
-    else:
-        cache = VIDEO_DATASETS[name](data_dir, frameskip, size)
-        dataset = VideoClips(cache, num_frames, split, test_fraction, augmentations, random_start)
+    cache = fake_cache(num_frames, size) if fake else _read_cache(build(data_dir, frameskip, size))
+    dataset = VideoClips(cache, num_frames, split, test_fraction, augmentations, random_start)
     return Labelled(dataset, len(dataset.classes))

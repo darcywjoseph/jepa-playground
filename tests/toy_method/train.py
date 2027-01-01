@@ -1,7 +1,4 @@
-"""A whole method in one file: a linear autoencoder on random vectors, trained with the shared run tools.
-
-Usage: python -m tests.toy_method.train tests/toy_method/config.yaml run.dir=/tmp/runs
-"""
+"""A whole method in one file: a linear autoencoder on random vectors, trained with the shared run tools."""
 
 from collections.abc import Sequence
 from typing import Any
@@ -69,6 +66,3 @@ def train(config: dict[str, Any]) -> Toy:
 
 
 variants.register("tests.toy_method.train", variants.Method(build, training_step, load_split, train=train))
-
-if __name__ == "__main__":
-    training.main(__doc__)

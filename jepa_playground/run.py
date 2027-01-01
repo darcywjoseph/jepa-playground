@@ -210,15 +210,14 @@ def _drop_uncovered_records(path: pathlib.Path) -> None:
     and each media record indexed after the last checkpoint was saved."""
 
     covered: dict[str | None, int] = {}
-    media_records: int | None = None
+    media_records = 0
     for file in path.glob("ckpt*.pt"):  # not the features-*.pt caches
         state = torch.load(file, map_location="cpu", mmap=True)
         covered[state.get("phase")] = max(state["step"], covered.get(state.get("phase"), 0))
-        if "media_records" in state:
-            media_records = max(state["media_records"], media_records or 0)
+        media_records = max(state["media_records"], media_records)
 
     media = path / "media.jsonl"
-    if media_records is not None and media.exists():
+    if media.exists():
         media.write_text("".join(media.read_text().splitlines(keepends=True)[:media_records]))
 
     metrics = path / "metrics.jsonl"

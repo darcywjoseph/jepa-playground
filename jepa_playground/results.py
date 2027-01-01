@@ -580,7 +580,3 @@ def main() -> None:
     missing = _runs_without_results(args.paths)
     if missing:
         print(f"\nNo results yet: {', '.join(map(str, missing))}.")
-
-
-if __name__ == "__main__":
-    main()

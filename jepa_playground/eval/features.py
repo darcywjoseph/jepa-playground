@@ -89,8 +89,10 @@ def run_features(
     device: torch.device | None = None,
     trained: tuple[dict[str, Any], dict[str, Any]] | None = None,
     name: str = "ckpt.pt",
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Returns (features [N, D], labels [N]) of a run's target encoder on split, cached in `run.evaluation_dir`.
+) -> tuple[tuple[torch.Tensor, torch.Tensor], int]:
+    """Returns (features [N, D], labels [N]) of a run's target encoder on split and the number of classes.
+
+    They are cached in `run.evaluation_dir`.
 
     The cache is reused until the checkpoint is written again.
 
@@ -111,16 +113,10 @@ def run_features(
     if cache.is_file():
         cached = torch.load(cache)
         if cached["checkpoint"] == stamp:
-            return cached["features"], cached["labels"]
+            return (cached["features"], cached["labels"]), cached["num_classes"]
 
     device = device or runtime.pick_device("auto")
     features, labels, num_classes = checkpoint_features(config, checkpoint, split, device)
     cache.parent.mkdir(exist_ok=True)
     run.save(cache, {"features": features, "labels": labels, "num_classes": num_classes, "checkpoint": stamp})
-    return features, labels
-
-
-def run_num_classes(run_dir: pathlib.Path, name: str = "ckpt.pt") -> int:
-    """Returns the class count of the data `run_features` last read the checkpoint's train features from."""
-
-    return torch.load(cache_path(run_dir, "train", name))["num_classes"]
+    return (features, labels), num_classes

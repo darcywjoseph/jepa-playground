@@ -99,18 +99,15 @@ def read_config(path: str, overrides: Sequence[str] = ()) -> dict[str, Any]:
     return config
 
 
-def main(description: str | None = "Trains the method the config's variant key names.") -> None:
+def main() -> None:
     """Reads a config and its overrides from the command line, checks them, trains and prints where it saved.
 
     A config that cannot be read or a setting `check` refuses stops the command with one line before the run
     directory is made. So does an error of the method's `errors` while it trains.
-
-    Args:
-        description: what --help shows; a train module run with `python -m` gives its docstring.
     """
 
     configure_logging()
-    parser = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description="Trains the method the config's variant key names.")
     parser.add_argument("config", help="a YAML config file, or the name of a shipped config, e.g. ijepa/cifar10_IJEPA")
     parser.add_argument(
         "overrides", nargs="*", help="config values to replace, as section.key=value, e.g. optimization.lr=3e-4"

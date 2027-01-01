@@ -180,7 +180,7 @@ def sweep_files() -> dict[str, pathlib.Path]:
 
 
 def config_file(path: str) -> pathlib.Path:
-    """Returns the file at path, or the shipped config path names when there is no such file.
+    """Returns the file at path, or the shipped config or grid path names when there is no such file.
 
     Raises:
         FileNotFoundError: if there is neither.
@@ -188,10 +188,10 @@ def config_file(path: str) -> pathlib.Path:
 
     if pathlib.Path(path).is_file():
         return pathlib.Path(path)
-    shipped = config_files().get(path)
+    shipped = {**config_files(), **sweep_files()}.get(path)
     if shipped is None:
         raise FileNotFoundError(
-            f"{path} is neither a file nor the name of a shipped config. `jepa-playground config` lists the names."
+            f"{path} is neither a file nor the name of a shipped config or grid. `jepa-playground config` lists them."
         )
     return shipped
 

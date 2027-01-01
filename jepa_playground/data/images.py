@@ -10,6 +10,7 @@ from torch import nn
 from torch.utils.data import Dataset
 from torchvision import datasets, transforms
 
+from jepa_playground import components
 from jepa_playground.data import IMAGENET_MEAN, IMAGENET_STD, SPLITS, Labelled, to_pixels
 
 Channels = tuple[float, float, float]
@@ -127,13 +128,6 @@ def unnormalize(batch: torch.Tensor, name: str) -> torch.Tensor:
     return to_pixels(batch, source.mean, source.std)
 
 
-def check_dataset(name: str) -> None:
-    """Raise ValueError unless name is in IMAGE_DATASETS."""
-
-    if name not in IMAGE_DATASETS:
-        raise ValueError(f"data.dataset is {name!r}; use one of: {', '.join(IMAGE_DATASETS)}.")
-
-
 def build_augmentations(
     spec: Mapping[str, Mapping[str, Any]], image_size: int, library: ModuleType = transforms
 ) -> list[nn.Module]:
@@ -187,10 +181,9 @@ def load_images(
         ValueError: if name or split is unknown, or image_size is None for a dataset whose images vary in size.
     """
 
-    check_dataset(name)
     if split not in SPLITS:
         raise ValueError(f"split is {split!r}; use one of: {', '.join(SPLITS)}.")
-    source = IMAGE_DATASETS[name]
+    source = components.lookup(IMAGE_DATASETS, name, "data.dataset")
     side = image_size or source.side
     if side is None:
         raise ValueError(f"The images of {name} vary in size, so image_size must be given.")
@@ -211,7 +204,7 @@ def load_images(
 def check(config: dict[str, Any]) -> None:
     """Raises ValueError, in one line, unless data.dataset and data.augmentations are known."""
 
-    check_dataset(config["data"]["dataset"])
+    components.lookup(IMAGE_DATASETS, config["data"]["dataset"], "data.dataset")
     build_augmentations(config["data"]["augmentations"], config["model"]["image_size"])
 
 

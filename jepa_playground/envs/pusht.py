@@ -96,17 +96,12 @@ class PushT(gymnasium.Env):
     render_mode = "rgb_array"
 
     def __init__(self) -> None:
-        self.observation_space = spaces.Dict(
-            {
-                "proprio": spaces.Box(-np.inf, np.inf, (4,), np.float64),
-                "state": spaces.Box(-np.inf, np.inf, (7,), np.float64),
-            }
-        )
+        self.observation_space = spaces.Box(-np.inf, np.inf, (7,), np.float64)
         self.action_space = spaces.Box(-1.0, 1.0, (2,), np.float32)
 
     def reset(
         self, *, seed: int | None = None, options: dict[str, Any] | None = None
-    ) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
+    ) -> tuple[np.ndarray, dict[str, Any]]:
         """Draws a start and a goal from seed, unless options gives one as "state" or "goal_state"."""
 
         super().reset(seed=seed)
@@ -117,15 +112,17 @@ class PushT(gymnasium.Env):
         self._set_goal_state(goal_state)
         self._goal_frame = self.render()
         self._set_state(state)
-        return self._observation(), {}
+        info = self._info()
+        return info["state"], info
 
-    def step(self, action: np.ndarray) -> tuple[dict[str, np.ndarray], float, bool, bool, dict[str, Any]]:
+    def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
         target = self.agent.position + pymunk.Vec2d(*(action * ACTION_SCALE))
         for _ in range(PHYSICS_STEPS):
             pull = STIFFNESS * (target - self.agent.position) - DAMPING * self.agent.velocity
             self.agent.velocity += pull * PHYSICS_DT
             self.space.step(PHYSICS_DT)
-        return self._observation(), 0.0, self._at_goal(), False, {}
+        info = self._info()
+        return info["state"], 0.0, self._at_goal(), False, info
 
     def render(self) -> np.ndarray:
         """Returns the frame, uint8 [SIZE, SIZE, 3]."""
@@ -151,9 +148,9 @@ class PushT(gymnasium.Env):
         return np.array([*self.agent.position, *self.agent.velocity])
 
     def _at_goal(self) -> bool:
-        return at_goal(self._observation()["state"], self.goal_state)
+        return at_goal(self._info()["state"], self.goal_state)
 
-    def _observation(self) -> dict[str, np.ndarray]:
+    def _info(self) -> dict[str, Any]:
         block = [*self.block.position, self.block.angle % (2 * np.pi)]
         state = np.array([*self.agent.position, *block, *self.agent.velocity])
         return {"proprio": self.proprio(), "state": state}

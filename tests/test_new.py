@@ -41,11 +41,12 @@ def test_the_copy_trains_resumes_is_probed_and_lands_in_the_results_table(tmp_pa
     )
 
     launch(sys.executable, "-c", KILLED_TRAIN, *train, exit_code=9)
-    resumed = launch(sys.executable, "-m", "my_jepa.train", *train[1:], "run.resume=true")
+    resumed = launch(COMMAND, *train, "run.resume=true")
     launch(COMMAND, "eval", "runs/my_jepa_fake", "--device", "cpu")
     table = launch(COMMAND, "results", "runs/my_jepa_fake")
 
-    assert "epoch 1 step 4 loss" in resumed and "epoch 0 step 0 loss" not in resumed
+    assert resumed.startswith("resuming runs/my_jepa_fake/ckpt.pt after epoch 0, at step 4\nepoch 1 step 4 loss")
+    assert resumed.endswith("\nsaved runs/my_jepa_fake/ckpt.pt\n")
     records = read_jsonl(tmp_path / "runs/my_jepa_fake/metrics.jsonl")
     assert [record["step"] for record in records if "loss" in record] == list(range(8))
     assert all("rankme" in records[index] for index in (1, -1)), "the collapse diagnostics of the first and last step"

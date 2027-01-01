@@ -126,6 +126,3 @@ def check(config: dict[str, Any]) -> None:
 
 # the name is this module's import path, which is what `variant` in the config must be.
 variants.register(__name__, variants.Method(build, training_step, images.load_split, check=check, train=train))
-
-if __name__ == "__main__":
-    training.main(__doc__)

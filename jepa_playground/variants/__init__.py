@@ -21,7 +21,9 @@ class Method:
     """What the shared tools call in a method's train module.
 
     Attributes:
-        build: build(config, device, phase) returns (model, optimiser, training loader, ...).
+        build: build(config, device, phase) returns (model on device, optimiser, training loader, ...), with the number
+            of classes fourth if the data has labels. phase is one of the config's phases, or None without any. The
+            training loop sets the learning rate and weight decay every step, so the optimiser has neither yet.
         training_step: training_step(model, batch, step) returns a dict of scalars; "loss" is backpropagated.
         load_split: load_split(config, split, phase) returns the unaugmented split with labels; None if the data has
             no labels, so the method cannot be probed.

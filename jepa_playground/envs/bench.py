@@ -151,7 +151,3 @@ def main() -> None:
     if args.out is not None:
         run.write_result(result, args.out)
         print(f"wrote {args.out}")
-
-
-if __name__ == "__main__":
-    main()

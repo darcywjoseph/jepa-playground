@@ -64,17 +64,7 @@ def build_model(config: dict[str, Any]) -> JEPA:
 def build(
     config: dict[str, Any], device: torch.device, phase: str | None = None
 ) -> tuple[JEPA, torch.optim.Optimizer, torch.utils.data.DataLoader, int]:
-    """Builds the model, its optimiser and the training loader of data.dataset, masked as views.type says.
-
-    Args:
-        config: config dict loaded from a yaml file.
-        device: where the model lives.
-        phase: unused; V-JEPA trains in one phase.
-
-    Returns:
-        (model, optimizer, loader, num_classes). The optimiser's param groups have no learning rate or weight decay
-        set yet; the training loop sets both every step. The loader yields a `views.Batch` of clips.
-    """
+    """Builds the model, its optimiser and the training loader of data.dataset, masked as views.type says."""
 
     data_config, model_config = config["data"], config["model"]
 
@@ -125,14 +115,7 @@ def log_media(
 
 
 def train(config: dict[str, Any]) -> JEPA:
-    """Train V-JEPA in a new run directory and save a checkpoint after each epoch.
-
-    Args:
-        config: config dict loaded from a yaml file.
-
-    Returns:
-        The trained model.
-    """
+    """Trains V-JEPA in a new run directory and saves a checkpoint after each epoch."""
 
     optimiser_config = config["optimization"]
 
@@ -171,7 +154,7 @@ def check(config: dict[str, Any]) -> None:
     The data settings are the dataset, the augmentations and the held-out videos.
     """
 
-    video.check_dataset(config["data"]["dataset"])
+    components.lookup(video.VIDEO_DATASETS, config["data"]["dataset"], "data.dataset")
     images.build_augmentations(config["data"]["augmentations"], config["model"]["image_size"], v2)
     if config["eval"]["knn_every"] is not None and not config["data"]["test_fraction"]:
         raise ValueError("eval.knn_every tests on held-out videos, but data.test_fraction is 0.")
@@ -180,6 +163,3 @@ def check(config: dict[str, Any]) -> None:
 
 
 variants.register("vjepa", variants.Method(build, training_step, load_split, check=check, train=train))
-
-if __name__ == "__main__":
-    training.main(__doc__)

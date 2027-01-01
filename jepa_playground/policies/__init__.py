@@ -6,20 +6,18 @@ from typing import Any
 from jepa_playground.policies import expert, planner, random_policy
 from jepa_playground.policies.common import Policy, add_noise
 
-# each takes the name of the environment the policy will act in.
+# each takes the name of the environment the policy will act in, and planner then its settings, as key=value strings.
 POLICIES: dict[str, Callable[..., Policy]] = {
     "expert": expert.make,
     "planner": planner.make,
     "random": random_policy.make,
 }
-# the policies that have settings of their own, which they take next, as key=value strings.
-CONFIGURABLE = ("planner",)
 
 
 def chosen_settings(name: str, overrides: Sequence[str] = ()) -> dict[str, Any]:
     """Returns the settings of its own that the named policy acts on, the defaults among them."""
 
-    return planner.chosen_settings(overrides) if name in CONFIGURABLE else {}
+    return planner.chosen_settings(overrides) if name == "planner" else {}
 
 
 def make(name: str, env_name: str, noise: float = 0.0, overrides: Sequence[str] = ()) -> Policy:
@@ -42,7 +40,7 @@ def make(name: str, env_name: str, noise: float = 0.0, overrides: Sequence[str] 
         raise ValueError(f"unknown policy {name!r}; choose from {sorted(POLICIES)}")
     if not 0 <= noise < float("inf"):
         raise ValueError(f"noise must be a finite number of at least 0, not {noise}")
-    if name in CONFIGURABLE:
+    if name == "planner":
         policy = POLICIES[name](env_name, overrides)
     elif overrides:
         raise ValueError(f"policy {name} takes no setting {overrides[0].partition('=')[0]!r}")

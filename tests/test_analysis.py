@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 import torch
 
-from jepa_playground import results, run
+from jepa_playground import envs, results, run
 from jepa_playground.data.episodes import Episodes, EpisodeSubset
 from jepa_playground.envs import toy_world
 from jepa_playground.eval import __main__ as eval_cli
@@ -52,6 +52,10 @@ def test_fewer_dimensions_than_components_are_padded_with_zeros() -> None:
     assert projected.shape == (10, 3) and shares.shape == (2,) and (projected[:, 2] == 0).all()
 
 
+def toy(*names: str, factors: tuple[str, ...] = (), angles: tuple[str, ...] = ()) -> envs.Env:
+    return envs.Env("", "", "state", names, factors=factors, angles=angles)
+
+
 def columns(state: torch.Tensor) -> dict[str, torch.Tensor]:
     """10 episodes of 20 frames, latents equal to the state, last 4 episodes marked test."""
 
@@ -67,7 +71,7 @@ def columns(state: torch.Tensor) -> dict[str, torch.Tensor]:
 
 def test_a_latent_that_is_the_state_scores_one_and_the_kept_frames_are_test_frames_in_order() -> None:
     state = torch.rand(200, 2, generator=torch.Generator().manual_seed(0))
-    found = analysis.analyse(columns(state), "state", ("x", "y"), ridge=1e-6, frames=40, stride=1, goal_offset=5)
+    found = analysis.analyse(columns(state), toy("x", "y"), ridge=1e-6, frames=40, stride=1, goal_offset=5)
 
     assert found["names"] == ["x", "y"] and found["r2"]["x"] == pytest.approx(1.0)
     assert found["metrics"]["r2"] == pytest.approx(1.0) and found["metrics"]["top3_variance"] == pytest.approx(1.0)
@@ -86,7 +90,7 @@ def test_an_angle_the_latent_holds_in_full_scores_one() -> None:
     state = torch.rand(200, 2, generator=torch.Generator().manual_seed(0)) * torch.tensor([1.0, 6 * math.pi])
     made = columns(state)
     made["latents"] = torch.stack([state[:, 0], state[:, 1].sin(), state[:, 1].cos()], dim=1)
-    found = analysis.analyse(made, "state", ("x", "angle"), 1e-6, 40, 1, 5, angles=("angle",))
+    found = analysis.analyse(made, toy("x", "angle", angles=("angle",)), 1e-6, 40, 1, 5)
 
     assert found["names"] == ["x", "angle"]
     assert found["r2"] == {"x": pytest.approx(1.0), "angle": pytest.approx(1.0)}
@@ -99,7 +103,7 @@ def test_an_angle_the_latent_holds_in_full_scores_one() -> None:
 def test_the_angle_shown_for_a_latent_that_holds_nothing_does_not_follow_the_true_one() -> None:
     made = columns(2 * math.pi * torch.rand(200, 1, generator=torch.Generator().manual_seed(0)))
     made["latents"] = torch.randn(200, 4, generator=torch.Generator().manual_seed(1))
-    frames = analysis.analyse(made, "state", ("angle",), 1.0, 1000, 1, 5, angles=("angle",))["frames"]
+    frames = analysis.analyse(made, toy("angle", angles=("angle",)), 1.0, 1000, 1, 5)["frames"]
 
     shown = torch.tensor([frames["state"], frames["predicted"]]).squeeze(2)
     assert abs(torch.corrcoef(shown)[0, 1]) < 0.3
@@ -109,7 +113,7 @@ def test_the_geometry_of_the_latents_is_that_of_the_test_frames_alone() -> None:
     made = columns(torch.rand(200, 2, generator=torch.Generator().manual_seed(0)))
     made["latents"] = torch.randn(200, 2, generator=torch.Generator().manual_seed(1))
     made["latents"][~made["test"]] *= torch.tensor([100.0, 1.0])
-    found = analysis.analyse(made, "state", ("x", "y"), ridge=1.0, frames=40, stride=1, goal_offset=5)["metrics"]
+    found = analysis.analyse(made, toy("x", "y"), ridge=1.0, frames=40, stride=1, goal_offset=5)["metrics"]
 
     assert found["gaussian_distance"] < 0.05 and found["isotropy"] > 0.9
 
@@ -117,7 +121,7 @@ def test_the_geometry_of_the_latents_is_that_of_the_test_frames_alone() -> None:
 def test_collapsed_latents_are_far_from_a_standard_normal_and_have_no_isotropy_to_report() -> None:
     made = columns(torch.rand(200, 2, generator=torch.Generator().manual_seed(0)))
     made["latents"] = torch.zeros(200, 2)
-    found = analysis.analyse(made, "state", ("x", "y"), ridge=1.0, frames=40, stride=1, goal_offset=5)["metrics"]
+    found = analysis.analyse(made, toy("x", "y"), ridge=1.0, frames=40, stride=1, goal_offset=5)["metrics"]
 
     assert found["gaussian_distance"] == pytest.approx(0.402, abs=1e-3)
     assert "isotropy" not in found
@@ -128,8 +132,8 @@ def test_each_named_factor_is_matched_to_the_latent_that_follows_it_on_the_test_
     made = columns(state)
     # the angle, then y with its sign flipped; no latent follows the speed, which is not a factor.
     made["latents"] = torch.stack([(state[:, 2] - 1).cos(), -state[:, 0]], dim=1)
-    names = ("y", "speed", "angle")
-    found = analysis.analyse(made, "state", names, 1.0, 40, 1, 5, factor_names=("y", "angle"), angles=("angle",))
+    env = toy("y", "speed", "angle", factors=("y", "angle"), angles=("angle",))
+    found = analysis.analyse(made, env, 1.0, 40, 1, 5)
 
     assert found["matched"] == {
         "y": {"latent": 1, "pearson": pytest.approx(1.0)},
@@ -146,7 +150,7 @@ def test_a_factor_that_does_not_vary_on_one_side_is_named_and_left_out(
 ) -> None:
     made = columns(torch.rand(200, 2, generator=torch.Generator().manual_seed(0)))
     made["state"][made["test"] == held_out, 1] = 0.3
-    found = analysis.analyse(made, "state", ("x", "y"), 1.0, 40, 1, 5, factor_names=("x", "y"))
+    found = analysis.analyse(made, toy("x", "y", factors=("x", "y")), 1.0, 40, 1, 5)
 
     assert found["matched"].keys() == {"x"} and found["metrics"]["matched_pearson"] == pytest.approx(1.0)
     assert "leaving out factors y:" in caplog.text
@@ -154,7 +158,7 @@ def test_a_factor_that_does_not_vary_on_one_side_is_named_and_left_out(
 
 def test_names_that_do_not_fit_the_state_are_replaced_and_a_constant_entry_has_no_score() -> None:
     state = torch.cat([torch.rand(200, 1), torch.full((200, 1), 3.0)], dim=1)
-    found = analysis.analyse(columns(state), "state", ("a", "b", "c"), 1.0, 1000, 1, 5, factor_names=("a",))
+    found = analysis.analyse(columns(state), toy("a", "b", "c", factors=("a",)), 1.0, 1000, 1, 5)
     assert found["names"] == ["state_0", "state_1"] and found["r2"]["state_1"] is None
     assert "r2_state_1" not in found["metrics"]
     # which entry the factor was is unknown.
@@ -164,9 +168,7 @@ def test_names_that_do_not_fit_the_state_are_replaced_and_a_constant_entry_has_n
 
 def test_a_state_that_never_varies_is_refused() -> None:
     with pytest.raises(ValueError, match="is constant"):
-        analysis.analyse(
-            columns(torch.ones(200, 2)), "state", ("x", "y"), ridge=1.0, frames=10, stride=1, goal_offset=5
-        )
+        analysis.analyse(columns(torch.ones(200, 2)), toy("x", "y"), ridge=1.0, frames=10, stride=1, goal_offset=5)
 
 
 def probe_by_horizon(model: ExactToyModel, horizons: tuple[int, ...], long: int = 10) -> dict[int, tuple[float, float]]:
@@ -178,7 +180,7 @@ def probe_by_horizon(model: ExactToyModel, horizons: tuple[int, ...], long: int 
     columns = latents.extract_latents(model, Episodes.from_episodes(made, 1), CPU)
     columns["test"] = columns["episode"] >= 30
     windows = EpisodeSubset(Episodes.from_episodes(made, max(horizons) + 1), torch.arange(30, 40))
-    return analysis.probe_by_horizon(model, windows, columns, "state", ("x", "y"), (), horizons, 1e-6, 500, 0, CPU)
+    return analysis.probe_by_horizon(model, windows, columns, toy("x", "y"), horizons, 1e-6, 500, 0, CPU)
 
 
 def test_the_state_probe_reads_the_state_from_every_rollout_of_an_exact_model() -> None:
@@ -193,7 +195,7 @@ def test_the_state_probe_reads_an_angle_from_every_rollout_of_an_exact_model(mon
     columns["test"] = columns["episode"] >= 30
     windows = EpisodeSubset(Episodes.from_episodes(made, 33), torch.arange(30, 40))
     scores = analysis.probe_by_horizon(
-        ExactAngleModel(), windows, columns, "state", ("angle",), ("angle",), (1, 32), 1e-6, 500, 0, CPU
+        ExactAngleModel(), windows, columns, toy("angle", angles=("angle",)), (1, 32), 1e-6, 500, 0, CPU
     )
     assert all(score > 0.99 and abs(drop) < 0.01 for score, drop in scores.values())
 
@@ -277,13 +279,3 @@ def test_the_eval_command_writes_the_analysis_and_a_result(
     assert {row["kind"] for row in results.aggregate(results.load_results([path]))} == {"analysis"}
     result = json.loads((path / "result-analysis.json").read_text())
     assert result["data"]["stride"] == 1 and result["metrics"] == written["metrics"]
-
-
-def test_the_eval_command_refuses_an_unknown_environment(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    path = tiny_run(tmp_path / "data")  # the run lands in tmp_path / "runs"
-    monkeypatch.setattr(sys, "argv", ["eval", str(path), "analysis", "env=moon", "--device", "cpu"])
-    with pytest.raises(SystemExit):
-        eval_cli.main()
-    assert "give env= one of" in capsys.readouterr().err

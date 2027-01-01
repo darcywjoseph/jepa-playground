@@ -6,7 +6,6 @@ import logging
 import pathlib
 import random
 import subprocess
-import sys
 from typing import Any
 
 import numpy as np
@@ -110,14 +109,23 @@ def test_seed_everything_repeats_torch_numpy_and_random_draws() -> None:
     assert all(a != b for a, b in zip(first, other, strict=True))
 
 
+def test_the_same_epoch_of_two_phases_draws_different_numbers() -> None:
+    run.seed_epoch(0, 0, "pretrain")
+    pretrain = torch.rand(3)
+    run.seed_epoch(0, 0, "cooldown")
+    assert not torch.equal(torch.rand(3), pretrain)
+
+
 def test_the_starting_weights_of_a_run_follow_its_seed(tmp_path: pathlib.Path) -> None:
-    def weights(name: str, seed: int) -> torch.Tensor:
-        run.start_run(config_in(tmp_path, f"run.name={name}", f"run.seed={seed}"), CPU)
+    def weights(name: str, seed: int, *overrides: str) -> torch.Tensor:
+        run.start_run(config_in(tmp_path, f"run.name={name}", f"run.seed={seed}", *overrides), CPU)
         return nn.Linear(2, 2).weight
 
     first = weights("first", 0)
     assert torch.equal(weights("again", 0), first)
     assert not torch.equal(weights("other", 1), first)
+    run.save_checkpoint(tmp_path / "first", {"step": 0})
+    assert torch.equal(weights("first", 0, "run.resume=true"), first)
 
 
 def test_git_state_is_null_outside_a_repository(tmp_path: pathlib.Path) -> None:
@@ -285,16 +293,3 @@ def test_a_resume_may_change_the_device_workers_media_logging_and_knn_check_with
     run.start_run(config_in(tmp_path, "run.resume=true", *changed), CPU)
 
     assert caplog.records == []
-
-
-def test_a_resumed_command_line_run_prints_its_resume_line_on_stdout(tmp_path: pathlib.Path) -> None:
-    root = pathlib.Path(__file__).parent.parent
-    command = [sys.executable, "-m", "tests.toy_method.train", "tests/toy_method/config.yaml", f"run.dir={tmp_path}"]
-
-    subprocess.run(command, cwd=root, capture_output=True, text=True, check=True)
-    resumed = subprocess.run([*command, "run.resume=true"], cwd=root, capture_output=True, text=True, check=True)
-
-    resume_line = f"resuming {tmp_path / 'toy' / 'ckpt.pt'} after epoch 1, at step 16"
-    saved_line = f"saved {tmp_path / 'toy' / 'ckpt.pt'}"
-    assert resumed.stdout == f"{resume_line}\nalready finished, nothing to run\n{saved_line}\n"
-    assert resumed.stderr == ""

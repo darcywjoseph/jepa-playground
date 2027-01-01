@@ -15,7 +15,7 @@ does not show it.
 | --- | --- |
 | Action space | [2], each from -1 to 1 |
 | Action | The place the agent steers to, relative to where it is. 1 is 100 pixels of a window 512 pixels wide |
-| Observation | `proprio` [4], `state` [7] |
+| Observation | [7] |
 | State in a collected episode | `state` [7], `proprio` [4] |
 | Named factors of variation | `agent_x`, `agent_y`, `block_x`, `block_y`, `block_angle` (an angle) |
 | Image | 224 x 224 pixels, RGB |

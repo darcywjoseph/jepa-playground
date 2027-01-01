@@ -107,10 +107,7 @@ class TransformerPredictor(nn.Module):
 
         rope_grid_size = grid_size if self.use_rope else None
         self.blocks = nn.ModuleList(
-            [
-                encoder.Block(dimension, num_heads, rope_grid_size=rope_grid_size, heads_key="predictor_num_heads")
-                for _ in range(depth)
-            ]
+            [encoder.Block(dimension, num_heads, rope_grid_size=rope_grid_size) for _ in range(depth)]
         )
         self.norm = nn.LayerNorm(dimension)
         self.output_projection = nn.Linear(dimension, embedding_dimension)
@@ -328,10 +325,7 @@ class BlockCausalPredictor(nn.Module):
         self.state_encoder = nn.Linear(state_dimension, dimension)
 
         self.blocks = nn.ModuleList(
-            [
-                encoder.Block(dimension, num_heads, rope_grid_size=grid_size, heads_key="predictor_num_heads")
-                for _ in range(depth)
-            ]
+            [encoder.Block(dimension, num_heads, rope_grid_size=grid_size) for _ in range(depth)]
         )
         self.norm = nn.LayerNorm(dimension)
         self.output_projection = nn.Linear(dimension, embedding_dimension)

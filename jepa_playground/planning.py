@@ -104,7 +104,7 @@ class Replanner:
         self._generators = [torch.Generator(device).manual_seed(seed) for seed in seeds]
         self._planner_settings = planner_settings
         self._goal = encode(model, np.asarray(goal_frames)[:, None], device)[:, 0]
-        # the random planner has no samples, and samples=0 fails in the planner, as it did before groups.
+        # the random planner has no samples, and samples=0 fails in the planner.
         tokens = planner_settings.get("samples", 1) * self._goal[0, ..., 0].numel()
         self._group_size = max(1, settings["batch_tokens"] // max(1, tokens))
 

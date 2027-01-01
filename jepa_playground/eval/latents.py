@@ -37,17 +37,12 @@ def extract_latents(model: WorldModel, dataset: EpisodeDataset, device: torch.de
         Columns with a row per frame, on the CPU, in the dataset's order: "latents" ([F, D] float32, averaged over
         tokens), "episode" ([F], the episode of each frame), "step" ([F], its place in that episode from 0) and
         every column of the data but the pixels, such as "state" ([F, K]) and "action" ([F, A]).
-
-    Raises:
-        ValueError: if a window of dataset holds more than one step.
     """
 
     latents: list[Tensor] = []
     columns: dict[str, list[Tensor]] = {}
     for batch in DataLoader(dataset, batch_size=BATCH_SIZE):  # type: ignore[arg-type]
         pixels = batch.pop("pixels")  # [B, 1, H, W, C]
-        if pixels.size(1) != 1:
-            raise ValueError(f"the windows hold {pixels.size(1)} steps; latents are extracted from windows of one.")
         encoded = model.encode(pixels.movedim(-1, -3).to(device))[:, 0]  # [B, D] or [B, N, D]
         latents.append(encoded.reshape(len(encoded), -1, encoded.size(-1)).mean(dim=1).float().cpu())
         for key, values in batch.items():

@@ -238,7 +238,7 @@ def grid(settings: str = "{}", seeds: str = "[0]", config: str = IJEPA) -> str:
         (grid("{run.seed: [0, 1]}"), "run.seed cannot be in the grid's settings"),
         (grid(seeds="[]"), "seeds is an empty list"),
         (grid(seeds="[1, 1]"), "seeds has two values that would give the same run name, 1: [1, 1]."),
-        (grid(config="nope"), "nope is neither a file nor the name of a shipped config."),
+        (grid(config="nope"), "nope is neither a file nor the name of a shipped config or grid."),
         (grid("[model.depth]"), "settings must map each config key to a list of values"),
         (f"config: {IJEPA}\n", "Missing grid key seeds."),
         (f"{grid()}seed: 1\n", "Unknown grid key seed. Keys at the top level: config, settings, seeds, eval."),

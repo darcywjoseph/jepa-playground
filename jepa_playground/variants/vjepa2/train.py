@@ -165,6 +165,3 @@ def train(config: dict[str, Any]) -> None:
 
 
 variants.register("vjepa2", variants.Method(build, training_step, load_split, check=check, train=train))
-
-if __name__ == "__main__":
-    training.main(__doc__)

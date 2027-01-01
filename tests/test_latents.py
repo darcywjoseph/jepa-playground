@@ -41,12 +41,6 @@ def test_a_latent_with_tokens_is_averaged_over_them() -> None:
     assert torch.allclose(columns["latents"], columns["state"], atol=0.02)
 
 
-def test_windows_of_more_than_one_step_are_refused() -> None:
-    windows = Episodes.from_episodes(toy_world.episodes(2, 9, seed=1), 3)
-    with pytest.raises(ValueError, match="hold 3 steps"):
-        latents.extract_latents(ExactToyModel(), windows, CPU)
-
-
 def test_the_chosen_episodes_are_whole_and_the_same_for_a_seed() -> None:
     chosen = latents.choose_episodes(frames(), 4, seed=0)
     assert len(chosen.episodes) == 4 and len(chosen) == 4 * 9
