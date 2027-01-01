@@ -652,14 +652,6 @@ def check(config: dict[str, Any], overrides: Sequence[str] = ()) -> None:
     model = config.get("model", {})
     if "projector" in model:
         check_projector(model["projector"])
-    variant = str(config.get("variant"))
-    if "predictor" in model and variant in shipped_configs():
-        # a setting that only a predictor of your own brings to this method does not make a shipped one fit it.
-        name, known = model["predictor"], shipped_configs()[variant][1]["model"]
-        takes = [f"predictor_{key}" for key in constructor_arguments(PREDICTORS[name])]
-        new = [f"model.{key}" for key in takes if key in model and key not in known]
-        if not taken.issuperset(new):
-            raise ValueError(f"model.predictor is {name!r}, which needs {', '.join(new)}, not in this method's config.")
     for heads, name in (("num_heads", "embedding_dimension"), ("predictor_num_heads", "predictor_dimension")):
         if heads in model and name in model and model[name] % model[heads]:
             raise ValueError(f"model.{heads} is {model[heads]}, which does not divide model.{name}, {model[name]}.")
