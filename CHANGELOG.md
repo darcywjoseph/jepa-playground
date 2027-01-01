@@ -101,6 +101,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `bench` reports the rate the data loader sustains at any `data.num_workers`. Above 4 workers it was mostly too high,
   about 1.6 times at 12, so `bottleneck` could say `model` when the data was slower. It now needs at least 3 batches
   per worker.
+- The error for frames of another size than the model takes, such as LeWM on 64-pixel episodes you collected, names
+  `model.image_size` and `model.patch_size`.
 
 ## [0.2.0]
 
