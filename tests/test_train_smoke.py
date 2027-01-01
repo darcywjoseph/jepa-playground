@@ -654,7 +654,7 @@ def vjepa2_run(tmp_path_factory: pytest.TempPathFactory) -> VJEPA2Run:
     """Both V-JEPA 2 phases, run through main() so its hand-over of weights is the one under test."""
 
     tmp_path = tmp_path_factory.mktemp("vjepa2")
-    phase = {"batch_size": 4, "epochs": 2, "max_steps": STEPS}
+    phase = {"batch_size": 8, "epochs": 2, "max_steps": STEPS}
     overrides = as_overrides(
         {
             "runtime": {"device": "cpu"},
