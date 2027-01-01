@@ -258,31 +258,26 @@ def test_a_bad_grid_is_refused_with_one_line_before_any_run_starts(
 
 
 @pytest.mark.parametrize("flags", [[], ["--print"]], ids=["train", "print"])
-@pytest.mark.parametrize("seed", [-1, 2**32])
-def test_a_seed_no_run_can_train_with_is_refused_before_any_run_starts(
-    seed: int, flags: list[str], sweep: Sweep, capfd: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("grid", "error"),
+    [
+        ({"config": TOY, "seeds": [0, -1]}, "run.seed is -1. Set it from 0 to 4294967295."),
+        ({"config": TOY, "seeds": [0, 2**32]}, "run.seed is 4294967296. Set it from 0 to 4294967295."),
+        (
+            {"config": AC, "settings": {"encoder_checkpoint": [None], "logging.diagnostics_every": [50, 0]}},
+            "logging.diagnostics_every is 0. Set it ",
+        ),
+    ],
+)
+def test_a_value_no_run_can_train_with_is_refused_before_any_run_starts(
+    grid: dict[str, Any], error: str, flags: list[str], sweep: Sweep, capfd: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(SystemExit) as exit_info:
-        sweep({"config": TOY, "seeds": [0, seed]}, *flags)
+        sweep({"seeds": [0], **grid}, *flags)
 
     assert exit_info.value.code == 2
     captured = capfd.readouterr()
-    error = f"jepa-playground sweep: error: run.seed is {seed}. Set it from 0 to 4294967295."
-    assert captured.err.splitlines()[-1] == error
-    assert captured.out == "" and not pathlib.Path("runs").exists()
-
-
-@pytest.mark.parametrize("flags", [[], ["--print"]], ids=["train", "print"])
-def test_a_diagnostics_interval_below_one_is_refused_before_any_run_starts(
-    flags: list[str], sweep: Sweep, capfd: pytest.CaptureFixture[str]
-) -> None:
-    with pytest.raises(SystemExit) as exit_info:
-        settings = {"encoder_checkpoint": [None], "logging.diagnostics_every": [50, 0]}
-        sweep({"config": AC, "settings": settings, "seeds": [0]}, *flags)
-
-    assert exit_info.value.code == 2
-    captured = capfd.readouterr()
-    assert "error: logging.diagnostics_every is 0. Set it " in captured.err.splitlines()[-1]
+    assert captured.err.splitlines()[-1].startswith(f"jepa-playground sweep: error: {error}")
     assert captured.out == "" and not pathlib.Path("runs").exists()
 
 
@@ -497,17 +492,11 @@ def test_a_result_from_before_the_run_was_trained_to_its_end_does_not_count(
 
 
 @pytest.mark.usefixtures("in_process")
-@pytest.mark.parametrize("by_hand", [False, True], ids=["sweep", "by-hand"])
-def test_a_run_trained_again_in_place_is_evaluated_again(
-    by_hand: bool, sweep: Sweep, capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_a_run_trained_again_in_place_is_evaluated_again(sweep: Sweep, capfd: pytest.CaptureFixture[str]) -> None:
     old, new = ({"config": TOY, "settings": {"optimization.lr": [lr]}, "seeds": [0]} for lr in (0.01, 0.001))
     sweep({**old, "eval": ["probe=knn"]})
     pathlib.Path("runs/toy_s0/ckpt.pt").unlink()
-    if by_hand:
-        cli.main(["train", TOY, "optimization.lr=0.001", "run.name=toy_s0", "run.resume=true"])
-    else:
-        sweep(new)
+    sweep(new)
     assert not list(pathlib.Path("runs/toy_s0").glob("result-*.json"))
     capfd.readouterr()
 

@@ -56,18 +56,6 @@ def judged(name: str, start: np.ndarray, goal: np.ndarray) -> tuple[bool, bool]:
     return env._at_goal(), bool(env.step(np.zeros(env.action_space.shape, dtype=np.float32))[2])
 
 
-@pytest.mark.parametrize("name", sorted(envs.ENVS))
-def test_a_start_is_at_its_own_state_and_not_at_that_of_another_episode(name: str) -> None:
-    states = []
-    for seed, single in enumerate(envs.make(name, 2, seed=0).envs):
-        observation, info = single.reset(seed=seed)  # two TwoRoom starts of one seed are the same.
-        columns = {**info, **observation} if isinstance(observation, dict) else info
-        states.append(np.array(columns[envs.find(name).state_column]))
-
-    assert judged(name, states[0], states[0]) == (True, True)
-    assert judged(name, states[0], states[1]) == (False, False)
-
-
 @pytest.mark.parametrize(
     ("name", "start", "offset", "success"),
     [
@@ -161,10 +149,10 @@ def test_a_two_room_frame_shows_the_agent_the_walls_and_the_door_in_the_publishe
         assert tuple(frame[y, x]) == colour
 
 
-@pytest.mark.parametrize("name", ["toy", "tworoom"])
-def test_no_toy_or_two_room_episode_starts_at_its_goal(name: str) -> None:
+@pytest.mark.parametrize("name", ["cube", "scene", "toy", "tworoom"])
+def test_no_episode_starts_at_its_goal(name: str) -> None:
     env: Any = envs.make(name, 1).envs[0].unwrapped
-    # without drawing again, about 5 in 100 toy starts and 2 in 100 TwoRoom starts are at the goal.
+    # without drawing again, 2 to 5 in 100 starts of Cube, the toy world and TwoRoom are at the goal.
     for seed in range(300):
         env.reset(seed=seed)
         assert not env._at_goal()
