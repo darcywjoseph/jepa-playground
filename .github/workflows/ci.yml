@@ -40,9 +40,12 @@ jobs:
       - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends libegl1 libegl-mesa0 libgl1
       - run: .venv/bin/mypy jepa_playground tests
       - run: .venv/bin/pytest -q --cov --cov-report=term --cov-report="json:$RUNNER_TEMP/coverage.json"
-      - name: Check the commands the docs show and build the site
+      - name: Check the docs pages match their generators and the commands they show, and build the site
         if: matrix.python == '3.12'
         run: |
+          for generator in tools/docs/gen_*.py; do .venv/bin/python "$generator"; done
+          git add --intent-to-add docs # so a page that was never committed shows in the diff
+          git diff --exit-code docs
           .venv/bin/python tools/docs/check_docs.py
           uvx zensical==0.1.8 build --strict
       - name: Publish the coverage of main as the README's badge
