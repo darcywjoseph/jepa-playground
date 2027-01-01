@@ -31,7 +31,7 @@ class Settings(NamedTuple):
     matmul_precision: str
 
 
-def keep_files_from_programs(worker: int) -> None:
+def close_files_on_exec(worker: int) -> None:
     """Stops the programs a loader worker starts from inheriting its open files, as a DataLoader's worker_init_fn.
 
     On macOS torch starts one, torch_shm_manager, that outlives the worker. If it holds the pipe whose closing tells

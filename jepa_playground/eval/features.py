@@ -83,7 +83,7 @@ def checkpoint_features(
         dataset,
         batch_size=train_loader.batch_size,
         num_workers=config["data"]["num_workers"],
-        worker_init_fn=runtime.keep_files_from_programs,
+        worker_init_fn=runtime.close_files_on_exec,
     )
     return *extract_features(model, loader, device), num_classes
 
