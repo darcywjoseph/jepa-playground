@@ -103,7 +103,7 @@ null       linear  accuracy      3  0.7169     0.005027   0.7044      0.7294
 ...
 ```
 
-Runs are averaged if they count as [seeds of one experiment](viewer.md#seeds) and were evaluated after the same epoch with the same settings. If the config sets `max_steps`, they must have the same step instead. `n` counts them, `std` is their sample standard deviation, and `low` and `high` are the ends of a 95% Student t interval of the mean. With few seeds that interval is wide, and for a rate it can pass 100%. Each setting that differs between rows of one method gets a column. Settings of the machine, such as `runtime.device`, are named under the table instead.
+Runs are averaged if they count as [seeds of one experiment](viewer.md#seeds) and were evaluated at the same training step with the same settings. `n` counts them, `std` is their sample standard deviation, and `low` and `high` are the ends of a 95% Student t interval of the mean. With few seeds that interval is wide, and for a rate it can pass 100%. Each setting that differs between rows of one method gets a column. Settings of the machine, such as `runtime.device`, are named under the table instead.
 
 A single run has no interval over seeds, so most of its rows show a dash. The `success_rate` and `success_rate_unsolved` of `plan` are the exception. Their `low` and `high` are the Wilson interval over the episodes planned, and a line under the table says what it covers.
 

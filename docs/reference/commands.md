@@ -334,8 +334,8 @@ Usage:
     jepa-playground results --paired runs/a/result-plan.json runs/b/result-plan.json
 
 The second reads the results of snapshots, which eval writes with checkpoint=, and has a row per training step: the mean
-over the seeds measured at that step, with n saying how many. Without max_steps there is a row per epoch instead, at the
-mean step of its seeds. The result of a finished run given with them is in a row of its own, marked (final).
+over the seeds measured at that step, with n saying how many. The result of a finished run given with them is in a row
+of its own, marked (final).
 
 The third compares two planning results from the same starts, episode by episode, in place of the table.
 
