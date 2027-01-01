@@ -75,17 +75,9 @@ def build_model(config: dict[str, Any]) -> VJEPA2AC:
 def build(
     config: dict[str, Any], device: torch.device, phase: str | None = None
 ) -> tuple[VJEPA2AC, torch.optim.Optimizer, torch.utils.data.DataLoader]:
-    """Builds the model, the predictor's optimiser and the loader of toy windows.
+    """Builds the model, the predictor's optimiser and the loader of toy windows [B, T, 3, H, W].
 
-    Args:
-        config: config dict loaded from a yaml file.
-        device: where the model lives.
-        phase: unused; V-JEPA 2-AC trains in one phase.
-
-    Returns:
-        (model, optimizer, loader). The optimiser's param groups have no learning rate or weight
-        decay set yet; the training loop sets both every step. The loader yields a `views.Batch` of windows
-        [B, T, 3, H, W], whose conditioning is the action and then the state of each frame but the last, [B, T - 1, 4].
+    The conditioning of a batch is the action and then the state of each frame but the last, [B, T - 1, 4].
     """
 
     model = build_model(config).to(device)
@@ -304,6 +296,3 @@ variants.register(
         train=train,
     ),
 )
-
-if __name__ == "__main__":
-    training.main(__doc__)

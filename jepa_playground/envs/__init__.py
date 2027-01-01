@@ -95,7 +95,7 @@ ENVS = {
 }
 # the extra that installs each package an environment may lack.
 EXTRAS = {
-    **dict.fromkeys(("cv2", "gymnasium", "pygame", "pymunk", "shapely"), "envs"),
+    **dict.fromkeys(("cv2", "gymnasium", "pygame", "pymunk"), "envs"),
     **dict.fromkeys(("dm_control", "mujoco", "ogbench"), "mujoco"),
 }
 

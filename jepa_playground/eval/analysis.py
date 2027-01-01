@@ -34,14 +34,11 @@ FILE = "analysis.json"
 
 def analyse(
     columns: dict[str, Tensor],
-    column: str,
-    names: tuple[str, ...],
+    env: envs.Env,
     ridge: float,
     frames: int,
     stride: int,
     goal_offset: int,
-    factor_names: tuple[str, ...] = (),
-    angles: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Fits on train frames and scores on test frames, but effective rank, neighbourhoods and PCA read both.
 
@@ -49,18 +46,16 @@ def analyse(
 
     Args:
         columns: output of `latents.run_latents`.
-        column: the state column.
-        names: one per state entry. Falls back to "<column>_<i>" if the count is wrong.
+        env: names the state column and its entries, and which of them are factors and angles. If the count of names
+            is wrong, each is "<column>_<i>" and none is a factor or an angle. A factor that does not vary on the
+            train or on the test frames is left out with a warning. The probe fits the sine and cosine of an angle
+            and scores them together, since its number jumps at a whole turn.
         frames: max test frames to return, taken at a fixed stride so episodes stay in order.
         stride: rows per model step, for the dynamics metrics.
         goal_offset: how many rows before a goal `dynamics.distance_alignment` looks.
-        factor_names: the state entries that `factors.match` and `geometry.neighbourhoods` read. One that does not
-            vary on the train or on the test frames is left out with a warning.
-        angles: those of names that are angles in radians. The probe fits the sine and cosine of one and scores
-            them together, since its number jumps at a whole turn.
 
     Returns:
-        "column", "names", "r2" (per name, None if constant), "metrics" ("r2" mean, "r2_<name>", "matched_pearson"
+        "names", "r2" (per name, None if constant), "metrics" ("r2" mean, "r2_<name>", "matched_pearson"
         mean, "effective_rank", "top3_variance", "distance_alignment", "linear_dynamics_r2", "inverse_dynamics_r2",
         "straightness", "smoothness", "gaussian_distance", "isotropy", "trustworthiness", "continuity"; a metric of
         `factors`, `dynamics` or `geometry` is left out where it cannot be computed, the action ones without an
@@ -72,6 +67,7 @@ def analyse(
         ValueError: if every state entry is constant on the test frames.
     """
 
+    column, names, factor_names, angles = env.state_column, env.state_names, env.factors, env.angles
     features, test, state = columns["latents"], columns["test"], columns[column].float()
     if len(names) != state.size(1):
         names = tuple(f"{column}_{index}" for index in range(state.size(1)))
@@ -120,7 +116,6 @@ def analyse(
         found["trustworthiness"], found["continuity"] = geometry.neighbourhoods(features, truth, wraps, episode)
     metrics |= {key: value for key, value in found.items() if not math.isnan(value)}
     return {
-        "column": column,
         "names": list(names),
         "r2": scores,
         "metrics": metrics,
@@ -141,9 +136,7 @@ def probe_by_horizon(
     model: WorldModel,
     windows: EpisodeDataset,
     columns: dict[str, Tensor],
-    column: str,
-    names: tuple[str, ...],
-    angles: tuple[str, ...],
+    env: envs.Env,
     horizons: tuple[int, ...],
     ridge: float,
     count: int,
@@ -155,9 +148,7 @@ def probe_by_horizon(
     Args:
         windows: windows of max(horizons) + 1 steps, model.action_block rows apart, from test episodes.
         columns: output of `latents.run_latents`; the probe is fitted on its rows not marked "test".
-        column: the state column.
-        names: one per state entry.
-        angles: those of names that are angles in radians, fitted and scored as in `analyse`.
+        env: names the state column, its entries and their angles, fitted and scored as in `analyse`.
         horizons: how many actions to roll out from a window's first frame before reading the state.
         count: max windows to draw, by seed.
 
@@ -185,6 +176,7 @@ def probe_by_horizon(
     # each window's rolled-out latents by horizon, then its true ones.
     scored = torch.cat([predicted[:, [h - 1 for h in horizons]], seen[:, 1:]], dim=1).flatten(0, 1)
     scored = scored.reshape(len(scored), -1, scored.size(-1)).mean(dim=1).float().cpu()
+    column, names, angles = env.state_column, env.state_names, env.angles
     state = factors.state_coordinates(columns[column].float(), names, angles)  # [F, K, 2]
     train = state[~test]
     features = torch.cat([columns["latents"][~test], scored])
@@ -290,17 +282,7 @@ def run_analysis(
         settings["stride"] = model.action_block
     if not isinstance(settings["stride"], int):
         raise ValueError(f"stride is {settings['stride']!r}; give a whole number of rows, such as stride=5.")
-    document = analyse(
-        columns,
-        env.state_column,
-        env.state_names,
-        settings["ridge"],
-        settings["frames"],
-        settings["stride"],
-        settings["goal_offset"],
-        env.factors,
-        env.angles,
-    )
+    document = analyse(columns, env, *(settings[key] for key in ("ridge", "frames", "stride", "goal_offset")))
 
     kept, test_episodes = sorted(set(horizons)), columns["episode"][columns["test"]].unique()
     while kept:
@@ -312,19 +294,8 @@ def run_analysis(
         left_out = ", ".join(map(str, dropped))
         logger.warning(f"leaving out horizons {left_out}: no test episode is long enough to roll out that many steps")
     if kept:
-        found = probe_by_horizon(
-            model,
-            windows,
-            columns,
-            env.state_column,
-            env.state_names,
-            env.angles,
-            tuple(kept),
-            settings["ridge"],
-            settings["windows"],
-            settings["seed"],
-            device,
-        )
+        ridge, count, seed = settings["ridge"], settings["windows"], settings["seed"]
+        found = probe_by_horizon(model, windows, columns, env, tuple(kept), ridge, count, seed, device)
         for horizon, (score, drop) in found.items():
             if not math.isnan(score):
                 document["metrics"] |= {f"rollout_r2_h{horizon}": score, f"rollout_r2_drop_h{horizon}": drop}

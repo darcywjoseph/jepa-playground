@@ -161,8 +161,8 @@ def test_features_of_a_video_run_are_its_target_encoders_on_the_last_phases_clip
         return forward(self, x, *args, **kwargs)
 
     monkeypatch.setattr(encoder.VisionTransformer, "forward", recording_forward)
-    train, train_labels = features.run_features(video_run_dir, "train", CPU)
-    test, _ = features.run_features(video_run_dir, "test", CPU)
+    (train, train_labels), _ = features.run_features(video_run_dir, "train", CPU)
+    (test, _), _ = features.run_features(video_run_dir, "test", CPU)
 
     assert train.shape == (33, TINY_VIDEO_MODEL["embedding_dimension"]) and test.shape[0] == 7
     assert train_labels.shape == (33,)

@@ -133,7 +133,3 @@ def main() -> None:
     except (ImportError, ValueError) as error:
         parser.error(str(error))
     print(f"saved {args.destination}")
-
-
-if __name__ == "__main__":
-    main()

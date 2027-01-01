@@ -57,8 +57,7 @@ def collect(
     A row holds what was seen before a step and the action then taken: "pixels", "action", the environment's state
     column, "proprio" if the environment reports it, and "seed", which resets the environment to the same layout. The
     last row of an episode holds what its last action led to, the goal if it was reached, and NaN for the action.
-    A dataset is continued only with the settings it was begun with, which it keeps. One collected before it kept
-    them, or before that last row existed, is not continued.
+    A dataset is continued only with the settings it was begun with, which it keeps.
 
     Args:
         out: The Lance dataset, created if missing.
@@ -132,7 +131,7 @@ def play_episodes(
         column = entry.state_column
         options = None if entry.goal_state is None else {"goal_state": np.array(entry.goal_state)}
         seen = [
-            _state(column, *single.reset(seed=seed, options=options))
+            _state(column, single.reset(seed=seed, options=options)[1])
             for single, seed in zip(env.envs, seeds, strict=True)
         ]
 
@@ -148,8 +147,8 @@ def play_episodes(
                 if success[index]:
                     continue
                 add_row(index, actions[index])
-                observation, _, success[index], _, info = single.step(actions[index])
-                seen[index] = _state(column, observation, info)
+                _, _, success[index], _, info = single.step(actions[index])
+                seen[index] = _state(column, info)
             if success.all():
                 break
         for index in range(len(seeds)):
@@ -160,13 +159,10 @@ def play_episodes(
     return list(zip(episodes, success.tolist(), strict=True))
 
 
-def _state(column: str, observation: Any, info: dict[str, Any]) -> dict[str, np.ndarray]:
-    """Returns the state column and "proprio", float32, from the observation if it names its parts, else the info."""
+def _state(column: str, info: dict[str, Any]) -> dict[str, np.ndarray]:
+    """Returns the state column of an info and "proprio" if it has one, float32."""
 
-    source = observation if isinstance(observation, dict) else info
-    return {
-        key: np.asarray(source[key], dtype=np.float32) for key in (column, "proprio") if key == column or key in source
-    }
+    return {key: np.asarray(info[key], dtype=np.float32) for key in (column, "proprio") if key == column or key in info}
 
 
 def _count_collected(out: pathlib.Path, seed: int, note: str) -> int:
@@ -181,9 +177,7 @@ def _count_collected(out: pathlib.Path, seed: int, note: str) -> int:
         return 0
     if missing := {"episode_idx", "seed"} - set(dataset.schema.names):
         raise ValueError(f"{out} was not made by this command: it has no column {sorted(missing)}")
-    if (found := note_of(dataset)) is None:
-        raise ValueError(f"{out} was collected by an older version and cannot be continued: give another out")
-    held, given = json.loads(found), json.loads(note)
+    held, given = json.loads(note_of(dataset) or "{}"), json.loads(note)
     if held != given:
         differing = (key for key in sorted({*held, *given}) if held.get(key) != given.get(key))
         differs = "; ".join(f"{key}={held.get(key)}, not {given.get(key)}" for key in differing)
@@ -294,7 +288,3 @@ def main() -> None:
     except (FileNotFoundError, ImportError, ValueError) as error:
         parser.error(str(error))
     print(f"saved {out}")
-
-
-if __name__ == "__main__":
-    main()

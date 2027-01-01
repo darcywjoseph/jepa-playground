@@ -154,11 +154,7 @@ def adamw_options(device: torch.device) -> dict[str, Any]:
 
 
 def synchronize(device: torch.device) -> None:
-    """Waits until all work queued on the device has finished. Does nothing on CPU, which runs eagerly.
-
-    Args:
-        device: the device whose queue to wait on.
-    """
+    """Waits until all work queued on the device has finished. Does nothing on CPU, which runs eagerly."""
 
     if device.type == "cuda":
         torch.cuda.synchronize(device)
@@ -170,9 +166,6 @@ def reset_peak_memory(device: torch.device) -> None:
     """Starts a new peak-memory measurement, read later with `peak_memory_bytes`.
 
     Only CUDA keeps a peak counter. On MPS and CPU this does nothing.
-
-    Args:
-        device: the device to measure.
     """
 
     if device.type == "cuda":
@@ -181,9 +174,6 @@ def reset_peak_memory(device: torch.device) -> None:
 
 def peak_memory_bytes(device: torch.device) -> int | None:
     """Returns the device memory in use at its highest since `reset_peak_memory`, as well as the device can tell.
-
-    Args:
-        device: the device to measure.
 
     Returns:
         On CUDA, the peak memory allocated by tensors. On MPS, which has no peak counter, the memory the Metal
@@ -202,12 +192,6 @@ def device_name(device: torch.device) -> str:
     """Returns a human-readable name for the hardware behind the device, e.g. "NVIDIA H100" or "Apple M5".
 
     Never raises: when the chip name cannot be read it falls back to the processor or machine type.
-
-    Args:
-        device: the device in use. CUDA gives the GPU name; MPS and CPU give the chip name.
-
-    Returns:
-        A non-empty name.
     """
 
     if device.type == "cuda":

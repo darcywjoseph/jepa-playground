@@ -117,32 +117,14 @@ def make_setup(config: dict[str, Any], phase: str | None, device: torch.device, 
     return Setup(step, batch_size, optimizer, model, lambda: module.build(config, CPU, phase)[2])
 
 
-def resolve_variant(config: dict[str, Any], phase: str | None) -> str:
-    """Returns the config's variant after checking that it is known and that phase fits the config.
-
-    Args:
-        config: a loaded config.
-        phase: the phase to measure. Required for a config with `phases` (V-JEPA 2), refused for any other.
-
-    Returns:
-        The variant name, one variants.method knows.
-
-    Raises:
-        ValueError: if the variant key is missing or unknown, or phase is missing, unwanted or unknown.
-    """
-
-    variants.method(config)
-    variant = config["variant"]
+def check_phase(config: dict[str, Any], phase: str | None) -> None:
+    """Raises ValueError unless phase is one of the config's phases, or None for a config without any."""
 
     phases = config.get("phases")
     if phases is None and phase is not None:
-        raise ValueError(f"--phase {phase} was given, but this {variant} config has no phases. Leave --phase out.")
-    if phases is not None and phase is None:
-        raise ValueError(f"This {variant} config trains in phases. Pass --phase with one of: {', '.join(phases)}.")
+        raise ValueError(f"--phase {phase} was given, but this config has no phases. Leave --phase out.")
     if phases is not None and phase not in phases:
-        raise ValueError(f"--phase {phase} is not in the config. Phases: {', '.join(phases)}.")
-
-    return variant
+        raise ValueError(f"This config trains in phases. Pass --phase with one of: {', '.join(phases)}.")
 
 
 def time_model_steps(
@@ -233,23 +215,21 @@ def time_log_steps(
     def stop(*_: Any) -> None:
         raise UntimedStep
 
-    held_out_inputs = training.held_out_inputs
-
-    def enough_inputs(config: dict[str, Any], load_split: Any, count: int, phase: str | None = None) -> torch.Tensor:
-        found = held_out_inputs(config, load_split, count, phase)
-        return found[torch.arange(count) % len(found)]
-
     config = copy.deepcopy(config)
     config["data"]["fake_data"] = True
     config["logging"].update(log_every=2, diagnostics_every=4, media_every=None)
     disabled = logging.root.manager.disable
     # train takes only a config, so patching is the only way into its loop. The real total_steps raises when the
     # dataset is smaller than a batch, and fake data can be. The extra step is never run: a run's last step runs the
-    # diagnostics, and here it would be one of the plain ones.
+    # diagnostics, and here it would be one of the plain ones. Fake data can have fewer inputs than the diagnostics
+    # want, and then `visualize.spread` repeats them.
     with (
         tempfile.TemporaryDirectory() as directory,
         mock.patch.multiple(
-            training, steps=timed_steps, total_steps=lambda *_, **__: total + 1, held_out_inputs=enough_inputs
+            training,
+            steps=timed_steps,
+            total_steps=lambda *_, **__: total + 1,
+            collapse_count=lambda available, wanted: wanted,
         ),
         contextlib.suppress(UntimedStep),
         register_optimizer_step_pre_hook(stop) as untimed,
@@ -324,10 +304,11 @@ def run_bench(
         for a config without logging.diagnostics_every or with it null.
 
     Raises:
-        ValueError: if the variant or phase is wrong (see resolve_variant).
+        ValueError: if the variant is unknown or the phase is wrong.
     """
 
-    variant = resolve_variant(config, phase)
+    check_phase(config, phase)
+    variant = config["variant"]
     device = runtime.pick_device(config["runtime"]["device"])
     settings = runtime.setup(device, config["runtime"])
     meta = run.run_metadata(device, settings)
@@ -480,7 +461,7 @@ def main() -> None:
     try:
         config = load_config(args.config, args.overrides)
         training.resolve(config)
-        resolve_variant(config, args.phase)
+        check_phase(config, args.phase)
         training.check(config, args.overrides)
     except (OSError, ValueError, RuntimeError) as error:
         parser.error(str(error))
@@ -494,7 +475,3 @@ def main() -> None:
     if args.out is not None:
         run.write_result(result, args.out)
         print(f"wrote {args.out}")
-
-
-if __name__ == "__main__":
-    main()

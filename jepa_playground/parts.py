@@ -140,7 +140,3 @@ def main() -> None:
     if not keys:
         parser.error(f"no config key named {name!r} picks a part. Choose one of: {', '.join(REGISTRIES)}.")
     print("\n\n".join([textwrap.fill(NOTE, WIDTH), *("\n".join(describe(key)) for key in keys)]))
-
-
-if __name__ == "__main__":
-    main()

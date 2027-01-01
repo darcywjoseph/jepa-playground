@@ -4,12 +4,10 @@ import math
 
 import torch
 from torch import Tensor
-from torch.nn import functional as F
 
 from jepa_playground import regularizers
 from jepa_playground.eval.factors import coordinates
 
-DIRECTIONS = 1024
 NEIGHBOURS = 10
 EPISODE_FRAMES = 5
 
@@ -31,10 +29,9 @@ def gaussian_distance(latents: Tensor) -> float:
         0 for a standard normal, 0.40 for latents collapsed to 0. NaN without a row.
     """
 
-    directions = torch.randn(latents.size(1), DIRECTIONS, generator=torch.Generator().manual_seed(0))
-    projections = latents.float() @ F.normalize(directions, dim=0)
-    # a few directions at a time, as the statistic holds 17 numbers for each projection.
-    return float(torch.cat([regularizers.epps_pulley(part) for part in projections.split(64, dim=1)]).mean())
+    # 1024 directions, 64 at a time, as the statistic holds 17 numbers for each projection.
+    parts = [regularizers.sigreg(latents, step, num_slices=64) for step in range(16)]
+    return float(torch.stack(parts).mean() / len(latents))
 
 
 def isotropy(latents: Tensor) -> float:

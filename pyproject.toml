@@ -70,7 +70,6 @@ dev = [
 
 [tool.ruff]
 line-length = 120
-extend-exclude = ["reference"]
 target-version = "py311"
 
 [tool.ruff.lint]

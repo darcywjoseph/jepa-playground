@@ -62,7 +62,3 @@ def main() -> None:
         "To train it on CIFAR-10, which downloads on first use:\n\n"
         f"  {train} data.fake_data=false data.num_workers=4 optimization.epochs=100 run.name={name}_cifar10"
     )
-
-
-if __name__ == "__main__":
-    main()

@@ -148,11 +148,9 @@ def plan_episodes(
         for index, single in enumerate(env.envs):
             # a finished environment is left alone: Gymnasium refuses to step it before a reset.
             if not success[index]:
-                observation, _, success[index], _, info = single.step(actions[index])
+                _, _, success[index], _, info = single.step(actions[index])
                 if proprio is not None:
-                    # PushT reports it in the observation, TwoRoom and the toy world in the info.
-                    source = observation if isinstance(observation, dict) else info
-                    proprio[index] = np.asarray(source["proprio"], dtype=np.float32)
+                    proprio[index] = np.asarray(info["proprio"], dtype=np.float32)
         frames = np.stack(env.render())
     env.close()
     log(settings["eval_budget"], [])

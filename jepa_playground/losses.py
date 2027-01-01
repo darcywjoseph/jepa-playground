@@ -12,19 +12,13 @@ class Comparison(NamedTuple):
 
     Attributes:
         target: the embeddings the targets are made of, [B, ..., P], detached and in float32.
-        normalized_target: what the loss compares a prediction with, of the same shape; None if that is target.
+        compared: the target normalised, which the loss compares a prediction with, of the same shape.
         prediction_loss: maps predictions at every position, of the same shape, to the method's prediction loss.
     """
 
     target: torch.Tensor
-    normalized_target: torch.Tensor | None
+    compared: torch.Tensor
     prediction_loss: Callable[[torch.Tensor], torch.Tensor]
-
-    @property
-    def compared(self) -> torch.Tensor:
-        """What the loss compares a prediction with."""
-
-        return self.target if self.normalized_target is None else self.normalized_target
 
 
 def comparison(
@@ -35,11 +29,7 @@ def comparison(
     """Returns what a step compared. prediction_loss takes predictions and what they are compared with, in float32."""
 
     compared = normalized_target.detach().float()
-    return Comparison(
-        target.detach().float(),
-        None if normalized_target is target else compared,
-        lambda prediction: prediction_loss(prediction, compared),
-    )
+    return Comparison(target.detach().float(), compared, lambda prediction: prediction_loss(prediction, compared))
 
 
 def smooth_l1(prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:

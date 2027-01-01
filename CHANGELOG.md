@@ -46,6 +46,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   new one. The viewer shows the true and the predicted angle within one turn, from 0 to 2π.
 - An environment of your own in `jepa_playground.envs.ENVS` no longer takes `at_goal`. Give its class a method
   `_at_goal` that returns whether it is at its goal.
+- The observation of PushT is its state, 7 numbers, and the info holds `state` and `proprio`. The observation was a
+  dictionary of the two, and the info was empty. An environment of your own gives its state column, and `proprio` if it
+  has one, in the info too, because `collect` and `eval <run> plan` no longer look for them in the observation.
+- `analysis.json` no longer has `column`, the name of the state column.
+- `python -m` on the module of a command or a method, such as `python -m jepa_playground.eval runs/x`, now does nothing
+  and prints no error. Use the `jepa-playground` command, such as `jepa-playground eval runs/x`. `training.main` takes no
+  description, so a train module of your own that ends in `training.main(__doc__)` stops with an error under `python -m`.
+  Train it with `jepa-playground train <config>`.
 
 ### Added
 

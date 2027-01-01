@@ -98,7 +98,7 @@ def test_a_push_moves_the_t_as_far_and_turns_it_as_much_as_in_stable_worldmodel(
         observation = env.step(np.array([0.4, 0.0], dtype=np.float32))[0]
 
     reached = [340.90593002, 290.0, 394.37795821, 294.47126572, 1.06770243, 148.68489075, 0.0]
-    assert observation["state"] == pytest.approx(reached, abs=1e-6)
+    assert observation == pytest.approx(reached, abs=1e-6)
 
 
 def test_a_pusht_frame_shows_the_agent_the_t_and_the_outline_where_the_state_has_them() -> None:

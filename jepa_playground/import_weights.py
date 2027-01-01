@@ -42,7 +42,3 @@ def main() -> None:
     step = next((int(count) for name, count in weights.items() if name.endswith("num_batches_tracked")), None)
     run.save_checkpoint(path, {"model": weights, "epoch": None, "step": step, "config": config})
     print(f"saved {path / 'ckpt.pt'}")
-
-
-if __name__ == "__main__":
-    main()

@@ -114,10 +114,6 @@ def specification(name: str, env: Any) -> str:
 
     space = env.action_space
     [low], [high] = np.unique(space.low), np.unique(space.high)
-    if isinstance(observation, dict):
-        observed = ", ".join(f"`{key}` {shape(value)}" for key, value in observation.items())
-    else:
-        observed = shape(observation)
     stored_keys = dict.fromkeys((entry.state_column, "proprio"))
     height, width, _ = columns["pixels"].shape
     stored = ", ".join(f"`{key}` {shape(columns[key])}" for key in stored_keys if key in columns)
@@ -131,7 +127,7 @@ def specification(name: str, env: Any) -> str:
     rows = {
         "Action space": f"{shape(space)}, each from {low:g} to {high:g}",
         "Action": facts.action(env),
-        "Observation": observed,
+        "Observation": shape(observation),
         "State in a collected episode": stored,
         "Named factors of variation": ", ".join(factors),
         "Image": f"{width} x {height} pixels, RGB",

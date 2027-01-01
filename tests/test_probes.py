@@ -142,9 +142,11 @@ def test_cli_counts_the_classes_of_the_data_when_training_never_sees_the_last(
 ) -> None:
     read = features.run_features
 
-    def without_last_class(run_dir: pathlib.Path, split: str, *args: Any) -> tuple[torch.Tensor, torch.Tensor]:
-        found, labels = read(run_dir, split, *args)
-        return found, labels.clamp(max=CLASSES - 2) if split == "train" else labels
+    def without_last_class(
+        run_dir: pathlib.Path, split: str, *args: Any
+    ) -> tuple[tuple[torch.Tensor, torch.Tensor], int]:
+        (found, labels), classes = read(run_dir, split, *args)
+        return (found, labels.clamp(max=CLASSES - 2) if split == "train" else labels), classes
 
     monkeypatch.setattr(features, "run_features", without_last_class)
     run_cli(monkeypatch, eval_cli.main, str(run_dir), "probe=knn", "--device", "cpu")
