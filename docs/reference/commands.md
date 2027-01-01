@@ -264,16 +264,18 @@ Usage:
     jepa-playground bench <config.yaml> [section.key=value ...] [--phase NAME] [--out file.json]
 
 Model step:
-    One fixed batch of fake data, reused for every step, so no data loading is timed.
+    The method's own training loop runs on fake data, and making a batch is not timed. Every fourth step has a new
+    batch, because the time and memory of a step depend on the masks drawn for it. The first step on a batch can be
+    slower and is left out. The model step is timed on one of the other three, which neither logs nor runs the
+    diagnostics. A long run draws more masks, so it can need more memory.
 
 Log step:
-    The extra time of a step that logs. The method's own training loop runs on the fixed batch, logging every second
-    step, and each log step is compared with the plain step after it. A p10 below 0 means the noise is larger than
-    the cost.
+    The extra time of a step that logs, compared with the plain step after it, on the same batch. A p10 below 0 means
+    the noise is larger than the cost.
 
 Diagnostics:
-    The extra time of a step that also runs the diagnostics. Every second log step does, and each is compared with
-    the log step after it. Fake inputs are repeated up to the number a run measures if its data holds out enough.
+    The extra time of a step that also runs the diagnostics, compared with the step before it that logs, on the same
+    batch. Fake inputs are repeated up to the number a run measures if its data holds out enough.
 
     The shares of training assume the config's logging.log_every and logging.diagnostics_every. They leave out
     waiting for data, checkpoints, the kNN check and the images of logging.media_every. What the diagnostics measure,
@@ -291,8 +293,9 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  --warmup WARMUP       untimed steps before timing (default 10)
-  --steps STEPS         timed model steps, and training loop steps (default 30)
+  --warmup WARMUP       untimed steps before timing, rounded up to a multiple of 4 (default 12)
+  --steps STEPS         timed steps, rounded up to a multiple of 4; each figure comes from a
+                        quarter of them (default 32)
   --data-batches DATA_BATCHES
                         data batches to time; 0 skips the data half (default 20)
   --phase PHASE         the V-JEPA 2 phase to measure, e.g. pretrain or cooldown

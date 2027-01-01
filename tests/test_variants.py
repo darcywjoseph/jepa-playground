@@ -18,7 +18,7 @@ def test_a_shipped_variant_builds_steps_and_encodes(variant: str, tmp_path: path
     config = tiny_config(variant, tmp_path)
     module = variants.method(config)
     model, optimizer, loader, *_ = module.build(config, CPU, variants.final_phase(config))
-    batch, batch_size = bench.fixed_batch(loader)
+    batch, batch_size = bench.draw_batch(loader)
 
     losses = module.training_step(model, batch, 0)
     tokens = model.encode(batch[0])

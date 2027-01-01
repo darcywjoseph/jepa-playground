@@ -8,6 +8,7 @@ import re
 import time
 from typing import Any
 
+import numpy as np
 import pytest
 import torch
 
@@ -25,10 +26,7 @@ from tests.test_train_smoke import (
     TINY_VIDEO_MODEL,
     VJEPA2_CONFIG,
     VJEPA_CONFIG,
-    assert_trained_with_ema,
-    clone_state,
     record_collapse_inputs,
-    same_state,
 )
 
 CPU = torch.device("cpu")
@@ -39,7 +37,6 @@ METRICS = {
     "model_samples_per_second",
     "parameters_trainable",
     "parameters_total",
-    "loop_step_ms_median",
     "log_step_extra_ms_median",
     "log_step_extra_ms_p10",
     "log_step_extra_ms_p90",
@@ -109,38 +106,28 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     return now
 
 
-def test_warmup_steps_run_but_are_not_timed(clock: list[float]) -> None:
-    calls: list[int] = []
-
-    def step() -> None:
-        calls.append(len(calls))
-        if len(calls) <= 3:
-            clock[0] += 0.05
-
-    seconds, memory = bench.time_model_steps(step, warmup=3, steps=4, device=CPU)
-
-    assert len(calls) == 7
-    assert seconds == [0.0] * 4
-    assert memory is None
-
-
-def test_each_timed_step_includes_the_device_work_it_queued(
-    monkeypatch: pytest.MonkeyPatch, clock: list[float]
+def test_each_timed_step_includes_the_device_work_it_queued_and_none_of_the_warmup(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, clock: list[float]
 ) -> None:
-    """A fake asynchronous device: a step only queues 10 ms of work, which runs when the device is synchronised."""
+    """A fake asynchronous device: a step only queues its work, which runs when the device is synchronised."""
 
     queued: list[float] = []
+    optimize = training.optimize
+
+    def queue(*args: Any, **kwargs: Any) -> Any:
+        queued.append(0.05 if args[4] <= 4 else 0.01)
+        return optimize(*args, **kwargs)
 
     def synchronize(device: torch.device) -> None:
         while queued:
             clock[0] += queued.pop()
 
+    monkeypatch.setattr(training, "optimize", queue)
     monkeypatch.setattr(runtime, "synchronize", synchronize)
 
-    seconds, _ = bench.time_model_steps(lambda: queued.append(0.01), warmup=5, steps=3, device=CPU)
+    seconds, *_ = bench.time_steps(tiny_config("ijepa", tmp_path), None, warmup=4, steps=8, device=CPU)
 
-    # the step's own work, and none of the 50 ms the warmup queued
-    assert seconds == pytest.approx([0.01] * 3)
+    assert seconds == pytest.approx(np.full((2, 4), 0.01))
 
 
 class SlowStart(torch.utils.data.Dataset):
@@ -241,7 +228,7 @@ def test_bench_result_reports_every_metric_and_round_trips_through_json(
     assert result["meta"]["bottleneck"] == ("data" if slower_data else "model")
     assert result["meta"]["device"] == "cpu"
     assert (result["meta"]["runtime"]["amp"], result["meta"]["runtime"]["compile"]) == ("none", False)
-    assert (result["meta"]["warmup"], result["meta"]["steps"]) == (1, 2)
+    assert (result["meta"]["warmup"], result["meta"]["steps"]) == (4, 4)
     assert not (tmp_path / "no-data").exists()
     assert not (tmp_path / "runs").exists()
 
@@ -262,20 +249,35 @@ def test_the_costs_of_logging_and_of_the_diagnostics_are_what_the_methods_own_lo
 
         return slow
 
-    monkeypatch.setattr(training, "optimize", taking(0.1, training.optimize))
+    batches: list[Any] = []
+    optimize = training.optimize
+
+    def slower_on_each_new_batch(*args: Any, **kwargs: Any) -> Any:
+        """Takes 0.1 s on the first batch, 0.2 s on the second and so on, and 10 s more the first time it sees one."""
+
+        if not any(args[3] is batch for batch in batches):
+            batches.append(args[3])
+            clock[0] += 10
+        clock[0] += 0.1 * len(batches)
+        return optimize(*args, **kwargs)
+
+    monkeypatch.setattr(training, "optimize", slower_on_each_new_batch)
     monkeypatch.setattr(run, "log", taking(0.25, run.log))
     config = tiny_config(variant, tmp_path / "no-data")
     monkeypatch.setattr(diagnostics, "collapse_metrics", taking(0.5, diagnostics.collapse_metrics))
     config["logging"].update(log_every=5, diagnostics_every=10)
     collapse = 750
 
-    metrics = bench.run_bench(config, phase, warmup=1, steps=3, data_batches=0)["metrics"]
+    metrics = bench.run_bench(config, phase, warmup=1, steps=12, data_batches=0)["metrics"]
 
-    assert metrics["model_step_ms_median"] == pytest.approx(100)
-    assert metrics["loop_step_ms_median"] == pytest.approx(100)
-    assert metrics["log_step_extra_ms_median"] == pytest.approx(250)
-    assert metrics["diagnostics_extra_ms_median"] == pytest.approx(collapse)
-    ten_steps = 10 * 100 + 2 * 250 + collapse
+    # the warmup has the first batch, and the timed steps the next three.
+    assert metrics["model_step_ms_median"] == pytest.approx(300)
+    samples = {"lejepa": 4 * 4, "vjepa2_ac": 2}.get(variant, 4)  # LeJEPA's are the 4 views of each image
+    assert metrics["model_samples_per_second"] == pytest.approx(samples / 0.3)
+    for end in ("p10", "median", "p90"):
+        assert metrics[f"log_step_extra_ms_{end}"] == pytest.approx(250)
+        assert metrics[f"diagnostics_extra_ms_{end}"] == pytest.approx(collapse)
+    ten_steps = 10 * 300 + 2 * 250 + collapse
     assert metrics["log_step_share"] == pytest.approx(2 * 250 / ten_steps)
     assert metrics["diagnostics_share"] == pytest.approx(collapse / ten_steps)
 
@@ -286,25 +288,29 @@ def test_the_diagnostics_are_timed_on_as_many_inputs_as_a_run_on_real_data_measu
 ) -> None:
     measured = record_collapse_inputs(monkeypatch)
 
-    bench.time_log_steps(tiny_config(variant, tmp_path / "no-data"), phase, warmup=0, steps=4, device=CPU)
+    bench.time_steps(tiny_config(variant, tmp_path / "no-data"), phase, warmup=0, steps=4, device=CPU)
 
     [(inputs, width)] = measured
     assert len(inputs) == 2 * width
 
 
-def test_a_config_with_its_diagnostics_off_has_no_diagnostics_cost(tmp_path: pathlib.Path) -> None:
+def test_a_config_with_its_diagnostics_off_is_timed_without_them(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    measured = record_collapse_inputs(monkeypatch)
     config = tiny_config("vjepa2_ac", tmp_path / "no-data")
     config["logging"]["diagnostics_every"] = None
 
     result = bench.run_bench(config, warmup=1, steps=1, data_batches=0)
 
     assert "log_step_share" in result["metrics"]
+    assert measured == []
     assert not [name for name in result["metrics"] if name.startswith("diagnostics")]
     assert re.search(r"^diagnostics not measured", bench.summary(result), re.MULTILINE)
 
 
 @pytest.mark.parametrize("shared_optimize", [True, False])
-def test_a_method_with_its_own_training_loop_is_stopped_and_its_log_step_not_measured(
+def test_a_method_with_its_own_training_loop_is_stopped_and_told_to_loop_over_training_steps(
     shared_optimize: bool, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     trained: list[int] = []
@@ -324,27 +330,22 @@ def test_a_method_with_its_own_training_loop_is_stopped_and_its_log_step_not_mea
     monkeypatch.setitem(variants.METHODS, "own", dataclasses.replace(variants.METHODS["ijepa"], train=train))
     config = {**tiny_config("ijepa", tmp_path / "no-data"), "variant": "own"}
 
-    result = bench.run_bench(config, warmup=1, steps=2, data_batches=0)
-
+    with pytest.raises(ValueError, match=r"variant 'own' has no train that loops over training\.steps"):
+        bench.run_bench(config, warmup=1, steps=2, data_batches=0)
     assert trained == []
-    assert "log_step_share" not in result["metrics"]
-    assert "log step    not measured (it needs " in bench.summary(result)
 
     train(config)
     assert trained == [0, 1, 2, 3, 4], "bench still stops training after it has returned"
 
 
-def test_a_pretrain_phase_that_training_skips_is_reported_as_skipped(tmp_path: pathlib.Path) -> None:
+@pytest.mark.parametrize("phase", ["pretrain", "cooldown"])
+def test_either_phase_is_timed_when_training_would_skip_the_pretrain_phase(phase: str, tmp_path: pathlib.Path) -> None:
     config = tiny_config("vjepa2", tmp_path / "no-data")
     model = variants.method(config).build(config, CPU, "pretrain")[0]
     config["pretrain_checkpoint"] = str(tmp_path / "ckpt-pretrain.pt")
     torch.save({"model": model.state_dict()}, config["pretrain_checkpoint"])
 
-    skipped = bench.run_bench(config, "pretrain", warmup=1, steps=2, data_batches=0)
-    trained = bench.run_bench(config, "cooldown", warmup=1, steps=2, data_batches=0)
-
-    assert "not measured (pretrain_checkpoint is set, so training skips the pretrain phase)" in bench.summary(skipped)
-    assert "log_step_share" in trained["metrics"]
+    assert "log_step_share" in bench.run_bench(config, phase, warmup=1, steps=2, data_batches=0)["metrics"]
 
 
 @pytest.mark.parametrize(
@@ -373,20 +374,6 @@ def test_the_model_half_never_builds_the_real_dataset(
     assert not (tmp_path / "no-data").exists()
 
 
-@pytest.mark.parametrize(("variant", "phase"), [("ijepa", None), ("vjepa", None), ("vjepa2", "cooldown")])
-def test_a_step_trains_the_model_and_moves_the_ema_target(
-    variant: str, phase: str | None, tmp_path: pathlib.Path
-) -> None:
-    config = tiny_config(variant, tmp_path)
-    setup = bench.make_setup(config, phase, CPU, runtime.setup(CPU, config["runtime"]))
-    model = setup.model
-    start = clone_state(model)
-
-    bench.time_model_steps(setup.step, warmup=0, steps=2, device=CPU)
-
-    assert_trained_with_ema(model, start, clone_state(model))
-
-
 @pytest.mark.parametrize(("num_frames", "frameskip"), [(9, 5), (4, 14)])
 def test_bench_times_lewm_on_windows_of_any_length(num_frames: int, frameskip: int, tmp_path: pathlib.Path) -> None:
     config = tiny_config("lewm", tmp_path)
@@ -395,33 +382,6 @@ def test_bench_times_lewm_on_windows_of_any_length(num_frames: int, frameskip: i
     metrics = bench.run_bench(config, None, warmup=1, steps=2, data_batches=1)["metrics"]
 
     assert {"model_samples_per_second", "log_step_share", "data_samples_per_second"} <= set(metrics)
-
-
-def test_a_step_clips_gradients_as_the_method_trains_with(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    config = tiny_config("lewm", tmp_path)
-    setup = bench.make_setup(config, None, CPU, runtime.setup(CPU, config["runtime"]))
-    clips: list[float] = []
-    monkeypatch.setattr(torch.nn.utils, "clip_grad_norm_", lambda parameters, norm: clips.append(norm))
-
-    setup.step()
-
-    assert clips == [config["optimization"]["grad_clip"]] == [1.0]
-
-
-def test_an_ac_step_trains_the_predictor_and_leaves_the_frozen_encoder(tmp_path: pathlib.Path) -> None:
-    config = tiny_config("vjepa2_ac", tmp_path)
-    setup = bench.make_setup(config, None, CPU, runtime.setup(CPU, config["runtime"]))
-    model = setup.model
-    vit, predictor = model.get_submodule("encoder"), model.get_submodule("predictor")
-    vit_start, predictor_start = clone_state(vit), clone_state(predictor)
-
-    bench.time_model_steps(setup.step, warmup=0, steps=2, device=CPU)
-
-    assert same_state(clone_state(vit), vit_start)
-    for name, value in predictor.state_dict().items():
-        assert not torch.equal(value, predictor_start[name]), f"{name} did not train"
 
 
 @pytest.fixture
@@ -449,7 +409,6 @@ CANNED: dict[str, Any] = {
         "peak_memory_mb": 512.0,
         "parameters_trainable": 3_000_000,
         "parameters_total": 5_000_000,
-        "loop_step_ms_median": 21.0,
         "log_step_extra_ms_median": 7.0,
         "log_step_extra_ms_p10": -1.0,
         "log_step_extra_ms_p90": 9.0,
@@ -509,7 +468,7 @@ def test_cli_errors_exit_2_with_one_line_and_measure_nothing(
 def test_cli_shows_a_missing_dataset_in_one_line_before_it_times_the_model(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(bench, "time_model_steps", lambda *_: pytest.fail("the model was timed"))
+    monkeypatch.setattr(bench, "time_steps", lambda *_: pytest.fail("the model was timed"))
     missing = ("data.dataset=folder", f"data.data_dir={tmp_path / 'none'}")
 
     with pytest.raises(SystemExit) as exit_info:
@@ -542,7 +501,7 @@ def test_cli_takes_flags_and_overrides_in_any_order_and_writes_the_result(
     printed = capsys.readouterr().out
     assert re.search(r"^model step  20\.0 ms median \(p10 19\.0, p90 25\.0\), 200 samples/s$", printed, re.MULTILINE)
     assert re.search(
-        r"^log step    \+7\.0 ms median \(p10 -1\.0, p90 \+9\.0\) .* 0\.66% of training at log_every 50$",
+        r"^log step    \+7\.0 ms median \(p10 -1\.0, p90 \+9\.0\), 0\.66% of training at log_every 50$",
         printed,
         re.MULTILINE,
     )
