@@ -196,6 +196,11 @@ def test_time_data_skips_two_batches_of_each_worker_then_times_whole_rounds(cloc
     assert timed == 16
 
 
+@pytest.mark.filterwarnings("ignore:This DataLoader will create")
+def test_time_data_times_nothing_without_a_whole_round_of_the_workers(clock: list[float]) -> None:
+    assert bench.time_data(FakeWorkers(clock, num_workers=8, batches=23), batches=1) == (None, 0)
+
+
 def test_a_loader_too_short_to_time_is_named_and_the_model_still_reported(
     tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
 ) -> None:
