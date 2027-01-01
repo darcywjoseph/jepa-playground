@@ -85,7 +85,7 @@ def test_a_method_in_its_own_folder_trains_resumes_and_is_benchmarked_probed_and
     assert timed["metrics"]["parameters_trainable"] == case.parameters
     assert timed["metrics"]["data_samples_per_second"] > 0
 
-    test_features, test_labels = features.run_features(tmp_path / "straight", "test")
+    (test_features, test_labels), _ = features.run_features(tmp_path / "straight", "test")
     assert test_features.shape == case.features and set(test_labels.tolist()) == set(range(case.num_classes))
 
     for seed in ("straight", "seed1"):

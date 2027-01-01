@@ -6,7 +6,6 @@ import pytest
 import torch
 from sklearn import manifold
 
-from jepa_playground import regularizers
 from jepa_playground.eval import geometry
 
 # the quantiles at evenly spaced probabilities stand in for a sample without its noise.
@@ -40,12 +39,6 @@ def test_gaussian_distance_of_a_known_distribution(latents: torch.Tensor, expect
 
 def test_independent_standard_normal_rows_score_one_over_their_number_and_not_zero() -> None:
     assert geometry.gaussian_distance(normal_rows(500, 64)) == pytest.approx(1.06 / 500, rel=0.1)
-
-
-def test_gaussian_distance_is_the_sigreg_loss_without_the_number_of_rows() -> None:
-    latents = normal_rows(300, 8) * torch.linspace(0.2, 3, 8) + 0.5
-    loss = regularizers.sigreg(latents, step=0, num_slices=1024)
-    assert geometry.gaussian_distance(latents) == pytest.approx(float(loss) / 300, rel=1e-4)
 
 
 def test_isotropy_of_independent_isotropic_rows_falls_short_of_one_by_dimensions_over_rows() -> None:

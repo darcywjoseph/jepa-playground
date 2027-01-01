@@ -67,27 +67,27 @@ def test_features_stopped_while_their_cache_is_written_are_extracted_again(
         features.run_features(run_dir, "train", CPU)
     monkeypatch.setattr(torch, "save", save)
 
-    assert features.run_features(run_dir, "train", CPU)[0].shape[0] == FAKE_IMAGES
+    assert features.run_features(run_dir, "train", CPU)[0][0].shape[0] == FAKE_IMAGES
 
 
 def test_run_features_extracts_the_target_encoder_features_then_reads_them_from_the_cache(
     run_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    found, labels = features.run_features(run_dir, "train", CPU)
+    (found, labels), _ = features.run_features(run_dir, "train", CPU)
 
     assert found.shape == (FAKE_IMAGES, TINY_IMAGE_MODEL["embedding_dimension"])
     assert labels.shape == (FAKE_IMAGES,)
     assert features.cache_path(run_dir, "train").is_file()
 
     forbid_encoding(monkeypatch)
-    cached, cached_labels = features.run_features(run_dir, "train", CPU)
+    (cached, cached_labels), _ = features.run_features(run_dir, "train", CPU)
 
     assert torch.equal(cached, found) and torch.equal(cached_labels, labels)
 
 
 @pytest.mark.parametrize("steps_later", [1, 0], ids=["a_later_step", "the_same_step"])
 def test_run_features_extracts_again_after_another_checkpoint(run_dir: pathlib.Path, steps_later: int) -> None:
-    first, _ = features.run_features(run_dir, "test", CPU)
+    (first, _), _ = features.run_features(run_dir, "test", CPU)
     checkpoint = torch.load(run_dir / "ckpt.pt")
     model = ijepa_train.build_model(checkpoint["config"])
     model.load_state_dict(checkpoint["model"])
@@ -95,7 +95,7 @@ def test_run_features_extracts_again_after_another_checkpoint(run_dir: pathlib.P
         model.get_parameter("target_encoder.norm.bias").add_(1.0)
     run.save_checkpoint(run_dir, {**checkpoint, "model": model.state_dict(), "step": checkpoint["step"] + steps_later})
 
-    second, _ = features.run_features(run_dir, "test", CPU)
+    (second, _), _ = features.run_features(run_dir, "test", CPU)
 
     assert not torch.equal(second, first)
     assert torch.equal(torch.load(features.cache_path(run_dir, "test"))["features"], second)

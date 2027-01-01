@@ -283,21 +283,6 @@ def write(result: dict[str, Any], run_dir: pathlib.Path, name: str, label: str) 
     print(f"{label}: {', '.join(metrics.values())}, wrote {path}")
 
 
-def probe(
-    name: str,
-    settings: dict[str, Any],
-    train: tuple[torch.Tensor, torch.Tensor],
-    test: tuple[torch.Tensor, torch.Tensor],
-    num_classes: int,
-    device: torch.device,
-) -> tuple[dict[str, float], dict[str, float]]:
-    """Returns the metrics of probe name on (features, labels) pairs, and the settings it chose itself."""
-
-    if name == "knn":
-        return {"accuracy": probes.knn_accuracy(*train, *test, num_classes, **settings, device=device)}, {}
-    return probes.linear_probe(*train, *test, num_classes, **settings, device=device)
-
-
 def log_neighbours(
     run_dir: pathlib.Path,
     config: dict[str, Any],
@@ -353,6 +338,7 @@ def run_probes(
     trained: tuple[dict[str, Any], dict[str, Any]],
     train: tuple[torch.Tensor, torch.Tensor],
     test: tuple[torch.Tensor, torch.Tensor],
+    num_classes: int,
     device: torch.device,
     name: str,
 ) -> None:
@@ -363,7 +349,6 @@ def run_probes(
     """
 
     config, checkpoint = trained
-    num_classes = features.run_num_classes(run_dir, name)
     data = {
         "train_size": len(train[0]),
         "test_size": len(test[0]),
@@ -374,7 +359,11 @@ def run_probes(
     if name == "ckpt.pt":
         log_images(run_dir, config, checkpoint["step"], train, test)
     for kind, chosen in settings.items():
-        metrics, picked = probe(kind, chosen, train, test, num_classes, device)
+        picked: dict[str, float] = {}
+        if kind == "knn":
+            metrics = {"accuracy": probes.knn_accuracy(*train, *test, num_classes, **chosen, device=device)}
+        else:
+            metrics, picked = probes.linear_probe(*train, *test, num_classes, **chosen, device=device)
         result = {
             "schema": run.SCHEMA,
             "kind": kind,
@@ -490,9 +479,9 @@ def main() -> None:
             return
         # test first: a run that held no videos out refuses before the longer train extraction.
         trained = run.load_trained(args.run_dir, name)
-        test = features.run_features(args.run_dir, "test", device, trained, name)
-        train = features.run_features(args.run_dir, "train", device, trained, name)
-        run_probes(args.run_dir, settings, trained, train, test, device, name)
+        test, _ = features.run_features(args.run_dir, "test", device, trained, name)
+        train, num_classes = features.run_features(args.run_dir, "train", device, trained, name)
+        run_probes(args.run_dir, settings, trained, train, test, num_classes, device, name)
 
     if "checkpoint" in chosen:
         set_aside(args.run_dir, checkpoints, kinds)
