@@ -66,7 +66,7 @@ def analyse(
         `factors`, `dynamics` or `geometry` is left out where it cannot be computed, the action ones without an
         "action" column), "matched" (per factor, the "latent" matched to it, counted from 0, and their "pearson"),
         "variance" (ratio per component) and "frames" ("episode", "step", "state", "predicted", "components" per
-        returned frame, a predicted angle in the turn nearest to the true one).
+        returned frame, an angle in "state" and "predicted" within one turn, from 0 to 2 pi).
 
     Raises:
         ValueError: if every state entry is constant on the test frames.
@@ -75,7 +75,7 @@ def analyse(
     features, test, state = columns["latents"], columns["test"], columns[column].float()
     if len(names) != state.size(1):
         names = tuple(f"{column}_{index}" for index in range(state.size(1)))
-        factor_names = ()
+        factor_names = angles = ()
     coordinates = factors.state_coordinates(state, names, angles)
     predicted = fit_probe(features, coordinates, ~test, ridge)
     scores = {
@@ -89,12 +89,10 @@ def analyse(
 
     rows = test.nonzero().flatten()
     rows = rows[:: max(1, math.ceil(len(rows) / frames))]
-    shown = predicted[rows, :, 0]
-    for index, name in enumerate(names):
-        if name in angles:
-            true = state[rows, index]
-            error = torch.atan2(*predicted[rows, index].T) - true
-            shown[:, index] = true + (error + math.pi) % math.tau - math.pi
+    recorded, shown = state[rows], predicted[rows, :, 0]
+    for index in map(names.index, angles):
+        recorded[:, index] %= math.tau
+        shown[:, index] = torch.atan2(*predicted[rows, index].T) % math.tau
     metrics = {
         "r2": sum(varying) / len(varying),
         **{f"r2_{name}": score for name, score in scores.items() if score is not None},
@@ -131,7 +129,7 @@ def analyse(
         "frames": {
             "episode": columns["episode"][rows].tolist(),
             "step": columns["step"][rows].tolist(),
-            "state": world.rounded(state[rows]),
+            "state": world.rounded(recorded),
             "predicted": world.rounded(shown),
             "components": world.rounded(components[rows]),
         },

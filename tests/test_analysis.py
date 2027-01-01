@@ -91,8 +91,18 @@ def test_an_angle_the_latent_holds_in_full_scores_one() -> None:
     assert found["names"] == ["x", "angle"]
     assert found["r2"] == {"x": pytest.approx(1.0), "angle": pytest.approx(1.0)}
     assert found["metrics"]["r2_angle"] == found["metrics"]["r2"] == pytest.approx(1.0)
-    # the angle is shown in the turn it was recorded in.
+    # both angles are shown within one turn.
     assert found["frames"]["predicted"] == [pytest.approx(row, abs=0.01) for row in found["frames"]["state"]]
+    assert all(0 <= angle <= 2 * math.pi for _, angle in found["frames"]["state"])
+
+
+def test_the_angle_shown_for_a_latent_that_holds_nothing_does_not_follow_the_true_one() -> None:
+    made = columns(2 * math.pi * torch.rand(200, 1, generator=torch.Generator().manual_seed(0)))
+    made["latents"] = torch.randn(200, 4, generator=torch.Generator().manual_seed(1))
+    frames = analysis.analyse(made, "state", ("angle",), 1.0, 1000, 1, 5, angles=("angle",))["frames"]
+
+    shown = torch.tensor([frames["state"], frames["predicted"]]).squeeze(2)
+    assert abs(torch.corrcoef(shown)[0, 1]) < 0.3
 
 
 def test_the_geometry_of_the_latents_is_that_of_the_test_frames_alone() -> None:
