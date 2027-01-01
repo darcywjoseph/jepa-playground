@@ -54,6 +54,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   and prints no error. Use the `jepa-playground` command, such as `jepa-playground eval runs/x`. `training.main` takes no
   description, so a train module of your own that ends in `training.main(__doc__)` stops with an error under `python -m`.
   Train it with `jepa-playground train <config>`.
+- `bench` times the training step once, in the method's own training loop, on the batch that `run.seed` draws. It also
+  timed a copy of the step on a batch drawn at random, and the two disagreed. `model_step_ms_median`,
+  `model_samples_per_second` and `bottleneck` come from the loop now, `peak_memory_mb` covers the diagnostics too, and
+  `loop_step_ms_median` is gone from the result file. Run `bench` again before you compare with an older result.
+- `bench` stops with an error for a method of your own whose `train` does not loop over `training.steps`, and for
+  `--phase pretrain` with `pretrain_checkpoint` set. It used to report the step without the cost of logging.
 
 ### Added
 
