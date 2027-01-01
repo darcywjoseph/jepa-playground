@@ -303,6 +303,7 @@ def test_a_part_of_your_own_is_built_with_its_setting_from_the_config_file_or_th
     section, kind = chooser.split(".")
     register_scaled(monkeypatch, chooser, "scaled", 1.0)
     register_scaled(monkeypatch, chooser, "threefold", 3.0)
+    assert list(components.OWN_ARGUMENTS[chooser]("scaled")) == [f"{section}.{setting}"]
 
     cli.main(["train", write("default.yaml", **{section: {kind: "scaled"}}), "run.name=default"])
     cli.main(["train", "default.yaml", f"{section}.{setting}=3", "run.name=typed"])
