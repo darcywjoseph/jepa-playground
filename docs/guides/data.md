@@ -92,6 +92,8 @@ The `policy=` setting picks how the agent acts:
 
 `noise=0.1` adds Gaussian noise of a tenth of the action range to any policy. Run the command again with a larger `episodes=` to add to the dataset.
 
+The shipped LeWM configs are for frames of 224 x 224 pixels. To train on frames of another size, set `model.image_size` to it and `model.patch_size` to a divisor of it, such as 64 and 8 for Toy.
+
 Note: keep the environment's name in the file name, so that `eval` can find the environment.
 
 ## Lance episode format

@@ -188,7 +188,8 @@ def collecting(name: str) -> str:
     }
     assert acts.keys() == policies.POLICIES.keys()
     works = {policy: text for policy, text in acts.items() if text}
-    first = next(iter(works))
+    # an expert episode of toy is shorter than a training window of LeWM.
+    first = "random" if name == "toy" else next(iter(works))
     command = f"jepa-playground collect env={name} policy={first} episodes=1000 out=data/{name}.lance"
     page = ["## Collect episodes", f"```bash\n{command}\n```"]
     rows = [f"| `{policy}` | {text} |" for policy, text in works.items()]
