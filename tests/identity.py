@@ -97,7 +97,8 @@ BOTH_VIEWS = f"""{SIGREG} {SLICES} loss.regularizer_input=context_and_target los
 CLIP = "optimization.grad_clip=0.16"
 REAL_IMAGES = "data.fake_data=false data.data_dir={data}/.. optimization.max_steps=15"
 CAUSAL_ADALN = """model.predictor_depth=5 model.predictor_num_heads=9 model.predictor_head_dimension=10
-    model.predictor_mlp_dimension=48 model.predictor_dropout=0.2 model.predictor_output_hidden=52"""
+    model.predictor_mlp_dimension=48 model.predictor_dropout=0.2 model.predictor_output_hidden=52
+    model.predictor_smoothed_dimension=16"""
 # Episodes train at the size they were stored at, so the patches are huge to keep this cheap.
 REAL_EPISODES = f"""data.fake_data=false data.path={{data}} model.image_size=224 model.patch_size=56
     model.action_dimension=2 optimization.max_steps=15 {SIGREG} {SLICES} {CLIP}"""
@@ -188,6 +189,7 @@ USED_WITH = {
         f"model.predictor_{setting}": ("model.predictor", PREDICTORS)
         for setting in ("depth", "num_heads", "head_dimension", "mlp_dimension", "dropout", "output_hidden")
     },
+    "model.predictor_smoothed_dimension": ("model.predictor", PREDICTORS),
     "model.projector_hidden": ("model.projector", ("mlp",)),
     "model.projector_dimension": ("model.projector", ("mlp",)),
     "optimization.ema": ("loss.target", ("ema",)),

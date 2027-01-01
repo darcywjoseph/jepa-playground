@@ -381,6 +381,12 @@ def test_weights_under_the_published_names_load_into_the_model_and_predict_the_s
     torch.testing.assert_close(fresh.predict(latents, actions), model.predict(latents, actions))
 
 
+def test_the_first_action_layer_of_the_cube_config_has_the_width_of_the_authors() -> None:
+    model = lewm_train.build_model(shipped_config("lewm/configs/cube_LeWM.yaml", []))
+
+    assert model.predictor.get_parameter("conditioning_encoder.0.weight").shape == (10, 25)
+
+
 def import_published(tmp_path: pathlib.Path, *overrides: str) -> tuple[pathlib.Path, dict[str, torch.Tensor]]:
     """Imports a tiny model under its published names with the import command.
 

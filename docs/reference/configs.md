@@ -304,6 +304,7 @@ model:
   predictor_mlp_dimension: 2048
   predictor_dropout: 0.1
   predictor_output_hidden: 2048 # hidden width of the MLP that ends the predictor
+  predictor_smoothed_dimension: 10 # width of the first layer that reads the actions. official code: 10
 
 loss:
   prediction: mse # mse | l1 | smooth_l1 (between each predicted latent and the next frame's)
@@ -384,6 +385,7 @@ model:
   predictor_mlp_dimension: 2048
   predictor_dropout: 0.1
   predictor_output_hidden: 2048 # hidden width of the MLP that ends the predictor
+  predictor_smoothed_dimension: 10 # width of the first layer that reads the actions. official code: 10
 
 loss:
   prediction: mse # mse | l1 | smooth_l1 (between each predicted latent and the next frame's)
@@ -464,6 +466,7 @@ model:
   predictor_mlp_dimension: 2048
   predictor_dropout: 0.1
   predictor_output_hidden: 2048 # hidden width of the MLP that ends the predictor
+  predictor_smoothed_dimension: 10 # width of the first layer that reads the actions. official code: 10
 
 loss:
   prediction: mse # mse | l1 | smooth_l1 (between each predicted latent and the next frame's)
@@ -544,6 +547,7 @@ model:
   predictor_mlp_dimension: 2048
   predictor_dropout: 0.1
   predictor_output_hidden: 2048 # hidden width of the MLP that ends the predictor
+  predictor_smoothed_dimension: 10 # width of the first layer that reads the actions. official code: 10
 
 loss:
   prediction: mse # mse | l1 | smooth_l1 (between each predicted latent and the next frame's)
@@ -624,6 +628,7 @@ model:
   predictor_mlp_dimension: 2048
   predictor_dropout: 0.1
   predictor_output_hidden: 2048 # hidden width of the MLP that ends the predictor
+  predictor_smoothed_dimension: 10 # width of the first layer that reads the actions. official code: 10
 
 loss:
   prediction: mse # mse | l1 | smooth_l1 (between each predicted latent and the next frame's)
