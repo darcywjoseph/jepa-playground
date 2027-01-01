@@ -275,6 +275,7 @@ def test_a_run_crashed_mid_epoch_and_resumed_ends_exactly_as_an_uninterrupted_ru
     with pytest.raises(Crash):
         run_script(script, tmp_path, "crashed", crash_at=crash_at)
     saved = saved_steps(crashed)
+    assert saved, "the run crashed before its first checkpoint, so there is nothing to resume"
     config = load_config(str(crashed / "config.yaml"))
     assert not training.finished(config)
 

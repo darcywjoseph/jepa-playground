@@ -1,6 +1,7 @@
 """Every planner on a cost with a known minimum and on a point mass, and the pieces they are built from."""
 
 import inspect
+import math
 
 import pytest
 import torch
@@ -169,6 +170,47 @@ def test_the_gradient_planner_finds_the_same_plan_whatever_the_units_and_origin_
     plan = PLANNERS["grad"](quadratic, 3, -unbounded, unbounded, torch.zeros(3, 3, 2), seeded(3), std=1.0)
     other = PLANNERS["grad"](moved, 3, -unbounded, unbounded, torch.full((3, 3, 2), shift), seeded(3), std=scale)
     torch.testing.assert_close(other, plan * scale + shift)
+
+
+def test_weight_decay_pulls_the_plans_of_the_gradient_planner_toward_the_one_it_starts_from() -> None:
+    init, seen = TARGETS.clamp(-1, 1), []
+
+    def flat(plans: Tensor) -> Tensor:
+        seen.append(plans.detach() - init[:, None])
+        return 0 * plans.sum(dim=(-1, -2))
+
+    PLANNERS["grad"](flat, 3, LOW, HIGH, init, seeded(3), iterations=5, lr=0.1, weight_decay=0.5)
+
+    torch.testing.assert_close(seen[-1], seen[0] * (1 - 0.1 * 0.5) ** 5)
+
+
+def test_mppi_gives_a_plan_that_costs_the_temperature_more_than_the_best_a_weight_of_1_over_e() -> None:
+    seen = []
+
+    def cost(plans: Tensor) -> Tensor:
+        seen.append(plans)
+        return torch.tensor([[0.0, 0.7]])
+
+    plan = PLANNERS["mppi"](cost, 3, LOW, HIGH, None, seeded(1), samples=2, topk=2, iterations=1, temperature=0.7)
+
+    # the best plan is the starting one, 0.
+    torch.testing.assert_close(plan, seen[0][:, 1] / (math.e + 1))
+
+
+def test_icem_keeps_its_best_plans_and_at_a_momentum_of_1_draws_the_rest_as_it_did_at_first() -> None:
+    unbounded, generators, seen = torch.full((2,), torch.inf), seeded(3), []
+
+    def cost(plans: Tensor) -> Tensor:
+        seen.append(plans)
+        return (plans - 1).square().sum(dim=(-1, -2))
+
+    settings = {"samples": 16, "topk": 4, "iterations": 2, "std": 0.5, "noise_beta": 1.0, "momentum": 1.0, "keep": 2}
+    PLANNERS["icem"](cost, 6, -unbounded, unbounded, None, seeded(3), num_envs=3, **settings)
+
+    first, second = seen
+    assert torch.equal(second[:, 1:3], common.lowest(first, cost(first), topk=2)[0])
+    _, noise = (icem.colored_noise((16, 2), 6, 1.0, generators, torch.device("cpu")) for _ in range(2))
+    torch.testing.assert_close(second[:, 3:], 0.5 * noise.transpose(-1, -2)[:, 3:])
 
 
 def test_a_plan_starts_from_init_and_the_middle_of_the_range_and_an_unbounded_action_from_zero() -> None:

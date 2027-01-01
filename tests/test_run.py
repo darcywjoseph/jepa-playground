@@ -109,6 +109,16 @@ def test_seed_everything_repeats_torch_numpy_and_random_draws() -> None:
     assert all(a != b for a, b in zip(first, other, strict=True))
 
 
+def test_the_starting_weights_of_a_run_follow_its_seed(tmp_path: pathlib.Path) -> None:
+    def weights(name: str, seed: int) -> torch.Tensor:
+        run.start_run(config_in(tmp_path, f"run.name={name}", f"run.seed={seed}"), CPU)
+        return nn.Linear(2, 2).weight
+
+    first = weights("first", 0)
+    assert torch.equal(weights("again", 0), first)
+    assert not torch.equal(weights("other", 1), first)
+
+
 def test_git_state_is_null_outside_a_repository(tmp_path: pathlib.Path) -> None:
     assert run.git_state(tmp_path) == (None, None)
 
