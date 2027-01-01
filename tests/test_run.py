@@ -67,6 +67,7 @@ def test_a_run_started_again_in_place_drops_what_was_measured_on_the_model_befor
     measured = ("result-knn.json", "result-plan-grad.json", "features-train.pt", "latents.pt", "analysis.json")
     for name in (*measured, "snapshots/00000004/result-knn.json", "notes.txt"):
         (path / name).write_text("of the model before")
+    run.log_image(path, "masks", 3, torch.zeros(3, 2, 2))
 
     run.start_run(config_in(tmp_path, "run.resume=true"), CPU)
 
@@ -204,17 +205,6 @@ def test_a_resume_may_move_or_convert_its_dataset_but_not_read_another(tmp_path:
     assert run.check_resume(config("/mnt/pusht.lance"))
     with pytest.raises(ValueError, match=r"data\.path"):
         run.check_resume(config("data/reacher.lance"))
-
-
-def test_a_new_run_in_a_directory_without_a_checkpoint_drops_the_media_left_there(tmp_path: pathlib.Path) -> None:
-    config = {"run": {"name": "x", "dir": str(tmp_path), "seed": 0, "resume": True}}
-    path = run.run_dir(config)
-    path.mkdir()
-    run.log_image(path, "masks", 3, torch.zeros(3, 2, 2))
-
-    run.start_run(config, CPU)
-
-    assert not (path / "media.jsonl").exists() and not (path / "media").exists()
 
 
 def test_log_image_writes_a_png_that_decodes_to_the_image_and_an_index_line(tmp_path: pathlib.Path) -> None:

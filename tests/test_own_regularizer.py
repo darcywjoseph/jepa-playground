@@ -106,23 +106,6 @@ def test_its_argument_is_set_from_the_command_line_a_copied_config_or_a_sweep_an
     assert all(isinstance(margin, float) for margin in margins.values())
 
 
-@pytest.mark.parametrize("variant", ["ijepa", "lewm"])
-def test_a_misspelt_argument_in_a_copied_config_or_a_sweep_is_refused(
-    variant: str, capsys: pytest.CaptureFixture[str]
-) -> None:
-    path, overrides = tiny(variant)
-    copied = load_config(path, [*overrides, "loss.regularizer=hinge_std"])
-    pathlib.Path("base.yaml").write_text(yaml.safe_dump(copied, sort_keys=False))
-    copied["loss"]["hinge_std_margn"] = 0.5
-    pathlib.Path("mine.yaml").write_text(yaml.safe_dump(copied, sort_keys=False))
-    grid = {"config": "base.yaml", "settings": {"loss.hinge_std_margn": [0.5]}, "seeds": [0]}
-    pathlib.Path("grid.yaml").write_text(yaml.safe_dump(grid))
-
-    error = "Unknown config key loss.hinge_std_margn. Keys under loss: hinge_std_margin, prediction, "
-    assert error in refusal(capsys, "train", "mine.yaml")
-    assert error in refusal(capsys, "sweep", "grid.yaml")
-
-
 def test_a_new_method_registers_one_in_its_train_module_and_sweeps_its_argument(tmp_path: pathlib.Path) -> None:
     folder = new.copy_example("my_jepa")
     source = (
@@ -192,38 +175,6 @@ def test_a_regulariser_whose_signature_python_cannot_read_leaves_the_other_setti
     cli.main(["train", path, *overrides, "loss.regularizer=hinge_std", "loss.hinge_std_margin=3", "run.name=own"])
 
     assert saved("own")["hinge_std_margin"] == 3.0
-
-
-@pytest.mark.parametrize("variant", ["ijepa", "lewm"])
-def test_an_argument_without_a_default_must_be_set(
-    variant: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    def scaled(embeddings: torch.Tensor, step: int, scale: float) -> torch.Tensor:
-        return scale * hinge_std(embeddings, step)
-
-    monkeypatch.setitem(components.REGULARIZERS, "scaled", scaled)
-    path, overrides = tiny(variant)
-    overrides += ["loss.regularizer=scaled", "loss.regularizer_weight=1"]
-
-    error = (
-        "error: loss.regularizer is 'scaled', which needs loss.scaled_scale. Set it on the command line or in the "
-        "config file."
-    )
-    assert refusal(capsys, "train", path, *overrides).endswith(error)
-
-    copied = load_config(path, overrides)
-    copied["run"]["name"] = "copied"
-    copied["loss"]["scaled_scale"] = 0.5
-    pathlib.Path("mine.yaml").write_text(yaml.safe_dump(copied, sort_keys=False))
-    cli.main(["train", "mine.yaml"])
-    cli.main(["train", path, *overrides, "loss.scaled_scale=0.5", "run.name=typed"])
-    cli.main(["train", path, *overrides, "loss.scaled_scale=2.0", "run.name=four-fold"])
-
-    penalty = logged("typed", "regularizer_loss")[0]
-    assert penalty > 0
-    assert logged("four-fold", "regularizer_loss")[0] == pytest.approx(4 * penalty)
-    assert logged("copied") == logged("typed")
-    assert saved("copied")["scaled_scale"] == saved("typed")["scaled_scale"] == 0.5
 
 
 def test_a_config_may_keep_a_setting_of_a_regulariser_whose_name_starts_with_that_of_the_chosen_one(

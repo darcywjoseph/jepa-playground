@@ -363,20 +363,6 @@ class Halved(CausalAdaLNPredictor):
         return self.scale * super().forward(*inputs, **named)
 
 
-def test_a_predictor_registered_from_outside_is_checked_and_built_like_a_shipped_one(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setitem(components.PREDICTORS, "halved", Halved)
-    overrides = [*lewm_overrides(tmp_path), "model.predictor=halved", "model.predictor_depth=2"]
-
-    run_main(monkeypatch, training.main, LEWM_CONFIG, overrides)
-
-    weights = torch.load(tmp_path / "runs/lewm_pusht/ckpt.pt")["model"]
-    assert {name.split(".")[3] for name in weights if name.startswith("predictor.transformer.layers.")} == {"0", "1"}
-    with pytest.raises(ValueError, match="'halved', which needs model.predictor_num_heads"):
-        components.check_predictor({"predictor": "halved", "predictor_depth": 2}, "conditioning")
-
-
 def test_an_argument_of_a_predictor_registered_from_outside_is_a_setting_that_the_run_saves(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

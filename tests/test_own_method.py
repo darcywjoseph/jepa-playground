@@ -279,11 +279,15 @@ def register_scaled(monkeypatch: pytest.MonkeyPatch, chooser: str, name: str, de
     def scaled_target(target: torch.Tensor, gain: float = default) -> torch.Tensor:
         return gain * target
 
+    def scaled_penalty(embeddings: torch.Tensor, step: int, gain: float = default) -> torch.Tensor:
+        return gain * hinge_std(embeddings, step)
+
     parts: dict[str, Any] = {
         "model.encoder": ScaledEncoder,
         "model.projector": ScaledProjector,
         "loss.prediction": scaled_loss,
         "loss.target_normalization": scaled_target,
+        "loss.regularizer": scaled_penalty,
     }
     monkeypatch.setitem(cast(dict[str, Any], components.REGISTRIES[chooser]), name, parts[chooser])
 
@@ -293,6 +297,7 @@ SCALED = [
     ("model.projector", "projector_gain"),
     ("loss.prediction", "scaled_gain"),
     ("loss.target_normalization", "scaled_gain"),
+    ("loss.regularizer", "scaled_gain"),
 ]
 
 

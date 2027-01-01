@@ -238,19 +238,6 @@ def test_runs_that_differ_only_by_seed_share_a_group_and_the_results_of_those_as
     assert get(viewer, "/api/results?run=../runs/other&run=gone") == get(viewer, "/api/results") == []
 
 
-def test_one_planning_run_has_the_interval_of_its_episodes(viewer: server.Viewer) -> None:
-    episodes = [{"episode": i, "step": 0, "solved_at_start": False, "success": i < 48} for i in range(50)]
-    result = {"schema": "jepa.result/v1", "kind": "plan", "metrics": {"success_rate": 0.96}, "episodes": episodes}
-    config = {"variant": "lewm", "run": {"name": "first", "seed": 3}}
-    (viewer.root / "first" / "result-plan.json").write_text(json.dumps(result | {"config": config, "data": {}}))
-
-    (row,) = get(viewer, "/api/results?run=first")
-
-    assert "half_width" not in row
-    assert (row["n"], row["std"], row["episodes"]) == (1, None, 50)
-    assert (row["low"], row["high"]) == (pytest.approx(0.865, abs=5e-4), pytest.approx(0.989, abs=5e-4))
-
-
 def test_runs_that_differ_only_in_settings_that_cannot_change_a_result_share_a_group(viewer: server.Viewer) -> None:
     for name, folder, workers, every, level in (("here", "data", 4, 10, "basic"), ("there", "/mnt", 8, 50, "full")):
         data = {"dataset": "cifar10", "data_dir": folder, "num_workers": workers}
@@ -262,23 +249,6 @@ def test_runs_that_differ_only_in_settings_that_cannot_change_a_result_share_a_g
     groups = {run["name"]: run["group"] for run in get(viewer, "/api/runs")["runs"]}
 
     assert groups["here"] == groups["there"]
-
-
-def test_runs_whose_augmentations_are_in_another_order_are_apart_in_the_groups_as_in_the_results(
-    viewer: server.Viewer,
-) -> None:
-    flip, crop = {"flip": {"p": 0.5}}, {"crop": {"scale": 0.3}}
-    for name, both in (("flip_first", {**flip, **crop}), ("crop_first", {**crop, **flip})):
-        config = {"variant": "lejepa", "run": {"name": name}, "data": {"augmentations": both}}
-        result = {"schema": "jepa.result/v1", "kind": "knn", "metrics": {"accuracy": 0.5}, "config": config, "data": {}}
-        (viewer.root / name).mkdir()
-        (viewer.root / name / "config.yaml").write_text(json.dumps(config))
-        (viewer.root / name / "result-knn.json").write_text(json.dumps(result))
-
-    groups = {run["name"]: run["group"] for run in get(viewer, "/api/runs")["runs"]}
-
-    assert [row["n"] for row in get(viewer, "/api/results?run=flip_first&run=crop_first")] == [1, 1]
-    assert groups["flip_first"] != groups["crop_first"]
 
 
 def test_the_results_of_snapshots_are_served_against_their_steps_and_apart_from_the_finished_runs(

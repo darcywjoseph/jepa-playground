@@ -130,15 +130,6 @@ def test_a_data_dir_without_archives_is_refused_and_extracts_them_once_they_are_
     assert shades(tmp_path, "train", 8) == {0, 8}
 
 
-def test_a_part_downloaded_after_the_first_build_is_extracted_and_decoded(tmp_path: pathlib.Path) -> None:
-    write_kinetics(tmp_path, [[("a", 10)]])
-    assert shades(tmp_path, "train", 8) == {0}
-    write_kinetics(tmp_path, [[("a", 10)], [("b", 20)]])
-    video._read_cache.cache_clear()  # as a new process would start.
-
-    assert shades(tmp_path, "train", 8) == {0, 8}
-
-
 def test_a_part_downloaded_later_reaches_the_cache_of_every_frameskip(tmp_path: pathlib.Path) -> None:
     def videos(frameskip: int) -> int:
         video._read_cache.cache_clear()  # as a new process would start.

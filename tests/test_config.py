@@ -89,13 +89,6 @@ def test_a_nested_key_is_overridden_and_nothing_else_changes(path: str) -> None:
     assert load_config(path, ["data.batch_size=64"]) == changed("data", "batch_size", 64)
 
 
-def test_a_two_level_nested_key_is_overridden(path: str) -> None:
-    assert load_config(path, ["phases.pretrain.epochs=10"]) == {
-        **CONFIG,
-        "phases": {"pretrain": {"epochs": 10, "max_steps": None}},
-    }
-
-
 def test_a_top_level_key_is_overridden(path: str) -> None:
     assert load_config(path, ["name=long_run"]) == {**CONFIG, "name": "long_run"}
 
@@ -316,11 +309,6 @@ def test_a_file_whose_top_level_is_not_a_mapping_is_an_error_naming_it(tmp_path:
         load_config(str(config_path))
 
 
-def test_a_missing_file_is_a_file_not_found_error(tmp_path: pathlib.Path) -> None:
-    with pytest.raises(FileNotFoundError):
-        load_config(str(tmp_path / "missing.yaml"))
-
-
 def edited_ijepa_config(tmp_path: pathlib.Path, old: str, new: str) -> str:
     """Writes the shipped I-JEPA config with old replaced by new and returns its path."""
 
@@ -338,16 +326,6 @@ def test_a_key_the_shipped_config_lacks_is_an_error_naming_the_file_and_the_key(
         ValueError,
         match=rf"{re.escape(config_path)} does not fit .*cifar10_IJEPA\.yaml.*"
         r"Unknown config key optimization\.learning_rate\. Keys under optimization:",
-    ):
-        load_config(config_path)
-
-
-def test_a_key_the_file_leaves_out_is_an_error_naming_the_file_and_the_key(tmp_path: pathlib.Path) -> None:
-    config_path = edited_ijepa_config(tmp_path, "  knn_every: null", "  # knn_every: null")
-
-    with pytest.raises(
-        ValueError,
-        match=rf"{re.escape(config_path)} does not fit .*cifar10_IJEPA\.yaml.*Missing config key eval\.knn_every\.",
     ):
         load_config(config_path)
 

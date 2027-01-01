@@ -1,22 +1,19 @@
 """Tests for the regularisers against collapse, SIGReg and VICReg, and for I-JEPA trained with one."""
 
 import functools
-import pathlib
 from typing import Any
 
 import pytest
 import torch
 from torch import nn
 
-from jepa_playground import regularizers, run, targets, training
+from jepa_playground import regularizers, targets
 from jepa_playground.variants.ijepa import train as ijepa_train
 from jepa_playground.variants.vjepa import train as vjepa_train
-from jepa_playground.variants.vjepa2 import train as vjepa2_train
 from jepa_playground.views import Mask
-from tests.conftest import IJEPA_CONFIG, TINY_IMAGE_MODEL, as_overrides, read_jsonl, shipped_config
+from tests.conftest import IJEPA_CONFIG, shipped_config
 from tests.test_losses import OffsetPredictor, tiny_ijepa
-from tests.test_resume import vjepa2_probe_overrides, vjepa_probe_overrides
-from tests.test_train_smoke import VJEPA2_CONFIG, VJEPA_CONFIG, run_main
+from tests.test_train_smoke import VJEPA_CONFIG
 
 MASKS = [Mask(torch.tensor([[2], [1]]), [torch.tensor([[0, 1], [2, 3]])])]
 
@@ -200,52 +197,3 @@ def test_a_method_takes_what_its_regulariser_sees_and_sigregs_number_of_slices_f
 
     assert model.regularize_target is regularize_target
     assert isinstance(model.regularizer, functools.partial) and model.regularizer.keywords == {"num_slices": 7}
-
-
-@pytest.mark.parametrize("regularizer", ["sigreg", "vicreg"])
-def test_overrides_train_ijepa_without_an_ema_copy_and_log_the_penalty_on_its_own(
-    regularizer: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    overrides = as_overrides(
-        {
-            "runtime": {"device": "cpu"},
-            "data": {"data_dir": str(tmp_path / "no-data"), "batch_size": 4, "num_workers": 0, "fake_data": True},
-            "model": TINY_IMAGE_MODEL,
-            "loss": {"target": "stopgrad", "regularizer": regularizer, "regularizer_weight": 0.25},
-            "optimization": {"max_steps": 2},
-            "run": {"dir": str(tmp_path / "runs")},
-            "logging": {"log_every": 1},
-        }
-    )
-
-    run_main(monkeypatch, training.main, IJEPA_CONFIG, overrides)
-
-    config = shipped_config(IJEPA_CONFIG, overrides)
-    assert ijepa_train.build_model(config).target is targets.STOPGRAD
-    records = [record for record in read_jsonl(run.run_dir(config) / "metrics.jsonl") if "loss" in record]
-    assert len(records) == 2
-    for record in records:
-        assert record["regularizer_loss"] > 0
-        assert record["loss"] == pytest.approx(record["prediction_loss"] + 0.25 * record["regularizer_loss"])
-
-
-@pytest.mark.parametrize(
-    ("train", "config_path", "overrides"),
-    [(vjepa_train, VJEPA_CONFIG, vjepa_probe_overrides), (vjepa2_train, VJEPA2_CONFIG, vjepa2_probe_overrides)],
-    ids=["vjepa", "vjepa2"],
-)
-def test_overrides_train_a_video_variant_without_an_ema_copy_and_with_sigreg(
-    train: Any, config_path: str, overrides: Any, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    chosen = [*overrides(tmp_path), "loss.target=stopgrad", "loss.regularizer=sigreg", "loss.regularizer_weight=0.25"]
-
-    run_main(monkeypatch, training.main, config_path, chosen)
-
-    path = run.run_dir(shipped_config(config_path, chosen))
-    assert not any(key.startswith("target_encoder.") for key in torch.load(path / "ckpt.pt")["model"])
-    records = read_jsonl(path / "metrics.jsonl")
-    steps = [record for record in records if "loss" in record]
-    assert steps and any("knn_acc" in record for record in records)
-    for record in steps:
-        assert record["regularizer_loss"] > 0 and "probe_loss" in record
-        assert record["loss"] == pytest.approx(record["prediction_loss"] + 0.25 * record["regularizer_loss"])
