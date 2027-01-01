@@ -2,6 +2,7 @@
 
 import logging
 import pathlib
+import time
 from typing import NamedTuple
 
 import pytest
@@ -102,6 +103,16 @@ def test_a_loader_with_workers_keeps_them_and_draws_each_item_from_its_own_seed(
     assert loader.persistent_workers and loader.generator is not None
     assert keys == again and sorted(index for index, _ in keys) == list(range(16))
     assert torch.equal(first, second) and first[:, 1:].unique().numel() == 8
+
+
+def test_a_loader_closes_as_soon_as_its_workers_exit() -> None:
+    loader = training.train_loader(Noise(), {"batch_size": 4, "num_workers": 1}, with_noise)
+    assert next(iter(loader)).shape == (4, 3)
+
+    start = time.perf_counter()
+    del loader
+
+    assert time.perf_counter() - start < 4  # torch gives up on a worker after 5 seconds
 
 
 def test_the_order_of_the_data_follows_the_run_seed_and_the_epoch(tmp_path_factory: pytest.TempPathFactory) -> None:
