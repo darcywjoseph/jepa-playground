@@ -436,8 +436,9 @@ def test_rows_sort_by_the_settings_with_numbers_by_size_and_each_holds_its_own_m
         ([[0.99, 1.0], [0.9, 1.0], [0.9]], ["[0.9]", "[0.9, 1.0]", "[0.99, 1.0]"]),
         ([0.123456, 0.123457], ["0.123456", "0.123457"]),
         (["mse", "l1"], ["l1", "mse"]),
+        ([1, True], ["1", "true"]),
     ],
-    ids=["null", "lists", "close-numbers", "strings"],
+    ids=["null", "lists", "close-numbers", "strings", "types"],
 )
 def test_values_that_differ_in_any_way_get_rows_of_their_own(
     values: list[Any], cells: list[str], printed: Printed
