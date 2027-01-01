@@ -70,6 +70,8 @@ smooth_l1   linear  accuracy      1  0.3496   -    -    -
 ...
 ```
 
+For what each column means, read [Compare runs](guides/evaluate.md#compare-runs).
+
 Note: these values mean nothing, as the labels are random and the test images are the training images in this example. For a proper evaluation, train on a real dataset, as in [Train on CIFAR-10](#train-on-cifar-10) below. The probes are then fitted on its training split and scored on its test split.
 
 ```bash
