@@ -20,6 +20,10 @@ uv run pytest -q --cov
 
 Coverage must stay at 85% or above. CI also builds the wheel and runs the command and the smoke tests against it.
 
+The pages under `docs/environments`, `docs/methods` and `docs/reference` are generated. After changing a command, a part,
+a shipped config, an environment or a file in `tools/docs/fragments/`, run each `tools/docs/gen_*.py` and commit the pages.
+CI fails when a page differs from what its generator writes.
+
 Add a line under `## [Unreleased]` in `CHANGELOG.md` for any change a user would notice.
 
 ## Release

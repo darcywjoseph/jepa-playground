@@ -1,4 +1,4 @@
-"""Writes the page of each environment: its handwritten part, then what the environment itself and the code say.
+"""Writes the page of each environment: its handwritten parts, and what the environment itself and the code say.
 
 Usage, from the repo root:
     uv run python tools/docs/gen_environments.py
@@ -6,9 +6,7 @@ Usage, from the repo root:
 
 import importlib
 import inspect
-import json
 import pathlib
-import statistics
 import tomllib
 import types
 from collections.abc import Callable
@@ -22,6 +20,7 @@ from jepa_playground.policies import expert
 TOOLS = pathlib.Path(__file__).resolve().parent
 REPO = TOOLS.parent.parent
 SOURCE = TOOLS / "fragments" / "environments"
+SPEED = TOOLS / "fragments" / "speed"  # no file for an environment that has not been measured
 OUT = REPO / "docs" / "environments"
 EXTRAS = tomllib.loads((REPO / "pyproject.toml").read_text())["project"]["optional-dependencies"]
 
@@ -199,43 +198,12 @@ def collecting(name: str) -> str:
     return "\n\n".join(page)
 
 
-def speed(name: str) -> str | None:
-    """Returns the newest benchmark of the environment, the median of its runs, or None if there is none."""
-
-    runs: dict[tuple[str, str], list[dict[str, Any]]] = {}
-    for path in sorted((REPO / "benchmarks").rglob("*.json")):
-        result = json.loads(path.read_text())
-        if result.get("kind") == "bench-env" and result["config"]["env"] == name:
-            runs.setdefault((result["meta"]["device_name"], result["meta"]["git_commit"]), []).append(result)
-    if not runs:
-        print(f"no benchmark of {name} under benchmarks/, leaving out its speed")
-        return None
-    (machine, commit), newest = max(runs.items(), key=lambda item: max(result["meta"]["time"] for result in item[1]))
-
-    def median(metric: str) -> str:
-        value = statistics.median(result["metrics"][metric] for result in newest)
-        return f"{float(f'{value:.3g}'):,.0f}"
-
-    rows = [
-        f"| {copies} | {median(f'steps_per_second_x{copies}')} | {median(f'render_steps_per_second_x{copies}')} |"
-        for copies in newest[0]["data"]["copies"]
-    ]
-    return "\n\n".join(
-        [
-            "## Speed",
-            f"Environment steps per second, counted over all copies, on one CPU: {machine}. Each number is the median "
-            f"of {len(newest)} runs at commit `{commit[:7]}`.",
-            "\n".join(["| Copies | Without rendering | With an image of each step |", "| --- | --- | --- |", *rows]),
-            f"Measure it on your machine:\n\n```bash\njepa-playground bench-env {name}\n```",
-        ]
-    )
-
-
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     for name, entry in envs.ENVS.items():
         module = importlib.import_module(entry.module)
         env = getattr(module, entry.cls)()
+        speed = SPEED / f"{name}.md"
         sections = [
             f"# {entry.cls.removesuffix('Env')}",
             f'<img src="../assets/{name}.gif" width="240">',
@@ -243,7 +211,7 @@ def main() -> None:
             specification(name, env),
             install(module),
             collecting(name),
-            speed(name),
+            speed.read_text().strip() if speed.exists() else None,
         ]
         (OUT / f"{name}.md").write_text("\n\n".join(filter(None, sections)) + "\n")
         print(f"wrote {OUT / f'{name}.md'}")
