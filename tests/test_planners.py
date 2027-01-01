@@ -100,6 +100,25 @@ def test_a_sampling_planner_never_does_worse_than_the_plan_it_starts_from(name: 
     torch.testing.assert_close(plan, init, atol=1e-6, rtol=0)
 
 
+@pytest.mark.parametrize(("name", "settings"), [("cem", {}), ("icem", {"momentum": 0.0, "keep": 0})])
+def test_the_spread_is_refitted_with_a_divisor_of_topk_minus_one(name: str, settings: dict[str, float]) -> None:
+    unbounded = torch.full((2,), torch.inf)
+    rounds = []
+
+    def record(plans: Tensor) -> Tensor:
+        rounds.append(plans)
+        return quadratic(plans)
+
+    sizes = {"num_envs": 3, "samples": 4000, "topk": 2, "iterations": 2}
+    PLANNERS[name](record, 3, -unbounded, unbounded, None, seeded(3), **sizes, **settings)
+
+    first, second = rounds
+    best, _ = common.lowest(first, quadratic(first), topk=2)
+    # for two values, the root of their squared deviations over 2 - 1; a divisor of 2 gives 0.71 of it.
+    expected = (best[:, 0] - best[:, 1]).abs() / 2**0.5
+    torch.testing.assert_close(second.std(dim=1), expected, atol=0, rtol=0.1)
+
+
 @pytest.mark.parametrize("name", ["cem", "icem", "mppi"])
 def test_a_sampling_planner_refuses_a_topk_above_its_samples(name: str) -> None:
     with pytest.raises(ValueError, match="topk is 30, but samples is 16"):

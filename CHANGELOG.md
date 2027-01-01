@@ -24,6 +24,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   stable-worldmodel, still takes the physics step that moves them, so a PushT episode no longer starts exactly as
   theirs does. `collect env=pusht` gives a slightly different episode for about 1 seed in 8, most of them seeds that
   start the agent on the T.
+- `planner=cem` and `planner=icem` divide by `topk - 1`, and no longer by `topk`, when they refit the spread of the plans
+  they sample. The scores of `eval <run> plan` with either planner change. With `topk=1` the spread is not defined, so
+  rounds after the first no longer improve the plan: use `topk=2` or more.
 - No TwoRoom episode starts at its goal. About 2 in 100 seeds did, such as 49, 79 and 84, and `collect env=tworoom` wrote
   most of them as a success of one step. They have another goal now, so a dataset collected again differs in those
   episodes and in no others. The scores of `eval <run> plan` do not change.

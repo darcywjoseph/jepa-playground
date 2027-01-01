@@ -52,6 +52,6 @@ def plan(
         plans[:, 0] = mean
         best, _ = common.lowest(plans, cost_fn(plans), topk)
         mean = momentum_mean * mean + (1 - momentum_mean) * best.mean(dim=1)
-        spread = momentum_std * spread + (1 - momentum_std) * best.std(dim=1, correction=0)
+        spread = momentum_std * spread + (1 - momentum_std) * best.std(dim=1)
     # rounding can put an average of candidates at the limit just past it.
     return mean.clamp(action_low, action_high)
