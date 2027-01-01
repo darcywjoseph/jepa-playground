@@ -38,17 +38,7 @@ def build_model(config: dict[str, Any]) -> JEPA:
 def build(
     config: dict[str, Any], device: torch.device, phase: str | None = None
 ) -> tuple[JEPA, torch.optim.Optimizer, torch.utils.data.DataLoader, int]:
-    """Builds the model, its optimiser and the training loader of data.dataset, masked as views.type says.
-
-    Args:
-        config: config dict loaded from yaml file.
-        device: where the model lives.
-        phase: unused; I-JEPA trains in one phase.
-
-    Returns:
-        (model, optimizer, loader, num_classes). The optimiser's param groups have no learning rate or weight
-        decay set yet; the training loop sets both every step. The loader yields a `views.Batch` of images.
-    """
+    """Builds the model, its optimiser and the training loader of data.dataset, masked as views.type says."""
 
     data_config = config["data"]
 
@@ -65,14 +55,7 @@ def build(
 
 
 def train(config: dict[str, Any]) -> JEPA:
-    """train I-JEPA in a new run directory + save checkpoints at each epoch.
-
-    Args:
-        config: config dict loaded from yaml file.
-
-    Returns:
-        Final trained model.
-    """
+    """Trains I-JEPA in a new run directory and saves a checkpoint after each epoch."""
 
     optimiser_config = config["optimization"]
 

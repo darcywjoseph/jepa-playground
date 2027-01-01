@@ -150,18 +150,7 @@ def build_model(config: dict[str, Any]) -> LeWM:
 def build(
     config: dict[str, Any], device: torch.device, phase: str | None = None
 ) -> tuple[LeWM, torch.optim.Optimizer, DataLoader]:
-    """Builds the model, its optimiser and the loader of training windows.
-
-    Args:
-        config: config dict loaded from yaml file.
-        device: where the model lives.
-        phase: unused; LeWM trains in one phase.
-
-    Returns:
-        (model, optimizer, loader). The optimiser's param group has no learning rate or weight decay set yet; the
-        training loop sets both every step. The loader yields a `views.Batch` of windows [B, T, 3, H, W], whose
-        conditioning is the actions [B, T - 1, A].
-    """
+    """Builds the model, its optimiser and the loader of windows [B, T, 3, H, W], with their actions [B, T - 1, A]."""
 
     data_config = config["data"]
     model = build_model(config).to(device)
