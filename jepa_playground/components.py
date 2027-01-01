@@ -294,17 +294,16 @@ def loss_arguments(chooser: str, passed: int, name: str) -> dict[str, inspect.Pa
 
 
 def setting_types(argument: inspect.Parameter, default: Any) -> tuple[type, ...]:
-    """Returns the types a setting takes, the one to convert to first, or none if it takes any value as written."""
+    """Returns the types a setting takes, its own first and None's if it may be None, or none if it takes any value."""
 
-    # with `from __future__ import annotations` the annotation is a string.
     written = argument.annotation
-    text = written if isinstance(written, str) else inspect.formatannotation(written)
     if written is argument.empty and default is not None:
-        return (int, float) if type(default) is int else (type(default),)
-    optional = re.fullmatch(r"(?:\w+\.)*Optional\[(.*)\]", text)
-    names = {name.strip() for name in (f"{optional[1]} | None" if optional else text).split("|")}
-    nullable = (types.NoneType,) if "None" in names or argument.default is None else ()
-    return next(((kind, *nullable) for kind in (bool, int, float, str) if names - {"None"} == {kind.__name__}), ())
+        return (type(default),)
+    # with `from __future__ import annotations` the annotation is a string.
+    names = set(re.findall(r"\w+\b(?!\.)", written if isinstance(written, str) else inspect.formatannotation(written)))
+    nullable = (types.NoneType,) if names & {"None", "Optional"} or argument.default is None else ()
+    names -= {"None", "Optional"}
+    return next(((kind, *nullable) for kind in (bool, int, float, str) if names == {kind.__name__}), ())
 
 
 def setting_defaults(arguments: Mapping[str, inspect.Parameter]) -> dict[str, Any]:

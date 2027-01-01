@@ -83,6 +83,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   the old count, and a run whose held-out episodes have fewer than 200 starting points needs a lower `episodes=`.
 - `eval <run>` without a task on a LeWM or V-JEPA 2-AC run names the tasks that work for a world model, such as `plan`
   and `rollout`, when it refuses to probe the run.
+- A setting of a part you registered whose argument is a number takes any value but `true` and `false`. One the part
+  cannot use, such as `loss.hinge_std_margin=abc`, now stops the run with the part's own error, after its folder is
+  made. A wrong type for a `bool` or `str` argument is still refused first, because the part would train with it.
 
 ### Fixed
 

@@ -109,7 +109,7 @@ def load_config(path: str, overrides: Sequence[str] = (), check_shipped: bool = 
     part is accepted for an int. A bool never stands in for a number, or a number for a bool. A list
     keeps its length, unless its last name is in ANY_LENGTH, and each item is checked the same way. A
     tuple, which only a setting given in code has, takes one value, a list or values separated by commas,
-    each checked against its first item. A setting of `components.own_settings` takes the types listed there.
+    each checked against its first item. A setting of `components.own_settings` goes through `_convert_own`.
 
     For example, the override `optimization.lr=3e-4` sets the learning rate to the float 0.0003.
 
@@ -323,13 +323,13 @@ def _parse(key: str, existing: Any, text: str) -> Any:
 
 
 def _convert_own(key: str, types_taken: tuple[type, ...], value: Any) -> Any:
-    """Returns value converted to the first of types_taken if it can be, or as it is if it has one of the others."""
+    """Returns value, or raises ValueError if its type is wrong and the part would train with it and give no error."""
 
-    if not types_taken:
+    if not types_taken or type(value) in types_taken:
         return value
-    with contextlib.suppress(ValueError, TypeError):  # a date, which YAML has, cannot be made without arguments
-        return _convert(key, types_taken[0](), value, None)
-    if type(value) in types_taken:
+    if types_taken[0] in (int, float) and type(value) is not bool:
+        with contextlib.suppress(ValueError):  # 3 for a float is saved as 3.0, or `results` would not average the two
+            return _convert(key, types_taken[0](), value, None)
         return value
     names = " or ".join("null" if each is types.NoneType else each.__name__ for each in types_taken)
     raise ValueError(f"{key} takes {names}, so it cannot be set to {value!r} ({type(value).__name__}).")

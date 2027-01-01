@@ -3,6 +3,7 @@
 import inspect
 import json
 import pathlib
+import re
 from typing import Any, Literal, Optional, cast
 
 import pytest
@@ -73,13 +74,7 @@ def test_a_method_of_your_own_may_have_a_key_that_starts_with_the_name_of_its_re
 
 
 @pytest.mark.usefixtures("in_process")
-def test_a_setting_of_a_part_takes_the_type_of_its_default(capsys: pytest.CaptureFixture[str]) -> None:
-    for section, key in (("loss", "hinge_std_margin"), ("model", "predictor_gate")):
-        path = write("mine.yaml", **{section: {key: "abc"}})
-        assert refusal(capsys, "train", path).endswith(
-            f"error: mine.yaml: {section}.{key} takes float, so it cannot be set to 'abc' (str)."
-        )
-
+def test_a_setting_of_a_part_takes_the_type_of_its_default() -> None:
     path = write("mine.yaml", loss={"hinge_std_margin": 3}, model={"predictor_gate": 2})
     config = load_config(path)
     assert [type(value) for value in (config["loss"]["hinge_std_margin"], config["model"]["predictor_gate"])] == [
@@ -123,27 +118,34 @@ def test_a_whole_number_default_of_a_float_argument_is_saved_as_a_float(monkeypa
     assert [repr(saved(name)["annotated_margin"]) for name in ("default", "typed")] == ["1.0", "1.0"]
 
 
-@pytest.mark.parametrize("annotation", [float, "float"])
-def test_a_setting_without_a_default_takes_the_type_the_argument_declares(
-    annotation: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("annotation", "default", "value", "takes"),
+    [
+        (bool, False, "none", "bool"),
+        (inspect.Parameter.empty, False, 0, "bool"),
+        ("bool | None", None, "none", "bool or null"),
+        (str, "on", False, "str"),  # YAML reads a bare off as false
+        (str, "mean", None, "str"),
+        (inspect.Parameter.empty, ("variance", "covariance"), "covariance", "list"),
+        (float, 1.0, True, "float"),
+        (int, inspect.Parameter.empty, True, "int"),
+    ],
+)
+def test_a_wrong_type_that_a_part_would_train_with_is_refused(
+    annotation: Any, default: Any, value: Any, takes: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def scaled(embeddings: torch.Tensor, step: int, scale: float) -> torch.Tensor:
-        return scale * hinge_std(embeddings, step)
+    def switched(embeddings: torch.Tensor, step: int, center: annotation = default) -> torch.Tensor:
+        return hinge_std(embeddings, step, 2.0 if center else 1.0)
 
-    scaled.__annotations__["scale"] = annotation
-    assert inspect.signature(scaled).parameters["scale"].annotation == annotation
-    monkeypatch.setitem(components.REGULARIZERS, "scaled", scaled)
-    path, overrides = tiny("ijepa")
-    command = ["train", path, *overrides, "loss.regularizer=scaled"]
+    monkeypatch.setitem(components.REGULARIZERS, "switched", switched)
+    error = re.escape(f"loss.switched_center takes {takes}, so it cannot be set to {value!r} ({type(value).__name__}).")
 
-    error = "loss.scaled_scale takes float, so it cannot be set to "
-    assert error + "'abc' (str)." in refusal(capsys, *command, "loss.scaled_scale=abc")
-    assert error + "None (NoneType)." in refusal(capsys, *command, "loss.scaled_scale=null")
-    written = write("mine.yaml", loss={"regularizer": "scaled", "scaled_scale": "abc"})
-    assert error + "'abc' (str)." in refusal(capsys, "train", written)
-
-    cli.main(["train", write("mine.yaml", loss={"regularizer": "scaled", "scaled_scale": 2}), "loss.scaled_scale=0.5"])
-    assert saved("example_fake")["scaled_scale"] == 0.5
+    with pytest.raises(ValueError, match=error):
+        load_config(write("mine.yaml", loss={"regularizer": "switched", "switched_center": value}))
+    with pytest.raises(ValueError, match=error):
+        load_config(
+            write("unset.yaml", loss={"regularizer": "switched"}), [f"loss.switched_center={json.dumps(value)}"]
+        )
 
 
 @pytest.mark.parametrize(
@@ -160,6 +162,9 @@ def test_a_setting_without_a_default_takes_the_type_the_argument_declares(
         ("Union[float, None]", 1.0, None),
         (inspect.Parameter.empty, 1, 0.5),
         (inspect.Parameter.empty, (1, 2), [0.5, "abc", 3]),
+        (float, 1.0, "abc"),
+        (int, 1, 0.5),
+        (int, 1, None),
     ],
 )
 def test_a_setting_takes_a_value_its_annotation_may_allow_as_written(
@@ -205,7 +210,7 @@ def test_a_setting_two_predictors_share_takes_the_type_of_the_chosen_one(monkeyp
     monkeypatch.setitem(components.PREDICTORS, "whole", Whole)
     path = write("mine.yaml", model={"predictor": "fraction", "predictor_dropin": 0.5})
 
-    assert load_config(path, ["model.predictor_dropin=0.25"])["model"]["predictor_dropin"] == 0.25
+    assert repr(load_config(path, ["model.predictor_dropin=1"])["model"]["predictor_dropin"]) == "1.0"
 
 
 @pytest.mark.usefixtures("in_process")
@@ -220,7 +225,7 @@ def test_a_setting_two_predictors_share_takes_the_type_of_the_chosen_one(monkeyp
     ],
 )
 def test_a_setting_that_may_be_none_takes_null_and_a_number(
-    annotation: Any, default: float | None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    annotation: Any, default: float | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def capped(embeddings: torch.Tensor, step: int, margin: Any = default) -> torch.Tensor:
         return hinge_std(embeddings, step, 1.0 if margin is None else margin)
@@ -230,7 +235,6 @@ def test_a_setting_that_may_be_none_takes_null_and_a_number(
     number = write("number.yaml", loss={"regularizer": "capped", "capped_margin": 3})
     null = write("mine.yaml", loss={"regularizer": "capped", "capped_margin": None})
 
-    assert "so it cannot be set to 'abc' (str)." in refusal(capsys, "train", null, "loss.capped_margin=abc")
     cli.main(["train", null, "run.name=file"])
     cli.main(["train", number, "loss.capped_margin=null", "run.name=typed"])
     cli.main(["train", null, "loss.capped_margin=null", "loss.capped_margin=2", "run.name=back"])
