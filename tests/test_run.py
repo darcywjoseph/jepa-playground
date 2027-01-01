@@ -109,14 +109,23 @@ def test_seed_everything_repeats_torch_numpy_and_random_draws() -> None:
     assert all(a != b for a, b in zip(first, other, strict=True))
 
 
+def test_the_same_epoch_of_two_phases_draws_different_numbers() -> None:
+    run.seed_epoch(0, 0, "pretrain")
+    pretrain = torch.rand(3)
+    run.seed_epoch(0, 0, "cooldown")
+    assert not torch.equal(torch.rand(3), pretrain)
+
+
 def test_the_starting_weights_of_a_run_follow_its_seed(tmp_path: pathlib.Path) -> None:
-    def weights(name: str, seed: int) -> torch.Tensor:
-        run.start_run(config_in(tmp_path, f"run.name={name}", f"run.seed={seed}"), CPU)
+    def weights(name: str, seed: int, *overrides: str) -> torch.Tensor:
+        run.start_run(config_in(tmp_path, f"run.name={name}", f"run.seed={seed}", *overrides), CPU)
         return nn.Linear(2, 2).weight
 
     first = weights("first", 0)
     assert torch.equal(weights("again", 0), first)
     assert not torch.equal(weights("other", 1), first)
+    run.save_checkpoint(tmp_path / "first", {"step": 0})
+    assert torch.equal(weights("first", 0, "run.resume=true"), first)
 
 
 def test_git_state_is_null_outside_a_repository(tmp_path: pathlib.Path) -> None:
