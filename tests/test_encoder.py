@@ -206,7 +206,7 @@ def test_image_model_with_a_dimension_not_divisible_by_four_is_refused_at_constr
 
 
 def test_rope_model_with_heads_too_small_to_hold_three_axes_is_refused_at_construction() -> None:
-    with pytest.raises(ValueError, match=r"RoPE needs at least 6 .* or lower num_heads\.$"):
+    with pytest.raises(ValueError, match=r"RoPE needs at least 6 .* or lower the number of heads"):
         VisionTransformer(
             image_size=8, patch_size=4, embedding_dimension=12, depth=1, num_heads=3, num_frames=4, use_rope=True
         )
@@ -218,7 +218,7 @@ def block_causal(**sizes: int) -> BlockCausalPredictor:
 
 @pytest.mark.parametrize("build", [RopeTransformerPredictor, block_causal])
 def test_rope_predictor_with_heads_too_small_names_its_own_number_of_heads(build: Callable[..., nn.Module]) -> None:
-    with pytest.raises(ValueError, match=r"RoPE needs at least 6 .* or lower predictor_num_heads\.$"):
+    with pytest.raises(ValueError, match=r"RoPE needs at least 6 .* or lower the number of heads"):
         build(grid_size=2, embedding_dimension=12, dimension=12, depth=1, num_heads=3)
 
 

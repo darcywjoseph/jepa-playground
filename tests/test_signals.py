@@ -97,7 +97,7 @@ def test_the_target_metrics_worked_out_by_hand() -> None:
     def mse(prediction: torch.Tensor, wanted: torch.Tensor) -> torch.Tensor:
         return (prediction - wanted).square().mean()
 
-    plain = diagnostics.target_metrics(losses.Comparison(target, None, lambda guess: mse(guess, target)))
+    plain = diagnostics.target_metrics(losses.Comparison(target, target, lambda guess: mse(guess, target)))
     doubled = diagnostics.target_metrics(losses.Comparison(target, 2 * target, lambda guess: mse(guess, 2 * target)))
 
     # the mean target is (1.5, 2), which misses every number by 1.5 or 2. Doubled targets are missed by 3 or 4.
