@@ -36,7 +36,7 @@ pip install 'jepa-playground[envs,data]'
 ## Collect episodes
 
 ```bash
-jepa-playground collect env=toy policy=expert episodes=1000 out=data/toy.lance
+jepa-playground collect env=toy policy=random episodes=1000 out=data/toy.lance
 ```
 
 | Policy | What it does |
