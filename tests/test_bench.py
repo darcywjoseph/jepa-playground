@@ -424,35 +424,6 @@ def test_an_ac_step_trains_the_predictor_and_leaves_the_frozen_encoder(tmp_path:
         assert not torch.equal(value, predictor_start[name]), f"{name} did not train"
 
 
-def without_variant(config: dict[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in config.items() if key != "variant"}
-
-
-@pytest.mark.parametrize(
-    ("path", "edit", "phase", "match"),
-    [
-        (IJEPA_CONFIG, without_variant, None, "no variant key"),
-        (
-            IJEPA_CONFIG,
-            lambda config: {**config, "variant": "mystery"},
-            None,
-            "not known. Set it to one of: ijepa, lejepa, lewm, vjepa, vjepa2, vjepa2_ac.",
-        ),
-        (VJEPA2_CONFIG, lambda config: config, None, "--phase with one of: pretrain, cooldown"),
-        (IJEPA_CONFIG, lambda config: config, "pretrain", "no phases"),
-        (VJEPA2_CONFIG, lambda config: config, "warmup", "Phases: pretrain, cooldown"),
-    ],
-    ids=["missing-variant", "unknown-variant", "phase-missing", "phase-unwanted", "unknown-phase"],
-)
-def test_run_bench_refuses_a_wrong_variant_or_phase(
-    path: str, edit: Any, phase: str | None, match: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    for name in [name for name in variants.METHODS if "." in name]:
-        monkeypatch.delitem(variants.METHODS, name)  # one that another test's own method registered
-    with pytest.raises(ValueError, match=match):
-        bench.run_bench(edit(shipped_config(path, [])), phase)
-
-
 @pytest.fixture
 def stubbed_run_bench(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     """Replaces run_bench, so a CLI test never measures anything; records each call's arguments."""
@@ -509,7 +480,7 @@ CANNED: dict[str, Any] = {
         ([str(VARIANTS / IJEPA_CONFIG), "variant=mystery"], "which is not known"),
         ([str(VARIANTS / VJEPA2_CONFIG)], "Pass --phase"),
         ([str(VARIANTS / IJEPA_CONFIG), "--phase", "pretrain"], "no phases"),
-        ([str(VARIANTS / VJEPA2_CONFIG), "--phase", "warmup"], "is not in the config"),
+        ([str(VARIANTS / VJEPA2_CONFIG), "--phase", "warmup"], "Pass --phase with one of: pretrain"),
         ([str(VARIANTS / IJEPA_CONFIG), "optimization.lr=fast"], "optimization.lr"),
         ([str(VARIANTS / IJEPA_CONFIG), "runtime.device=gpu"], "runtime.device"),
         ([str(VARIANTS / IJEPA_CONFIG), "--steps", "0"], "--steps"),

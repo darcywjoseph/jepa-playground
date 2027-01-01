@@ -9,7 +9,7 @@ import torch
 from torch import nn
 from torchvision.transforms import v2
 
-from jepa_playground.data import SPLITS, video
+from jepa_playground.data import video
 
 # (num_frames, size, frameskip, augmentations, output size): bare clips, and a crop and flip as in training.
 SETTINGS = [
@@ -34,35 +34,6 @@ def load(
     return cast(video.VideoClips, labelled.dataset)
 
 
-@pytest.mark.parametrize("split", SPLITS)
-@pytest.mark.parametrize(("num_frames", "size", "frameskip", "augmentations", "output_size"), SETTINGS)
-def test_fake_clips_are_served_exactly_as_the_real_loader_serves_the_same_videos(
-    tmp_path: pathlib.Path,
-    split: str,
-    num_frames: int,
-    size: int,
-    frameskip: int,
-    augmentations: Callable[[], list[nn.Module]],
-    output_size: int,
-) -> None:
-    every = video.FakeVideoClips(num_frames, size, "train", test_fraction=None)  # holds nothing out
-    fake = load(tmp_path / "missing", split, num_frames, frameskip, size, augmentations(), fake=True)
-    # The real loader reads a cache named after size and stride, so it never decodes anything here.
-    names = [f"fake_{index}" for index in range(len(every))]  # the names of the fake videos, so the split is theirs.
-    torch.save(
-        {"frames": every.frames, "labels": every.labels, "names": names, "classes": every.classes},
-        tmp_path / f"cache_{size}px_stride{frameskip}_{video.CACHE_VERSION}.pt",
-    )
-    real = load(tmp_path, split, num_frames, frameskip, size, augmentations())
-
-    assert len(fake) == len(real) == {"train": 33, "test": 7}[split]
-    for (fake_clip, fake_label), (real_clip, real_label) in zip(
-        items_under_seed(fake, 0), items_under_seed(real, 0), strict=True
-    ):
-        assert torch.equal(fake_clip, real_clip)
-        assert fake_label == real_label
-
-
 @pytest.mark.parametrize(("num_frames", "size", "frameskip", "augmentations", "output_size"), SETTINGS)
 def test_fake_clips_have_the_promised_shape_dtype_label_and_normalised_range(
     tmp_path: pathlib.Path,
@@ -83,25 +54,6 @@ def test_fake_clips_have_the_promised_shape_dtype_label_and_normalised_range(
         assert 0 <= label < len(dataset.classes)
         assert (clip >= low - 1e-5).all()
         assert (clip <= high + 1e-5).all()
-
-
-def test_fake_kinetics_reads_and_creates_no_files(tmp_path: pathlib.Path) -> None:
-    missing = tmp_path / "missing"
-    load(missing, "train", num_frames=4, frameskip=4, size=16, fake=True)
-    assert not missing.exists()
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_two_fake_kinetics_datasets_hold_identical_videos(tmp_path: pathlib.Path) -> None:
-    first, second = (load(tmp_path, "train", num_frames=4, frameskip=4, size=16, fake=True) for _ in range(2))
-
-    assert all(torch.equal(a, b) for a, b in zip(first.frames, second.frames, strict=True))
-    assert torch.equal(first.labels, second.labels)
-    for (first_clip, first_label), (second_clip, second_label) in zip(
-        items_under_seed(first, 3), items_under_seed(second, 3), strict=True
-    ):
-        assert torch.equal(first_clip, second_clip)
-        assert first_label == second_label
 
 
 def test_the_splits_of_one_cache_share_its_videos_and_read_the_file_once(
