@@ -167,6 +167,7 @@ def test_fake_data_gives_the_diagnostics_as_much_as_a_shipped_run_and_trains_on_
     training_windows, held_out = lewm_train.split(config, episodes)
     alone, _ = lewm_train.split({**config, "data": {**config["data"], "fake_data": False}}, episodes)
     assert training_windows.indices == alone.indices and len(training_windows.episodes) == 5
+    assert len(training_windows) >= config["data"]["batch_size"]
     trained_on = episodes.columns["pixels"].flatten(1)
     assert not (held_out[0]["pixels"].flatten(1)[:, None] == trained_on).all(dim=-1).any()
 

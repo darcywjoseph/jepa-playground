@@ -119,8 +119,7 @@ def test_lewm_saves_the_mean_and_spread_of_the_actions_it_trained_on(tmp_path: p
     config, _ = train("lewm", tmp_path, "optimization.max_steps=1")
 
     model = torch.load(run.run_dir(config) / "ckpt.pt")["model"]
-    episodes = lewm_train.fake_episodes(config, lewm_train.FAKE_EPISODES, seed=0)
-    actions = torch.cat([episode["action"] for episode in episodes])
     frameskip = config["data"]["frameskip"]
+    actions = lewm_train.all_episodes(config, config["views"]["num_frames"], frameskip, None).columns["action"]
     torch.testing.assert_close(model["action_mean"], actions.mean(dim=0).repeat(frameskip))
     torch.testing.assert_close(model["action_std"], actions.std(dim=0).repeat(frameskip))

@@ -44,19 +44,21 @@ FAKE_EPISODES, FAKE_LENGTH = 6, 40
 ACTION_WINDOWS = 24  # held-out windows the action signals are measured on; 64 would cost TwoRoom over 2% of training
 
 
-def fake_episodes(config: dict[str, Any], count: int, seed: int) -> list[dict[str, torch.Tensor]]:
-    """Returns count episodes of noise, FAKE_LENGTH steps each, with the image size and actions of the config."""
+def fake_episodes(config: dict[str, Any], count: int, num_steps: int, frameskip: int, seed: int) -> Episodes:
+    """Returns the windows of count episodes of noise, with the image size and actions of the config."""
 
     size, action_dimension = config["model"]["image_size"], config["model"]["action_dimension"]
+    length = FAKE_LENGTH + (num_steps - 1) * frameskip
     generator = torch.Generator().manual_seed(seed)
-    return [
+    episodes = [
         {
-            "pixels": torch.randint(0, 256, (FAKE_LENGTH, size, size, 3), generator=generator, dtype=torch.uint8),
-            "action": torch.randn(FAKE_LENGTH, action_dimension, generator=generator),
-            "state": torch.randn(FAKE_LENGTH, 4, generator=generator),
+            "pixels": torch.randint(0, 256, (length, size, size, 3), generator=generator, dtype=torch.uint8),
+            "action": torch.randn(length, action_dimension, generator=generator),
+            "state": torch.randn(length, 4, generator=generator),
         }
         for _ in range(count)
     ]
+    return Episodes.from_episodes(episodes, num_steps, frameskip)
 
 
 def all_episodes(config: dict[str, Any], num_steps: int, frameskip: int, keys: Sequence[str] | None) -> Episodes:
@@ -64,7 +66,7 @@ def all_episodes(config: dict[str, Any], num_steps: int, frameskip: int, keys: S
 
     if not config["data"]["fake_data"]:
         return load_episodes(config["data"]["path"], num_steps, frameskip, keys)
-    return Episodes.from_episodes(fake_episodes(config, FAKE_EPISODES, seed=0), num_steps, frameskip)
+    return fake_episodes(config, FAKE_EPISODES, num_steps, frameskip, seed=0)
 
 
 def split(config: dict[str, Any], episodes: Episodes) -> tuple[EpisodeSubset, EpisodeSubset]:
@@ -87,8 +89,7 @@ def split(config: dict[str, Any], episodes: Episodes) -> tuple[EpisodeSubset, Ep
     if data_config["fake_data"] and test_fraction:
         needed = max(2, math.ceil(collapse_frames(config) / FAKE_LENGTH))
         if len(held_out.episodes) < needed:
-            fake = fake_episodes(config, needed, seed=1)
-            more = Episodes.from_episodes(fake, episodes.num_steps, episodes.frameskip)
+            more = fake_episodes(config, needed, episodes.num_steps, episodes.frameskip, seed=1)
             held_out = EpisodeSubset(more, more.episodes)
     if chosen.all() or (test_fraction and not len(held_out.episodes)):
         raise ValueError(

@@ -132,12 +132,12 @@ def ac_resume_overrides(tmp_path: pathlib.Path) -> list[str]:
 
 
 def lewm_overrides(tmp_path: pathlib.Path) -> list[str]:
-    """2 epochs of 18 steps: windows of the fake episodes in batches of 4, with 3 of the 6 episodes held out."""
+    """2 epochs of 15 steps: windows of the fake episodes in batches of 8, with 3 of the 6 episodes held out."""
 
     return as_overrides(
         {
             "runtime": {"device": "cpu"},
-            "data": {"batch_size": 4, "num_workers": 0, "fake_data": True, "test_fraction": 0.35},
+            "data": {"batch_size": 8, "num_workers": 0, "fake_data": True, "test_fraction": 0.35},
             "model": TINY_LEWM_MODEL,
             "optimization": {"epochs": 2},
             "run": {"dir": str(tmp_path / "runs")},
