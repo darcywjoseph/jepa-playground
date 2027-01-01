@@ -247,3 +247,5 @@ def test_colored_noise_has_unit_variance_and_changes_more_slowly_the_higher_beta
     if horizon > 2:
         neighbours = (smooth[:, 1:] * smooth[:, :-1]).mean()
         assert neighbours > 0.3 and (white[:, 1:] * white[:, :-1]).mean().abs() < 0.02
+        power = torch.fft.rfft(smooth).abs().square().mean(dim=0)[1:]
+        torch.testing.assert_close(power / power[0], torch.arange(1.0, len(power) + 1) ** -2, atol=0, rtol=0.05)

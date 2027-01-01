@@ -109,6 +109,13 @@ def test_seed_everything_repeats_torch_numpy_and_random_draws() -> None:
     assert all(a != b for a, b in zip(first, other, strict=True))
 
 
+def test_the_same_epoch_of_two_phases_draws_different_numbers() -> None:
+    run.seed_epoch(0, 0, "pretrain")
+    pretrain = torch.rand(3)
+    run.seed_epoch(0, 0, "cooldown")
+    assert not torch.equal(torch.rand(3), pretrain)
+
+
 def test_the_starting_weights_of_a_run_follow_its_seed(tmp_path: pathlib.Path) -> None:
     def weights(name: str, seed: int) -> torch.Tensor:
         run.start_run(config_in(tmp_path, f"run.name={name}", f"run.seed={seed}"), CPU)
@@ -143,10 +150,13 @@ def test_git_state_is_that_of_a_checkout_and_null_for_a_copy_installed_inside_an
 
 
 def toy_loop(config: dict[str, Any], crash_at: int | None = None) -> nn.Linear:
-    """A user's own training loop on jepa_playground.run: 2 epochs of 3 steps on data drawn in the loop."""
+    """A user's own training loop on jepa_playground.run: 2 epochs of 3 steps on data drawn in the loop.
+
+    The model learns from a random teacher that no checkpoint holds, so a resume has to draw the same one again.
+    """
 
     path = run.start_run(config, CPU)
-    model = nn.Linear(config["width"], 1)
+    model, teacher = nn.Linear(config["width"], 1), nn.Linear(config["width"], 1)
     optimizer = torch.optim.SGD(model.parameters(), lr=0.1, momentum=0.9)
     state = run.load_checkpoint(path)
     if state is not None:
@@ -160,7 +170,7 @@ def toy_loop(config: dict[str, Any], crash_at: int | None = None) -> nn.Linear:
             if step == crash_at:
                 raise Crash
             x = torch.randn(8, config["width"])
-            loss = (model(x) - x.sum(dim=1, keepdim=True)).pow(2).mean()
+            loss = (model(x) - teacher(x)).pow(2).mean()
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
