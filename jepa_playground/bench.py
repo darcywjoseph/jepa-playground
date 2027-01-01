@@ -304,7 +304,7 @@ def run_bench(
         for a config without logging.diagnostics_every or with it null.
 
     Raises:
-        ValueError: if the variant or phase is wrong.
+        ValueError: if the variant is unknown or the phase is wrong.
     """
 
     check_phase(config, phase)
