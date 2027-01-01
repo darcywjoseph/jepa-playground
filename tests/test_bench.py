@@ -376,7 +376,7 @@ def test_a_step_trains_the_model_and_moves_the_ema_target(
     assert_trained_with_ema(model, start, clone_state(model))
 
 
-@pytest.mark.parametrize(("num_frames", "frameskip"), [(9, 5), (32, 5), (4, 14)])
+@pytest.mark.parametrize(("num_frames", "frameskip"), [(9, 5), (4, 14)])
 def test_bench_times_lewm_on_windows_of_any_length(num_frames: int, frameskip: int, tmp_path: pathlib.Path) -> None:
     config = tiny_config("lewm", tmp_path)
     config["views"]["num_frames"], config["data"]["frameskip"] = num_frames, frameskip

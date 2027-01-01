@@ -45,13 +45,10 @@ ACTION_WINDOWS = 24  # held-out windows the action signals are measured on; 64 w
 
 
 def fake_episodes(config: dict[str, Any], count: int, num_steps: int, frameskip: int, seed: int) -> Episodes:
-    """Returns the windows of count episodes of noise, with the image size and actions of the config.
-
-    An episode is FAKE_LENGTH steps long, or as long as two windows if that is more.
-    """
+    """Returns the windows of count episodes of noise, with the image size and actions of the config."""
 
     size, action_dimension = config["model"]["image_size"], config["model"]["action_dimension"]
-    length = max(FAKE_LENGTH, 2 * num_steps * frameskip)
+    length = FAKE_LENGTH + num_steps * frameskip
     generator = torch.Generator().manual_seed(seed)
     episodes = [
         {

@@ -27,7 +27,7 @@ TWO_EPOCHS: dict[str, tuple[list[str], list[tuple[str | None, int]]]] = {
         [("pretrain", 6), ("cooldown", 6)],
     ),
     "vjepa2_ac": (["00000003", "00000006"], [(None, 4)]),
-    "lewm": (["00000018", "00000036"], [(None, 20)]),
+    "lewm": (["00000016", "00000032"], [(None, 20)]),
 }
 
 

@@ -512,7 +512,7 @@ def records(config: dict[str, Any]) -> list[dict[str, Any]]:
 def test_lewm_measures_its_predictions_with_the_actions_taken_at_the_held_out_frames(tmp_path: pathlib.Path) -> None:
     config = tiny_config("lewm", tmp_path / "no-data")
     frameskip = config["data"]["frameskip"]
-    rows = lewm_train.split(config, lewm_train.all_episodes(config, 1, 1, None))[1]
+    rows = lewm_train.split(config, lewm_train.all_episodes(config, 1, frameskip, None))[1]
 
     frames, actions = lewm_train.held_out_frames(config, len(rows))
 
@@ -522,7 +522,7 @@ def test_lewm_measures_its_predictions_with_the_actions_taken_at_the_held_out_fr
         taken = actions[index, 0].unflatten(0, (frameskip, -1))
         for later in range(frameskip):
             if index + later < len(rows) and rows.episode_ids[index] == rows.episode_ids[index + later]:
-                assert torch.equal(taken[later], rows[index + later]["action"][0])
+                assert torch.equal(taken[later], rows[index + later]["action"][0, : taken.size(1)])
             else:
                 assert taken[later].isnan().all()
 

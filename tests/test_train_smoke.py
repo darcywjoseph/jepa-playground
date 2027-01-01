@@ -477,7 +477,7 @@ def test_collapse_is_measured_on_at_least_twice_as_many_inputs_as_the_features_a
         ("vjepa", "data.test_fraction=0.1", 3, 384),
         ("vjepa2", "data.test_fraction=0.1", 3, 384),
         ("lejepa", "model.linear_head_dimension=300", 512, 600),
-        ("lewm", "data.test_fraction=0 model.projector_dimension=128", 240, 256),
+        ("lewm", "data.test_fraction=0 model.projector_dimension=150", 270, 300),
         ("vjepa2_ac", "data.held_out_episodes=1", 32, 48),
     ],
 )
