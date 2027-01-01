@@ -1,4 +1,4 @@
-"""Tests for the I-JEPA and V-JEPA losses, gradient flow and target-encoder updates."""
+"""Tests for the prediction losses and for the encoders of I-JEPA and V-JEPA."""
 
 from collections.abc import Callable
 from typing import Any
@@ -30,15 +30,12 @@ class OffsetPredictor(nn.Module):
 
 def tiny_ijepa(
     embedding_dimension: int = 4,
-    patch_size: int = 4,
     prediction_loss: Loss = losses.smooth_l1,
     target: targets.Target = targets.EMA,
     **parts: Any,
 ) -> JEPA:
     torch.manual_seed(0)
-    vit = VisionTransformer(
-        image_size=8, patch_size=patch_size, embedding_dimension=embedding_dimension, depth=1, num_heads=1
-    )
+    vit = VisionTransformer(image_size=8, patch_size=4, embedding_dimension=embedding_dimension, depth=1, num_heads=1)
     predictor = TransformerPredictor(
         vit.grid_size,
         embedding_dimension=embedding_dimension,
@@ -52,7 +49,6 @@ def tiny_ijepa(
 def tiny_vjepa(
     use_rope: bool = False,
     embedding_dimension: int = 4,
-    patch_size: int = 4,
     target: targets.Target = targets.EMA,
 ) -> JEPA:
     """V-JEPA, or with use_rope V-JEPA 2: the same model built from the 3D-RoPE parts."""
@@ -61,7 +57,7 @@ def tiny_vjepa(
     num_heads = 2 if use_rope else 1
     vit = components.ENCODERS["vit_rope" if use_rope else "vit"](
         image_size=8,
-        patch_size=patch_size,
+        patch_size=4,
         embedding_dimension=embedding_dimension,
         depth=1,
         num_heads=num_heads,
