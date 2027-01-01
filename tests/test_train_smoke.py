@@ -911,6 +911,11 @@ def test_a_train_called_from_python_logs_its_progress_without_a_logging_setup(
             (config, ["model.projector=mlp", "model.projector_dimension=0"], "model.projector_dimension is 0. Set it")
             for config in (IJEPA_CONFIG, VJEPA_CONFIG, VJEPA2_CONFIG, LEJEPA_CONFIG, LEWM_CONFIG)
         ),
+        (IJEPA_CONFIG, ["model.projector=mystery"], "model.projector is 'mystery'; use one of: "),
+        *(
+            (IJEPA_CONFIG, [f"loss.{key}=mystery"], f"loss.{key} is 'mystery'; use one of: ")
+            for key in ("target", "target_normalization", "regularizer", "regularizer_input")
+        ),
         (
             IJEPA_CONFIG,
             ["model.projector=mlp", "model.projector_activation=tanh"],
