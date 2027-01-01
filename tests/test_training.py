@@ -104,6 +104,17 @@ def test_a_loader_with_workers_keeps_them_and_draws_each_item_from_its_own_seed(
     assert torch.equal(first, second) and first[:, 1:].unique().numel() == 8
 
 
+def test_the_order_of_the_data_follows_the_run_seed_and_the_epoch(tmp_path_factory: pytest.TempPathFactory) -> None:
+    loader = training.train_loader(Noise(), {"batch_size": 16, "num_workers": 0}, with_noise)
+
+    def orders(seed: int) -> list[tuple[float, ...]]:
+        config = {"optimization": {"epochs": 2, "max_steps": None}, "run": {"seed": seed}}
+        batches = training.steps(config, tmp_path_factory.mktemp("run"), loader, {}, torch.device("cpu"))
+        return [tuple(batch[:, 0].tolist()) for _, _, batch in batches]
+
+    assert orders(0) == orders(0) and len({*orders(0), *orders(1)}) == 4
+
+
 def test_a_loss_that_is_not_finite_stops_training_before_the_weights_change() -> None:
     model = torch.nn.Linear(2, 1)
     before = [parameter.clone() for parameter in model.parameters()]

@@ -55,7 +55,7 @@ def test_fake_clips_are_served_exactly_as_the_real_loader_serves_the_same_videos
     )
     real = load(tmp_path, split, num_frames, frameskip, size, augmentations())
 
-    assert len(fake) == len(real) == {"train": 17, "test": 3}[split]
+    assert len(fake) == len(real) == {"train": 33, "test": 7}[split]
     for (fake_clip, fake_label), (real_clip, real_label) in zip(
         items_under_seed(fake, 0), items_under_seed(real, 0), strict=True
     ):

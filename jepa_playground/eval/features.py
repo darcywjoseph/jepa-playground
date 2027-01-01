@@ -9,7 +9,7 @@ from torch.utils.data import DataLoader
 
 from jepa_playground import run, runtime, variants
 from jepa_playground.data import SPLITS
-from jepa_playground.eval import diagnostics
+from jepa_playground.eval import diagnostics, world
 
 
 @torch.no_grad()
@@ -55,8 +55,12 @@ def check_source(config: dict[str, Any], split: str) -> None:
 
     if split not in SPLITS:
         raise ValueError(f"split is {split!r}; use one of: {', '.join(SPLITS)}.")
-    if variants.method(config).load_split is None:
-        raise ValueError(f"variant {config['variant']!r} has no feature extraction: its data has no labelled splits.")
+    method = variants.method(config)
+    if method.load_split is None:
+        tasks = f" Evaluate it with one of: {', '.join(world.WORLD_TASKS)}." if method.load_world_model else ""
+        raise ValueError(
+            f"variant {config['variant']!r} has no feature extraction: its data has no labelled splits.{tasks}"
+        )
 
 
 def checkpoint_features(

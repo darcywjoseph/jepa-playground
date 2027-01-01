@@ -154,6 +154,8 @@ def test_block_causal_predicts_each_frame_token_as_a_token_by_token_reference_do
 def test_a_conditional_block_shifts_scales_and_gates_attention_then_the_mlp() -> None:
     block = ConditionalBlock(2, num_heads=1, head_dimension=2, mlp_dimension=2, dropout=0.0)
     block.attn = block.mlp = nn.Identity()  # type: ignore[assignment]
+    x = torch.randn(1, 3, 2)
+    assert torch.equal(block(x, x), x)  # every gate starts at zero
     with torch.no_grad():  # shift, scale and gate of attention, then of the MLP, the same for both numbers
         block.adaLN_modulation[1].bias.copy_(  # type: ignore[union-attr, operator]
             torch.tensor([1.0, 2.0, 10.0, 4.0, 5.0, 100.0]).repeat_interleave(2)

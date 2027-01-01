@@ -233,7 +233,7 @@ class FakeVideoClips(VideoClips):
     """VideoClips over random videos held in memory, for tests. Reads no files.
 
     Each video is uint8 [num_frames + 4, size, size, 3], the layout of a decoded cache video, so clips
-    are cut, augmented and normalised exactly as in VideoClips. The 20 videos are always the same.
+    are cut, augmented and normalised exactly as in VideoClips. The 40 videos are always the same.
     The split is held out from them as from a cache.
     """
 
@@ -250,11 +250,11 @@ class FakeVideoClips(VideoClips):
         generator = torch.Generator().manual_seed(0)
         frames = [
             torch.randint(0, 256, (num_frames + 4, size, size, 3), dtype=torch.uint8, generator=generator)
-            for _ in range(20)
+            for _ in range(40)
         ]
-        labels = torch.randint(0, 4, (20,), generator=generator)
+        labels = torch.randint(0, 4, (40,), generator=generator)
         classes = [f"fake_{i}" for i in range(4)]
-        names = [f"fake_{i}" for i in range(20)]
+        names = [f"fake_{i}" for i in range(40)]
         data = {"frames": frames, "labels": labels, "names": names, "classes": classes}
         super().__init__(data, num_frames, split, test_fraction, augmentations, random_start)
 
@@ -291,7 +291,7 @@ def load_videos(
         test_fraction: 0 or None holds nothing out, so there is no test split.
         augmentations: random transforms applied alike to every frame of a clip.
         random_start: each clip starts at a random frame of its video, as in training; otherwise at the centre.
-        fake: 20 random videos of 4 classes instead, read from nowhere.
+        fake: 40 random videos of 4 classes instead, read from nowhere.
 
     Raises:
         ValueError: if name or split is unknown, test_fraction is outside [0, 1), or the test split holds nothing.

@@ -83,12 +83,12 @@ def lejepa_probe_overrides(tmp_path: pathlib.Path) -> list[str]:
 
 
 def vjepa_overrides(tmp_path: pathlib.Path) -> list[str]:
-    """2 epochs of 4 steps: 17 fake training videos in batches of 4."""
+    """2 epochs of 4 steps: 33 fake training videos in batches of 8."""
 
     return as_overrides(
         {
             "runtime": {"device": "cpu"},
-            "data": {"data_dir": str(tmp_path / "no-data"), "batch_size": 4, "num_workers": 0, "fake_data": True},
+            "data": {"data_dir": str(tmp_path / "no-data"), "batch_size": 8, "num_workers": 0, "fake_data": True},
             "model": {"num_frames": 4, **TINY_VIDEO_MODEL},
             "optimization": {"epochs": 2},
             "run": {"dir": str(tmp_path / "runs")},
@@ -106,7 +106,7 @@ def vjepa_probe_overrides(tmp_path: pathlib.Path) -> list[str]:
 def vjepa2_overrides(tmp_path: pathlib.Path) -> list[str]:
     """2 epochs of 4 steps in each phase."""
 
-    phase = {"batch_size": 4, "epochs": 2, "max_steps": None}
+    phase = {"batch_size": 8, "epochs": 2, "max_steps": None}
     return as_overrides(
         {
             "runtime": {"device": "cpu"},
@@ -275,6 +275,7 @@ def test_a_run_crashed_mid_epoch_and_resumed_ends_exactly_as_an_uninterrupted_ru
     with pytest.raises(Crash):
         run_script(script, tmp_path, "crashed", crash_at=crash_at)
     saved = saved_steps(crashed)
+    assert saved, "the run crashed before its first checkpoint, so there is nothing to resume"
     config = load_config(str(crashed / "config.yaml"))
     assert not training.finished(config)
 

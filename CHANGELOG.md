@@ -81,6 +81,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   Lower it if memory runs out.
 - `eval <run> plan` plans 200 episodes by default, up from 50, and takes about four times as long. `episodes=50` gives
   the old count, and a run whose held-out episodes have fewer than 200 starting points needs a lower `episodes=`.
+- `eval <run>` without a task on a LeWM or V-JEPA 2-AC run names the tasks that work for a world model, such as `plan`
+  and `rollout`, when it refuses to probe the run.
 
 ### Fixed
 
@@ -113,9 +115,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `results` and the viewer average seeds trained with another `data.num_workers` or `eval.knn_every`. Neither changes what
   a run learns, except that 0 workers is another random draw than 1 or more. A resume may change `eval.knn_every` too,
   and no longer warns that another number of workers changes how the run ends.
+- `results` averages benchmarks that differ only in `logging.media_every` or `logging.snapshot_every`. `bench` uses
+  neither.
 - Building the Kinetics-400 cache on Linux no longer hangs at about 1,000 videos, or fails in a container with a small
   `/dev/shm`.
 - `collect policy=planner` no longer plans for episodes that have already ended, so it finishes sooner.
+- `bench` with too few batches to time the data loader, as with the shipped batch size and `data.fake_data=true`, says so,
+  reports the rest and exits 0. It used to time the model and then print only an error. A missing dataset now stops it
+  before the model is timed.
 - The viewer keeps loading when you leave a run's page and come back before it has loaded. Each time that happened left
   a connection open, and after about six of them nothing loaded until you closed the tab.
 - `bench` reports the rate the data loader sustains at any `data.num_workers`. Above 4 workers it was mostly too high,
@@ -126,6 +133,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   as 9 frames do at the shipped frameskip of 5, and `bench` failed there too.
 - The error for frames of another size than the model takes, such as LeWM on 64-pixel episodes you collected, names
   `model.image_size`.
+- `train` on V-JEPA or V-JEPA 2 with `data.fake_data=true` works at the shipped batch size of 32. The fake videos left
+  17 to train on, so it refused to start. They now leave 33.
 
 ## [0.2.0]
 

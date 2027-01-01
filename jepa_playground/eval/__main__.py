@@ -38,6 +38,7 @@ from jepa_playground import configure_logging, envs, planning, run, runtime, var
 from jepa_playground.config import apply_override
 from jepa_playground.data import images
 from jepa_playground.eval import agreement, analysis, features, probes, visualize, world
+from jepa_playground.eval.world import WORLD_TASKS
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +68,6 @@ SETTINGS: dict[str, dict[str, Any]] = {
 }
 
 PROBES = ("knn", "linear")
-WORLD_TASKS = ("plan", "rollout", "state_probe", "analysis", "agreement")
 CHOICES = ("checkpoint", "phase")
 DEFAULT_TASK = "probe=knn,linear"
 
