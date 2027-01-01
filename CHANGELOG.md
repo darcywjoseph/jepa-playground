@@ -102,8 +102,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   about 1.6 times at 12, so `bottleneck` could say `model` when the data was slower. It now needs at least 3 batches
   per worker.
 - `data.fake_data=true` gives LeWM more training windows than the shipped batch of 128 at any window length. It gave 125
-  at the shipped settings, so training stopped. It gave none when a window spanned more than 40 steps, as 9 frames do at
-  the shipped frameskip of 5, and `bench` failed there too.
+  at the shipped settings, so `train` refused to start. It gave none when a window spanned more than 40 steps,
+  as 9 frames do at the shipped frameskip of 5, and `bench` failed there too.
 
 ## [0.2.0]
 
