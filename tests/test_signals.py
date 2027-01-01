@@ -227,11 +227,11 @@ def differences(state: dict[str, Any], other: dict[str, Any]) -> list[str]:
 def test_full_diagnostics_split_the_gradient_by_term_and_by_block_and_leave_the_step_as_it_is(
     variant: str, phase: str | None, compiled: bool, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # aot_eager traces the modules as the default backend does, and skips generating their C++, which takes 20 seconds.
-    monkeypatch.setattr(nn.Module, "compile", functools.partialmethod(nn.Module.compile, backend="aot_eager"))
     settings = runtime.setup(CPU, {"device": "cpu", "amp": "none", "compile": compiled})
     if compiled and not settings.compile:
         pytest.skip("torch.compile does not work here")
+    # aot_eager traces the modules as the default backend does, and skips generating their C++, which takes 20 seconds.
+    monkeypatch.setattr(nn.Module, "compile", functools.partialmethod(nn.Module.compile, backend="aot_eager"))
 
     def built() -> tuple[Any, Any, Any]:
         config = tiny_config(variant, tmp_path / "no-data")
