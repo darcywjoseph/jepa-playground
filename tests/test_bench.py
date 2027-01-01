@@ -196,12 +196,18 @@ def test_time_data_skips_two_batches_of_each_worker_then_times_whole_rounds(cloc
     assert timed == 16
 
 
-@pytest.mark.filterwarnings("ignore:This DataLoader will create")
-def test_time_data_refuses_a_loader_too_short_to_time(clock: list[float]) -> None:
-    loader = FakeWorkers(clock, num_workers=8, batches=23)
+def test_a_loader_too_short_to_time_is_named_and_the_model_still_reported(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    config = tiny_config("ijepa", tmp_path)
+    config["data"]["batch_size"] = 200  # 2 batches of the 512 fake images
 
-    with pytest.raises(ValueError, match="--data-batches 0"):
-        bench.time_data(loader, batches=1)
+    result = bench.run_bench(config, warmup=1, steps=2, data_batches=1)
+
+    assert set(result["metrics"]) == METRICS - {"data_samples_per_second"}
+    assert (result["data"]["batches_timed"], result["meta"]["bottleneck"]) == (0, None)
+    assert "it has 2 batches of 200, and timing needs at least 3" in caplog.text
+    assert re.search(r"^data        not measured .*too short", bench.summary(result), re.MULTILINE)
 
 
 @pytest.mark.parametrize(("variant", "phase"), RUNS)
@@ -514,19 +520,18 @@ def test_cli_errors_exit_2_with_one_line_and_measure_nothing(
     assert stubbed_run_bench == []
 
 
-def test_cli_shows_a_dataset_too_small_to_time_in_one_line(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_cli_shows_a_missing_dataset_in_one_line_before_it_times_the_model(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def too_short(*args: Any) -> dict[str, Any]:
-        raise ValueError("the loader is too short to time")
-
-    monkeypatch.setattr(bench, "run_bench", too_short)
+    monkeypatch.setattr(bench, "time_model_steps", lambda *_: pytest.fail("the model was timed"))
+    missing = ("data.dataset=folder", f"data.data_dir={tmp_path / 'none'}")
 
     with pytest.raises(SystemExit) as exit_info:
-        run_cli(monkeypatch, bench.main, str(VARIANTS / IJEPA_CONFIG), "runtime.device=cpu")
+        run_cli(monkeypatch, bench.main, str(VARIANTS / IJEPA_CONFIG), "runtime.device=cpu", *missing)
 
     assert exit_info.value.code == 2
-    assert capsys.readouterr().err.splitlines()[-1] == "main: error: the loader is too short to time"
+    last_line = capsys.readouterr().err.splitlines()[-1]
+    assert last_line.startswith("main: error: ") and str(tmp_path / "none") in last_line
 
 
 def test_cli_takes_flags_and_overrides_in_any_order_and_writes_the_result(

@@ -49,6 +49,8 @@ SKIPPED_BATCHES = 2  # of each worker: start-up and first touch of the data
 EMA_MOMENTUM = 0.996  # the target update costs the same at any momentum
 CPU = torch.device("cpu")
 
+logger = logging.getLogger(__name__)
+
 
 class UntimedStep(Exception):
     """A method's train took an optimiser step outside the loop bench times."""
@@ -263,7 +265,7 @@ def time_log_steps(
     return (timed[::4], timed[2::4], timed[3::4]) if timed else None
 
 
-def time_data(loader: DataLoader, batches: int) -> tuple[float, int]:
+def time_data(loader: DataLoader, batches: int) -> tuple[float | None, int]:
     """Times the loader alone: skips SKIPPED_BATCHES batches of each worker, then times up to batches batches.
 
     Workers finish their batches at about the same time, so only whole rounds of one batch per worker are timed.
@@ -274,21 +276,21 @@ def time_data(loader: DataLoader, batches: int) -> tuple[float, int]:
             runs out.
 
     Returns:
-        (samples per second over the timed batches, number of batches timed).
-
-    Raises:
-        ValueError: if the loader has too few batches to time a round.
+        (samples per second over the timed batches, number of batches timed), or (None, 0) and a warning if the loader
+        has too few batches to time a round.
     """
 
     workers = max(1, loader.num_workers)
     skipped = SKIPPED_BATCHES * workers
     available = len(loader) - skipped
     if available < workers:
-        raise ValueError(
-            f"The data loader has {len(loader)} batches of {loader.batch_size}, but timing needs at least "
-            f"{skipped + workers} with data.num_workers {loader.num_workers} ({skipped} are skipped as start-up). "
-            "Use a smaller data.batch_size, fewer workers, more data, or --data-batches 0."
+        logger.warning(
+            f"The data loader is not timed: it has {len(loader)} batches of {loader.batch_size}, and timing needs "
+            f"at least {skipped + workers} with data.num_workers {loader.num_workers} "
+            f"({skipped} are skipped as start-up). "
+            "Use a smaller data.batch_size, fewer workers or more data."
         )
+        return None, 0
     timed = min(batches + -batches % workers, available - available % workers)
 
     iterator = iter(loader)
@@ -314,7 +316,7 @@ def run_bench(
         phase: the V-JEPA 2 phase to measure; None for any other variant.
         warmup: untimed steps before timing, of the model step and of the training loop.
         steps: timed steps of each; half of the loop's log and a quarter also run the diagnostics.
-        data_batches: data batches to time; 0 skips the data half and the bottleneck.
+        data_batches: data batches to time; 0, or a loader too short to time, skips the data half and the bottleneck.
 
     Returns:
         {"schema", "kind": "bench", "metrics", "config", "data", "meta"}. metrics holds numbers only.
@@ -322,7 +324,7 @@ def run_bench(
         for a config without logging.diagnostics_every or with it null.
 
     Raises:
-        ValueError: if the variant or phase is wrong (see resolve_variant), or the loader is too short to time.
+        ValueError: if the variant or phase is wrong (see resolve_variant).
     """
 
     variant = resolve_variant(config, phase)
@@ -330,6 +332,8 @@ def run_bench(
     settings = runtime.setup(device, config["runtime"])
     meta = run.run_metadata(device, settings)
     setup = make_setup(config, phase, device, settings)
+    # before the model, so that a dataset that is missing stops the benchmark at once.
+    data_rate, batches_timed = time_data(setup.real_loader(), data_batches) if data_batches > 0 else (None, 0)
 
     seconds, memory = time_model_steps(setup.step, warmup, steps, device)
     milliseconds = [1000 * s for s in seconds]
@@ -347,7 +351,7 @@ def run_bench(
     metrics["parameters_trainable"] = sum(p.numel() for group in setup.optimizer.param_groups for p in group["params"])
     metrics["parameters_total"] = sum(p.numel() for p in setup.model.parameters())
 
-    batch_size, real_loader = setup.batch_size, setup.real_loader
+    batch_size = setup.batch_size
     del setup  # or its model stays in memory beside the training loop's
 
     timed = time_log_steps(config, phase, warmup, steps, device)
@@ -367,9 +371,8 @@ def run_bench(
         for name, extra in added.items():
             metrics[f"{name}_share"] = extra / (per_step + sum(added.values()))
 
-    batches_timed, verdict = 0, None
-    if data_batches > 0:
-        data_rate, batches_timed = time_data(real_loader(), data_batches)
+    verdict = None
+    if data_rate is not None:
         metrics["data_samples_per_second"] = data_rate
         verdict = "data" if data_rate < model_rate else "model"
 
@@ -423,7 +426,7 @@ def summary(result: dict[str, Any]) -> str:
             f"(num_workers {data['num_workers']}, {data['batches_timed']} batches timed)"
         )
     else:
-        data_line = "not measured (--data-batches 0)"
+        data_line = "not measured (--data-batches 0, or a loader too short to time)"
 
     if "peak_memory_mb" not in metrics:
         memory_line = f"not measured on {meta['device']}"
@@ -484,7 +487,7 @@ def main() -> None:
 
     try:
         result = run_bench(config, args.phase, args.warmup, args.steps, args.data_batches)
-    # a dataset missing or too small, an extra not installed, or a NaN loss
+    # a dataset missing, an extra not installed, or a NaN loss
     except (ImportError, OSError, ValueError, training.NonFiniteLoss) as error:
         parser.error(str(error))
     print(summary(result))
