@@ -116,7 +116,7 @@ def _conditions(result: dict[str, Any]) -> dict[str, Any]:
     return {
         **result["data"],
         **{name: meta.get(name) for name in ("phase", "device", "device_name")},
-        # the disk the data was read from, and what the share of training that logging takes depends on.
+        # the disk the data was read from, and the logging settings `bench` uses.
         **{
             key: config.get(key)
             for key in ("data.data_dir", "logging.diagnostics", "logging.diagnostics_every", "logging.log_every")
