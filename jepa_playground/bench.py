@@ -4,16 +4,18 @@ Usage:
     jepa-playground bench <config.yaml> [section.key=value ...] [--phase NAME] [--out file.json]
 
 Model step:
-    The method's own training loop runs on one fixed batch of fake data, reused for every step, so no data loading is
-    timed. Half of the steps neither log nor run the diagnostics, and the model step is timed on those.
+    The method's own training loop runs on fake data, and making a batch is not timed. Every fourth step has a new
+    batch, because the time and memory of a step depend on the masks drawn for it. The first step on a batch can be
+    slower and is left out. The model step is timed on one of the other three, which neither logs nor runs the
+    diagnostics. A long run draws more masks, so it can need more memory.
 
 Log step:
-    The extra time of a step that logs. Every second step does, and each is compared with the plain step after it. A
-    p10 below 0 means the noise is larger than the cost.
+    The extra time of a step that logs, compared with the plain step after it, on the same batch. A p10 below 0 means
+    the noise is larger than the cost.
 
 Diagnostics:
-    The extra time of a step that also runs the diagnostics. Every second log step does, and each is compared with
-    the log step after it. Fake inputs are repeated up to the number a run measures if its data holds out enough.
+    The extra time of a step that also runs the diagnostics, compared with the step before it that logs, on the same
+    batch. Fake inputs are repeated up to the number a run measures if its data holds out enough.
 
     The shares of training assume the config's logging.log_every and logging.diagnostics_every. They leave out
     waiting for data, checkpoints, the kNN check and the images of logging.media_every. What the diagnostics measure,
@@ -54,7 +56,7 @@ class UntimedStep(Exception):
     """A method's train took an optimiser step outside the loop bench times."""
 
 
-def fixed_batch(loader: DataLoader) -> tuple[Any, int]:
+def draw_batch(loader: DataLoader) -> tuple[Any, int]:
     """Returns one batch made in this process from the loader's dataset and collator, and its size.
 
     Samples wrap around when the dataset is smaller than a batch. The loader itself, which drops a partial last batch,
@@ -92,32 +94,30 @@ def check_phase(config: dict[str, Any], phase: str | None) -> None:
 def time_steps(
     config: dict[str, Any], phase: str | None, warmup: int, steps: int, device: torch.device
 ) -> tuple[np.ndarray, int, int | None]:
-    """Runs the method's own train on one fixed batch of fake data and times each step.
+    """Runs the method's own train on fake data and times each step.
 
-    Every second step logs, and every second one of those also runs the diagnostics if the config has them on.
+    Each group of 4 steps has a batch of its own: a plain step, one that logs, a plain one, and one that logs and also
+    runs the diagnostics if the config has them on.
 
     A step lasts from the loop receiving the batch to the loop asking for the next one, with the device synchronised.
 
     Args:
         config: a loaded config; not changed.
         phase: the phase to time; the others run no step.
-        warmup: untimed steps first, rounded up to a multiple of 4.
-        steps: timed steps of every kind together, rounded up to a multiple of 4.
+        warmup: untimed steps first, a multiple of 4.
+        steps: timed steps of every kind together, a multiple of 4.
         device: the device the config trains on.
 
     Returns:
-        (seconds [N, 4] of a step that logs and runs the diagnostics, a plain one, one that logs and a plain one;
-        samples per step; peak memory in bytes over the timed steps, or None where the device cannot tell, see
-        runtime.peak_memory_bytes).
+        (seconds [N, 4], a row per group; samples per step; peak memory in bytes over the timed steps, or None where
+        the device cannot tell, see runtime.peak_memory_bytes).
 
     Raises:
         ValueError: if the method has no train that loops over training.steps.
     """
 
     train = variants.method(config).train
-
-    warmup += -warmup % 4
-    total = warmup + steps + -steps % 4
+    total = warmup + steps
     measured_phase = phase
     seconds: list[float] = []
     batch_size, memory = 0, None
@@ -135,11 +135,12 @@ def time_steps(
         if phase != measured_phase:
             return
         untimed.remove()
-        batch, batch_size = fixed_batch(loader)
-        batch = training.to_device(batch, device)
-        for step in range(total):
+        for step in range(1, total + 1):
+            if step % 4 == 1:
+                batch, batch_size = draw_batch(loader)
+                batch = training.to_device(batch, device)
             runtime.synchronize(device)
-            if step == warmup:
+            if step == warmup + 1:
                 runtime.reset_peak_memory(device)
             start = time.perf_counter()
             yield 0, step, batch
@@ -157,9 +158,9 @@ def time_steps(
     logs_config.update(log_every=2, diagnostics_every=diagnostics_every, media_every=None)
     disabled = logging.root.manager.disable
     # train takes only a config, so patching is the only way into its loop. The real total_steps raises when the
-    # dataset is smaller than a batch, and fake data can be. The extra step is never run: a run's last step runs the
-    # diagnostics, and here it would be one of the plain ones. Fake data can have fewer inputs than the diagnostics
-    # want, and then `visualize.spread` repeats them.
+    # dataset is smaller than a batch, and fake data can be. It is 1 more than total because the steps count from 1, and
+    # a run's last step runs the diagnostics. Fake data can have fewer inputs than the diagnostics want, and then
+    # `visualize.spread` repeats them.
     with (
         tempfile.TemporaryDirectory() as directory,
         mock.patch.multiple(
@@ -230,15 +231,15 @@ def time_data(loader: DataLoader, batches: int) -> tuple[float | None, int]:
 
 
 def run_bench(
-    config: dict[str, Any], phase: str | None = None, warmup: int = 10, steps: int = 30, data_batches: int = 20
+    config: dict[str, Any], phase: str | None = None, warmup: int = 12, steps: int = 32, data_batches: int = 20
 ) -> dict[str, Any]:
     """Measures the model step, a log step and the data pipeline of a config and returns a result.
 
     Args:
         config: a loaded config with a `variant` key. The device comes from runtime.device.
         phase: the V-JEPA 2 phase to measure; None for any other variant.
-        warmup: untimed steps of the training loop before timing.
-        steps: timed steps of the training loop; half of them log and a quarter also run the diagnostics.
+        warmup: untimed steps of the training loop before timing, rounded up to a multiple of 4.
+        steps: timed steps of the training loop, rounded up to a multiple of 4; a quarter of them make each figure.
         data_batches: data batches to time; 0, or a loader too short to time, skips the data half and the bottleneck.
 
     Returns:
@@ -251,6 +252,7 @@ def run_bench(
     """
 
     check_phase(config, phase)
+    warmup, steps = warmup + -warmup % 4, steps + -steps % 4
     variant = config["variant"]
     device = runtime.pick_device(config["runtime"]["device"])
     settings = runtime.setup(device, config["runtime"])
@@ -260,12 +262,11 @@ def run_bench(
     model, optimizer, loader, *_ = variants.method(config).build(source, CPU, phase)
     trainable = sum(p.numel() for group in optimizer.param_groups for p in group["params"])
     parameters = sum(p.numel() for p in model.parameters())
-    # before the model, so that a dataset that is missing stops the benchmark at once.
     data_rate, batches_timed = time_data(loader, data_batches) if data_batches > 0 else (None, 0)
     del model, optimizer, loader  # or the loader's workers run on beside the training loop
 
     seconds, batch_size, memory = time_steps(config, phase, warmup, steps, device)
-    diagnosed, _, logged, plain = 1000 * seconds.T
+    _, logged, plain, diagnosed = 1000 * seconds.T
     metrics: dict[str, float | int] = {}
 
     def spread(name: str, milliseconds: np.ndarray) -> float:
@@ -273,7 +274,7 @@ def run_bench(
         metrics.update({f"{name}_ms_median": median, f"{name}_ms_p10": p10, f"{name}_ms_p90": p90})
         return median
 
-    per_step = spread("model_step", 1000 * seconds[:, [1, 3]])
+    per_step = spread("model_step", plain)
     metrics["model_samples_per_second"] = model_rate = batch_size / (per_step / 1000)
     if memory is not None:
         metrics["peak_memory_mb"] = memory / 2**20
@@ -351,7 +352,7 @@ def summary(result: dict[str, Any]) -> str:
     return "\n".join(
         [
             f"{name} on {meta['device']} ({meta['device_name']}), batch {data['batch_size']}, "
-            f"{meta['warmup']} warmup + {meta['steps']} timed steps",
+            f"{meta['warmup']} warmup + {meta['steps']} timed steps, {meta['steps'] // 4} for each figure",
             f"model step  {metrics['model_step_ms_median']:.1f} ms median "
             f"(p10 {metrics['model_step_ms_p10']:.1f}, p90 {metrics['model_step_ms_p90']:.1f}), "
             f"{metrics['model_samples_per_second']:.0f} samples/s",
@@ -375,8 +376,15 @@ def main() -> None:
     parser.add_argument(
         "overrides", nargs="*", help="config values to replace, as section.key=value, e.g. runtime.device=cpu"
     )
-    parser.add_argument("--warmup", type=int, default=10, help="untimed steps before timing (default 10)")
-    parser.add_argument("--steps", type=int, default=30, help="timed training steps (default 30)")
+    parser.add_argument(
+        "--warmup", type=int, default=12, help="untimed steps before timing, rounded up to a multiple of 4 (default 12)"
+    )
+    parser.add_argument(
+        "--steps",
+        type=int,
+        default=32,
+        help="timed steps, rounded up to a multiple of 4; each figure comes from a quarter of them (default 32)",
+    )
     parser.add_argument(
         "--data-batches", type=int, default=20, help="data batches to time; 0 skips the data half (default 20)"
     )

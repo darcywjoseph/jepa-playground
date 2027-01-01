@@ -115,7 +115,7 @@ def test_each_timed_step_includes_the_device_work_it_queued_and_none_of_the_warm
     optimize = training.optimize
 
     def queue(*args: Any, **kwargs: Any) -> Any:
-        queued.append(0.05 if args[4] < 4 else 0.01)
+        queued.append(0.05 if args[4] <= 4 else 0.01)
         return optimize(*args, **kwargs)
 
     def synchronize(device: torch.device) -> None:
@@ -125,7 +125,7 @@ def test_each_timed_step_includes_the_device_work_it_queued_and_none_of_the_warm
     monkeypatch.setattr(training, "optimize", queue)
     monkeypatch.setattr(runtime, "synchronize", synchronize)
 
-    seconds, *_ = bench.time_steps(tiny_config("ijepa", tmp_path), None, warmup=3, steps=5, device=CPU)
+    seconds, *_ = bench.time_steps(tiny_config("ijepa", tmp_path), None, warmup=4, steps=8, device=CPU)
 
     assert seconds == pytest.approx(np.full((2, 4), 0.01))
 
@@ -228,7 +228,7 @@ def test_bench_result_reports_every_metric_and_round_trips_through_json(
     assert result["meta"]["bottleneck"] == ("data" if slower_data else "model")
     assert result["meta"]["device"] == "cpu"
     assert (result["meta"]["runtime"]["amp"], result["meta"]["runtime"]["compile"]) == ("none", False)
-    assert (result["meta"]["warmup"], result["meta"]["steps"]) == (1, 2)
+    assert (result["meta"]["warmup"], result["meta"]["steps"]) == (4, 4)
     assert not (tmp_path / "no-data").exists()
     assert not (tmp_path / "runs").exists()
 
@@ -249,19 +249,35 @@ def test_the_costs_of_logging_and_of_the_diagnostics_are_what_the_methods_own_lo
 
         return slow
 
-    monkeypatch.setattr(training, "optimize", taking(0.1, training.optimize))
+    batches: list[Any] = []
+    optimize = training.optimize
+
+    def slower_on_each_new_batch(*args: Any, **kwargs: Any) -> Any:
+        """Takes 0.1 s on the first batch, 0.2 s on the second and so on, and 10 s more the first time it sees one."""
+
+        if not any(args[3] is batch for batch in batches):
+            batches.append(args[3])
+            clock[0] += 10
+        clock[0] += 0.1 * len(batches)
+        return optimize(*args, **kwargs)
+
+    monkeypatch.setattr(training, "optimize", slower_on_each_new_batch)
     monkeypatch.setattr(run, "log", taking(0.25, run.log))
     config = tiny_config(variant, tmp_path / "no-data")
     monkeypatch.setattr(diagnostics, "collapse_metrics", taking(0.5, diagnostics.collapse_metrics))
     config["logging"].update(log_every=5, diagnostics_every=10)
     collapse = 750
 
-    metrics = bench.run_bench(config, phase, warmup=1, steps=3, data_batches=0)["metrics"]
+    metrics = bench.run_bench(config, phase, warmup=1, steps=12, data_batches=0)["metrics"]
 
-    assert metrics["model_step_ms_median"] == pytest.approx(100)
-    assert metrics["log_step_extra_ms_median"] == pytest.approx(250)
-    assert metrics["diagnostics_extra_ms_median"] == pytest.approx(collapse)
-    ten_steps = 10 * 100 + 2 * 250 + collapse
+    # the warmup has the first batch, and the timed steps the next three.
+    assert metrics["model_step_ms_median"] == pytest.approx(300)
+    samples = {"lejepa": 4 * 4, "vjepa2_ac": 2}.get(variant, 4)  # LeJEPA's are the 4 views of each image
+    assert metrics["model_samples_per_second"] == pytest.approx(samples / 0.3)
+    for end in ("p10", "median", "p90"):
+        assert metrics[f"log_step_extra_ms_{end}"] == pytest.approx(250)
+        assert metrics[f"diagnostics_extra_ms_{end}"] == pytest.approx(collapse)
+    ten_steps = 10 * 300 + 2 * 250 + collapse
     assert metrics["log_step_share"] == pytest.approx(2 * 250 / ten_steps)
     assert metrics["diagnostics_share"] == pytest.approx(collapse / ten_steps)
 

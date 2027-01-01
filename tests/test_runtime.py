@@ -40,7 +40,7 @@ def bf16_losses(device: torch.device, tmp_path: pathlib.Path) -> dict[str, torch
         config = tiny_config(variant, tmp_path)
         module = variants.method(config)
         model, _, loader, *_ = module.build(config, device, phase)
-        batch, _ = bench.fixed_batch(loader)
+        batch, _ = bench.draw_batch(loader)
         with runtime.autocast(device, BF16):
             for name, loss in module.training_step(model, training.to_device(batch, device), 0).items():
                 losses[f"{variant} {name}"] = loss
