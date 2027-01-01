@@ -11,7 +11,7 @@ import torch
 import yaml
 from torch.utils.data import Dataset, Subset
 
-from jepa_playground import components, training
+from jepa_playground import cli, components, training
 from jepa_playground.config import load_config
 from jepa_playground.data.episodes import Episodes
 from jepa_playground.variants.ijepa import train as ijepa_train
@@ -386,47 +386,36 @@ class Rows(MaskedViews):
 '''
 
 
-def command(directory: pathlib.Path, *arguments: str) -> tuple[int, str]:
-    """Runs jepa-playground in directory as a process of its own and returns its exit status and output."""
-
-    # -P keeps the package's own folder off the path, as for the installed command.
-    done = subprocess.run(
-        [sys.executable, "-P", "-m", "jepa_playground.cli", *arguments],
-        cwd=directory,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        timeout=240,
-    )
-    return done.returncode, done.stdout
-
-
 def test_a_mask_in_a_file_of_ones_own_trains_and_is_evaluated_and_benchmarked_from_the_command_line(
-    tmp_path: pathlib.Path,
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["jepa-playground"])
     (tmp_path / "masks.py").write_text(ROWS)
     config_with_views(tmp_path / "mine.yaml", IJEPA_CONFIG, {"type": "masks.Rows", "num_rows": 3})
     data = {"fake_data": True, "batch_size": 64, "num_workers": 1}
     tiny = as_overrides({"model": TINY_IMAGE_MODEL, "data": data})
     overrides = [*tiny, "runtime.device=cpu", "optimization.max_steps=2", "views.num_rows=2"]
 
-    status, output = command(
-        tmp_path, "train", "mine.yaml", *overrides, "run.dir=runs", "run.name=rows", "logging.media_every=1"
-    )
-    assert status == 0, output
+    # a process of its own, whose worker has to find the file too. -P keeps the package's own folder off the path, as
+    # for the installed command.
+    command = [sys.executable, "-P", "-m", "jepa_playground.cli", "train", "mine.yaml", *overrides]
+    command += ["run.dir=runs", "run.name=rows", "logging.media_every=1"]
+    done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=240)
+    assert done.returncode == 0, done.stdout
     assert len(list((tmp_path / "runs/rows/media/masks").iterdir())) == 2
     drawn = [line.split() for line in (tmp_path / "drawn.txt").read_text().splitlines()]
     # the command itself tries one batch, and its worker draws the rest.
     assert len({process for process, _ in drawn}) == 2 and {num_rows for _, num_rows in drawn} == {"2"}
 
-    status, output = command(tmp_path, "eval", "runs/rows", "probe=knn", "--device", "cpu")
-    assert status == 0 and (tmp_path / "runs/rows/result-knn.json").is_file(), output
+    # evaluation draws no masks, so its own workers would only take time to start.
+    saved = tmp_path / "runs/rows/config.yaml"
+    saved.write_text(saved.read_text().replace("num_workers: 1", "num_workers: 0"))
+    cli.main(["eval", "runs/rows", "probe=knn", "--device", "cpu"])
+    assert (tmp_path / "runs/rows/result-knn.json").is_file()
 
     overrides.append("data.num_workers=0")
-    status, output = command(
-        tmp_path, "bench", "mine.yaml", *overrides, "--warmup", "0", "--steps", "1", "--data-batches", "1"
-    )
-    assert status == 0, output
+    cli.main(["bench", "mine.yaml", *overrides, "--warmup", "0", "--steps", "1", "--data-batches", "1"])
 
 
 @pytest.mark.parametrize(
@@ -775,7 +764,9 @@ def test_ijepa_takes_the_3d_blocks_with_a_mask_token_for_each_mask(tmp_path: pat
 
 
 def test_mask_tokens_start_at_std_0_02_in_ijepa_and_at_zero_in_vjepa() -> None:
-    ijepa = ijepa_train.build_model(load_config("ijepa/cifar10_IJEPA", ["model.predictor_dimension=3072"]))
+    ijepa = ijepa_train.build_model(
+        load_config("ijepa/cifar10_IJEPA", ["model.predictor_dimension=3072", "model.predictor_depth=1"])
+    )
     vjepa = vjepa_train.build_model(load_config("vjepa/kinetics400_VJEPA"))
 
     assert ijepa.get_parameter("predictor.mask_token").std().item() == pytest.approx(0.02, rel=0.1)

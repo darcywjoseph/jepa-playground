@@ -23,7 +23,7 @@ def viewer(tmp_path: pathlib.Path) -> Iterator[server.Viewer]:
     (tmp_path / "secret.txt").write_text("outside the runs directory")
     viewer = server.Viewer(("127.0.0.1", 0), tmp_path / "runs")
     viewer.poll = 0.02
-    threading.Thread(target=viewer.serve_forever, daemon=True).start()
+    threading.Thread(target=viewer.serve_forever, args=(0.01,), daemon=True).start()
     yield viewer
     viewer.shutdown()
     viewer.server_close()

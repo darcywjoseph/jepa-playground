@@ -98,7 +98,7 @@ def outside_snapshots(path: pathlib.Path) -> dict[str, bytes]:
     [
         ("ijepa", PROBES, ["knn", "linear"]),
         ("lewm", PLAN, ["plan"]),
-        ("lewm", "rollout horizon=2", ["rollout"]),
+        ("lewm", "rollout horizon=2 windows=20", ["rollout"]),
         ("lewm", "state_probe", ["state_probe"]),
         ("lewm", ANALYSIS, ["analysis"]),
     ],
@@ -145,7 +145,7 @@ def test_all_snapshots_are_measured_as_one_at_a_time_and_the_last_as_the_finishe
     [
         ("ijepa", PROBES, ["knn", "linear"]),
         ("lewm", ANALYSIS, ["analysis"]),
-        ("lewm", "rollout horizon=2", ["rollout"]),
+        ("lewm", "rollout horizon=2 windows=20", ["rollout"]),
     ],
 )
 def test_a_result_follows_the_weights_in_the_snapshot_and_not_what_was_measured_before(
@@ -167,7 +167,8 @@ def test_a_result_follows_the_weights_in_the_snapshot_and_not_what_was_measured_
 
 
 @pytest.mark.parametrize(
-    ("script", "task", "kinds"), [("ijepa", PROBES, ["knn", "linear"]), ("lewm", "rollout horizon=2", ["rollout"])]
+    ("script", "task", "kinds"),
+    [("ijepa", PROBES, ["knn", "linear"]), ("lewm", "rollout horizon=2 windows=20", ["rollout"])],
 )
 def test_a_snapshot_that_fails_is_named_and_shows_no_earlier_result_and_the_others_are_measured(
     script: str,
