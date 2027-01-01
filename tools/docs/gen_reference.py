@@ -1,6 +1,5 @@
 """Writes the reference pages of the docs site from the code: commands, parts, shipped configs and result files."""
 
-import json
 import os
 import pathlib
 import subprocess
@@ -12,8 +11,6 @@ from jepa_playground.config import config_files, sweep_files
 TOOLS = pathlib.Path(__file__).resolve().parent
 REPO = TOOLS.parent.parent
 OUT = REPO / "docs" / "reference"
-# a finished run on the machine that regenerates the page; runs/ is not in the repository.
-EXAMPLE_RESULT = REPO / "runs" / "ijepa_cifar10_s0" / "result-knn.json"
 
 
 def printed(*arguments: str) -> str:
@@ -58,18 +55,7 @@ def configs() -> str:
 
 
 def result_files() -> str:
-    page = [(TOOLS / "fragments" / "result-files.md").read_text().replace("SCHEMA", run.SCHEMA)]
-    if not EXAMPLE_RESULT.exists():
-        print(f"no {EXAMPLE_RESULT.relative_to(REPO)}, leaving out the example")
-    else:
-        result = json.loads(EXAMPLE_RESULT.read_text())
-        result["config"] = {"...": "the run's config, in full"}
-        page += [
-            "## An example\n",
-            f"`{EXAMPLE_RESULT.name}` of an I-JEPA run on CIFAR-10:\n",
-            block(json.dumps(result, indent=2), "json"),
-        ]
-    return "\n".join(page)
+    return (TOOLS / "fragments" / "result-files.md").read_text().replace("SCHEMA", run.SCHEMA)
 
 
 def main() -> None:
