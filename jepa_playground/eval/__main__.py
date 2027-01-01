@@ -516,7 +516,3 @@ def main() -> None:
     if failed:
         reasons = "".join(f"\n  {', '.join(labels)}: {reason}" for reason, labels in failed.items())
         sys.exit(f"{parser.prog}: these snapshots failed:{reasons}")
-
-
-if __name__ == "__main__":
-    main()

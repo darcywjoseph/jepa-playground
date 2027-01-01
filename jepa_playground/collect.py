@@ -294,7 +294,3 @@ def main() -> None:
     except (FileNotFoundError, ImportError, ValueError) as error:
         parser.error(str(error))
     print(f"saved {out}")
-
-
-if __name__ == "__main__":
-    main()

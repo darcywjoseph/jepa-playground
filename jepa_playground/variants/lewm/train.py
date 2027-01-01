@@ -352,6 +352,3 @@ variants.register(
         errors=(ImportError, ValueError),
     ),
 )
-
-if __name__ == "__main__":
-    training.main(__doc__)

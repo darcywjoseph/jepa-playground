@@ -6,7 +6,6 @@ import logging
 import pathlib
 import random
 import subprocess
-import sys
 from typing import Any
 
 import numpy as np
@@ -295,16 +294,3 @@ def test_a_resume_may_change_the_device_workers_media_logging_and_knn_check_with
     run.start_run(config_in(tmp_path, "run.resume=true", *changed), CPU)
 
     assert caplog.records == []
-
-
-def test_a_resumed_command_line_run_prints_its_resume_line_on_stdout(tmp_path: pathlib.Path) -> None:
-    root = pathlib.Path(__file__).parent.parent
-    command = [sys.executable, "-m", "tests.toy_method.train", "tests/toy_method/config.yaml", f"run.dir={tmp_path}"]
-
-    subprocess.run(command, cwd=root, capture_output=True, text=True, check=True)
-    resumed = subprocess.run([*command, "run.resume=true"], cwd=root, capture_output=True, text=True, check=True)
-
-    resume_line = f"resuming {tmp_path / 'toy' / 'ckpt.pt'} after epoch 1, at step 16"
-    saved_line = f"saved {tmp_path / 'toy' / 'ckpt.pt'}"
-    assert resumed.stdout == f"{resume_line}\nalready finished, nothing to run\n{saved_line}\n"
-    assert resumed.stderr == ""

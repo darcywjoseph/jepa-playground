@@ -475,7 +475,3 @@ def main() -> None:
     print(f"{len(runs)} runs: {done}, {finished} skipped, {len(failed)} failed", flush=True)
     if failed:
         sys.exit(f"{parser.prog}: these runs failed: {', '.join(itertools.chain(*failed.values()))}")
-
-
-if __name__ == "__main__":
-    main()

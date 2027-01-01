@@ -7,7 +7,6 @@ import logging
 import math
 import pathlib
 import re
-import subprocess
 import sys
 from collections.abc import Callable, Iterator, Sequence
 from typing import Any, NamedTuple
@@ -139,7 +138,7 @@ def logged() -> Iterator[io.StringIO]:
 def run_main(
     monkeypatch: pytest.MonkeyPatch, main: Callable[[], None], relative_path: str, overrides: list[str]
 ) -> None:
-    """Runs a script's main() as `python -m ... <shipped config> <overrides>` would."""
+    """Runs a command's main() on a shipped config and overrides."""
 
     monkeypatch.setattr(sys, "argv", ["main", str(VARIANTS / relative_path), *overrides])
     main()
@@ -1243,22 +1242,3 @@ def test_a_taken_run_name_exits_with_one_line_naming_the_run_directory(
     assert usage.startswith("usage: main")
     assert error.startswith(f"main: error: {taken} already holds a run")
     assert "run.name=" in error and "run.resume=true" in error
-
-
-def test_a_train_command_prints_its_progress_and_last_line_on_stdout(tmp_path: pathlib.Path) -> None:
-    overrides = as_overrides(
-        {
-            "runtime": {"device": "cpu", "amp": "none"},
-            "data": {"data_dir": str(tmp_path / "no-data"), "batch_size": 4, "num_workers": 0, "fake_data": True},
-            "model": TINY_IMAGE_MODEL,
-            "optimization": {"max_steps": 1},
-            "run": {"dir": str(tmp_path / "runs")},
-        }
-    )
-    command = [sys.executable, "-m", "jepa_playground.variants.ijepa.train", str(VARIANTS / IJEPA_CONFIG), *overrides]
-
-    result = subprocess.run(command, capture_output=True, text=True, check=True)
-
-    lines = result.stdout.splitlines()
-    assert lines[0].startswith("device cpu, ") and lines[1].startswith("epoch 0 step 0 loss ")
-    assert lines[-1] == f"saved {tmp_path / 'runs' / 'ijepa_cifar10' / 'ckpt.pt'}"

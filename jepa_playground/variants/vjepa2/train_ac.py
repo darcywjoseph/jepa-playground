@@ -304,6 +304,3 @@ variants.register(
         train=train,
     ),
 )
-
-if __name__ == "__main__":
-    training.main(__doc__)
