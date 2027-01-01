@@ -154,6 +154,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   as 9 frames do at the shipped frameskip of 5, and `bench` failed there too.
 - The error for frames of another size than the model takes, such as LeWM on 64-pixel episodes you collected, names
   `model.image_size`.
+- `train` and `eval` on a Mac no longer wait up to 5 seconds for each data loader worker when the loader closes. With the
+  shipped 4 workers, a run of I-JEPA on CIFAR-10 ended 20 seconds late and its `eval` took 40 seconds longer.
 - `train` on V-JEPA or V-JEPA 2 with `data.fake_data=true` works at the shipped batch size of 32. The fake videos left
   17 to train on, so it refused to start. They now leave 33.
 

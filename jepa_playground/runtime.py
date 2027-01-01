@@ -31,6 +31,19 @@ class Settings(NamedTuple):
     matmul_precision: str
 
 
+def close_files_on_exec(worker: int) -> None:
+    """Stops the programs a loader worker starts from inheriting its open files, as a DataLoader's worker_init_fn.
+
+    On macOS torch starts one, torch_shm_manager, that outlives the worker. If it holds the pipe whose closing tells
+    the loader that the worker has exited, the loader waits 5 seconds for each worker when it closes.
+    """
+
+    for fd in map(int, os.listdir("/dev/fd")):
+        if fd > 2:
+            with contextlib.suppress(OSError):  # the listing's own file is closed by now
+                os.set_inheritable(fd, False)
+
+
 def pick_device(name: str = "auto") -> torch.device:
     """Returns the device to run on.
 

@@ -208,6 +208,7 @@ def train_loader(
         num_workers=num_workers,
         persistent_workers=True,
         multiprocessing_context=start_method,
+        worker_init_fn=runtime.close_files_on_exec,
         # the loader seeds its workers from this, not from torch's generator, whose draws an epoch must repeat.
         generator=torch.Generator(),
     )

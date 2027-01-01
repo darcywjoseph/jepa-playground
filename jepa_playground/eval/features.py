@@ -79,7 +79,12 @@ def checkpoint_features(
     model, _, train_loader, *_ = method.build(config, device, phase)
     model.load_state_dict(checkpoint["model"])
     dataset, num_classes = method.load_split(config, split, phase)
-    loader = DataLoader(dataset, batch_size=train_loader.batch_size, num_workers=config["data"]["num_workers"])
+    loader = DataLoader(
+        dataset,
+        batch_size=train_loader.batch_size,
+        num_workers=config["data"]["num_workers"],
+        worker_init_fn=runtime.close_files_on_exec,
+    )
     return *extract_features(model, loader, device), num_classes
 
 
