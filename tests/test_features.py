@@ -122,7 +122,10 @@ def action_conditioned_run(tmp_path: pathlib.Path) -> pathlib.Path:
 def test_run_features_refuses_an_action_conditioned_run_in_one_line(tmp_path: pathlib.Path) -> None:
     path = action_conditioned_run(tmp_path)
 
-    with pytest.raises(
-        ValueError, match=r"^variant 'vjepa2_ac' has no feature extraction: its data has no labelled splits\.$"
-    ):
+    with pytest.raises(ValueError) as refusal:
         features.run_features(path)
+
+    assert str(refusal.value) == (
+        "variant 'vjepa2_ac' has no feature extraction: its data has no labelled splits. "
+        "Evaluate it with one of: plan, rollout, state_probe, analysis, agreement."
+    )

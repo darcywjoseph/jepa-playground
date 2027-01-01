@@ -81,6 +81,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   Lower it if memory runs out.
 - `eval <run> plan` plans 200 episodes by default, up from 50, and takes about four times as long. `episodes=50` gives
   the old count, and a run whose held-out episodes have fewer than 200 starting points needs a lower `episodes=`.
+- `eval <run>` without a task on a LeWM or V-JEPA 2-AC run names the tasks that work for a world model, such as `plan`
+  and `rollout`, when it refuses to probe the run.
 
 ### Fixed
 

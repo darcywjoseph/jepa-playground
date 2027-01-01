@@ -12,7 +12,8 @@ from typing import Any
 
 from jepa_playground import components, parts, planning, variants
 from jepa_playground.config import config_files, flatten, load_config
-from jepa_playground.eval.__main__ import DEFAULT_TASK, WORLD_TASKS
+from jepa_playground.eval.__main__ import DEFAULT_TASK
+from jepa_playground.eval.world import WORLD_TASKS
 
 TOOLS = pathlib.Path(__file__).resolve().parent
 REPO = TOOLS.parent.parent
