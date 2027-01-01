@@ -271,7 +271,10 @@ def test_lewm_without_a_predictor_scores_the_change_between_frames_and_imagines_
 FRAMES = 4
 CONDITIONAL: dict[str, tuple[dict[str, Any], tuple[int, ...]]] = {
     "causal_adaln": (
-        {"depth": 2, "num_heads": 3, "head_dimension": 5, "mlp_dimension": 20, "dropout": 0.1, "output_hidden": 7},
+        {
+            **{"depth": 2, "num_heads": 3, "head_dimension": 5, "mlp_dimension": 20, "dropout": 0.1},
+            **{"output_hidden": 7, "smoothed_dimension": 10},
+        },
         (12,),
     ),
     "block_causal": ({"dimension": 18, "depth": 2, "num_heads": 3}, (4, 12)),

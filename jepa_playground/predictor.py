@@ -263,7 +263,7 @@ class CausalAdaLNPredictor(nn.Module):
         mlp_dimension: int,
         dropout: float,
         output_hidden: int,
-        smoothed_dimension: int = 10,
+        smoothed_dimension: int,
     ) -> None:
         """
         Args:

@@ -16,8 +16,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   the share held out, and not exactly.
 - The first layer of LeWM's action encoder has 10 units, as in the authors' code, where it was as wide as a step's
   action, `model.action_dimension` times `data.frameskip`. The new `model.predictor_smoothed_dimension` sets the width,
-  and a LeWM config of your own needs it. That width was 25 on Cube and Scene, so train a run on either again. The
-  shipped PushT, TwoRoom and Reacher configs build the same model as before. `import` takes the published Cube weights.
+  and a LeWM config of your own needs it. A run saved after 0.2.0 and before this lacks it, so `eval` and a resume stop
+  with an error. Add `predictor_smoothed_dimension` to the `model` section of its `config.yaml` with the width it was
+  trained with, which is 10 on PushT, TwoRoom and Reacher and 25 on Cube and Scene. To resume a Cube or Scene run, also
+  give `train` `model.predictor_smoothed_dimension=25`. Train a Cube or Scene run again to have the authors' width.
+  `import` takes the published Cube weights.
 - The table of `results` has the ends of the 95% interval in columns `low` and `high`, in place of its half-width in
   `±95%`. The rows of `results.aggregate` and of the viewer's `/api/results` have `low`, `high` and `episodes` in place
   of `half_width`. `/api/results` returns the runs named with `run=`, and its rows have no `model`.
