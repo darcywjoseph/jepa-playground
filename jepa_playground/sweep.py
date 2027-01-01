@@ -39,12 +39,11 @@ GRID_KEYS = ("config", "settings", "seeds", "eval")
 SET_BY_SWEEP = ("run.name", "run.seed", "run.resume")
 
 EXAMPLE = "ijepa/sweeps/cifar10_lr_prediction"
-COPY_EXAMPLE = f"jepa-playground config {EXAMPLE} > grid.yaml"
 
 GRID_HELP = """\
 {example} is an example grid to run as it is or copy and edit:
 
-  {copy}
+  jepa-playground config {example} > grid.yaml
 
 {grid}
 config is a YAML config file or the name of a shipped config. settings, which may be left out, gives a list of values
@@ -73,23 +72,6 @@ class _EvalParser(argparse.ArgumentParser):
 
     def error(self, message: str) -> NoReturn:
         raise ValueError(message)
-
-
-def grid_file(path: str) -> pathlib.Path:
-    """Returns the file at path, or the shipped grid path names when there is no such file.
-
-    Raises:
-        FileNotFoundError: if there is neither.
-    """
-
-    if pathlib.Path(path).is_file():
-        return pathlib.Path(path)
-    shipped = sweep_files().get(path)
-    if shipped is None:
-        raise FileNotFoundError(
-            f"{path} is neither a file nor the name of a shipped grid. Copy the example to start one: `{COPY_EXAMPLE}`."
-        )
-    return shipped
 
 
 def _read_eval(arguments: list[str]) -> tuple[list[str], dict[str, str], str]:
@@ -403,7 +385,7 @@ def main() -> None:
     example = textwrap.indent(sweep_files()[EXAMPLE].read_text(), "  ")
     parser = argparse.ArgumentParser(
         description="Trains and evaluates every combination of a grid of settings and seeds, one run after another.",
-        epilog=GRID_HELP.format(example=EXAMPLE, copy=COPY_EXAMPLE, grid=example),
+        epilog=GRID_HELP.format(example=EXAMPLE, grid=example),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("grid", help=f"a YAML grid file, or the name of a shipped one, e.g. {EXAMPLE}")
@@ -417,7 +399,7 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory(prefix="jepa-playground-sweep-") as directory:
         try:
-            config, settings, seeds, evaluations = read_grid(grid_file(args.grid))
+            config, settings, seeds, evaluations = read_grid(config_file(args.grid))
             load_config(config)  # first, so an error names the file and not the copy below
             # a copy, so editing the config during the sweep does not change the later runs.
             base = shutil.copy(config_file(config), directory)
