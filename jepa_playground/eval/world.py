@@ -18,6 +18,7 @@ from jepa_playground.world_model import BATCH_SIZE, WorldModel, channels_first, 
 
 logger = logging.getLogger(__name__)
 
+WORLD_TASKS = ("plan", "rollout", "state_probe", "analysis", "agreement")
 SHEET_COLUMNS = 10
 # logged while a run trains. The last is how far planning and the rollout evaluation look ahead by default.
 LOGGED_HORIZONS = (1, 3, 5)
