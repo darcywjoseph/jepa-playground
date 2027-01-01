@@ -264,12 +264,12 @@ Usage:
     jepa-playground bench <config.yaml> [section.key=value ...] [--phase NAME] [--out file.json]
 
 Model step:
-    One fixed batch of fake data, reused for every step, so no data loading is timed.
+    The method's own training loop runs on one fixed batch of fake data, reused for every step, so no data loading is
+    timed. Half of the steps neither log nor run the diagnostics, and the model step is timed on those.
 
 Log step:
-    The extra time of a step that logs. The method's own training loop runs on the fixed batch, logging every second
-    step, and each log step is compared with the plain step after it. A p10 below 0 means the noise is larger than
-    the cost.
+    The extra time of a step that logs. Every second step does, and each is compared with the plain step after it. A
+    p10 below 0 means the noise is larger than the cost.
 
 Diagnostics:
     The extra time of a step that also runs the diagnostics. Every second log step does, and each is compared with
@@ -292,7 +292,7 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --warmup WARMUP       untimed steps before timing (default 10)
-  --steps STEPS         timed model steps, and training loop steps (default 30)
+  --steps STEPS         timed training steps (default 30)
   --data-batches DATA_BATCHES
                         data batches to time; 0 skips the data half (default 20)
   --phase PHASE         the V-JEPA 2 phase to measure, e.g. pretrain or cooldown
