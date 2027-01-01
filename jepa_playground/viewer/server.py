@@ -25,7 +25,6 @@ PAGES = {
     "/app.js": ("app.js", "text/javascript"),
 }
 LIST_KEYS = ("loss", "prediction_loss", "probe_acc", "knn_acc", "feature_std", "rankme")
-MEDIA_TYPES = {".png": "image/png"}
 ROLLOUT_KINDS = ("plan_goal", "plan")
 ANALYSIS = "analysis.json"
 RUNNING_SECONDS = 300
@@ -338,10 +337,10 @@ class Handler(BaseHTTPRequestHandler):
 
         media = (self.server.root / name / "media").resolve()
         file = (self.server.root / name / urllib.parse.unquote(quoted)).resolve()
-        if not (file.is_relative_to(media) and file.is_file() and file.suffix in MEDIA_TYPES):
+        if not (file.is_relative_to(media) and file.is_file() and file.suffix == ".png"):
             self.send(404, b"not found", "text/plain")
             return
-        self.send(200, file.read_bytes(), MEDIA_TYPES[file.suffix])
+        self.send(200, file.read_bytes(), "image/png")
 
     def send_json(self, value: Any) -> None:
         self.send(200, finite_json(value), "application/json")
