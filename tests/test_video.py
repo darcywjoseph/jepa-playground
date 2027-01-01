@@ -76,10 +76,10 @@ def test_the_train_and_test_splits_part_the_videos_the_same_way_under_any_seed()
         splits.append([fake_split(split).frames for split in ("train", "test")])
 
     (train, test), (train_again, test_again) = splits
-    assert (len(train), len(test)) == (17, 3)
+    assert (len(train), len(test)) == (33, 7)
     assert all(torch.equal(a, b) for a, b in zip(train + test, train_again + test_again, strict=True))
     found = [next(i for i, video_frames in enumerate(every) if torch.equal(video_frames, f)) for f in train + test]
-    assert sorted(found) == list(range(20))
+    assert sorted(found) == list(range(40))
 
 
 def test_clips_are_centred_unless_asked_to_start_anywhere() -> None:
@@ -164,8 +164,8 @@ def test_features_of_a_video_run_are_its_target_encoders_on_the_last_phases_clip
     train, train_labels = features.run_features(video_run_dir, "train", CPU)
     test, _ = features.run_features(video_run_dir, "test", CPU)
 
-    assert train.shape == (17, TINY_VIDEO_MODEL["embedding_dimension"]) and test.shape[0] == 3
-    assert train_labels.shape == (17,)
+    assert train.shape == (33, TINY_VIDEO_MODEL["embedding_dimension"]) and test.shape[0] == 7
+    assert train_labels.shape == (33,)
     # V-JEPA trains on 4-frame clips; V-JEPA 2 cools down on 8-frame clips, as ckpt.pt was saved.
     assert set(frames_seen) == {4 if video_run_dir.name.startswith("vjepa_") else 8}
 

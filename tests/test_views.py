@@ -432,14 +432,14 @@ def test_a_mask_in_a_file_of_ones_own_trains_and_is_evaluated_and_benchmarked_fr
 @pytest.mark.parametrize(
     ("shipped", "tiny", "views", "override", "saved", "steps"),
     [
-        # fake Kinetics trains on 17 clips.
+        # fake Kinetics trains on 33 clips.
         (
             VJEPA_CONFIG,
             {"data": FAKE_DATA, "model": {"num_frames": 4, **TINY_VIDEO_MODEL}},
             {"type": RANDOM_PATCHES, "visible_share": 0.5},
             "views.visible_share=0.25",
             {"visible_share": 0.25},
-            4,
+            8,
         ),
         (
             LEJEPA_CONFIG,
