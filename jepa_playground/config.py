@@ -22,7 +22,7 @@ LOG_SETTINGS = {
 # the datasets whose files are the same in any data.data_dir. The folder of any other decides what is in the dataset:
 # Kinetics-400 is as many of its parts as were put there.
 DOWNLOADED_DATASETS = ("cifar10", "cifar100", "imagenette")
-# what a resume may change, so that a run can move to another folder or machine.
+# what a resume may change, so that a run can move to another folder or machine, or log other things.
 RESUME_MAY_CHANGE = LOG_SETTINGS | {
     "run.resume",
     "run.dir",
@@ -31,6 +31,7 @@ RESUME_MAY_CHANGE = LOG_SETTINGS | {
     "runtime.compile",
     "data.data_dir",
     "data.num_workers",
+    "eval.knn_every",
 }
 
 NULL_TYPES: dict[str, type] = {
@@ -84,10 +85,16 @@ def flatten(section: dict[str, Any], prefix: str = "") -> dict[str, Any]:
 
 
 def experiment_settings(config: dict[str, Any]) -> dict[str, Any]:
-    """Returns what the seeds of one experiment share, by dotted key: not `run`, LOG_SETTINGS or a download's folder."""
+    """Returns what the seeds of one experiment share, by dotted key.
+
+    Left out are `run`, LOG_SETTINGS, the number of loader workers, the kNN check interval and the folder of a download.
+    """
 
     flat = flatten({section: value for section, value in config.items() if section != "run"})
-    ignored = LOG_SETTINGS | ({"data.data_dir"} if flat.get("data.dataset") in DOWNLOADED_DATASETS else set())
+    # any number of workers above 0 gives the same weights, and 0 gives those of another random draw.
+    ignored = LOG_SETTINGS | {"data.num_workers", "eval.knn_every"}
+    if flat.get("data.dataset") in DOWNLOADED_DATASETS:
+        ignored |= {"data.data_dir"}
     return {key: setting for key, setting in flat.items() if key not in ignored}
 
 
