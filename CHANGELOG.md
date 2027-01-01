@@ -54,6 +54,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   and prints no error. Use the `jepa-playground` command, such as `jepa-playground eval runs/x`. `training.main` takes no
   description, so a train module of your own that ends in `training.main(__doc__)` stops with an error under `python -m`.
   Train it with `jepa-playground train <config>`.
+- `results` and the viewer average seeds only if they were evaluated at the same training step. Without `max_steps`, the
+  same epoch was enough. Seeds of a method of your own that holds out other data for each `run.seed` can end at
+  different steps and then get a row each, as can LeWM seeds trained with 0.2.0. Hold out the same data for every seed,
+  as LeWM does with `data.split_seed`.
 
 ### Added
 
