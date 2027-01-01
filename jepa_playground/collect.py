@@ -81,14 +81,9 @@ def collect(
 
     env = envs.find(env_name)
     max_steps = env.max_steps if max_steps is None else max_steps
-    for name, value, least in (
-        ("episodes", episodes, 1),
-        ("num_envs", num_envs, 1),
-        ("max_steps", max_steps, 1),
-        ("seed", seed, 0),
-    ):
-        if value < least:
-            raise ValueError(f"{name} must be at least {least}, not {value}")
+    for name, value in (("episodes", episodes), ("num_envs", num_envs), ("max_steps", max_steps)):
+        if value < 1:
+            raise ValueError(f"{name} must be at least 1, not {value}")
 
     settings = {"env": env_name, "max_steps": max_steps, "image_format": image_format, **(policy_settings or {})}
     note = json.dumps(settings, sort_keys=True)

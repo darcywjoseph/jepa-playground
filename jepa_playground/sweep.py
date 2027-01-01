@@ -114,10 +114,6 @@ def read_grid(path: pathlib.Path) -> tuple[str, dict[str, list[Any]], list[Any],
             raise ValueError(f"{key} is {values!r} in the grid, but it takes a list of values, e.g. [{values}].")
         if not values:
             raise ValueError(f"{key} is an empty list in the grid, so there is nothing to run. Give it a value.")
-    for key in map(str, settings):
-        name, equals, value = key.partition("=")
-        if equals:
-            raise ValueError(f"{key} is not a config key. Write its values in a list, e.g. {name}: [{value}].")
     for key in SET_BY_SWEEP:
         if key in settings:
             raise ValueError(f"{key} cannot be in the grid's settings: a sweep sets it. List the seeds under seeds.")

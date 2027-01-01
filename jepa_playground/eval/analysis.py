@@ -280,8 +280,6 @@ def run_analysis(
     model = method.load_world_model(config, checkpoint, device)
     if settings["stride"] is None:
         settings["stride"] = model.action_block
-    if not isinstance(settings["stride"], int):
-        raise ValueError(f"stride is {settings['stride']!r}; give a whole number of rows, such as stride=5.")
     document = analyse(columns, env, *(settings[key] for key in ("ridge", "frames", "stride", "goal_offset")))
 
     kept, test_episodes = sorted(set(horizons)), columns["episode"][columns["test"]].unique()

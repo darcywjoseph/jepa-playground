@@ -234,7 +234,6 @@ def grid(settings: str = "{}", seeds: str = "[0]", config: str = IJEPA) -> str:
         (grid("{loss.regularizer_weight: [0.1]}"), "loss.regularizer_weight is only used when loss.regularizer is "),
         (grid("{model.num_heads: [3, 5]}"), "model.num_heads is 5, which does not divide"),
         (grid("{data.dataset: [cifar10, mnist]}"), "data.dataset is 'mnist'"),
-        (grid("{data.data_dir=x: [y]}"), "data.data_dir=x is not a config key. Write its values in a list, e.g. "),
         (grid("{run.seed: [0, 1]}"), "run.seed cannot be in the grid's settings"),
         (grid(seeds="[]"), "seeds is an empty list"),
         (grid(seeds="[1, 1]"), "seeds has two values that would give the same run name, 1: [1, 1]."),

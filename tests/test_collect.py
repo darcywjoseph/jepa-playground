@@ -201,7 +201,6 @@ def test_a_dataset_the_episodes_do_not_belong_in_is_refused_and_left_alone(
         ("env=toy policy=random episodes=0 out=x.lance", "episodes must be at least 1, not 0"),
         ("env=toy policy=random episodes=1 out=x.lance num_envs=0", "num_envs must be at least 1, not 0"),
         ("env=toy policy=random episodes=1 out=x.lance max_steps=0", "max_steps must be at least 1, not 0"),
-        ("env=toy policy=random episodes=1 out=x.lance seed=-1", "seed must be at least 0, not -1"),
         ("env=toy policy=random episodes=1 out=x.lance image_format=gif", "unknown image_format 'gif'; choose from ["),
     ],
 )
