@@ -74,6 +74,7 @@ def printed_names(output: str) -> list[str]:
     return re.findall(r" run\.name=(\S+) ", output)
 
 
+@pytest.mark.usefixtures("in_process")
 def test_a_sweep_trains_each_combination_once_and_again_only_what_is_missing(
     sweep: Sweep, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -343,6 +344,7 @@ def checkpoints_written() -> dict[str, int]:
     return {str(path): path.stat().st_mtime_ns for path in pathlib.Path("runs").glob("*/ckpt.pt")}
 
 
+@pytest.mark.usefixtures("in_process")
 def test_a_sweep_then_results_gives_the_table_of_evaluating_each_run_by_hand(
     sweep: Sweep, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -403,7 +405,7 @@ def test_a_sweep_stopped_during_an_evaluation_goes_on_with_it_and_trains_nothing
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGKILL)
 
-    assert process.returncode == 130 and "Traceback" not in output
+    assert process.returncode == 130 and "Traceback" not in output and "failed" not in output
     assert output.splitlines()[-1] == (
         "[2/2] toy_s1 eval probe=linear epochs=5 was interrupted. Run the same command again to go on from there."
     )
@@ -824,6 +826,7 @@ def test_ctrl_c_stops_the_sweep_with_one_line_that_names_the_run(sweep: Sweep) -
     assert run_names() == ["toy_s0"]
 
 
+@pytest.mark.usefixtures("in_process")
 def test_a_sweep_refuses_the_runs_of_a_grid_whose_other_settings_have_changed(
     sweep: Sweep, capfd: pytest.CaptureFixture[str]
 ) -> None:

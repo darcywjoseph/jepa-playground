@@ -1,6 +1,7 @@
 """The training signals: each against values worked out by hand, and against a separate computation on tiny models."""
 
 import copy
+import functools
 import json
 import pathlib
 import random
@@ -219,17 +220,15 @@ def differences(state: dict[str, Any], other: dict[str, Any]) -> list[str]:
     return sorted((state.keys() ^ other.keys()) | {name for name in shared if not same(state[name], other[name])})
 
 
-def gradient(state: dict[str, Any]) -> torch.Tensor:
-    return torch.cat([value.flatten() for name, value in state.items() if name.endswith(".grad")])
-
-
 @pytest.mark.parametrize(
     ("variant", "phase", "compiled"),
     [*((*case, False) for case in RUNS), *((name, None, True) for name in ("ijepa", "lejepa", "lewm", "vjepa2_ac"))],
 )
 def test_full_diagnostics_split_the_gradient_by_term_and_by_block_and_leave_the_step_as_it_is(
-    variant: str, phase: str | None, compiled: bool, tmp_path: pathlib.Path
+    variant: str, phase: str | None, compiled: bool, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # aot_eager traces the modules as the default backend does, and skips generating their C++, which takes 20 seconds.
+    monkeypatch.setattr(nn.Module, "compile", functools.partialmethod(nn.Module.compile, backend="aot_eager"))
     settings = runtime.setup(CPU, {"device": "cpu", "amp": "none", "compile": compiled})
     if compiled and not settings.compile:
         pytest.skip("torch.compile does not work here")
@@ -287,16 +286,8 @@ def test_full_diagnostics_split_the_gradient_by_term_and_by_block_and_leave_the_
     # basic's forward pass, then those of full, which for a compiled model takes an uncompiled one before the step's.
     assert ran_compiled == ([True, False, True] if compiled else [False, False])
     assert [differences(before[0], state) for state in before[1:]] == [[]] * (len(before) - 1)
-    if compiled:
-        # the same compiled step may round differently from run to run. Other thread counts and graphs moved the
-        # gradient by up to 3e-6 of its norm. The weights are not compared: AdamW's first step has the size of the
-        # learning rate even where the gradient is only rounding error.
-        assert {name: more[name] for name in basic} == pytest.approx(basic, rel=1e-4)
-        assert (gradient(after[1]) - gradient(after[0])).norm() <= 1e-4 * gradient(after[0]).norm()
-        assert torch.equal(after[0]["torch_rng"], after[1]["torch_rng"])
-    else:
-        assert {name: more[name] for name in basic} == basic
-        assert differences(*after) == []
+    assert {name: more[name] for name in basic} == basic
+    assert differences(*after) == []
 
 
 @pytest.mark.parametrize(("variant", "phase"), RUNS)
