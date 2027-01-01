@@ -306,38 +306,22 @@ def _setting_columns(settings: list[dict[str, Any]]) -> list[str]:
 
 
 def _sort_key(value: Any) -> tuple[int, Any]:
-    """Returns a key that sorts settings of any type: null, booleans, numbers by size, strings, then lists."""
+    """Returns a key that sorts settings of any type: null, numbers by size, strings, then lists item by item."""
 
     if value is None:
         return 0, 0
-    if isinstance(value, bool):
-        return 1, value
     if isinstance(value, int | float):
-        return 2, value
-    if isinstance(value, str):
-        return 3, value
+        return 1, value
     if isinstance(value, list):
-        return 4, [_sort_key(item) for item in value]
-    return 5, json.dumps(value)
-
-
-def _text(value: Any) -> str:
-    """Returns a setting as the table shows it, with a string in quotes if it would read as another type."""
-
-    text = json.dumps(value, ensure_ascii=False)
-    if not isinstance(value, str) or not value.strip() or value == "-":
-        return text
-    try:
-        json.loads(value)
-    except ValueError:
-        return value
-    return text
+        return 3, [_sort_key(item) for item in value]
+    return 2, str(value)
 
 
 def _cell(settings: dict[str, Any], key: str) -> str:
     """Returns the text of the setting key, or a dash for a config that does not have it."""
 
-    return _text(settings[key]) if key in settings else "-"
+    value = settings.get(key, "-")
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
 
 
 def _align(lines: list[list[str]]) -> str:
