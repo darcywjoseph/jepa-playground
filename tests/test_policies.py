@@ -92,6 +92,6 @@ def test_a_recorded_pusht_state_that_is_set_gives_back_that_state_and_its_frame(
 
     for state, frame in zip(episode["state"].numpy(), episode["pixels"].numpy(), strict=True):
         single._set_state(state)
-        assert single._observation()["state"] == pytest.approx(state, abs=1e-9)
+        assert single._info()["state"] == pytest.approx(state, abs=1e-9)
         # the recorded state is rounded to float32, which can move the edge of a shape by a pixel.
         assert (np.abs(single.render().astype(int) - frame) > 8).mean() < 0.0005

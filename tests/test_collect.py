@@ -154,11 +154,11 @@ def test_collecting_again_changes_nothing_and_says_so_and_more_episodes_are_adde
 def test_a_dataset_the_episodes_do_not_belong_in_is_refused_and_left_alone(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    held, other, older = (tmp_path / f"{name}.lance" for name in ("held", "other", "older"))
+    held, other, without_note = (tmp_path / f"{name}.lance" for name in ("held", "other", "without_note"))
     run_collect(monkeypatch, held)
     episodes.append_episodes(other, make_episodes())
     seeded = [{**made, "seed": torch.full((len(made["action"]),), seed)} for seed, made in enumerate(make_episodes())]
-    episodes.append_episodes(older, seeded)
+    episodes.append_episodes(without_note, seeded)
     settings: tuple[tuple[pathlib.Path, dict[str, object], str], ...] = (
         (held, {"episodes": 4}, "already holds 5 episodes, more than the 4 asked for"),
         (held, {"episodes": 9, "seed": 3}, "does not hold the episodes that start at seed=3"),
@@ -167,7 +167,7 @@ def test_a_dataset_the_episodes_do_not_belong_in_is_refused_and_left_alone(
         (held, {"episodes": 9, "noise": 0.5, "max_steps": 7}, "with max_steps=6, not 7; noise=0.0, not 0.5"),
         (held, {"episodes": 9, "image_format": "jpeg"}, "was collected with image_format=png, not jpeg"),
         (other, {}, "it has no column ['seed']"),
-        (older, {}, "was collected by an older version and cannot be continued"),
+        (without_note, {}, "was collected with env=None, not toy"),
     )
     for out, changed, message in settings:
         version = lance.dataset(out).version

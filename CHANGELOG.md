@@ -46,6 +46,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   new one. The viewer shows the true and the predicted angle within one turn, from 0 to 2π.
 - An environment of your own in `jepa_playground.envs.ENVS` no longer takes `at_goal`. Give its class a method
   `_at_goal` that returns whether it is at its goal.
+- The observation of PushT is its state, 7 numbers, and the info holds `state` and `proprio`. The observation was a
+  dictionary of the two, and the info was empty.
 - `python -m` no longer runs a module of the package or a train module of your own. Use the `jepa-playground` command.
   `training.main` takes no description.
 

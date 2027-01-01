@@ -154,12 +154,11 @@ def test_the_command_refuses_a_run_that_is_not_a_world_model(
 def test_an_environment_shows_itself_at_its_goal_and_its_proprioception_and_stays_as_it_was(env_name: str) -> None:
     single = envs.make(env_name, 1).envs[0]
     env: Any = single.unwrapped
-    observation, info = single.reset(seed=3)
+    _, info = single.reset(seed=3)
     before = single.render()
 
     goal_frame = env.goal_frame()
-    reported = (observation if isinstance(observation, dict) else info)["proprio"]
-    np.testing.assert_array_equal(env.proprio(), reported)
+    np.testing.assert_array_equal(env.proprio(), info["proprio"])
     np.testing.assert_array_equal(single.render(), before)
 
     env._set_state(np.asarray(env.goal_state))

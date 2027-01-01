@@ -16,7 +16,7 @@ SLIDES, SLIDE_SPEEDS = slice(23, 25), slice(22, 24)
 OPEN = np.array([-0.16, 0.2])  # where the drawer and the window are when they are open; shut is 0
 PRESSED = -0.02  # a button that goes down past this, in metres, turns its lock
 LOCKED_DAMPING = 1e6  # of a drawer or window that is locked, which hardly moves
-HANDLES, HANDLE_YAWS = ("drawer_handle_center", "window_handle_center"), (0.0, np.pi / 2)
+HANDLES = ("drawer_handle_center", "window_handle_center")
 BUTTON_TOPS = ("btntop_0", "btntop_1")
 
 # the state holds how far a button is down times BUTTON_SCALE, and where the drawer and window are times SLIDE_SCALES.
@@ -61,6 +61,7 @@ class SceneEnv(CubeEnv):
     STATE_SIZE = CubeEnv.STATE_SIZE + 12
     # OGBench's limits, less the places where the handle of an open drawer or of the window is in the gripper's way.
     CUBE_LIMITS = np.array([[0.3, -0.02, 0.02], [0.45, 0.14, 0.02]])
+    HANDLE_YAWS = (0.0, np.pi / 2)  # the angle about the vertical at which the open gripper fits around each handle
 
     def unlocked(self) -> np.ndarray:
         """Returns whether the drawer and the window are unlocked, bool [2]."""
@@ -103,11 +104,6 @@ class SceneEnv(CubeEnv):
 
         rail: np.ndarray = self.data.xaxis[self.model.dof_jntid[SLIDE_SPEEDS][index]]
         return self.handle_position(index) + rail * (self.goal_slides() - self.slides())[index]
-
-    def handle_yaw(self, index: int) -> float:
-        """Returns the angle about the vertical at which the open gripper fits around the handle."""
-
-        return HANDLE_YAWS[index]
 
     def _model_of(self, state: np.ndarray) -> Any:
         return _model(*(_parts(state)[0][:, 1] > 0.5).tolist())

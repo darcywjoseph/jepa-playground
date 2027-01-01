@@ -92,7 +92,7 @@ def _scene(env: Any) -> np.ndarray:
     held = bool(np.linalg.norm(place - gripper) < NEAR)
     target = env.handle_goal(index) if held else place if over else above
     # a handle looks the same after half a turn.
-    turn = (env.handle_yaw(index) - env.arm.yaw(env.data) + np.pi / 2) % np.pi - np.pi / 2
+    turn = (env.HANDLE_YAWS[index] - env.arm.yaw(env.data) + np.pi / 2) % np.pi - np.pi / 2
     return _move(env, target, turn, close=held)
 
 
