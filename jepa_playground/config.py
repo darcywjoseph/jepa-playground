@@ -11,7 +11,7 @@ from typing import Any
 
 import yaml
 
-# how often a run logs or saves a snapshot, and how much: this changes what a benchmark measures, but no other result.
+# how often a run logs or saves a snapshot, and how much: this does not change what the run learns.
 LOG_SETTINGS = {
     "logging.log_every",
     "logging.diagnostics_every",
