@@ -6,8 +6,8 @@ Usage:
     jepa-playground results --paired runs/a/result-plan.json runs/b/result-plan.json
 
 The second reads the results of snapshots, which eval writes with checkpoint=, and has a row per training step: the mean
-over the seeds measured at that step, with n saying how many. Without max_steps there is a row per epoch instead, at the
-mean step of its seeds. The result of a finished run given with them is in a row of its own, marked (final).
+over the seeds measured at that step, with n saying how many. The result of a finished run given with them is in a row
+of its own, marked (final).
 
 The third compares two planning results from the same starts, episode by episode, in place of the table.
 """
@@ -109,9 +109,7 @@ def _conditions(result: dict[str, Any]) -> dict[str, Any]:
     """Returns what else the seeds share: how the run was evaluated and, for a benchmark, what was timed on what."""
 
     if result["kind"] not in BENCHMARKS:
-        # a method of your own may hold out other data for each seed, so the same epochs take another number of steps.
-        unshared = "checkpoint_epoch" if _has_max_steps(result) else "checkpoint_step"
-        return {name: value for name, value in result["data"].items() if name != unshared}
+        return result["data"]
     config, meta = flatten(result["config"]), result["meta"]
     return {
         **result["data"],
@@ -215,42 +213,29 @@ def _checkpoint(result: dict[str, Any]) -> tuple[str | None, int | None, bool]:
     return phase, data.get("checkpoint_step"), not data.get("snapshot")
 
 
-def _has_max_steps(result: dict[str, Any]) -> bool:
-    """Returns whether the phase a result was measured in sets max_steps, and so not only its epochs."""
-
-    config, (phase, *_) = result["config"], _checkpoint(result)
-    section = (config.get("phases") or {}).get(phase) or config.get("optimization") or {}
-    return section.get("max_steps") is not None
-
-
 def by_step(group: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Averages the seeds of one experiment at each step they were measured at or, without max_steps, at each epoch.
+    """Averages the seeds of one experiment at each step they were measured at.
 
     Args:
         group: results of one kind that differ only by seed and checkpoint.
 
     Returns:
-        The rows of `aggregate`, each with "phase", "step", the mean over the seeds of an epoch, and "final", which
-        says that it is of the finished run and not of a snapshot. They are listed by metric, then in the order of
-        training.
+        The rows of `aggregate`, each with "phase", "step" and "final", which says that it is of the finished run and
+        not of a snapshot. They are listed by metric, then in the order of training.
     """
 
     phases = list(group[0]["config"].get("phases") or [None])
 
     def position(checkpoint: tuple[str | None, int | None, bool]) -> tuple[int, int, bool]:
-        phase, reached, final = checkpoint
-        return phases.index(phase), -1 if reached is None else reached, final
+        phase, step, final = checkpoint
+        return phases.index(phase), -1 if step is None else step, final
 
     found: dict[tuple[str | None, int | None, bool], list[dict[str, Any]]] = {}
     for result in group:
-        phase, step, final = _checkpoint(result)
-        reached = step if _has_max_steps(result) else result["data"].get("checkpoint_epoch", step)
-        found.setdefault((phase, reached, final), []).append(result)
+        found.setdefault(_checkpoint(result), []).append(result)
     rows = []
-    for phase, reached, final in sorted(found, key=position):
-        seeds = found[phase, reached, final]
-        steps = [step for _, step, _ in map(_checkpoint, seeds) if step is not None]
-        step = round(statistics.fmean(steps)) if steps else None
+    for phase, step, final in sorted(found, key=position):
+        seeds = found[phase, step, final]
         rows += [{**row, "name": _name(group), "phase": phase, "step": step, "final": final} for row in _average(seeds)]
     metrics = list(dict.fromkeys(row["metric"] for row in rows))
     return sorted(rows, key=lambda row: metrics.index(row["metric"]))
@@ -306,38 +291,22 @@ def _setting_columns(settings: list[dict[str, Any]]) -> list[str]:
 
 
 def _sort_key(value: Any) -> tuple[int, Any]:
-    """Returns a key that sorts settings of any type: null, booleans, numbers by size, strings, then lists."""
+    """Returns a key that sorts settings of any type: null, numbers by size, strings, then lists item by item."""
 
     if value is None:
         return 0, 0
-    if isinstance(value, bool):
-        return 1, value
     if isinstance(value, int | float):
-        return 2, value
-    if isinstance(value, str):
-        return 3, value
+        return 1, value
     if isinstance(value, list):
-        return 4, [_sort_key(item) for item in value]
-    return 5, json.dumps(value)
-
-
-def _text(value: Any) -> str:
-    """Returns a setting as the table shows it, with a string in quotes if it would read as another type."""
-
-    text = json.dumps(value, ensure_ascii=False)
-    if not isinstance(value, str) or not value.strip() or value == "-":
-        return text
-    try:
-        json.loads(value)
-    except ValueError:
-        return value
-    return text
+        return 3, [_sort_key(item) for item in value]
+    return 2, str(value)
 
 
 def _cell(settings: dict[str, Any], key: str) -> str:
     """Returns the text of the setting key, or a dash for a config that does not have it."""
 
-    return _text(settings[key]) if key in settings else "-"
+    value = settings.get(key, "-")
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
 
 
 def _align(lines: list[list[str]]) -> str:
@@ -355,7 +324,7 @@ def table(results: list[dict[str, Any]]) -> str:
     The run names are shown only when the settings do not tell the rows apart. The lines under the table name what
     else differs between its rows, since that may explain a difference as well as the settings do.
 
-    If any of the results is of a snapshot, there is a row for each step or epoch, in the order of training.
+    If any of the results is of a snapshot, there is a row for each step, in the order of training.
     """
 
     stepped = any(result["data"].get("snapshot") for result in results)
@@ -439,13 +408,7 @@ def _notes(alike: list[list[list[dict[str, Any]]]], columns: list[str], without:
     if doubled:
         notes.append(f"Counted more than once in n: {', '.join(doubled)}.")
 
-    ranges = []
-    for group in (group for same in alike for group in same if not without):
-        for unit in ("step", "epoch"):
-            ends = [result["data"].get(f"checkpoint_{unit}") or 0 for result in group]
-            if min(ends) < max(ends):
-                ranges.append(f"Final {unit} differs within a row: {min(ends)} to {max(ends)} ({_name(group)}).")
-    return [*notes, "\n".join(ranges)] if ranges else notes
+    return notes
 
 
 def paired(a: list[dict[str, Any]], b: list[dict[str, Any]]) -> dict[str, float]:

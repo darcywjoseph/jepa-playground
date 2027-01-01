@@ -60,6 +60,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   `loop_step_ms_median` is gone from the result file. Run `bench` again before you compare with an older result.
 - `bench` stops with an error for a method of your own whose `train` does not loop over `training.steps`, and for
   `--phase pretrain` with `pretrain_checkpoint` set. It used to report the step without the cost of logging.
+- `results` and the viewer average seeds only if they were evaluated at the same epoch and training step, where one of
+  the two was enough before. In a table or curve of snapshots, the same step is enough. Seeds of a method of your own
+  that holds out other data for each `run.seed` can end at different epochs or steps and then get a row each, as can
+  LeWM seeds trained with 0.2.0. Hold out the same data for every seed, as LeWM does with `data.split_seed`.
 
 ### Added
 
@@ -97,6 +101,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   the old count, and a run whose held-out episodes have fewer than 200 starting points needs a lower `episodes=`.
 - `eval <run>` without a task on a LeWM or V-JEPA 2-AC run names the tasks that work for a world model, such as `plan`
   and `rollout`, when it refuses to probe the run.
+- The table of `results` shows a string setting without quotes, also if it reads as a number, `null` or `true`.
 
 ### Fixed
 

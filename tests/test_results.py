@@ -166,21 +166,10 @@ def test_aggregate_keeps_apart_runs_trained_on_different_datasets() -> None:
     assert [row["n"] for row in results.aggregate([first, second, recollected, without])] == [1, 1, 1, 1]
 
 
-@pytest.mark.parametrize(
-    ("max_steps", "ends", "half_trained"),
-    [(None, [(9, 114), (9, 104), (9, 112)], (4, 57)), (100, [(8, 100), (9, 100), (8, 100)], (4, 57))],
-)
-@pytest.mark.parametrize("section", ["optimization", "phases.pretrain"])
-def test_finished_seeds_are_averaged_when_an_epoch_is_another_number_of_steps_for_each(
-    section: str, max_steps: int | None, ends: list[tuple[int, int]], half_trained: tuple[int, int]
-) -> None:
-    config = {f"{section}.epochs": 10, f"{section}.max_steps": max_steps}
-    runs = [
-        trained(config, seed, checkpoint_epoch=epoch, checkpoint_step=step)
-        for seed, (epoch, step) in enumerate([*ends, half_trained])
-    ]
+def test_aggregate_keeps_apart_seeds_evaluated_at_different_steps() -> None:
+    runs = [trained({}, seed, checkpoint_step=step) for seed, step in enumerate((100, 100, 50))]
 
-    assert [row["n"] for row in results.aggregate(runs)] == [3, 1]
+    assert [row["n"] for row in results.aggregate(runs)] == [2, 1]
 
 
 @pytest.mark.parametrize("kind, counts", [("bench", [1, 1]), ("bench-env", [1, 1]), ("knn", [2])])
@@ -432,13 +421,13 @@ def test_rows_sort_by_the_settings_with_numbers_by_size_and_each_holds_its_own_m
 @pytest.mark.parametrize(
     ("values", "cells"),
     [
-        ([1, "1", True, "true"], ["true", "1", '"1"', '"true"']),
-        ([None, "null", 10, 9], ["null", "9", "10", '"null"']),
+        ([None, 10, 9], ["null", "9", "10"]),
         ([[0.99, 1.0], [0.9, 1.0], [0.9]], ["[0.9]", "[0.9, 1.0]", "[0.99, 1.0]"]),
         ([0.123456, 0.123457], ["0.123456", "0.123457"]),
         (["mse", "l1"], ["l1", "mse"]),
+        ([1, True], ["1", "true"]),
     ],
-    ids=["types", "null", "lists", "close-numbers", "strings"],
+    ids=["null", "lists", "close-numbers", "strings", "types"],
 )
 def test_values_that_differ_in_any_way_get_rows_of_their_own(
     values: list[Any], cells: list[str], printed: Printed
@@ -686,46 +675,6 @@ def test_seeds_that_reach_a_step_in_different_epochs_are_averaged_there(
     ]
 
 
-def test_seeds_that_end_an_epoch_at_different_steps_are_averaged_there_and_show_the_mean_step(
-    snapshots: Snapshots, rows: Rows, tmp_path: pathlib.Path
-) -> None:
-    config = {"optimization.max_steps": None}
-    for seed, length in enumerate((57, 52, 58)):
-        path = snapshots([], seed, config)
-        for epoch in (0, 1):
-            at = {"checkpoint_step": (epoch + 1) * length, "checkpoint_epoch": epoch}
-            one = trained(config, seed, epoch + seed / 4, **at, snapshot=True)
-            run.write_result(one, path / str(epoch) / "result-knn.json")
-        run.write_result(trained(config, seed, 2 + seed / 4, **at), path.parent / "result-knn.json")
-
-    found = rows(*(tmp_path / "runs").glob("*/snapshots"), tmp_path / "runs")
-
-    assert [(row["step"], row["n"], row["mean"]) for row in found] == [
-        ("56", "3", "0.25"),
-        ("111", "3", "1.25"),
-        ("111 (final)", "3", "2.25"),
-    ]
-    (curve,) = results.curves(results.load_results(list((tmp_path / "runs").glob("*/snapshots/*"))))
-    assert (curve["steps"], curve["values"], curve["n"]) == ([56, 111], [0.25, 1.25], [3, 3])
-
-
-def test_seeds_share_the_step_or_the_epoch_by_the_max_steps_of_the_phase_they_were_measured_in(
-    snapshots: Snapshots, rows: Rows, tmp_path: pathlib.Path
-) -> None:
-    config = {"phases.pretrain.max_steps": 100, "phases.cooldown.max_steps": None}
-    for seed, ends in enumerate(
-        ({"pretrain": (8, 100), "cooldown": (4, 57)}, {"pretrain": (9, 100), "cooldown": (4, 52)})
-    ):
-        path = snapshots([], seed, config)
-        for phase, (epoch, step) in ends.items():
-            at: dict[str, Any] = {"checkpoint_phase": phase, "checkpoint_epoch": epoch, "checkpoint_step": step}
-            run.write_result(trained(config, seed, **at, snapshot=True), path / phase / "result-knn.json")
-
-    found = rows(*(tmp_path / "runs").glob("*/snapshots"))
-
-    assert [(row["phase"], row["n"]) for row in found] == [("pretrain", "2"), ("cooldown", "2")]
-
-
 def test_the_phases_of_a_run_come_in_the_order_of_its_config(snapshots: Snapshots, rows: Rows) -> None:
     for seed in (0, 1):
         snapshots([8, 100], seed, PHASES, "cooldown")
@@ -810,25 +759,6 @@ def test_a_seed_averaged_in_more_than_once_is_named_below_the_table(printed: Pri
 
     assert row[3] == "3"
     assert notes == [[], ["Counted more than once in n: seed 1 (run_s1, run_lr=0.01_s1)."]]
-
-
-@pytest.mark.parametrize(
-    ("max_steps", "ends", "note"),
-    [
-        (None, [(9, 114), (9, 104), (9, 448)], ["Final step differs within a row: 104 to 448 (run)."]),
-        (100, [(8, 100), (2, 100), (9, 100)], ["Final epoch differs within a row: 2 to 9 (run)."]),
-        (None, [(9, 114), (9, 114), (9, 114)], []),
-    ],
-)
-def test_the_range_of_final_steps_or_epochs_in_a_row_is_given_below_the_table(
-    max_steps: int | None, ends: list[tuple[int, int]], note: list[str], printed: Printed
-) -> None:
-    config = {"optimization.max_steps": max_steps}
-    lines = printed(
-        [trained(config, seed, checkpoint_epoch=epoch, checkpoint_step=step) for seed, (epoch, step) in enumerate(ends)]
-    )
-
-    assert [line for line in lines[2:] if line] == [[line] for line in note]
 
 
 def test_neither_a_benchmark_run_twice_nor_the_steps_of_one_seed_count_as_a_seed_given_twice(
