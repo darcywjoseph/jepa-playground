@@ -210,7 +210,7 @@ def test_cifar_can_be_loaded_at_another_size(tmp_path: pathlib.Path) -> None:
 def test_augmentations_are_built_in_the_order_listed_with_p_as_each_ones_chance() -> None:
     built = images.build_augmentations(
         {
-            "gaussian_blur": {"kernel_size": 3, "sigma": [0.1, 2.0], "p": 0.25},
+            "gaussian_blur": {"kernel_size": 3, "sigma": [0.1, 2.0], "p": 0.0},
             "random_resized_crop": {"scale": [0.5, 1.0]},
             "random_grayscale": {"p": 0.75},
             "color_jitter": {"brightness": 0.4},
@@ -219,7 +219,7 @@ def test_augmentations_are_built_in_the_order_listed_with_p_as_each_ones_chance(
     )
 
     blur, crop, grayscale, jitter = built
-    assert isinstance(blur, transforms.RandomApply) and blur.p == 0.25
+    assert isinstance(blur, transforms.RandomApply) and blur.p == 0.0
     assert isinstance(blur.transforms[0], transforms.GaussianBlur)
     assert isinstance(crop, transforms.RandomResizedCrop) and crop.size == (24, 24) and list(crop.scale) == [0.5, 1.0]
     assert isinstance(grayscale, transforms.RandomGrayscale) and grayscale.p == 0.75
