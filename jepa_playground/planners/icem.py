@@ -89,6 +89,6 @@ def plan(
         plans = plans.clamp(action_low, action_high)
         best, _ = common.lowest(plans, cost_fn(plans), topk)
         mean = momentum * mean + (1 - momentum) * best.mean(dim=1)
-        spread = momentum * spread + (1 - momentum) * best.std(dim=1, correction=0)
+        spread = momentum * spread + (1 - momentum) * best.std(dim=1)
     # rounding can put an average of candidates at the limit just past it.
     return mean.clamp(action_low, action_high)

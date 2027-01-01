@@ -54,6 +54,17 @@ def coordinates(factor: Tensor, angle: bool) -> Tensor:
     return torch.stack([factor.sin(), factor.cos()] if angle else [factor], dim=1)
 
 
+def state_coordinates(state: Tensor, names: tuple[str, ...], angles: tuple[str, ...]) -> Tensor:
+    """Returns the `coordinates` of each entry of a state [F, K], [F, K, 2] with 0 as the second of a plain number.
+
+    No entry is an angle if names does not have K names, as which entry an angle was is unknown.
+    """
+
+    wraps = [name in angles for name in names] if len(names) == state.size(1) else [False] * state.size(1)
+    columns = [coordinates(entry, angle) for entry, angle in zip(state.T, wraps, strict=True)]
+    return torch.stack([F.pad(column, (0, 2 - column.size(1))) for column in columns], dim=1)
+
+
 def match(latents: Tensor, factors: Tensor, angles: list[bool], test: Tensor) -> list[tuple[int, float]]:
     """Matches each factor to a latent dimension of its own and returns their Pearson correlation on the test rows.
 

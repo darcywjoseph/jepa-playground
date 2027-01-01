@@ -14,6 +14,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   held out. Adding episodes to a dataset or deleting some no longer moves the others between training and held-out,
   because the side of an episode no longer depends on the others. For the same reason `data.test_fraction` is now about
   the share held out, and not exactly.
+- The first layer of LeWM's action encoder has 10 units, as in the authors' code, where it was as wide as a step's
+  action, `model.action_dimension` times `data.frameskip`. The new `model.predictor_smoothed_dimension` sets the width,
+  and a LeWM config of your own needs it. So does the `config.yaml` of a run saved before this, in its `model` section,
+  or `eval` and a resume stop with an error: give it the width the run was trained with, 10 on PushT, TwoRoom and
+  Reacher and 25 on Cube and Scene. To resume a Cube or Scene run, also give `train`
+  `model.predictor_smoothed_dimension=25`. `import` takes the published Cube weights.
 - The table of `results` has the ends of the 95% interval in columns `low` and `high`, in place of its half-width in
   `±95%`. The rows of `results.aggregate` and of the viewer's `/api/results` have `low`, `high` and `episodes` in place
   of `half_width`. `/api/results` returns the runs named with `run=`, and its rows have no `model`.
@@ -24,12 +30,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   stable-worldmodel, still takes the physics step that moves them, so a PushT episode no longer starts exactly as
   theirs does. `collect env=pusht` gives a slightly different episode for about 1 seed in 8, most of them seeds that
   start the agent on the T.
+- `planner=cem` and `planner=icem` divide by `topk - 1`, and no longer by `topk`, when they refit the spread of the plans
+  they sample. The scores of `eval <run> plan` with either planner change. With `topk=1` the spread is not defined, so
+  rounds after the first no longer improve the plan: use `topk=2` or more.
 - No TwoRoom episode starts at its goal. About 2 in 100 seeds did, such as 49, 79 and 84, and `collect env=tworoom` wrote
   most of them as a success of one step. They have another goal now, so a dataset collected again differs in those
   episodes and in no others. The scores of `eval <run> plan` do not change.
 - The result file of `linear` has the learning rate and weight decay the probe chose under `meta`, and no longer under
   `metrics`. `results`, `results.aggregate` and the viewer no longer average them over seeds as if they were scores, and
   `eval` no longer prints them. A result written before this keeps both rows until you evaluate the run again.
+- The state probe of `eval <run> state_probe` and `eval <run> analysis` fits an angle as its sine and cosine and scores
+  the two as one R², because the number itself jumps at a whole turn and no linear map can follow it. `r2`,
+  `r2_<name>` of an angle, `rollout_r2_h<h>` and `rollout_r2_drop_h<h>` move on PushT and Reacher. On one PushT run
+  `r2_block_angle` goes from 0.74 to 0.90 and `r2` from 0.70 to 0.72. Evaluate a run again before you compare it with a
+  new one. The viewer shows the true and the predicted angle within one turn, from 0 to 2π.
 - An environment of your own in `jepa_playground.envs.ENVS` no longer takes `at_goal`. Give its class a method
   `_at_goal` that returns whether it is at its goal.
 
@@ -85,6 +99,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   any other, such as `drop_path`, keeps your default unless the method sets it. A run trained before with a setting such
   as `loss.huber_delta` in its file trained with the part's default, so write the default in the run's `config.yaml`,
   and in the file you resume with, before you resume or evaluate it.
+- A predictor you register takes every argument its constructor has as a setting, and a run saves those left at their
+  defaults. One with the name of a setting that only other methods have, such as `dropout` for I-JEPA, was refused as an
+  unknown key.
 - The "Results" table on the viewer's Compare screen leaves out the runs you untick, as the curves do. It averaged an
   unticked seed with the others and kept the row of an unticked experiment.
 - The "Results" table on Compare says so when the results of the runs you tick cannot be loaded. It used to keep the
@@ -93,6 +110,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   compared used to make them turn faster and slow the page down, until it was reloaded.
 - `results` and the viewer average a seed trained with `logging.media_every` set with the seeds trained without it.
   Logging images does not change what a run learns.
+- `results` and the viewer average seeds trained with another `data.num_workers` or `eval.knn_every`. Neither changes what
+  a run learns, except that 0 workers is another random draw than 1 or more. A resume may change `eval.knn_every` too,
+  and no longer warns that another number of workers changes how the run ends.
 - Building the Kinetics-400 cache on Linux no longer hangs at about 1,000 videos, or fails in a container with a small
   `/dev/shm`.
 - `collect policy=planner` no longer plans for episodes that have already ended, so it finishes sooner.
@@ -101,6 +121,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `bench` reports the rate the data loader sustains at any `data.num_workers`. Above 4 workers it was mostly too high,
   about 1.6 times at 12, so `bottleneck` could say `model` when the data was slower. It now needs at least 3 batches
   per worker.
+- `data.fake_data=true` gives LeWM more training windows than the shipped batch of 128 at any window length. It gave 125
+  at the shipped settings, so `train` refused to start. It gave none when a window spanned more than 40 steps,
+  as 9 frames do at the shipped frameskip of 5, and `bench` failed there too.
 - The error for frames of another size than the model takes, such as LeWM on 64-pixel episodes you collected, names
   `model.image_size` and `model.patch_size`.
 

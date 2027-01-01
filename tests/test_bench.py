@@ -376,6 +376,16 @@ def test_a_step_trains_the_model_and_moves_the_ema_target(
     assert_trained_with_ema(model, start, clone_state(model))
 
 
+@pytest.mark.parametrize(("num_frames", "frameskip"), [(9, 5), (4, 14)])
+def test_bench_times_lewm_on_windows_of_any_length(num_frames: int, frameskip: int, tmp_path: pathlib.Path) -> None:
+    config = tiny_config("lewm", tmp_path)
+    config["views"]["num_frames"], config["data"]["frameskip"] = num_frames, frameskip
+
+    metrics = bench.run_bench(config, None, warmup=1, steps=2, data_batches=1)["metrics"]
+
+    assert {"model_samples_per_second", "log_step_share", "data_samples_per_second"} <= set(metrics)
+
+
 def test_a_step_clips_gradients_as_the_method_trains_with(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

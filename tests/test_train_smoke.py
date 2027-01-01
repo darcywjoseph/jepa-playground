@@ -1043,7 +1043,7 @@ def test_ijepa_runs_with_the_same_seed_end_with_the_same_weights(tmp_path: pathl
             AC_CONFIG,
             ["model.predictor=causal_adaln", "encoder_checkpoint=null"],
             "which needs model.predictor_head_dimension, model.predictor_mlp_dimension, model.predictor_dropout, "
-            "model.predictor_output_hidden, not in this method's config.",
+            "model.predictor_output_hidden, model.predictor_smoothed_dimension, not in this method's config.",
         ),
         *(
             (AC_CONFIG, ["encoder_checkpoint=null", override], message)

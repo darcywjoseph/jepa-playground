@@ -252,8 +252,9 @@ def test_one_planning_run_has_the_interval_of_its_episodes(viewer: server.Viewer
 
 
 def test_runs_that_differ_only_in_settings_that_cannot_change_a_result_share_a_group(viewer: server.Viewer) -> None:
-    for name, data_dir, every, level in (("here", "data", 10, "basic"), ("there", "/mnt/data", 50, "full")):
-        config = {"variant": "lejepa", "run": {"name": name}, "data": {"dataset": "cifar10", "data_dir": data_dir}}
+    for name, folder, workers, every, level in (("here", "data", 4, 10, "basic"), ("there", "/mnt", 8, 50, "full")):
+        data = {"dataset": "cifar10", "data_dir": folder, "num_workers": workers}
+        config = {"variant": "lejepa", "run": {"name": name}, "data": data, "eval": {"knn_every": every}}
         (viewer.root / name).mkdir()
         config["logging"] = {"log_every": every, "diagnostics_every": 10 * every, "diagnostics": level}
         (viewer.root / name / "config.yaml").write_text(json.dumps(config))

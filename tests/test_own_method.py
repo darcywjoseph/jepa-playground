@@ -303,6 +303,7 @@ def test_a_part_of_your_own_is_built_with_its_setting_from_the_config_file_or_th
     section, kind = chooser.split(".")
     register_scaled(monkeypatch, chooser, "scaled", 1.0)
     register_scaled(monkeypatch, chooser, "threefold", 3.0)
+    assert list(components.OWN_ARGUMENTS[chooser]("scaled")) == [f"{section}.{setting}"]
 
     cli.main(["train", write("default.yaml", **{section: {kind: "scaled"}}), "run.name=default"])
     cli.main(["train", "default.yaml", f"{section}.{setting}=3", "run.name=typed"])
@@ -397,3 +398,37 @@ def test_a_part_of_your_own_needs_a_setting_without_a_default(
     error += "in the config file."
     assert refusal(capsys, "train", write("mine.yaml", **{section: {kind: "scaled"}})).endswith(error)
     assert training.read_config("mine.yaml", [f"{section}.{setting}=3"])[section][setting] == 3.0
+
+
+class Faded(TransformerPredictor):
+    """The transformer predictor with its output scaled down by an argument LeWM has a setting for."""
+
+    def __init__(self, dropout: float = 0.0, **settings: Any) -> None:
+        super().__init__(**settings)
+        self.kept = 1 - dropout
+
+    def forward(self, *inputs: Any, **named: Any) -> torch.Tensor:
+        return self.kept * super().forward(*inputs, **named)
+
+
+@pytest.mark.usefixtures("in_process")
+def test_a_predictor_of_your_own_takes_a_setting_that_only_another_method_has(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(components.PREDICTORS, "faded", Faded)
+    path, overrides = tiny("ijepa")
+    base = load_config(path, overrides)
+    base["run"]["name"] = "swept"
+    pathlib.Path("mine.yaml").write_text(yaml.safe_dump(base, sort_keys=False))
+    base["model"].update(predictor="faded", predictor_dropout=0.5)
+    pathlib.Path("written.yaml").write_text(yaml.safe_dump(base, sort_keys=False))
+
+    cli.main(["train", "mine.yaml", "model.predictor=faded", "run.name=default"])
+    cli.main(["train", "mine.yaml", "model.predictor_dropout=0.5", "model.predictor=faded", "run.name=typed"])
+    cli.main(["train", "written.yaml", "run.name=written"])
+    settings: dict[str, list[Any]] = {"model.predictor_dropout": [0.0, 0.5], "model.predictor": ["faded"]}
+    cli.main(["sweep", write_grid(**settings)])
+
+    names = ("default", "typed", "written", "swept_predictor_dropout=0.0_s0", "swept_predictor_dropout=0.5_s0")
+    default, typed, written, swept_default, swept = map(logged, names)
+    assert default == swept_default != typed == written == swept
+    configs = [yaml.safe_load(pathlib.Path("runs", name, "config.yaml").read_text()) for name in names]
+    assert [config["model"]["predictor_dropout"] for config in configs] == [0.0, 0.5, 0.5, 0.0, 0.5]

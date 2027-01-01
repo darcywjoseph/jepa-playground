@@ -263,18 +263,20 @@ class CausalAdaLNPredictor(nn.Module):
         mlp_dimension: int,
         dropout: float,
         output_hidden: int,
+        smoothed_dimension: int,
     ) -> None:
         """
         Args:
             conditioning_dimension: C, the width of the conditioning.
             history_size: the most frames it can be given.
             output_hidden: width of the hidden layer of the MLP that ends it.
+            smoothed_dimension: width of the first layer that reads the conditioning.
         """
 
         super().__init__()
         self.conditioning_encoder = nn.Sequential(
-            nn.Linear(conditioning_dimension, conditioning_dimension),
-            nn.Linear(conditioning_dimension, 4 * embedding_dimension),
+            nn.Linear(conditioning_dimension, smoothed_dimension),
+            nn.Linear(smoothed_dimension, 4 * embedding_dimension),
             nn.SiLU(),
             nn.Linear(4 * embedding_dimension, embedding_dimension),
         )

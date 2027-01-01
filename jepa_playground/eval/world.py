@@ -13,7 +13,7 @@ from torchvision.utils import make_grid
 
 from jepa_playground import envs, planning, run
 from jepa_playground.data.episodes import EpisodeDataset, split_episodes
-from jepa_playground.eval import diagnostics, dynamics
+from jepa_playground.eval import diagnostics, dynamics, factors
 from jepa_playground.world_model import BATCH_SIZE, WorldModel, channels_first, encode
 
 logger = logging.getLogger(__name__)
@@ -335,7 +335,8 @@ def state_probe(
 ) -> dict[str, float]:
     """Fits a ridge regression from each frame's latent, averaged over its tokens, to the state.
 
-    The probe is fitted on some of the held-out episodes and scored on the others.
+    An angle is fitted as its sine and cosine and scored as one dimension, since its number jumps at a whole turn. The
+    probe is fitted on some of the held-out episodes and scored on the others.
 
     Args:
         dataset: windows with the state column of the environment; the first step of each is used.
@@ -349,7 +350,8 @@ def state_probe(
         ValueError: if no dimension of the state varies on the test episodes.
     """
 
-    column = envs.ENVS[settings["env"]].state_column
+    env = envs.ENVS[settings["env"]]
+    column = env.state_column
     features, states = [], []
     for part in split_episodes(dataset, settings["test_fraction"], settings["seed"]):
         data = _windows(part, settings["windows"], settings["seed"])  # type: ignore[arg-type]
@@ -358,8 +360,9 @@ def state_probe(
         states.append(data[column][:, 0])
 
     fit = torch.arange(len(features[0]) + len(features[1])) < len(features[0])
-    predicted = dynamics.fit_probe(torch.cat(features), torch.cat(states), fit, settings["ridge"])
-    scores = dynamics.r_squared(predicted[~fit], states[1])
+    truth = factors.state_coordinates(torch.cat(states), env.state_names, env.angles)
+    predicted = dynamics.fit_probe(torch.cat(features), truth, fit, settings["ridge"])
+    scores = dynamics.r_squared(predicted[~fit], truth[~fit])
     if scores.isnan().all():
         raise ValueError(f"the {column} column does not vary on the test episodes, so there is nothing to probe.")
     return {"r2": float(scores.nanmean())}
