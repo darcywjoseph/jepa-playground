@@ -253,7 +253,7 @@ def test_a_masked_method_trains_max_steps_and_saves_a_checkpoint_that_loads(
         as_overrides(
             {
                 "runtime": {"device": "cpu"},
-                "data": {"data_dir": str(no_data), "batch_size": 4, "num_workers": 0, "fake_data": True},
+                "data": {"data_dir": str(no_data), "batch_size": 8, "num_workers": 0, "fake_data": True},
                 "model": model_config,
                 "optimization": {"epochs": 2, "max_steps": STEPS},
                 "run": {"dir": str(tmp_path / "runs")},
@@ -474,8 +474,8 @@ def test_collapse_is_measured_on_at_least_twice_as_many_inputs_as_the_features_a
 @pytest.mark.parametrize(
     ("variant", "override", "used", "wanted"),
     [
-        ("vjepa", "data.test_fraction=0.1", 3, 384),
-        ("vjepa2", "data.test_fraction=0.1", 3, 384),
+        ("vjepa", "data.test_fraction=0.1", 7, 384),
+        ("vjepa2", "data.test_fraction=0.1", 7, 384),
         ("lejepa", "model.linear_head_dimension=300", 512, 600),
         ("lewm", "data.test_fraction=0 model.projector_dimension=128", 240, 256),
         ("vjepa2_ac", "data.held_out_episodes=1", 32, 48),
@@ -1175,18 +1175,37 @@ def test_a_setting_that_cannot_work_exits_with_one_line_before_the_run_directory
     assert not (tmp_path / "runs").exists()
 
 
+@pytest.mark.parametrize(
+    ("relative_path", "limits"),
+    [
+        (VJEPA_CONFIG, ["optimization.max_steps=1"]),
+        (VJEPA2_CONFIG, [f"phases.{phase}.max_steps=1" for phase in PHASES]),
+    ],
+)
+def test_fake_videos_fill_the_shipped_batch(
+    relative_path: str, limits: list[str], tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    overrides = [f"run.dir={tmp_path}", "runtime.device=cpu", "data.fake_data=true"]
+
+    run_main(
+        monkeypatch, training.main, relative_path, [*overrides, *limits, *as_overrides({"model": TINY_VIDEO_MODEL})]
+    )
+
+    assert list(tmp_path.rglob("ckpt.pt"))
+
+
 def test_data_smaller_than_one_batch_exits_with_one_line_and_no_checkpoint(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # fake Kinetics trains on 17 clips, and the loader drops a batch that is not full.
+    # fake Kinetics trains on 33 clips, and the loader drops a batch that is not full.
     overrides = [f"run.dir={tmp_path}", "runtime.device=cpu", "data.fake_data=true", "data.num_workers=0"]
 
     with pytest.raises(SystemExit) as exit_info:
-        run_main(monkeypatch, training.main, VJEPA_CONFIG, [*overrides, "data.batch_size=18"])
+        run_main(monkeypatch, training.main, VJEPA_CONFIG, [*overrides, "data.batch_size=34"])
 
     assert exit_info.value.code == 2
     error = capsys.readouterr().err.splitlines()[-1]
-    assert error.startswith("main: error: The training data has 17 samples, which is less than one batch of 18")
+    assert error.startswith("main: error: The training data has 33 samples, which is less than one batch of 34")
     assert not list(tmp_path.rglob("ckpt*.pt"))
 
 

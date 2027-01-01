@@ -75,8 +75,8 @@ class Setup(NamedTuple):
 def fixed_batch(loader: DataLoader) -> tuple[Any, int]:
     """Returns one batch made in this process from the loader's dataset and collator, and its size.
 
-    Samples wrap around when the dataset is smaller than a batch. Fake Kinetics trains on 17 clips and the shipped
-    batch is 32, so the loader itself, which drops a partial last batch, would yield nothing.
+    Samples wrap around when the dataset is smaller than a batch. The loader itself, which drops a partial last batch,
+    would yield nothing.
 
     Args:
         loader: a loader with a batch size and a map-style dataset.
