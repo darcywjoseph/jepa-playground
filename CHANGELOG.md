@@ -59,8 +59,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   the two disagreed. `model_step_ms_median`, `model_samples_per_second` and `bottleneck` come from the loop now,
   `peak_memory_mb` covers the diagnostics too, and `loop_step_ms_median` is gone from the result file. `warmup` and
   `steps` under `meta` are the steps it ran. Run `bench` again before you compare with an older result.
-- `bench` stops with an error for a method of your own whose `train` does not loop over `training.steps`, and for
-  `--phase pretrain` with `pretrain_checkpoint` set. It used to report the step without the cost of logging.
+- `bench` stops with an error for a method of your own whose `train` does not loop over `training.steps`. It used to
+  report the step without the cost of logging.
 - `results` and the viewer average seeds only if they were evaluated at the same epoch and training step, where one of
   the two was enough before. In a table or curve of snapshots, the same step is enough. Seeds of a method of your own
   that holds out other data for each `run.seed` can end at different epochs or steps and then get a row each, as can
@@ -140,6 +140,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Building the Kinetics-400 cache on Linux no longer hangs at about 1,000 videos, or fails in a container with a small
   `/dev/shm`.
 - `collect policy=planner` no longer plans for episodes that have already ended, so it finishes sooner.
+- `bench --phase pretrain` reports what a log step and the diagnostics cost with `pretrain_checkpoint` set too.
 - `bench` with too few batches to time the data loader, as with the shipped batch size and `data.fake_data=true`, says so,
   reports the rest and exits 0. It used to time the model and then print only an error. A missing dataset now stops it
   before the model is timed.

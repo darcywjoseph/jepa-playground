@@ -338,15 +338,14 @@ def test_a_method_with_its_own_training_loop_is_stopped_and_told_to_loop_over_tr
     assert trained == [0, 1, 2, 3, 4], "bench still stops training after it has returned"
 
 
-def test_a_pretrain_phase_that_training_skips_is_refused_and_the_cooldown_timed(tmp_path: pathlib.Path) -> None:
+@pytest.mark.parametrize("phase", ["pretrain", "cooldown"])
+def test_either_phase_is_timed_when_training_would_skip_the_pretrain_phase(phase: str, tmp_path: pathlib.Path) -> None:
     config = tiny_config("vjepa2", tmp_path / "no-data")
     model = variants.method(config).build(config, CPU, "pretrain")[0]
     config["pretrain_checkpoint"] = str(tmp_path / "ckpt-pretrain.pt")
     torch.save({"model": model.state_dict()}, config["pretrain_checkpoint"])
 
-    with pytest.raises(ValueError, match="pretrain_checkpoint is set, so training skips the pretrain phase"):
-        bench.run_bench(config, "pretrain", warmup=1, steps=2, data_batches=0)
-    assert "log_step_share" in bench.run_bench(config, "cooldown", warmup=1, steps=2, data_batches=0)["metrics"]
+    assert "log_step_share" in bench.run_bench(config, phase, warmup=1, steps=2, data_batches=0)["metrics"]
 
 
 @pytest.mark.parametrize(

@@ -84,11 +84,6 @@ def check_phase(config: dict[str, Any], phase: str | None) -> None:
         raise ValueError(f"--phase {phase} was given, but this config has no phases. Leave --phase out.")
     if phases is not None and phase not in phases:
         raise ValueError(f"This config trains in phases. Pass --phase with one of: {', '.join(phases)}.")
-    if phase == "pretrain" and config.get("pretrain_checkpoint") is not None:
-        raise ValueError(
-            "pretrain_checkpoint is set, so training skips the pretrain phase. "
-            "Pass pretrain_checkpoint=null to time it."
-        )
 
 
 def time_steps(
@@ -153,6 +148,8 @@ def time_steps(
 
     config = copy.deepcopy(config)
     config["data"]["fake_data"] = True
+    if phase == "pretrain":
+        config["pretrain_checkpoint"] = None  # with one set, train skips the phase
     logs_config = config.setdefault("logging", {})
     diagnostics_every = None if logs_config.get("diagnostics_every") is None else 4
     logs_config.update(log_every=2, diagnostics_every=diagnostics_every, media_every=None)
