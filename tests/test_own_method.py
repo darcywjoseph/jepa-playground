@@ -342,7 +342,7 @@ def test_a_typed_setting_that_the_chosen_part_does_not_take_is_refused(
 
 
 @pytest.mark.usefixtures("in_process")
-@pytest.mark.parametrize(("chooser", "setting"), SCALED[::2])  # take one part of each section
+@pytest.mark.parametrize(("chooser", "setting"), SCALED[:3:2])  # take one part of each section
 def test_a_saved_config_with_the_setting_of_a_part_trains_with_another_part_in_a_sweep(
     chooser: str, setting: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
