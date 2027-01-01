@@ -56,7 +56,7 @@ A few details on values:
 
 - An integer is accepted for a float, and `6.4e1` for an integer.
 - `null` is accepted where the config has `null`, and for a few other keys such as `grad_clip`.
-- A setting of a part you registered takes the types its argument is annotated with. For example, `margin: float | None = 1.0` takes a number or `null`.
+- A setting of a part you registered takes the types its argument is annotated with. For example, `margin: float | None = 1.0` takes a number or `null`. For an `int` or `float`, only `true` and `false` are refused, and the part itself stops on any other value it cannot use.
 - Quote a list for the shell: `'optimization.ema=[0.99, 1.0]'`. Most lists must keep their length.
 
 An override of a setting of a part you did not choose is also refused, with an error such as:
