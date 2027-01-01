@@ -125,7 +125,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   at the shipped settings, so `train` refused to start. It gave none when a window spanned more than 40 steps,
   as 9 frames do at the shipped frameskip of 5, and `bench` failed there too.
 - The error for frames of another size than the model takes, such as LeWM on 64-pixel episodes you collected, names
-  `model.image_size` and `model.patch_size`.
+  `model.image_size`.
 
 ## [0.2.0]
 

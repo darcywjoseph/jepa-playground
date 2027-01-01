@@ -233,7 +233,7 @@ def test_image_of_the_wrong_size_is_refused(use_rope: bool) -> None:
     model = VisionTransformer(
         image_size=8, patch_size=4, embedding_dimension=12, depth=1, num_heads=2, use_rope=use_rope
     )
-    with pytest.raises(ValueError, match=re.escape("input is (16, 16) but the model was built for (8, 8)")):
+    with pytest.raises(ValueError, match=r"input is \(16, 16\) .*\(8, 8\)\. Check model\.image_size and num_frames"):
         model(torch.zeros(1, 3, 16, 16))
 
 

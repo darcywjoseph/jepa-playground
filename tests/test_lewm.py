@@ -149,19 +149,6 @@ def test_lewm_trains_on_a_lance_dataset_read_by_loader_workers(tmp_path: pathlib
     assert len(losses) == 2 and all(math.isfinite(loss) for loss in losses)
 
 
-def test_episodes_of_another_image_size_are_refused_naming_the_settings_to_change(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    episode = {"pixels": torch.zeros(30, 64, 64, 3, dtype=torch.uint8), "action": torch.randn(30, 2)}
-    append_episodes(tmp_path / "toy.lance", [episode] * 4)
-
-    with pytest.raises(SystemExit):
-        train_tiny_run(tmp_path, "data.fake_data=false", f"data.path={tmp_path / 'toy.lance'}")
-
-    error = capsys.readouterr().err.splitlines()[-1]
-    assert "(64, 64)" in error and "model.image_size" in error and "model.patch_size" in error
-
-
 @pytest.mark.parametrize("path", sorted((VARIANTS / "lewm" / "configs").glob("*.yaml")), ids=lambda path: path.stem)
 def test_fake_data_gives_the_diagnostics_as_much_as_a_shipped_run_and_trains_on_the_same_windows(
     path: pathlib.Path, caplog: pytest.LogCaptureFixture

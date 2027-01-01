@@ -439,7 +439,7 @@ class VisionTransformer(nn.Module):
         if tuple(x.shape[2:]) != self.input_size:
             raise ValueError(
                 f"input is {tuple(x.shape[2:])} but the model was built for {self.input_size}. "
-                "Check model.image_size, model.patch_size and num_frames against the data."
+                "Check model.image_size and num_frames against the data."
             )
 
         x = self.patch_embedding(x)
