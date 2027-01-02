@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "jepa-playground"
-version = "0.3.0"
+version = "0.4.0.dev0"
 description = "A toolkit for training and evaluating joint-embedding predictive architectures (JEPA)."
 readme = "README.md"
 license = "MIT"
