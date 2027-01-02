@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.3.0]
+
 ### Breaking
 
 - LeWM holds out the same episodes for every `run.seed`, picked by the new `data.split_seed`, and they are not the ones
@@ -185,6 +187,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A new run is refused in a directory that holds a checkpoint but no `config.yaml`, where it used to continue from that
   checkpoint.
 
-[Unreleased]: https://github.com/darcywjoseph/jepa-playground/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/darcywjoseph/jepa-playground/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/darcywjoseph/jepa-playground/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/darcywjoseph/jepa-playground/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/darcywjoseph/jepa-playground/releases/tag/v0.1.0
